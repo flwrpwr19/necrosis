@@ -1,0 +1,15 @@
+[package]
+name = "necrosis_driver"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "necrosis"
+path = "src/main.rs"
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_syntax = { path = "../necrosis_syntax" }
+
+[lints]
+workspace = true

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/necrosis_diags",
+    "crates/necrosis_syntax",
+    "crates/necrosis_driver",
+]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+pedantic = "warn"

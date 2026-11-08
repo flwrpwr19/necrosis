@@ -1,0 +1,8 @@
+# Build artifacts
+target/
+
+# Task/session workspace (never committed)
+.superpowers/
+
+# Insta snapshot failure artifacts
+*.snap.new
