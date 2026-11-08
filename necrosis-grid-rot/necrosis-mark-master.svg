@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- Necrosis Grid Rot — Master Mark -->
+  <!-- 3x3 grid, diagonal decay, bottom-right necrotic point -->
+
+  <!-- Row 0 -->
+  <rect x="0"  y="0"  width="14" height="14" rx="4.67" fill="#14120F"/>
+  <rect x="17" y="0"  width="14" height="14" rx="4.67" fill="#14120F"/>
+  <rect x="34" y="0.5" width="13" height="13" rx="4.33" fill="#14120F"/>
+
+  <!-- Row 1 -->
+  <rect x="0"  y="17" width="14" height="14" rx="4.67" fill="#14120F"/>
+  <rect x="17.5" y="17.5" width="13" height="13" rx="4.33" fill="#14120F"/>
+  <rect x="35" y="19" width="10" height="10" rx="3.33" fill="#14120F" opacity="0.25"/>
+
+  <!-- Row 2 -->
+  <rect x="0.5" y="34" width="13" height="13" rx="4.33" fill="#14120F"/>
+  <rect x="19" y="35" width="10" height="10" rx="3.33" fill="#14120F" opacity="0.25"/>
+  <rect x="37" y="37" width="8" height="8" rx="2.67" fill="#C1121F"/>
+</svg>

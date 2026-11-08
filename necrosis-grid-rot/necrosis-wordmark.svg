@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48" width="200" height="48">
+  <g transform="translate(0,0)">
+  <rect x="0.00" y="0.00" width="14" height="14" rx="4.67" fill="#14120F" opacity="1"/>
+  <rect x="17.50" y="0.50" width="13" height="13" rx="4.33" fill="#14120F" opacity="1"/>
+  <rect x="35.00" y="1.00" width="12" height="12" rx="4.00" fill="#14120F" opacity="1"/>
+  <rect x="0.50" y="17.50" width="13" height="13" rx="4.33" fill="#14120F" opacity="1"/>
+  <rect x="18.00" y="18.00" width="12" height="12" rx="4.00" fill="#14120F" opacity="1"/>
+  <rect x="36.00" y="19.00" width="10" height="10" rx="3.33" fill="#14120F" opacity="0.25"/>
+  <rect x="1.00" y="35.00" width="12" height="12" rx="4.00" fill="#14120F" opacity="1"/>
+  <rect x="19.00" y="36.00" width="10" height="10" rx="3.33" fill="#14120F" opacity="0.25"/>
+  <rect x="37.00" y="37.00" width="8" height="8" rx="2.67" fill="#C1121F" opacity="1"/>
+  </g>
+  <text x="60" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" letter-spacing="0.5" fill="#14120F">necrosis</text>
+</svg>
