@@ -9,3 +9,9 @@ workspace = true
 [dependencies]
 necrosis_diags = { path = "../necrosis_diags" }
 unicode-ident = "1"
+
+[dev-dependencies]
+# Pinned: 1.4.0 is the newest proptest whose tree resolves on the Rust 1.75
+# toolchain. Cargo.lock additionally pins tempfile 3.8.1; tempfile 3.9+ pulls
+# getrandom 0.4, which needs edition2024. Do not `cargo update` it.
+proptest = "=1.4.0"
