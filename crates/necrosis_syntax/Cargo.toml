@@ -5,3 +5,7 @@ edition = "2021"
 
 [lints]
 workspace = true
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+unicode-ident = "1"
