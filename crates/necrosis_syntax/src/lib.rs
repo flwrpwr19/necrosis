@@ -5,8 +5,10 @@
 
 #![deny(unsafe_code)]
 
+mod ast;
 mod lexer;
 mod token;
 
+pub use ast::*;
 pub use lexer::{lex, render_tokens, LexResult};
 pub use token::{Token, TokenKind};
