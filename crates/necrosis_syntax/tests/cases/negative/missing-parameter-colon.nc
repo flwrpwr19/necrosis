@@ -1,0 +1,1 @@
+rite f(x int) {}

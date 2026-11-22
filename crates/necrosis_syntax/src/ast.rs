@@ -75,6 +75,7 @@ pub struct GraftDecl {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub items: Vec<GraftItem>,
+    pub associated_types: Vec<String>,
     pub span: Span,
 }
 
@@ -330,12 +331,15 @@ pub enum Expr {
     Try(Box<Expr>),
     Array(Vec<Expr>),
     Struct(String, Vec<(String, Expr)>),
+    Record(Vec<(String, Expr)>),
     Match(MatchExpr),
     If(IfExpr),
     Block(Block),
     Tuple(Vec<Expr>),
     Range(Box<Expr>, Box<Expr>, bool),
     Closure(Vec<Param>, Block),
+    NamedArgument(String, Box<Expr>),
+    Return(Box<Expr>),
     Underscore,
 }
 

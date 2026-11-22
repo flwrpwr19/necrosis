@@ -1,14 +1,16 @@
 //! Lexing and parsing for Necrosis `.nc` sources: tokens and the AST.
 //!
 //! The lexer is a single pass over the source with recovery at the lexeme
-//! level. The parser arrives in a later task.
+//! level. The parser builds the AST with error recovery.
 
 #![deny(unsafe_code)]
 
 mod ast;
 mod lexer;
+mod parser;
 mod token;
 
 pub use ast::*;
 pub use lexer::{lex, render_tokens, LexResult};
+pub use parser::{parse_tome, ParseResult};
 pub use token::{Token, TokenKind};

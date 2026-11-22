@@ -1,15 +1,10 @@
-//! Snapshot coverage for the spec §14 corpus.
-//!
-//! Task 5 establishes the corpus and the insta wiring; the parser lands in
-//! task 6, so for now the snapshot records the token stream of every program
-//! and proves each file is lexically clean. Task 7 replaces the payload with
-//! the parsed `Tome` (and asserts zero lesions).
+//! Parsed snapshots for the spec §14 corpus.
 
 use std::fs;
 use std::path::Path;
 
 use necrosis_diags::FileId;
-use necrosis_syntax::{lex, TokenKind};
+use necrosis_syntax::parse_tome;
 
 const FILE: FileId = FileId(0);
 
@@ -34,19 +29,18 @@ fn corpus() -> Vec<(String, String)> {
 }
 
 #[test]
-fn corpus_lexes_cleanly() {
+fn corpus_parses_cleanly() {
     let mut inventory = Vec::new();
 
     for (name, src) in corpus() {
-        let result = lex(FILE, &src);
+        let result = parse_tome(FILE, &src);
         assert!(
             result.lesions.is_empty(),
             "{name} produced lesions: {:?}",
             result.lesions
         );
 
-        let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind).collect();
-        inventory.push((name, kinds));
+        inventory.push((name, result.tome));
     }
 
     assert_eq!(

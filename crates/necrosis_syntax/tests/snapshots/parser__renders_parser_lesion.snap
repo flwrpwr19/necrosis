@@ -1,0 +1,11 @@
+---
+source: crates/necrosis_syntax/tests/parser.rs
+expression: rendered
+---
+ERROR [lesion: src/main.nc:3:1: E003]
+  expected `;`, found `}`
+  cause: the parser was looking for `;` here
+  prognosis: write `;`
+
+    3 | }
+      | ^

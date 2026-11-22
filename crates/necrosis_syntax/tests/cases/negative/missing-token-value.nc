@@ -1,0 +1,1 @@
+token theme.ink: color = ;

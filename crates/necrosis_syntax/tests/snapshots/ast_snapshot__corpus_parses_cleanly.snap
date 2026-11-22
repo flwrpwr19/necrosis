@@ -1,0 +1,1830 @@
+---
+source: crates/necrosis_syntax/tests/ast_snapshot.rs
+expression: inventory
+---
+[
+    (
+        "counter.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: GraftStmt(
+                        GraftStmt {
+                            path: [
+                                "std",
+                                "ui",
+                            ],
+                            alias: None,
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 0,
+                                end: 14,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 0,
+                        end: 14,
+                    },
+                },
+                Spanned {
+                    node: Tissue(
+                        TissueDecl {
+                            name: "Counter",
+                            generics: [],
+                            fields: [
+                                FieldDecl {
+                                    name: "count",
+                                    ty: Named {
+                                        path: [
+                                            "pulse",
+                                        ],
+                                        args: [
+                                            Named {
+                                                path: [
+                                                    "int",
+                                                ],
+                                                args: [],
+                                            },
+                                        ],
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 37,
+                                        end: 55,
+                                    },
+                                },
+                            ],
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 16,
+                                end: 57,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 16,
+                        end: 57,
+                    },
+                },
+                Spanned {
+                    node: Surface(
+                        SurfaceDecl {
+                            name: "CounterView",
+                            params: [
+                                Param {
+                                    name: "model",
+                                    ty: Named {
+                                        path: [
+                                            "Counter",
+                                        ],
+                                        args: [],
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 79,
+                                        end: 93,
+                                    },
+                                },
+                            ],
+                            body: SurfaceBody {
+                                items: [
+                                    Spanned {
+                                        node: Property(
+                                            Property {
+                                                path: [
+                                                    "padding",
+                                                ],
+                                                value: Field(
+                                                    Field(
+                                                        Ident(
+                                                            "token",
+                                                        ),
+                                                        "space",
+                                                    ),
+                                                    "lg",
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 101,
+                                                    end: 125,
+                                                },
+                                            },
+                                        ),
+                                        span: Span {
+                                            file: FileId(
+                                                0,
+                                            ),
+                                            start: 101,
+                                            end: 125,
+                                        },
+                                    },
+                                    Spanned {
+                                        node: Property(
+                                            Property {
+                                                path: [
+                                                    "background",
+                                                ],
+                                                value: Field(
+                                                    Ident(
+                                                        "token",
+                                                    ),
+                                                    "paper",
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 130,
+                                                    end: 154,
+                                                },
+                                            },
+                                        ),
+                                        span: Span {
+                                            file: FileId(
+                                                0,
+                                            ),
+                                            start: 130,
+                                            end: 154,
+                                        },
+                                    },
+                                    Spanned {
+                                        node: Element(
+                                            ElementExpr {
+                                                name: "Column",
+                                                args: [
+                                                    NamedArgument(
+                                                        "spacing",
+                                                        Field(
+                                                            Field(
+                                                                Ident(
+                                                                    "token",
+                                                                ),
+                                                                "space",
+                                                            ),
+                                                            "md",
+                                                        ),
+                                                    ),
+                                                ],
+                                                style: None,
+                                                body: Some(
+                                                    SurfaceBody {
+                                                        items: [
+                                                            Spanned {
+                                                                node: Element(
+                                                                    ElementExpr {
+                                                                        name: "Text",
+                                                                        args: [
+                                                                            Str(
+                                                                                "Count: {model.count}",
+                                                                            ),
+                                                                        ],
+                                                                        style: Some(
+                                                                            [
+                                                                                "type",
+                                                                                "heading",
+                                                                            ],
+                                                                        ),
+                                                                        body: None,
+                                                                        span: Span {
+                                                                            file: FileId(
+                                                                                0,
+                                                                            ),
+                                                                            start: 202,
+                                                                            end: 249,
+                                                                        },
+                                                                    },
+                                                                ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 202,
+                                                                    end: 249,
+                                                                },
+                                                            },
+                                                            Spanned {
+                                                                node: Element(
+                                                                    ElementExpr {
+                                                                        name: "Button",
+                                                                        args: [
+                                                                            Str(
+                                                                                "Increment",
+                                                                            ),
+                                                                            NamedArgument(
+                                                                                "on_press",
+                                                                                Closure(
+                                                                                    [],
+                                                                                    Block {
+                                                                                        stmts: [
+                                                                                            Expr(
+                                                                                                Binary(
+                                                                                                    Assign,
+                                                                                                    Field(
+                                                                                                        Ident(
+                                                                                                            "model",
+                                                                                                        ),
+                                                                                                        "count",
+                                                                                                    ),
+                                                                                                    Binary(
+                                                                                                        Add,
+                                                                                                        Field(
+                                                                                                            Ident(
+                                                                                                                "model",
+                                                                                                            ),
+                                                                                                            "count",
+                                                                                                        ),
+                                                                                                        Int(
+                                                                                                            1,
+                                                                                                        ),
+                                                                                                    ),
+                                                                                                ),
+                                                                                            ),
+                                                                                        ],
+                                                                                        span: Span {
+                                                                                            file: FileId(
+                                                                                                0,
+                                                                                            ),
+                                                                                            start: 295,
+                                                                                            end: 328,
+                                                                                        },
+                                                                                    },
+                                                                                ),
+                                                                            ),
+                                                                        ],
+                                                                        style: None,
+                                                                        body: None,
+                                                                        span: Span {
+                                                                            file: FileId(
+                                                                                0,
+                                                                            ),
+                                                                            start: 258,
+                                                                            end: 329,
+                                                                        },
+                                                                    },
+                                                                ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 258,
+                                                                    end: 329,
+                                                                },
+                                                            },
+                                                        ],
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 192,
+                                                            end: 335,
+                                                        },
+                                                    },
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 160,
+                                                    end: 335,
+                                                },
+                                            },
+                                        ),
+                                        span: Span {
+                                            file: FileId(
+                                                0,
+                                            ),
+                                            start: 160,
+                                            end: 335,
+                                        },
+                                    },
+                                ],
+                                span: Span {
+                                    file: FileId(
+                                        0,
+                                    ),
+                                    start: 95,
+                                    end: 337,
+                                },
+                            },
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 59,
+                                end: 337,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 59,
+                        end: 337,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Expr(
+                                            Call(
+                                                Path(
+                                                    [
+                                                        "ui",
+                                                        "show",
+                                                    ],
+                                                ),
+                                                [
+                                                    Call(
+                                                        Ident(
+                                                            "CounterView",
+                                                        ),
+                                                        [
+                                                            Struct(
+                                                                "Counter",
+                                                                [
+                                                                    (
+                                                                        "count",
+                                                                        Call(
+                                                                            Ident(
+                                                                                "pulse",
+                                                                            ),
+                                                                            [
+                                                                                Int(
+                                                                                    0,
+                                                                                ),
+                                                                            ],
+                                                                        ),
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 359,
+                                        end: 418,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 339,
+                                end: 418,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 339,
+                        end: 418,
+                    },
+                },
+            ],
+        },
+    ),
+    (
+        "fib.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "fib",
+                            generics: [],
+                            params: [
+                                Param {
+                                    name: "n",
+                                    ty: Named {
+                                        path: [
+                                            "int",
+                                        ],
+                                        args: [],
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 9,
+                                        end: 15,
+                                    },
+                                },
+                            ],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "int",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        If(
+                                            IfExpr {
+                                                condition: Binary(
+                                                    Le,
+                                                    Ident(
+                                                        "n",
+                                                    ),
+                                                    Int(
+                                                        1,
+                                                    ),
+                                                ),
+                                                then_block: Block {
+                                                    stmts: [
+                                                        Return(
+                                                            Some(
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                            ),
+                                                        ),
+                                                    ],
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 40,
+                                                        end: 53,
+                                                    },
+                                                },
+                                                else_branch: None,
+                                            },
+                                        ),
+                                        Return(
+                                            Some(
+                                                Binary(
+                                                    Add,
+                                                    Call(
+                                                        Ident(
+                                                            "fib",
+                                                        ),
+                                                        [
+                                                            Binary(
+                                                                Sub,
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                                Int(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    Call(
+                                                        Ident(
+                                                            "fib",
+                                                        ),
+                                                        [
+                                                            Binary(
+                                                                Sub,
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                                Int(
+                                                                    2,
+                                                                ),
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 24,
+                                        end: 91,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 0,
+                                end: 91,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 0,
+                        end: 91,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        For(
+                                            ForStmt {
+                                                binding: "i",
+                                                iterable: Range(
+                                                    Int(
+                                                        0,
+                                                    ),
+                                                    Int(
+                                                        10,
+                                                    ),
+                                                    false,
+                                                ),
+                                                body: Block {
+                                                    stmts: [
+                                                        Expr(
+                                                            Call(
+                                                                Path(
+                                                                    [
+                                                                        "io",
+                                                                        "println",
+                                                                    ],
+                                                                ),
+                                                                [
+                                                                    Call(
+                                                                        Ident(
+                                                                            "fib",
+                                                                        ),
+                                                                        [
+                                                                            Ident(
+                                                                                "i",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ),
+                                                    ],
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 134,
+                                                        end: 170,
+                                                    },
+                                                },
+                                            },
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 113,
+                                        end: 172,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 93,
+                                end: 172,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 93,
+                        end: 172,
+                    },
+                },
+            ],
+        },
+    ),
+    (
+        "filter.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: GraftStmt(
+                        GraftStmt {
+                            path: [
+                                "std",
+                                "collections",
+                                "Vec",
+                            ],
+                            alias: None,
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 0,
+                                end: 28,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 0,
+                        end: 28,
+                    },
+                },
+                Spanned {
+                    node: GraftStmt(
+                        GraftStmt {
+                            path: [
+                                "std",
+                                "io",
+                            ],
+                            alias: None,
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 29,
+                                end: 43,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 29,
+                        end: 43,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "filter",
+                            generics: [
+                                GenericParam {
+                                    name: "T",
+                                    bound: None,
+                                },
+                            ],
+                            params: [
+                                Param {
+                                    name: "items",
+                                    ty: Ref {
+                                        mutable: false,
+                                        inner: Slice(
+                                            Named {
+                                                path: [
+                                                    "T",
+                                                ],
+                                                args: [],
+                                            },
+                                        ),
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 60,
+                                        end: 71,
+                                    },
+                                },
+                                Param {
+                                    name: "predicate",
+                                    ty: Fn {
+                                        params: [
+                                            Ref {
+                                                mutable: false,
+                                                inner: Named {
+                                                    path: [
+                                                        "T",
+                                                    ],
+                                                    args: [],
+                                                },
+                                            },
+                                        ],
+                                        ret: Some(
+                                            Named {
+                                                path: [
+                                                    "bool",
+                                                ],
+                                                args: [],
+                                            },
+                                        ),
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 73,
+                                        end: 98,
+                                    },
+                                },
+                            ],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "Vec",
+                                    ],
+                                    args: [
+                                        Named {
+                                            path: [
+                                                "T",
+                                            ],
+                                            args: [],
+                                        },
+                                    ],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Let(
+                                            VesselDecl {
+                                                mutable: false,
+                                                name: "result",
+                                                ty: Some(
+                                                    Named {
+                                                        path: [
+                                                            "Vec",
+                                                        ],
+                                                        args: [
+                                                            Named {
+                                                                path: [
+                                                                    "T",
+                                                                ],
+                                                                args: [],
+                                                            },
+                                                        ],
+                                                    },
+                                                ),
+                                                init: Some(
+                                                    Call(
+                                                        Path(
+                                                            [
+                                                                "Vec",
+                                                                "new",
+                                                            ],
+                                                        ),
+                                                        [],
+                                                    ),
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 116,
+                                                    end: 151,
+                                                },
+                                            },
+                                        ),
+                                        For(
+                                            ForStmt {
+                                                binding: "item",
+                                                iterable: Ident(
+                                                    "items",
+                                                ),
+                                                body: Block {
+                                                    stmts: [
+                                                        If(
+                                                            IfExpr {
+                                                                condition: Call(
+                                                                    Ident(
+                                                                        "predicate",
+                                                                    ),
+                                                                    [
+                                                                        Ident(
+                                                                            "item",
+                                                                        ),
+                                                                    ],
+                                                                ),
+                                                                then_block: Block {
+                                                                    stmts: [
+                                                                        Expr(
+                                                                            Method(
+                                                                                Ident(
+                                                                                    "result",
+                                                                                ),
+                                                                                "push",
+                                                                                [
+                                                                                    Unary(
+                                                                                        Deref,
+                                                                                        Ident(
+                                                                                            "item",
+                                                                                        ),
+                                                                                    ),
+                                                                                ],
+                                                                            ),
+                                                                        ),
+                                                                    ],
+                                                                    span: Span {
+                                                                        file: FileId(
+                                                                            0,
+                                                                        ),
+                                                                        start: 203,
+                                                                        end: 246,
+                                                                    },
+                                                                },
+                                                                else_branch: None,
+                                                            },
+                                                        ),
+                                                    ],
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 174,
+                                                        end: 252,
+                                                    },
+                                                },
+                                            },
+                                        ),
+                                        Return(
+                                            Some(
+                                                Ident(
+                                                    "result",
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 110,
+                                        end: 273,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 45,
+                                end: 273,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 45,
+                        end: 273,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "is_even",
+                            generics: [],
+                            params: [
+                                Param {
+                                    name: "n",
+                                    ty: Ref {
+                                        mutable: false,
+                                        inner: Named {
+                                            path: [
+                                                "int",
+                                            ],
+                                            args: [],
+                                        },
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 288,
+                                        end: 295,
+                                    },
+                                },
+                            ],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "bool",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Return(
+                                            Some(
+                                                Binary(
+                                                    Eq,
+                                                    Binary(
+                                                        Rem,
+                                                        Unary(
+                                                            Deref,
+                                                            Ident(
+                                                                "n",
+                                                            ),
+                                                        ),
+                                                        Int(
+                                                            2,
+                                                        ),
+                                                    ),
+                                                    Int(
+                                                        0,
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 305,
+                                        end: 332,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 275,
+                                end: 332,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 275,
+                        end: 332,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Let(
+                                            VesselDecl {
+                                                mutable: false,
+                                                name: "nums",
+                                                ty: None,
+                                                init: Some(
+                                                    Array(
+                                                        [
+                                                            Int(
+                                                                1,
+                                                            ),
+                                                            Int(
+                                                                2,
+                                                            ),
+                                                            Int(
+                                                                3,
+                                                            ),
+                                                            Int(
+                                                                4,
+                                                            ),
+                                                            Int(
+                                                                5,
+                                                            ),
+                                                            Int(
+                                                                6,
+                                                            ),
+                                                            Int(
+                                                                7,
+                                                            ),
+                                                            Int(
+                                                                8,
+                                                            ),
+                                                            Int(
+                                                                9,
+                                                            ),
+                                                            Int(
+                                                                10,
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 360,
+                                                    end: 406,
+                                                },
+                                            },
+                                        ),
+                                        Let(
+                                            VesselDecl {
+                                                mutable: false,
+                                                name: "evens",
+                                                ty: None,
+                                                init: Some(
+                                                    Call(
+                                                        Ident(
+                                                            "filter",
+                                                        ),
+                                                        [
+                                                            Unary(
+                                                                Ref,
+                                                                Ident(
+                                                                    "nums",
+                                                                ),
+                                                            ),
+                                                            Ident(
+                                                                "is_even",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 411,
+                                                    end: 449,
+                                                },
+                                            },
+                                        ),
+                                        For(
+                                            ForStmt {
+                                                binding: "n",
+                                                iterable: Unary(
+                                                    Ref,
+                                                    Ident(
+                                                        "evens",
+                                                    ),
+                                                ),
+                                                body: Block {
+                                                    stmts: [
+                                                        Expr(
+                                                            Call(
+                                                                Path(
+                                                                    [
+                                                                        "io",
+                                                                        "println",
+                                                                    ],
+                                                                ),
+                                                                [
+                                                                    Ident(
+                                                                        "n",
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ),
+                                                    ],
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 470,
+                                                        end: 501,
+                                                    },
+                                                },
+                                            },
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 354,
+                                        end: 503,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 334,
+                                end: 503,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 334,
+                        end: 503,
+                    },
+                },
+            ],
+        },
+    ),
+    (
+        "greet.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: GraftStmt(
+                        GraftStmt {
+                            path: [
+                                "std",
+                                "ui",
+                            ],
+                            alias: None,
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 52,
+                                end: 66,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 52,
+                        end: 66,
+                    },
+                },
+                Spanned {
+                    node: Surface(
+                        SurfaceDecl {
+                            name: "Greet",
+                            params: [],
+                            body: SurfaceBody {
+                                items: [
+                                    Spanned {
+                                        node: Element(
+                                            ElementExpr {
+                                                name: "Text",
+                                                args: [
+                                                    Str(
+                                                        "Hello, necrosis",
+                                                    ),
+                                                ],
+                                                style: Some(
+                                                    [
+                                                        "type",
+                                                        "display",
+                                                    ],
+                                                ),
+                                                body: None,
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 88,
+                                                    end: 130,
+                                                },
+                                            },
+                                        ),
+                                        span: Span {
+                                            file: FileId(
+                                                0,
+                                            ),
+                                            start: 88,
+                                            end: 130,
+                                        },
+                                    },
+                                ],
+                                span: Span {
+                                    file: FileId(
+                                        0,
+                                    ),
+                                    start: 82,
+                                    end: 132,
+                                },
+                            },
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 68,
+                                end: 132,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 68,
+                        end: 132,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Expr(
+                                            Call(
+                                                Path(
+                                                    [
+                                                        "ui",
+                                                        "show",
+                                                    ],
+                                                ),
+                                                [
+                                                    Ident(
+                                                        "Greet",
+                                                    ),
+                                                ],
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 154,
+                                        end: 178,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 134,
+                                end: 178,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 134,
+                        end: 178,
+                    },
+                },
+            ],
+        },
+    ),
+    (
+        "hello.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: GraftStmt(
+                        GraftStmt {
+                            path: [
+                                "std",
+                                "io",
+                            ],
+                            alias: None,
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 13,
+                                end: 27,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 13,
+                        end: 27,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Expr(
+                                            Call(
+                                                Path(
+                                                    [
+                                                        "io",
+                                                        "println",
+                                                    ],
+                                                ),
+                                                [
+                                                    Str(
+                                                        "Hello, necrosis",
+                                                    ),
+                                                ],
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 49,
+                                        end: 88,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 29,
+                                end: 88,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 29,
+                        end: 88,
+                    },
+                },
+            ],
+        },
+    ),
+    (
+        "result.nc",
+        Tome {
+            items: [
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "read_file",
+                            generics: [],
+                            params: [
+                                Param {
+                                    name: "path",
+                                    ty: Named {
+                                        path: [
+                                            "str",
+                                        ],
+                                        args: [],
+                                    },
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 15,
+                                        end: 24,
+                                    },
+                                },
+                            ],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "Result",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Match(
+                                            MatchExpr {
+                                                scrutinee: Call(
+                                                    Path(
+                                                        [
+                                                            "std",
+                                                            "io",
+                                                            "read_to_string",
+                                                        ],
+                                                    ),
+                                                    [
+                                                        Ident(
+                                                            "path",
+                                                        ),
+                                                    ],
+                                                ),
+                                                arms: [
+                                                    Arm {
+                                                        pattern: Variant(
+                                                            "Ok",
+                                                            [
+                                                                Ident(
+                                                                    "content",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        body: Return(
+                                                            Call(
+                                                                Ident(
+                                                                    "Ok",
+                                                                ),
+                                                                [
+                                                                    Ident(
+                                                                        "content",
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ),
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 88,
+                                                            end: 122,
+                                                        },
+                                                    },
+                                                    Arm {
+                                                        pattern: Variant(
+                                                            "Err",
+                                                            [
+                                                                Ident(
+                                                                    "e",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        body: Return(
+                                                            Call(
+                                                                Ident(
+                                                                    "Err",
+                                                                ),
+                                                                [
+                                                                    Binary(
+                                                                        Concat,
+                                                                        Str(
+                                                                            "failed to read: ",
+                                                                        ),
+                                                                        Ident(
+                                                                            "e",
+                                                                        ),
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                        ),
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 131,
+                                                            end: 177,
+                                                        },
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 36,
+                                        end: 185,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 0,
+                                end: 185,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 0,
+                        end: 185,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "process",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "Result",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Let(
+                                            VesselDecl {
+                                                mutable: false,
+                                                name: "data",
+                                                ty: None,
+                                                init: Some(
+                                                    Try(
+                                                        Call(
+                                                            Ident(
+                                                                "read_file",
+                                                            ),
+                                                            [
+                                                                Str(
+                                                                    "input.txt",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ),
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 218,
+                                                    end: 256,
+                                                },
+                                            },
+                                        ),
+                                        Let(
+                                            VesselDecl {
+                                                mutable: false,
+                                                name: "processed",
+                                                ty: None,
+                                                init: Some(
+                                                    Method(
+                                                        Ident(
+                                                            "data",
+                                                        ),
+                                                        "uppercase",
+                                                        [],
+                                                    ),
+                                                ),
+                                                span: Span {
+                                                    file: FileId(
+                                                        0,
+                                                    ),
+                                                    start: 261,
+                                                    end: 297,
+                                                },
+                                            },
+                                        ),
+                                        Expr(
+                                            Try(
+                                                Call(
+                                                    Path(
+                                                        [
+                                                            "std",
+                                                            "io",
+                                                            "write",
+                                                        ],
+                                                    ),
+                                                    [
+                                                        Str(
+                                                            "output.txt",
+                                                        ),
+                                                        Ident(
+                                                            "processed",
+                                                        ),
+                                                    ],
+                                                ),
+                                            ),
+                                        ),
+                                        Return(
+                                            Some(
+                                                Call(
+                                                    Ident(
+                                                        "Ok",
+                                                    ),
+                                                    [
+                                                        Tuple(
+                                                            [],
+                                                        ),
+                                                    ],
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 212,
+                                        end: 364,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 187,
+                                end: 364,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 187,
+                        end: 364,
+                    },
+                },
+                Spanned {
+                    node: Rite(
+                        RiteDecl {
+                            name: "main",
+                            generics: [],
+                            params: [],
+                            ret: Some(
+                                Named {
+                                    path: [
+                                        "void",
+                                    ],
+                                    args: [],
+                                },
+                            ),
+                            body: Some(
+                                Block {
+                                    stmts: [
+                                        Match(
+                                            MatchExpr {
+                                                scrutinee: Call(
+                                                    Ident(
+                                                        "process",
+                                                    ),
+                                                    [],
+                                                ),
+                                                arms: [
+                                                    Arm {
+                                                        pattern: Variant(
+                                                            "Ok",
+                                                            [
+                                                                Wildcard,
+                                                            ],
+                                                        ),
+                                                        body: Call(
+                                                            Path(
+                                                                [
+                                                                    "io",
+                                                                    "println",
+                                                                ],
+                                                            ),
+                                                            [
+                                                                Str(
+                                                                    "success",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 418,
+                                                            end: 450,
+                                                        },
+                                                    },
+                                                    Arm {
+                                                        pattern: Variant(
+                                                            "Err",
+                                                            [
+                                                                Ident(
+                                                                    "e",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        body: Call(
+                                                            Path(
+                                                                [
+                                                                    "io",
+                                                                    "eprintln",
+                                                                ],
+                                                            ),
+                                                            [
+                                                                Binary(
+                                                                    Concat,
+                                                                    Str(
+                                                                        "lesion: ",
+                                                                    ),
+                                                                    Ident(
+                                                                        "e",
+                                                                    ),
+                                                                ),
+                                                            ],
+                                                        ),
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 459,
+                                                            end: 499,
+                                                        },
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ],
+                                    span: Span {
+                                        file: FileId(
+                                            0,
+                                        ),
+                                        start: 386,
+                                        end: 507,
+                                    },
+                                },
+                            ),
+                            span: Span {
+                                file: FileId(
+                                    0,
+                                ),
+                                start: 366,
+                                end: 507,
+                            },
+                        },
+                    ),
+                    span: Span {
+                        file: FileId(
+                            0,
+                        ),
+                        start: 366,
+                        end: 507,
+                    },
+                },
+            ],
+        },
+    ),
+]
