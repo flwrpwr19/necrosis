@@ -8,8 +8,13 @@ name = "necrosis"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "=4.5.4", default-features = false, features = ["std", "help", "usage", "derive"] }
 necrosis_diags = { path = "../necrosis_diags" }
 necrosis_syntax = { path = "../necrosis_syntax" }
+
+[dev-dependencies]
+tempfile = "=3.8.1"
+
 
 [lints]
 workspace = true
