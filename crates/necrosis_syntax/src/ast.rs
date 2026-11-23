@@ -30,6 +30,7 @@ pub struct Spanned<T> {
 pub enum TomeItem {
     Rite(RiteDecl),
     Tissue(TissueDecl),
+    TypeAlias(TypeAlias),
     Graft(GraftDecl),
     Impl(ImplBlock),
     Expose(Box<Spanned<TomeItem>>),
@@ -59,6 +60,15 @@ pub struct TissueDecl {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+/// `tissue Name[generics] = type;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeAlias {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub ty: Type,
     pub span: Span,
 }
 
@@ -217,7 +227,9 @@ pub struct WhenBlock {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
-    pub stmts: Vec<Stmt>,
+    pub stmts: Vec<Spanned<Stmt>>,
+    /// An expression without a trailing semicolon that supplies the block value.
+    pub tail: Option<Box<Spanned<Expr>>>,
     pub span: Span,
 }
 

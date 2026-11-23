@@ -12,3 +12,18 @@ cargo +nightly fuzz run fuzz_parse -- -max_total_time=120
 ```
 
 Artifacts appear under `fuzz/artifacts/fuzz_parse/`. Reproduce a failure with `cargo +nightly fuzz run fuzz_parse PATH_TO_ARTIFACT` and add a minimized regression to the syntax tests.
+
+## Semantic checking
+
+The `fuzz_check` target runs the shared project checker and renders any
+diagnostics. A NUL byte separates the optional second tome, named `lib`,
+from the first tome, named `app`.
+
+```sh
+mkdir -p fuzz/corpus/fuzz_check
+cp crates/necrosis_syntax/tests/cases/positive/*.nc fuzz/corpus/fuzz_check/
+cp crates/necrosis_syntax/tests/cases/negative/*.nc fuzz/corpus/fuzz_check/
+printf '%s\000%s' 'graft lib::id; rite app() -> int { return id(1); }' \
+  'expose rite id[T](x: T) -> T { return x; }' > fuzz/corpus/fuzz_check/import
+cargo +nightly fuzz run fuzz_check -- -max_total_time=300 -max_len=4096
+```

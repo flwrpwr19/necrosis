@@ -19,11 +19,14 @@ pub(crate) enum Command {
     #[command(visible_alias = "genesis")]
     New { dir: PathBuf },
 
-    /// Check a source file or a directory of tomes.
+    /// Check syntax, names, types, and ownership in a file or directory.
     #[command(visible_alias = "biopsy")]
     Check {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Run the parser only.
+        #[arg(long)]
+        syntax_only: bool,
     },
 
     /// Check syntax and report when code generation is available.

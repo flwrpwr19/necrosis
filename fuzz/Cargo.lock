@@ -74,13 +74,52 @@ name = "necrosis-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "necrosis_check",
  "necrosis_diags",
+ "necrosis_resolve",
  "necrosis_syntax",
+]
+
+[[package]]
+name = "necrosis_borrow"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_infer",
+ "necrosis_resolve",
+ "necrosis_syntax",
+]
+
+[[package]]
+name = "necrosis_check"
+version = "0.1.0"
+dependencies = [
+ "necrosis_borrow",
+ "necrosis_diags",
+ "necrosis_infer",
+ "necrosis_resolve",
 ]
 
 [[package]]
 name = "necrosis_diags"
 version = "0.1.0"
+
+[[package]]
+name = "necrosis_infer"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_resolve",
+ "necrosis_syntax",
+]
+
+[[package]]
+name = "necrosis_resolve"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_syntax",
+]
 
 [[package]]
 name = "necrosis_syntax"

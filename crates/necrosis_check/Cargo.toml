@@ -1,0 +1,17 @@
+[package]
+name = "necrosis_check"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_infer = { path = "../necrosis_infer" }
+necrosis_borrow = { path = "../necrosis_borrow" }
+
+[[bench]]
+name = "check"
+harness = false

@@ -232,9 +232,10 @@ expression: inventory
                                                                                 Closure(
                                                                                     [],
                                                                                     Block {
-                                                                                        stmts: [
-                                                                                            Expr(
-                                                                                                Binary(
+                                                                                        stmts: [],
+                                                                                        tail: Some(
+                                                                                            Spanned {
+                                                                                                node: Binary(
                                                                                                     Assign,
                                                                                                     Field(
                                                                                                         Ident(
@@ -255,8 +256,15 @@ expression: inventory
                                                                                                         ),
                                                                                                     ),
                                                                                                 ),
-                                                                                            ),
-                                                                                        ],
+                                                                                                span: Span {
+                                                                                                    file: FileId(
+                                                                                                        0,
+                                                                                                    ),
+                                                                                                    start: 297,
+                                                                                                    end: 326,
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                         span: Span {
                                                                                             file: FileId(
                                                                                                 0,
@@ -357,44 +365,54 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Expr(
-                                            Call(
-                                                Path(
-                                                    [
-                                                        "ui",
-                                                        "show",
-                                                    ],
-                                                ),
-                                                [
-                                                    Call(
-                                                        Ident(
-                                                            "CounterView",
-                                                        ),
+                                        Spanned {
+                                            node: Expr(
+                                                Call(
+                                                    Path(
                                                         [
-                                                            Struct(
-                                                                "Counter",
-                                                                [
-                                                                    (
-                                                                        "count",
-                                                                        Call(
-                                                                            Ident(
-                                                                                "pulse",
-                                                                            ),
-                                                                            [
-                                                                                Int(
-                                                                                    0,
-                                                                                ),
-                                                                            ],
-                                                                        ),
-                                                                    ),
-                                                                ],
-                                                            ),
+                                                            "ui",
+                                                            "show",
                                                         ],
                                                     ),
-                                                ],
+                                                    [
+                                                        Call(
+                                                            Ident(
+                                                                "CounterView",
+                                                            ),
+                                                            [
+                                                                Struct(
+                                                                    "Counter",
+                                                                    [
+                                                                        (
+                                                                            "count",
+                                                                            Call(
+                                                                                Ident(
+                                                                                    "pulse",
+                                                                                ),
+                                                                                [
+                                                                                    Int(
+                                                                                        0,
+                                                                                    ),
+                                                                                ],
+                                                                            ),
+                                                                        ),
+                                                                    ],
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ],
+                                                ),
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 365,
+                                                end: 416,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -462,78 +480,107 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        If(
-                                            IfExpr {
-                                                condition: Binary(
-                                                    Le,
-                                                    Ident(
-                                                        "n",
+                                        Spanned {
+                                            node: If(
+                                                IfExpr {
+                                                    condition: Binary(
+                                                        Le,
+                                                        Ident(
+                                                            "n",
+                                                        ),
+                                                        Int(
+                                                            1,
+                                                        ),
                                                     ),
-                                                    Int(
-                                                        1,
-                                                    ),
-                                                ),
-                                                then_block: Block {
-                                                    stmts: [
-                                                        Return(
-                                                            Some(
-                                                                Ident(
-                                                                    "n",
+                                                    then_block: Block {
+                                                        stmts: [
+                                                            Spanned {
+                                                                node: Return(
+                                                                    Some(
+                                                                        Ident(
+                                                                            "n",
+                                                                        ),
+                                                                    ),
                                                                 ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 42,
+                                                                    end: 51,
+                                                                },
+                                                            },
+                                                        ],
+                                                        tail: None,
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
                                                             ),
-                                                        ),
-                                                    ],
-                                                    span: Span {
-                                                        file: FileId(
-                                                            0,
-                                                        ),
-                                                        start: 40,
-                                                        end: 53,
+                                                            start: 40,
+                                                            end: 53,
+                                                        },
                                                     },
+                                                    else_branch: None,
                                                 },
-                                                else_branch: None,
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 30,
+                                                end: 53,
                                             },
-                                        ),
-                                        Return(
-                                            Some(
-                                                Binary(
-                                                    Add,
-                                                    Call(
-                                                        Ident(
-                                                            "fib",
-                                                        ),
-                                                        [
-                                                            Binary(
-                                                                Sub,
-                                                                Ident(
-                                                                    "n",
-                                                                ),
-                                                                Int(
-                                                                    1,
-                                                                ),
+                                        },
+                                        Spanned {
+                                            node: Return(
+                                                Some(
+                                                    Binary(
+                                                        Add,
+                                                        Call(
+                                                            Ident(
+                                                                "fib",
                                                             ),
-                                                        ],
-                                                    ),
-                                                    Call(
-                                                        Ident(
-                                                            "fib",
+                                                            [
+                                                                Binary(
+                                                                    Sub,
+                                                                    Ident(
+                                                                        "n",
+                                                                    ),
+                                                                    Int(
+                                                                        1,
+                                                                    ),
+                                                                ),
+                                                            ],
                                                         ),
-                                                        [
-                                                            Binary(
-                                                                Sub,
-                                                                Ident(
-                                                                    "n",
-                                                                ),
-                                                                Int(
-                                                                    2,
-                                                                ),
+                                                        Call(
+                                                            Ident(
+                                                                "fib",
                                                             ),
-                                                        ],
+                                                            [
+                                                                Binary(
+                                                                    Sub,
+                                                                    Ident(
+                                                                        "n",
+                                                                    ),
+                                                                    Int(
+                                                                        2,
+                                                                    ),
+                                                                ),
+                                                            ],
+                                                        ),
                                                     ),
                                                 ),
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 58,
+                                                end: 89,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -577,54 +624,74 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        For(
-                                            ForStmt {
-                                                binding: "i",
-                                                iterable: Range(
-                                                    Int(
-                                                        0,
+                                        Spanned {
+                                            node: For(
+                                                ForStmt {
+                                                    binding: "i",
+                                                    iterable: Range(
+                                                        Int(
+                                                            0,
+                                                        ),
+                                                        Int(
+                                                            10,
+                                                        ),
+                                                        false,
                                                     ),
-                                                    Int(
-                                                        10,
-                                                    ),
-                                                    false,
-                                                ),
-                                                body: Block {
-                                                    stmts: [
-                                                        Expr(
-                                                            Call(
-                                                                Path(
-                                                                    [
-                                                                        "io",
-                                                                        "println",
-                                                                    ],
-                                                                ),
-                                                                [
+                                                    body: Block {
+                                                        stmts: [
+                                                            Spanned {
+                                                                node: Expr(
                                                                     Call(
-                                                                        Ident(
-                                                                            "fib",
+                                                                        Path(
+                                                                            [
+                                                                                "io",
+                                                                                "println",
+                                                                            ],
                                                                         ),
                                                                         [
-                                                                            Ident(
-                                                                                "i",
+                                                                            Call(
+                                                                                Ident(
+                                                                                    "fib",
+                                                                                ),
+                                                                                [
+                                                                                    Ident(
+                                                                                        "i",
+                                                                                    ),
+                                                                                ],
                                                                             ),
                                                                         ],
                                                                     ),
-                                                                ],
+                                                                ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 144,
+                                                                    end: 164,
+                                                                },
+                                                            },
+                                                        ],
+                                                        tail: None,
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
                                                             ),
-                                                        ),
-                                                    ],
-                                                    span: Span {
-                                                        file: FileId(
-                                                            0,
-                                                        ),
-                                                        start: 134,
-                                                        end: 170,
+                                                            start: 134,
+                                                            end: 170,
+                                                        },
                                                     },
                                                 },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 119,
+                                                end: 170,
                                             },
-                                        ),
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -791,114 +858,162 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Let(
-                                            VesselDecl {
-                                                mutable: false,
-                                                name: "result",
-                                                ty: Some(
-                                                    Named {
-                                                        path: [
-                                                            "Vec",
-                                                        ],
-                                                        args: [
-                                                            Named {
-                                                                path: [
-                                                                    "T",
-                                                                ],
-                                                                args: [],
-                                                            },
-                                                        ],
-                                                    },
-                                                ),
-                                                init: Some(
-                                                    Call(
-                                                        Path(
-                                                            [
+                                        Spanned {
+                                            node: Let(
+                                                VesselDecl {
+                                                    mutable: false,
+                                                    name: "result",
+                                                    ty: Some(
+                                                        Named {
+                                                            path: [
                                                                 "Vec",
-                                                                "new",
                                                             ],
-                                                        ),
-                                                        [],
-                                                    ),
-                                                ),
-                                                span: Span {
-                                                    file: FileId(
-                                                        0,
-                                                    ),
-                                                    start: 116,
-                                                    end: 151,
-                                                },
-                                            },
-                                        ),
-                                        For(
-                                            ForStmt {
-                                                binding: "item",
-                                                iterable: Ident(
-                                                    "items",
-                                                ),
-                                                body: Block {
-                                                    stmts: [
-                                                        If(
-                                                            IfExpr {
-                                                                condition: Call(
-                                                                    Ident(
-                                                                        "predicate",
-                                                                    ),
-                                                                    [
-                                                                        Ident(
-                                                                            "item",
-                                                                        ),
+                                                            args: [
+                                                                Named {
+                                                                    path: [
+                                                                        "T",
                                                                     ],
-                                                                ),
-                                                                then_block: Block {
-                                                                    stmts: [
-                                                                        Expr(
-                                                                            Method(
-                                                                                Ident(
-                                                                                    "result",
-                                                                                ),
-                                                                                "push",
-                                                                                [
-                                                                                    Unary(
-                                                                                        Deref,
-                                                                                        Ident(
-                                                                                            "item",
-                                                                                        ),
-                                                                                    ),
-                                                                                ],
-                                                                            ),
-                                                                        ),
-                                                                    ],
-                                                                    span: Span {
-                                                                        file: FileId(
-                                                                            0,
-                                                                        ),
-                                                                        start: 203,
-                                                                        end: 246,
-                                                                    },
+                                                                    args: [],
                                                                 },
-                                                                else_branch: None,
-                                                            },
+                                                            ],
+                                                        },
+                                                    ),
+                                                    init: Some(
+                                                        Call(
+                                                            Path(
+                                                                [
+                                                                    "Vec",
+                                                                    "new",
+                                                                ],
+                                                            ),
+                                                            [],
                                                         ),
-                                                    ],
+                                                    ),
                                                     span: Span {
                                                         file: FileId(
                                                             0,
                                                         ),
-                                                        start: 174,
-                                                        end: 252,
+                                                        start: 116,
+                                                        end: 151,
                                                     },
                                                 },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 116,
+                                                end: 151,
                                             },
-                                        ),
-                                        Return(
-                                            Some(
-                                                Ident(
-                                                    "result",
+                                        },
+                                        Spanned {
+                                            node: For(
+                                                ForStmt {
+                                                    binding: "item",
+                                                    iterable: Ident(
+                                                        "items",
+                                                    ),
+                                                    body: Block {
+                                                        stmts: [
+                                                            Spanned {
+                                                                node: If(
+                                                                    IfExpr {
+                                                                        condition: Call(
+                                                                            Ident(
+                                                                                "predicate",
+                                                                            ),
+                                                                            [
+                                                                                Ident(
+                                                                                    "item",
+                                                                                ),
+                                                                            ],
+                                                                        ),
+                                                                        then_block: Block {
+                                                                            stmts: [
+                                                                                Spanned {
+                                                                                    node: Expr(
+                                                                                        Method(
+                                                                                            Ident(
+                                                                                                "result",
+                                                                                            ),
+                                                                                            "push",
+                                                                                            [
+                                                                                                Unary(
+                                                                                                    Deref,
+                                                                                                    Ident(
+                                                                                                        "item",
+                                                                                                    ),
+                                                                                                ),
+                                                                                            ],
+                                                                                        ),
+                                                                                    ),
+                                                                                    span: Span {
+                                                                                        file: FileId(
+                                                                                            0,
+                                                                                        ),
+                                                                                        start: 217,
+                                                                                        end: 236,
+                                                                                    },
+                                                                                },
+                                                                            ],
+                                                                            tail: None,
+                                                                            span: Span {
+                                                                                file: FileId(
+                                                                                    0,
+                                                                                ),
+                                                                                start: 203,
+                                                                                end: 246,
+                                                                            },
+                                                                        },
+                                                                        else_branch: None,
+                                                                    },
+                                                                ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 184,
+                                                                    end: 246,
+                                                                },
+                                                            },
+                                                        ],
+                                                        tail: None,
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 174,
+                                                            end: 252,
+                                                        },
+                                                    },
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 156,
+                                                end: 252,
+                                            },
+                                        },
+                                        Spanned {
+                                            node: Return(
+                                                Some(
+                                                    Ident(
+                                                        "result",
+                                                    ),
                                                 ),
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 257,
+                                                end: 271,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -962,29 +1077,39 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Return(
-                                            Some(
-                                                Binary(
-                                                    Eq,
+                                        Spanned {
+                                            node: Return(
+                                                Some(
                                                     Binary(
-                                                        Rem,
-                                                        Unary(
-                                                            Deref,
-                                                            Ident(
-                                                                "n",
+                                                        Eq,
+                                                        Binary(
+                                                            Rem,
+                                                            Unary(
+                                                                Deref,
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                            ),
+                                                            Int(
+                                                                2,
                                                             ),
                                                         ),
                                                         Int(
-                                                            2,
+                                                            0,
                                                         ),
-                                                    ),
-                                                    Int(
-                                                        0,
                                                     ),
                                                 ),
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 311,
+                                                end: 330,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1028,126 +1153,164 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Let(
-                                            VesselDecl {
-                                                mutable: false,
-                                                name: "nums",
-                                                ty: None,
-                                                init: Some(
-                                                    Array(
-                                                        [
-                                                            Int(
-                                                                1,
-                                                            ),
-                                                            Int(
-                                                                2,
-                                                            ),
-                                                            Int(
-                                                                3,
-                                                            ),
-                                                            Int(
-                                                                4,
-                                                            ),
-                                                            Int(
-                                                                5,
-                                                            ),
-                                                            Int(
-                                                                6,
-                                                            ),
-                                                            Int(
-                                                                7,
-                                                            ),
-                                                            Int(
-                                                                8,
-                                                            ),
-                                                            Int(
-                                                                9,
-                                                            ),
-                                                            Int(
-                                                                10,
-                                                            ),
-                                                        ],
-                                                    ),
-                                                ),
-                                                span: Span {
-                                                    file: FileId(
-                                                        0,
-                                                    ),
-                                                    start: 360,
-                                                    end: 406,
-                                                },
-                                            },
-                                        ),
-                                        Let(
-                                            VesselDecl {
-                                                mutable: false,
-                                                name: "evens",
-                                                ty: None,
-                                                init: Some(
-                                                    Call(
-                                                        Ident(
-                                                            "filter",
-                                                        ),
-                                                        [
-                                                            Unary(
-                                                                Ref,
-                                                                Ident(
-                                                                    "nums",
+                                        Spanned {
+                                            node: Let(
+                                                VesselDecl {
+                                                    mutable: false,
+                                                    name: "nums",
+                                                    ty: None,
+                                                    init: Some(
+                                                        Array(
+                                                            [
+                                                                Int(
+                                                                    1,
                                                                 ),
-                                                            ),
-                                                            Ident(
-                                                                "is_even",
-                                                            ),
-                                                        ],
-                                                    ),
-                                                ),
-                                                span: Span {
-                                                    file: FileId(
-                                                        0,
-                                                    ),
-                                                    start: 411,
-                                                    end: 449,
-                                                },
-                                            },
-                                        ),
-                                        For(
-                                            ForStmt {
-                                                binding: "n",
-                                                iterable: Unary(
-                                                    Ref,
-                                                    Ident(
-                                                        "evens",
-                                                    ),
-                                                ),
-                                                body: Block {
-                                                    stmts: [
-                                                        Expr(
-                                                            Call(
-                                                                Path(
-                                                                    [
-                                                                        "io",
-                                                                        "println",
-                                                                    ],
+                                                                Int(
+                                                                    2,
                                                                 ),
-                                                                [
-                                                                    Ident(
-                                                                        "n",
-                                                                    ),
-                                                                ],
-                                                            ),
+                                                                Int(
+                                                                    3,
+                                                                ),
+                                                                Int(
+                                                                    4,
+                                                                ),
+                                                                Int(
+                                                                    5,
+                                                                ),
+                                                                Int(
+                                                                    6,
+                                                                ),
+                                                                Int(
+                                                                    7,
+                                                                ),
+                                                                Int(
+                                                                    8,
+                                                                ),
+                                                                Int(
+                                                                    9,
+                                                                ),
+                                                                Int(
+                                                                    10,
+                                                                ),
+                                                            ],
                                                         ),
-                                                    ],
+                                                    ),
                                                     span: Span {
                                                         file: FileId(
                                                             0,
                                                         ),
-                                                        start: 470,
-                                                        end: 501,
+                                                        start: 360,
+                                                        end: 406,
                                                     },
                                                 },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 360,
+                                                end: 406,
                                             },
-                                        ),
+                                        },
+                                        Spanned {
+                                            node: Let(
+                                                VesselDecl {
+                                                    mutable: false,
+                                                    name: "evens",
+                                                    ty: None,
+                                                    init: Some(
+                                                        Call(
+                                                            Ident(
+                                                                "filter",
+                                                            ),
+                                                            [
+                                                                Unary(
+                                                                    Ref,
+                                                                    Ident(
+                                                                        "nums",
+                                                                    ),
+                                                                ),
+                                                                Ident(
+                                                                    "is_even",
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ),
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 411,
+                                                        end: 449,
+                                                    },
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 411,
+                                                end: 449,
+                                            },
+                                        },
+                                        Spanned {
+                                            node: For(
+                                                ForStmt {
+                                                    binding: "n",
+                                                    iterable: Unary(
+                                                        Ref,
+                                                        Ident(
+                                                            "evens",
+                                                        ),
+                                                    ),
+                                                    body: Block {
+                                                        stmts: [
+                                                            Spanned {
+                                                                node: Expr(
+                                                                    Call(
+                                                                        Path(
+                                                                            [
+                                                                                "io",
+                                                                                "println",
+                                                                            ],
+                                                                        ),
+                                                                        [
+                                                                            Ident(
+                                                                                "n",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                ),
+                                                                span: Span {
+                                                                    file: FileId(
+                                                                        0,
+                                                                    ),
+                                                                    start: 480,
+                                                                    end: 495,
+                                                                },
+                                                            },
+                                                        ],
+                                                        tail: None,
+                                                        span: Span {
+                                                            file: FileId(
+                                                                0,
+                                                            ),
+                                                            start: 470,
+                                                            end: 501,
+                                                        },
+                                                    },
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 454,
+                                                end: 501,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1289,22 +1452,32 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Expr(
-                                            Call(
-                                                Path(
+                                        Spanned {
+                                            node: Expr(
+                                                Call(
+                                                    Path(
+                                                        [
+                                                            "ui",
+                                                            "show",
+                                                        ],
+                                                    ),
                                                     [
-                                                        "ui",
-                                                        "show",
+                                                        Ident(
+                                                            "Greet",
+                                                        ),
                                                     ],
                                                 ),
-                                                [
-                                                    Ident(
-                                                        "Greet",
-                                                    ),
-                                                ],
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 160,
+                                                end: 176,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1380,22 +1553,32 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Expr(
-                                            Call(
-                                                Path(
+                                        Spanned {
+                                            node: Expr(
+                                                Call(
+                                                    Path(
+                                                        [
+                                                            "io",
+                                                            "println",
+                                                        ],
+                                                    ),
                                                     [
-                                                        "io",
-                                                        "println",
+                                                        Str(
+                                                            "Hello, necrosis",
+                                                        ),
                                                     ],
                                                 ),
-                                                [
-                                                    Str(
-                                                        "Hello, necrosis",
-                                                    ),
-                                                ],
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 55,
+                                                end: 86,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1463,91 +1646,101 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Match(
-                                            MatchExpr {
-                                                scrutinee: Call(
-                                                    Path(
-                                                        [
-                                                            "std",
-                                                            "io",
-                                                            "read_to_string",
-                                                        ],
-                                                    ),
-                                                    [
-                                                        Ident(
-                                                            "path",
-                                                        ),
-                                                    ],
-                                                ),
-                                                arms: [
-                                                    Arm {
-                                                        pattern: Variant(
-                                                            "Ok",
+                                        Spanned {
+                                            node: Match(
+                                                MatchExpr {
+                                                    scrutinee: Call(
+                                                        Path(
                                                             [
-                                                                Ident(
-                                                                    "content",
-                                                                ),
+                                                                "std",
+                                                                "io",
+                                                                "read_to_string",
                                                             ],
                                                         ),
-                                                        body: Return(
-                                                            Call(
-                                                                Ident(
-                                                                    "Ok",
-                                                                ),
+                                                        [
+                                                            Ident(
+                                                                "path",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    arms: [
+                                                        Arm {
+                                                            pattern: Variant(
+                                                                "Ok",
                                                                 [
                                                                     Ident(
                                                                         "content",
                                                                     ),
                                                                 ],
                                                             ),
-                                                        ),
-                                                        span: Span {
-                                                            file: FileId(
-                                                                0,
-                                                            ),
-                                                            start: 88,
-                                                            end: 122,
-                                                        },
-                                                    },
-                                                    Arm {
-                                                        pattern: Variant(
-                                                            "Err",
-                                                            [
-                                                                Ident(
-                                                                    "e",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        body: Return(
-                                                            Call(
-                                                                Ident(
-                                                                    "Err",
-                                                                ),
-                                                                [
-                                                                    Binary(
-                                                                        Concat,
-                                                                        Str(
-                                                                            "failed to read: ",
-                                                                        ),
+                                                            body: Return(
+                                                                Call(
+                                                                    Ident(
+                                                                        "Ok",
+                                                                    ),
+                                                                    [
                                                                         Ident(
-                                                                            "e",
+                                                                            "content",
                                                                         ),
+                                                                    ],
+                                                                ),
+                                                            ),
+                                                            span: Span {
+                                                                file: FileId(
+                                                                    0,
+                                                                ),
+                                                                start: 88,
+                                                                end: 122,
+                                                            },
+                                                        },
+                                                        Arm {
+                                                            pattern: Variant(
+                                                                "Err",
+                                                                [
+                                                                    Ident(
+                                                                        "e",
                                                                     ),
                                                                 ],
                                                             ),
-                                                        ),
-                                                        span: Span {
-                                                            file: FileId(
-                                                                0,
+                                                            body: Return(
+                                                                Call(
+                                                                    Ident(
+                                                                        "Err",
+                                                                    ),
+                                                                    [
+                                                                        Binary(
+                                                                            Concat,
+                                                                            Str(
+                                                                                "failed to read: ",
+                                                                            ),
+                                                                            Ident(
+                                                                                "e",
+                                                                            ),
+                                                                        ),
+                                                                    ],
+                                                                ),
                                                             ),
-                                                            start: 131,
-                                                            end: 177,
+                                                            span: Span {
+                                                                file: FileId(
+                                                                    0,
+                                                                ),
+                                                                start: 131,
+                                                                end: 177,
+                                                            },
                                                         },
-                                                    },
-                                                ],
+                                                    ],
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 42,
+                                                end: 183,
                                             },
-                                        ),
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1591,93 +1784,130 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Let(
-                                            VesselDecl {
-                                                mutable: false,
-                                                name: "data",
-                                                ty: None,
-                                                init: Some(
-                                                    Try(
-                                                        Call(
-                                                            Ident(
-                                                                "read_file",
-                                                            ),
-                                                            [
-                                                                Str(
-                                                                    "input.txt",
+                                        Spanned {
+                                            node: Let(
+                                                VesselDecl {
+                                                    mutable: false,
+                                                    name: "data",
+                                                    ty: None,
+                                                    init: Some(
+                                                        Try(
+                                                            Call(
+                                                                Ident(
+                                                                    "read_file",
                                                                 ),
-                                                            ],
+                                                                [
+                                                                    Str(
+                                                                        "input.txt",
+                                                                    ),
+                                                                ],
+                                                            ),
                                                         ),
                                                     ),
-                                                ),
-                                                span: Span {
-                                                    file: FileId(
-                                                        0,
-                                                    ),
-                                                    start: 218,
-                                                    end: 256,
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 218,
+                                                        end: 256,
+                                                    },
                                                 },
-                                            },
-                                        ),
-                                        Let(
-                                            VesselDecl {
-                                                mutable: false,
-                                                name: "processed",
-                                                ty: None,
-                                                init: Some(
-                                                    Method(
-                                                        Ident(
-                                                            "data",
-                                                        ),
-                                                        "uppercase",
-                                                        [],
-                                                    ),
-                                                ),
-                                                span: Span {
-                                                    file: FileId(
-                                                        0,
-                                                    ),
-                                                    start: 261,
-                                                    end: 297,
-                                                },
-                                            },
-                                        ),
-                                        Expr(
-                                            Try(
-                                                Call(
-                                                    Path(
-                                                        [
-                                                            "std",
-                                                            "io",
-                                                            "write",
-                                                        ],
-                                                    ),
-                                                    [
-                                                        Str(
-                                                            "output.txt",
-                                                        ),
-                                                        Ident(
-                                                            "processed",
-                                                        ),
-                                                    ],
-                                                ),
                                             ),
-                                        ),
-                                        Return(
-                                            Some(
-                                                Call(
-                                                    Ident(
-                                                        "Ok",
-                                                    ),
-                                                    [
-                                                        Tuple(
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 218,
+                                                end: 256,
+                                            },
+                                        },
+                                        Spanned {
+                                            node: Let(
+                                                VesselDecl {
+                                                    mutable: false,
+                                                    name: "processed",
+                                                    ty: None,
+                                                    init: Some(
+                                                        Method(
+                                                            Ident(
+                                                                "data",
+                                                            ),
+                                                            "uppercase",
                                                             [],
                                                         ),
-                                                    ],
+                                                    ),
+                                                    span: Span {
+                                                        file: FileId(
+                                                            0,
+                                                        ),
+                                                        start: 261,
+                                                        end: 297,
+                                                    },
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 261,
+                                                end: 297,
+                                            },
+                                        },
+                                        Spanned {
+                                            node: Expr(
+                                                Try(
+                                                    Call(
+                                                        Path(
+                                                            [
+                                                                "std",
+                                                                "io",
+                                                                "write",
+                                                            ],
+                                                        ),
+                                                        [
+                                                            Str(
+                                                                "output.txt",
+                                                            ),
+                                                            Ident(
+                                                                "processed",
+                                                            ),
+                                                        ],
+                                                    ),
                                                 ),
                                             ),
-                                        ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 302,
+                                                end: 343,
+                                            },
+                                        },
+                                        Spanned {
+                                            node: Return(
+                                                Some(
+                                                    Call(
+                                                        Ident(
+                                                            "Ok",
+                                                        ),
+                                                        [
+                                                            Tuple(
+                                                                [],
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ),
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 348,
+                                                end: 362,
+                                            },
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,
@@ -1721,83 +1951,93 @@ expression: inventory
                             body: Some(
                                 Block {
                                     stmts: [
-                                        Match(
-                                            MatchExpr {
-                                                scrutinee: Call(
-                                                    Ident(
-                                                        "process",
+                                        Spanned {
+                                            node: Match(
+                                                MatchExpr {
+                                                    scrutinee: Call(
+                                                        Ident(
+                                                            "process",
+                                                        ),
+                                                        [],
                                                     ),
-                                                    [],
-                                                ),
-                                                arms: [
-                                                    Arm {
-                                                        pattern: Variant(
-                                                            "Ok",
-                                                            [
-                                                                Wildcard,
-                                                            ],
-                                                        ),
-                                                        body: Call(
-                                                            Path(
+                                                    arms: [
+                                                        Arm {
+                                                            pattern: Variant(
+                                                                "Ok",
                                                                 [
-                                                                    "io",
-                                                                    "println",
+                                                                    Wildcard,
                                                                 ],
                                                             ),
-                                                            [
-                                                                Str(
-                                                                    "success",
+                                                            body: Call(
+                                                                Path(
+                                                                    [
+                                                                        "io",
+                                                                        "println",
+                                                                    ],
                                                                 ),
-                                                            ],
-                                                        ),
-                                                        span: Span {
-                                                            file: FileId(
-                                                                0,
-                                                            ),
-                                                            start: 418,
-                                                            end: 450,
-                                                        },
-                                                    },
-                                                    Arm {
-                                                        pattern: Variant(
-                                                            "Err",
-                                                            [
-                                                                Ident(
-                                                                    "e",
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        body: Call(
-                                                            Path(
                                                                 [
-                                                                    "io",
-                                                                    "eprintln",
-                                                                ],
-                                                            ),
-                                                            [
-                                                                Binary(
-                                                                    Concat,
                                                                     Str(
-                                                                        "lesion: ",
+                                                                        "success",
                                                                     ),
+                                                                ],
+                                                            ),
+                                                            span: Span {
+                                                                file: FileId(
+                                                                    0,
+                                                                ),
+                                                                start: 418,
+                                                                end: 450,
+                                                            },
+                                                        },
+                                                        Arm {
+                                                            pattern: Variant(
+                                                                "Err",
+                                                                [
                                                                     Ident(
                                                                         "e",
                                                                     ),
-                                                                ),
-                                                            ],
-                                                        ),
-                                                        span: Span {
-                                                            file: FileId(
-                                                                0,
+                                                                ],
                                                             ),
-                                                            start: 459,
-                                                            end: 499,
+                                                            body: Call(
+                                                                Path(
+                                                                    [
+                                                                        "io",
+                                                                        "eprintln",
+                                                                    ],
+                                                                ),
+                                                                [
+                                                                    Binary(
+                                                                        Concat,
+                                                                        Str(
+                                                                            "lesion: ",
+                                                                        ),
+                                                                        Ident(
+                                                                            "e",
+                                                                        ),
+                                                                    ),
+                                                                ],
+                                                            ),
+                                                            span: Span {
+                                                                file: FileId(
+                                                                    0,
+                                                                ),
+                                                                start: 459,
+                                                                end: 499,
+                                                            },
                                                         },
-                                                    },
-                                                ],
+                                                    ],
+                                                },
+                                            ),
+                                            span: Span {
+                                                file: FileId(
+                                                    0,
+                                                ),
+                                                start: 392,
+                                                end: 505,
                                             },
-                                        ),
+                                        },
                                     ],
+                                    tail: None,
                                     span: Span {
                                         file: FileId(
                                             0,

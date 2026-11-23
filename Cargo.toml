@@ -3,6 +3,11 @@ resolver = "2"
 members = [
     "crates/necrosis_diags",
     "crates/necrosis_syntax",
+    "crates/necrosis_resolve",
+    "crates/necrosis_infer",
+    "crates/necrosis_borrow",
+    "crates/necrosis_check",
+    "crates/necrosis_motion",
     "crates/necrosis_driver",
 ]
 

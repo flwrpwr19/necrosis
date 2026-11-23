@@ -9,8 +9,8 @@ cd "$repo"
 echo '$ necrosis new phase0'
 cargo run --quiet -p necrosis_driver --bin necrosis -- new "$work/phase0"
 
-echo '$ necrosis check phase0'
-cargo run --quiet -p necrosis_driver --bin necrosis -- check "$work/phase0"
+echo '$ necrosis check --syntax-only phase0'
+cargo run --quiet -p necrosis_driver --bin necrosis -- check --syntax-only "$work/phase0"
 
 cat > "$work/broken.nc" <<'SOURCE'
 rite main() {
@@ -18,9 +18,9 @@ rite main() {
 }
 SOURCE
 
-echo '$ necrosis check broken.nc'
+echo '$ necrosis check --syntax-only broken.nc'
 status=0
-cargo run --quiet -p necrosis_driver --bin necrosis -- --no-color check "$work/broken.nc" || status=$?
+cargo run --quiet -p necrosis_driver --bin necrosis -- --no-color check --syntax-only "$work/broken.nc" || status=$?
 if [ "$status" -ne 1 ]; then
     echo "expected a syntax lesion and exit 1, got $status" >&2
     exit 1

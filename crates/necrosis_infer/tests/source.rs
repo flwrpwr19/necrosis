@@ -1,0 +1,843 @@
+use necrosis_diags::FileId;
+use necrosis_infer::{infer, Inferred, Ty};
+use necrosis_resolve::{query::Database, Module, Target};
+
+fn check(sources: &[(&str, &str)]) -> (Inferred, Target) {
+    let mut db = Database::default();
+    let mut modules = Vec::new();
+    for (index, (name, source)) in sources.iter().enumerate() {
+        let file = FileId(u32::try_from(index).unwrap());
+        db.set_source(file, source);
+        modules.push(Module::new(file, [*name]));
+    }
+    let resolved = db.resolve(&modules);
+    assert!(resolved.lesions.is_empty(), "{:?}", resolved.lesions);
+    let main = resolved.exports(FileId(0))["main"];
+    (infer(&resolved), main)
+}
+
+#[test]
+fn infers_compound_literals_and_reads_local_bindings() {
+    let (typed, main) = check(&[("app", "expose rite main() -> ([int; 2], bool) { vessel numbers = [1, 2]; return (numbers, true); }")]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+    let Target::Symbol(main) = main else {
+        panic!("expected rite");
+    };
+    assert_eq!(
+        typed.symbol(main),
+        Some(&Ty::Function(
+            vec![],
+            Box::new(Ty::Tuple(vec![Ty::Array(Box::new(Ty::Int), 2), Ty::Bool]))
+        ))
+    );
+}
+
+#[test]
+fn reports_binding_type_mismatch_and_checks_later_statements() {
+    let src = "expose rite main() { vessel count: int = \"wrong\"; vessel enabled: bool = 2; }";
+    let (typed, _) = check(&[("app", src)]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `int`, found `str`"
+    );
+    let span = typed.lesions[0].span;
+    assert_eq!(
+        &src[span.start as usize..span.end as usize],
+        "vessel count: int = \"wrong\";"
+    );
+}
+
+#[test]
+fn imported_calls_use_the_exported_signature() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft math::convert as f; expose rite main() -> bool { return f(1); }",
+        ),
+        (
+            "math",
+            "expose rite convert(n: int) -> bool { return true; }",
+        ),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+    let (rejected, _) = check(&[
+        (
+            "app",
+            "graft math::convert as f; expose rite main() -> bool { return f(\"bad\"); }",
+        ),
+        (
+            "math",
+            "expose rite convert(n: int) -> bool { return true; }",
+        ),
+    ]);
+    assert_eq!(rejected.lesions.len(), 1, "{:?}", rejected.lesions);
+    assert_eq!(rejected.lesions[0].code, "E201");
+    assert_eq!(rejected.lesions[0].reckoning[0].file, FileId(1));
+}
+
+#[test]
+fn pulse_constructor_infers_the_contained_type() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> pulse[int] { return pulse(0); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn deferred_shadowing_does_not_reuse_the_outer_type() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(input: str) {
+             vessel value = 1;
+             if true { vessel value = input.unknown_method(); vessel result: str = value; }
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(!typed.deferred.is_empty());
+}
+
+#[test]
+fn upstream_errors_are_retained() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(file, "rite f() { missing; }");
+    let project = db.resolve(&[Module::new(file, ["app"])]);
+    assert_eq!(infer(&project).lesions[0].code, "E101");
+}
+
+#[test]
+fn immutable_values_generalize_but_mutable_values_share_one_type() {
+    let program = |modifier| {
+        format!(
+            "expose rite main() {{
+             vessel {modifier}empty = [];
+             vessel ints: [int; 0] = empty;
+             vessel strings: [str; 0] = empty;
+         }}"
+        )
+    };
+    let (immutable, _) = check(&[("app", &program(""))]);
+    assert!(immutable.lesions.is_empty(), "{:?}", immutable.lesions);
+    assert!(immutable.deferred.is_empty());
+
+    let (mutable, _) = check(&[("app", &program("mut "))]);
+    assert_eq!(mutable.lesions.len(), 1, "{:?}", mutable.lesions);
+    assert_eq!(
+        mutable.lesions[0].message,
+        "mismatched tissue: expected `str`, found `int`"
+    );
+}
+
+#[test]
+fn return_types_and_conditions_are_checked() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> int { if 1 { return false; } return 0; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `bool`, found `int`"
+    );
+    assert_eq!(
+        typed.lesions[1].message,
+        "mismatched tissue: expected `int`, found `bool`"
+    );
+}
+
+#[test]
+fn generic_rites_instantiate_at_each_call_across_imports() {
+    let (typed, _) = check(&[
+        ("app", "graft identity::id; expose rite main() -> (int, str) { return (id(1), id(\"hello\")); }"),
+        ("identity", "expose rite id[T](value: T) -> T { vessel copy: T = value; return copy; }"),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn generic_body_must_work_for_any_parameter() {
+    let (typed, _) = check(&[("app", "expose rite main[T](value: T) -> T { return 1; }")]);
+    assert_eq!(typed.lesions.len(), 1);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `T`, found `int`"
+    );
+}
+
+#[test]
+fn repeated_generic_parameters_agree_within_one_call() {
+    let (typed, _) = check(&[(
+        "app",
+        "rite first[T](left: T, right: T) -> T { return left; }
+         expose rite main() -> int { return first(1, \"wrong\"); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `int`, found `str`"
+    );
+}
+
+#[test]
+fn immutable_alias_of_a_generic_rite_keeps_its_polymorphism() {
+    let (typed, _) = check(&[(
+        "app",
+        "rite id[T](value: T) -> T { return value; }
+         expose rite main() -> (int, str) {
+             vessel local = id;
+             return (local(1), local(\"text\"));
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(96))]
+    #[test]
+    fn stripping_binding_annotations_preserves_inferred_types(
+        numbers in proptest::collection::vec(0_i16..1000, 1..8),
+        enabled in proptest::bool::ANY,
+    ) {
+        let annotation = format!("([int; {}], bool)", numbers.len());
+        let value = format!("({numbers:?}, {enabled})");
+        let (annotated, annotated_symbol) =
+            check(&[("app", &format!("expose vessel main: {annotation} = {value};"))]);
+        let (inferred, inferred_symbol) =
+            check(&[("app", &format!("expose vessel main = {value};"))]);
+        proptest::prop_assert!(annotated.lesions.is_empty() && annotated.deferred.is_empty());
+        proptest::prop_assert!(inferred.lesions.is_empty() && inferred.deferred.is_empty());
+        let (Target::Symbol(annotated_symbol), Target::Symbol(inferred_symbol)) =
+            (annotated_symbol, inferred_symbol) else { panic!("expected vessels"); };
+        proptest::prop_assert_eq!(annotated.symbol(annotated_symbol), inferred.symbol(inferred_symbol));
+    }
+}
+
+#[test]
+fn infers_arithmetic_comparison_and_boolean_operators() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> bool { return !(2 + 3 * 4 < 7) && (1.0 / 2.0 >= 0.0); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn rejects_mixed_arithmetic_and_non_numeric_operands() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() { vessel mixed = 1 + 2.0; vessel invalid = true - false; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed.lesions.iter().all(|lesion| lesion.code == "E201"));
+}
+
+#[test]
+fn concatenates_strings_and_vectors() {
+    let (typed, _) = check(&[(
+        "app",
+        "graft std::collections::Vec;
+         expose rite main(left: Vec[int], right: Vec[int]) -> (str, Vec[int]) {
+             return (\"hello\" ++ \"!\", left ++ right);
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn ranges_are_first_class_and_slice_arrays() {
+    let (typed, main) = check(&[(
+        "app",
+        "expose vessel main = 0..=4;
+         rite tail(nums: [int; 4]) -> &[int] { return &nums[1..4]; }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+    let Target::Symbol(main) = main else {
+        panic!("expected vessel");
+    };
+    assert_eq!(
+        typed.symbol(main).map(ToString::to_string).as_deref(),
+        Some("range[int]")
+    );
+}
+
+#[test]
+fn assignment_checks_the_destination_type_and_rejects_non_places() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() { vessel mut n = 1; n = 2; n = \"wrong\"; 1 = 2; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn loops_bind_range_items_and_range_endpoints_are_integers() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() {
+             vessel mut total = 0;
+             for n in 0..=4 { total = total + n; }
+             vessel invalid = 0..true;
+         }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `int`, found `bool`"
+    );
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn vector_constructor_and_concat_share_element_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "graft std::collections::Vec;
+         expose rite main(input: Vec[int]) -> Vec[int] { return Vec::new() ++ input; }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn assignment_to_an_immutable_binding_reports_its_declaration() {
+    let (typed, _) = check(&[("app", "expose rite main() { vessel count = 1; count = 2; }")]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "cannot assign to immutable name `count`"
+    );
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn closures_distinguish_tail_values_from_statements() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> int {
+             vessel read: fn(int) -> int = rite(n: int) { n };
+             vessel discard: fn(int) -> void = rite(n: int) { n; };
+             discard(0);
+             return read(42);
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn if_expressions_check_branches_and_ignore_exiting_paths() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(enabled: bool) -> int {
+             return if enabled { return 1; } else if false { 2 } else { 3 };
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+
+    let (invalid, _) = check(&[(
+        "app",
+        "expose rite main(enabled: bool) -> int { return if enabled { 1 } else { false }; }",
+    )]);
+    assert_eq!(invalid.lesions.len(), 1, "{:?}", invalid.lesions);
+    assert_eq!(
+        invalid.lesions[0].message,
+        "mismatched tissue: expected `int`, found `bool`"
+    );
+}
+
+#[test]
+fn explicit_return_in_a_closure_is_local_to_the_closure() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> bool {
+             vessel compute: fn() -> int = rite() { return 10; };
+             compute();
+             return true;
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn checks_return_on_every_reachable_path_when_body_is_supported() {
+    let (complete, _) = check(&[(
+        "app",
+        "expose rite main(enabled: bool) -> int { if enabled { return 1; } else { return 2; } }",
+    )]);
+    assert!(complete.lesions.is_empty(), "{:?}", complete.lesions);
+
+    let (incomplete, _) = check(&[(
+        "app",
+        "expose rite main(enabled: bool) -> int { if enabled { return 1; } }",
+    )]);
+    assert_eq!(incomplete.lesions.len(), 1, "{:?}", incomplete.lesions);
+    assert_eq!(
+        incomplete.lesions[0].message,
+        "mismatched tissue: expected `int`, found `void`"
+    );
+}
+
+#[test]
+fn block_tail_can_refer_to_a_binding_in_its_block() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> int { return { vessel answer = 42; answer }; }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn match_binds_payloads_and_combines_arm_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(input: Option[int]) -> int {
+             return match input { Some(value) => value, None => 0, };
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn match_checks_payload_arity_and_incompatible_arm_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(input: Option[int]) -> int {
+             vessel wrong_arity = match input { Some(a, b) => a, None => 0, };
+             return match input { Some(value) => value, None => false, };
+         }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed.lesions[0]
+        .message
+        .contains("expects one payload pattern"));
+    assert_eq!(
+        typed.lesions[1].message,
+        "mismatched tissue: expected `int`, found `bool`"
+    );
+}
+
+#[test]
+fn try_preserves_payload_and_checks_the_propagated_error() {
+    let valid = "expose rite main(input: Result[int, str]) -> Result[bool, str] {
+        vessel value: int = input?;
+        return Ok(value > 0);
+    }";
+    let (typed, _) = check(&[("app", valid)]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+
+    let invalid = valid.replace("Result[bool, str]", "Result[bool, int]");
+    let (typed, _) = check(&[("app", &invalid)]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `int`, found `str`"
+    );
+}
+
+#[test]
+fn exhaustive_match_with_early_returns_has_no_fallthrough() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(input: Result[int, str]) -> Result {
+             match input { Ok(n) => return Ok(n), Err(e) => return Err(e), }
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn option_propagation_requires_an_option_return() {
+    let (valid, _) = check(&[(
+        "app",
+        "expose rite main(input: Option[int]) -> Option[bool] { return Some(input? > 0); }",
+    )]);
+    assert!(valid.lesions.is_empty(), "{:?}", valid.lesions);
+    assert!(valid.deferred.is_empty());
+
+    let (invalid, _) = check(&[(
+        "app",
+        "expose rite main(input: Option[int]) -> int { return input?; }",
+    )]);
+    assert_eq!(invalid.lesions.len(), 1, "{:?}", invalid.lesions);
+    assert!(invalid.lesions[0]
+        .message
+        .contains("expected `int`, found `Option["));
+}
+
+#[test]
+fn incomplete_match_coverage_remains_deferred() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(input: Option[int]) -> int {
+             return match input { Some(0) => 0, None => 1, };
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert_eq!(typed.deferred.len(), 1);
+}
+
+#[test]
+fn record_constructors_infer_generic_fields_and_field_reads() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> int {
+             vessel record: Envelope[int] = Envelope { value: 42 };
+             return record.value;
+         }
+         tissue Envelope[T] { value: T, }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn imported_types_keep_identity_and_field_types_across_tomes() {
+    let (typed, _) = check(&[
+        ("app", "graft model::Counter as Count; expose rite main(input: &Count) -> int { return input.value; }"),
+        ("model", "expose tissue Counter { value: int, }"),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn record_errors_point_to_the_bad_value_or_field() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Counter { value: int, }
+         expose rite main(input: Counter) {
+             vessel wrong = Counter { value: false };
+             vessel empty = Counter {};
+             vessel unknown = Counter { value: 0, typo: 1 };
+             vessel duplicate = Counter { value: 0, value: 1 };
+             input.missing;
+         }",
+    )]);
+    let messages: Vec<_> = typed
+        .lesions
+        .iter()
+        .map(|lesion| lesion.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "mismatched tissue: expected `int`, found `bool`",
+            "missing field `value` in `Counter`",
+            "unknown field `typo` on `Counter`",
+            "field `value` is initialized more than once",
+            "unknown field `missing` on `Counter`",
+        ]
+    );
+    assert!(typed
+        .lesions
+        .iter()
+        .all(|lesion| !lesion.reckoning.is_empty()));
+}
+
+#[test]
+fn named_tissues_require_the_declared_number_of_arguments() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Boxed[T] { value: T, }
+         expose rite main(item: Boxed) {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert!(typed.lesions[0].message.contains("expects 1 type argument"));
+}
+
+#[test]
+fn nested_record_fields_preserve_declared_type_arguments() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Container[T] { inner: Inner[T], }
+         tissue Inner[T] { item: T, }
+         expose rite main() -> bool {
+             vessel nested = Container { inner: Inner { item: true } };
+             return nested.inner.item;
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn records_with_the_same_fields_have_distinct_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Left { value: int, } tissue Right { value: int, }
+         expose rite main() -> Left { return Right { value: 1 }; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+}
+
+#[test]
+fn compound_assignments_check_fields_indexes_and_dereferences() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Model { values: [int; 2], }
+         expose rite main(target: &mut int) -> int {
+             vessel mut model = Model { values: [1, 2] };
+             model.values[1] = 42;
+             *target = model.values[1];
+             return *target;
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn compound_writes_respect_mutability_and_shared_references() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Model { count: int, }
+         expose rite main(shared: &Model, unique: &mut Model, nested: & &mut Model) {
+             unique.count = 1;
+             shared.count = 2;
+             nested.count = 3;
+             vessel frozen = Model { count: 0 };
+             frozen.count = 4;
+         }",
+    )]);
+    assert_eq!(typed.lesions.len(), 3, "{:?}", typed.lesions);
+    assert!(typed
+        .lesions
+        .iter()
+        .all(|lesion| !lesion.reckoning.is_empty()));
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn mutable_reference_cannot_be_created_from_an_immutable_place() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() { vessel frozen = [1, 2]; vessel invalid = &mut frozen[0]; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert!(typed.lesions[0]
+        .message
+        .contains("cannot borrow this place mutably"));
+}
+
+#[test]
+fn compound_writes_check_value_type_and_index_type() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(values: &mut [int]) {
+             values[0] = true;
+             values[false] = 1;
+         }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed
+        .lesions
+        .iter()
+        .all(|lesion| lesion.message == "mismatched tissue: expected `int`, found `bool`"));
+}
+
+#[test]
+fn borrowing_a_fixed_array_can_supply_a_slice_parameter() {
+    let (typed, _) = check(&[(
+        "app",
+        "rite first[T](items: &[T]) -> T { return items[0]; }
+         expose rite main() -> int {
+             vessel values = [1, 2];
+             return first(&values);
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn slice_coercion_does_not_change_fixed_array_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "rite fixed(items: &[int; 4]) {}
+         expose rite main() { vessel values = [1, 2]; fixed(&values); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `[int; 4]`, found `[int; 2]`"
+    );
+}
+
+macro_rules! rejects_tissue {
+    ($test:ident, $src:literal, $diagnostic:literal) => {
+        #[test]
+        fn $test() {
+            let (typed, _) = check(&[("app", $src)]);
+            assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+            assert_eq!(typed.lesions[0].code, "E201");
+            assert!(
+                typed.lesions[0].message.contains($diagnostic),
+                "{}",
+                typed.lesions[0].message
+            );
+        }
+    };
+}
+
+rejects_tissue!(
+    calling_a_non_function,
+    "expose rite main() { vessel value = 3; value(); }",
+    "found `int`"
+);
+rejects_tissue!(
+    function_call_with_wrong_arity,
+    "rite helper(a: int, b: int) {} expose rite main() { helper(1); }",
+    "expected `fn(int, int)"
+);
+rejects_tissue!(
+    array_elements_must_share_a_type,
+    "expose rite main() { vessel array = [1, false]; }",
+    "expected `int`, found `bool`"
+);
+rejects_tissue!(
+    tuple_fields_are_checked_positionally,
+    "expose rite main() -> (bool, int) { return (true, \"wrong\"); }",
+    "expected `int`, found `str`"
+);
+rejects_tissue!(
+    invalid_boolean_negation,
+    "expose rite main() { vessel x = !1; }",
+    "expected `bool`, found `int`"
+);
+rejects_tissue!(
+    invalid_numeric_negation,
+    "expose rite main() { vessel x = -true; }",
+    "requires int or float"
+);
+rejects_tissue!(
+    invalid_scalar_concat,
+    "expose rite main() { vessel x = 1 ++ 2; }",
+    "requires strings or vectors"
+);
+rejects_tissue!(
+    invalid_ordering,
+    "expose rite main() { vessel x = false < true; }",
+    "requires comparable ordered tissues"
+);
+rejects_tissue!(
+    invalid_scalar_index,
+    "expose rite main() { vessel x = true[0]; }",
+    "cannot index tissue `bool`"
+);
+rejects_tissue!(
+    invalid_dereference,
+    "expose rite main() { vessel x = *42; }",
+    "cannot dereference tissue `int`"
+);
+rejects_tissue!(
+    assigning_through_const_binding_deref,
+    "expose rite main() { vessel value = ~1; *value = 2; }",
+    "cannot assign to an immutable place"
+);
+rejects_tissue!(
+    replacing_a_whole_slice,
+    "expose rite main(values: &mut [int]) { *values = values[0..1]; }",
+    "cannot assign to a whole slice"
+);
+rejects_tissue!(
+    invalid_result_payload,
+    "expose rite main() -> Result[int, bool] { return Err(\"oops\"); }",
+    "expected `bool`, found `str`"
+);
+rejects_tissue!(
+    invalid_match_literal,
+    "expose rite main(input: Option[int]) -> int { return match input { Some(false) => 0, _ => 1, }; }",
+    "expected `int`, found `bool`"
+);
+rejects_tissue!(
+    duplicate_record_fields,
+    "tissue Record { value: int, value: int, } expose rite main() {}",
+    "declared more than once"
+);
+rejects_tissue!(
+    record_constructor_requires_a_tissue,
+    "rite other() {} expose rite main() { vessel value = other {}; }",
+    "is not a record tissue"
+);
+rejects_tissue!(
+    core_io_does_not_accept_non_string_paths,
+    "expose rite main() { std::io::read_to_string(false); }",
+    "expected `str`, found `bool`"
+);
+rejects_tissue!(
+    no_returning_a_value_from_void_rite,
+    "expose rite main() { return 7; }",
+    "expected `void`, found `int`"
+);
+
+#[test]
+fn function_type_aliases_resolve_across_tomes() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft math::BinaryOp as Op; rite add(x: int, y: int) -> int { return x + y; }
+                 expose rite main() -> int { vessel operation: Op = add; return operation(1, 2); }",
+        ),
+        ("math", "expose tissue BinaryOp = fn(int, int) -> int;"),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn type_alias_cycles_report_one_diagnostic() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue First = Second; tissue Second = First; expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+    assert!(typed.lesions[0].message.contains("recursive tissue alias"));
+}
+
+#[test]
+fn owned_values_can_be_borrowed_as_their_inner_type() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() {
+             vessel mut owner = ~\"hello\";
+             vessel view: &str = &owner;
+             vessel edit: &mut str = &mut owner;
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn aliases_reject_exponentially_expanding_types() {
+    use std::fmt::Write as _;
+
+    let mut src = String::from("tissue A0 = int; expose rite main() {}");
+    for index in 1..20 {
+        let previous = index - 1;
+        write!(src, "tissue A{index} = (A{previous}, A{previous});").unwrap();
+    }
+    let (typed, _) = check(&[("app", &src)]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert!(typed.lesions[0].message.contains("oversized type"));
+}

@@ -4,7 +4,7 @@
 >
 > **Plan grain:** This is the master roadmap. Each phase below is executed from its own detailed TDD plan (written with the writing-plans skill into `docs/superpowers/plans/YYYY-MM-DD-necrosis-phase-N.md` immediately before that phase starts). This document fixes scope, interfaces, gates, and tooling; the per-phase plans fix 2-5 minute steps.
 
-**Goal:** Build Necrosis, a Rust-inspired systems language with first-class UI (Section 9 of the spec), from empty directory to a self-hosting-capable 1.0 with native GPU and web backends.
+**Goal:** Build Necrosis, a Rust-inspired programming language for native desktop applications and websites. The language combines a systems-language core with first-class UI (Section 9 of the spec). Version 1.0 targets self-hosting and ships native GPU and web backends.
 
 **Architecture:** Query-based incremental compiler (salsa-style) written in Rust, lowering `.nc` source through lexer → parser → resolution → HM inference → borrow check → reactivity lowering → MIR → two backends: Cranelift (native + WASM) and a DOM/CSS web emitter. Native UI via a wgpu tile renderer and a Taffy-backed layout engine (`skeleton`).
 
@@ -120,8 +120,8 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 | 1 | Core: resolve, infer, primitives, moves | 2 w | `v0.0.2-types` |
 | 2 | Type system: structs, enums, generics, grafts, patterns, regions | 2 w | `v0.0.3-fulltype` |
 | 3 | std + Cranelift codegen: programs run | 2 w | `v0.1.0-first-pulse` |
-| 4 | Surface semantics + web backend + transfusion | 4 w | `v0.2.0-web` |
-| 5 | std::ui + native GPU renderer | 4 w | `v0.3.0-native-ui` |
+| 4 | Surface semantics, web backend, UI library, and motion | 4 w planned before launch scope change | `v0.2.0-web` |
+| 5 | Native GPU renderer and UI library parity | 4 w planned before launch scope change | `v0.3.0-native-ui` |
 | 6 | Polish: toolchain verbs, Windows, perf gates | 2 w | `v0.4.0-toolchain` |
 | 7 | Editor services + optimization + dogfood | ongoing | `v0.5.0` → `v1.0.0-necrosis` |
 | 8+ | Horizon: self-hosting, macros, async, mobile, registry | — | post-1.0 |
@@ -160,7 +160,7 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 **Objective:** Name resolution, HM inference, and move/initialization checking over functions, vessels, primitives — checked, not yet executed.
 
-**Exit demo:** `necrosis check` on a 300-line tome set reports precise type and move lesions: `E2 use of moved vessel`, `E1 unresolved name`, with `reckoning` pointing at the move site.
+**Exit demo:** `necrosis check` on a roughly 300-line project reports `E101` for unresolved names, `E201` for type mismatches, and `E301` for use after move. The move diagnostic points to the earlier statement in its reckoning.
 
 **Design-open?** Partially — HM inference + query architecture interplay. Run brainstorming (short) on Task 1.2 before planning.
 
@@ -168,16 +168,18 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ### Tasks
 
-- [ ] **1.1 Query foundation.** Introduce the salsa-style query system (`necrosis_resolve::query`): inputs = file texts; queries = `parse(file)`, `tome_graph()`, `symbols(tome)`. All later phases add queries, never ad-hoc passes. Test: editing file B invalidates only queries touching B (invalidation-count test with a counting query cell).
-- [ ] **1.2 Name resolution.** Tome import graph (cycle = `E102 circular tome import`), lexical scoping with shadowing, use-before-declaration (`E103`), `graft`/`expose` visibility (private-by-default per spec §4.1), `as` renames. Produce `necrosis_resolve::Resolved` (AST + symbol ids + visibility table). Tests: 30 positive/negative pairs incl. diamond imports and re-exports (spec §4.1 `expose graft`).
-- [ ] **1.3 HM inference.** `necrosis_infer`: union-find type vars with occur check, let-polymorphism with value restriction, primitives + `pulse[T]` + tuples + arrays/slices. Suggestions in lesions (`E201 mismatched tissue: expected `int`, found `str`` + prognosis "vessel `x` is bound to `str` at line N"). Tests: 60 inference cases (positive programs type to expected skeleton; negatives assert code+span); property test: annotation-stripped well-typed programs re-infer identically.
-- [ ] **1.4 Primitives + operators.** Full operator table typing per spec grammar (incl. `++` str/Vec concat, `..`/`..=` ranges as first-class values). Overflow policy: debug builds panic with `E299 arithmetic overflow` lesion, release wraps (document in `docs/arithmetic.md`).
-- [ ] **1.5 Moves + initialization.** `necrosis_borrow` (part 1): every non-`Copy` use is a move (`~str`, `~Vec`, structs by default; `derive Copy` handled Phase 2); use-after-move = `E301 vessel was moved` with reckoning to the move; definite initialization (`vessel uninit` spec §4.3 → `E302 vessel was uninitiated`); unused vessel = `E303 vessel was never read` (fearless necrosis, spec §2.4) with `prognosis: prefix with _ to acknowledge decay`. Tests: 45 negative goldens; positive: all spec §5 examples.
-- [ ] **1.6 Immutable borrows.** `necrosis_borrow` (part 2): `&T` borrows freeze the lender; mutation or move while borrowed = `E303`/`E304` with both spans in reckoning; borrows cannot outlive lender's scope (flow-sensitive, NLL-style on a simple CFG built here and reused by MIR in Phase 3). Tests: all spec §3.3 + §5.3 cases.
-- [ ] **1.7 Check pipeline integration.** `necrosis check` = parse → resolve → infer → borrow, lesions deduped and sorted by span, summary line printed. `demo/phase1.sh` runs the exit demo. Bench: `check` on 10k-line synthetic tome < 200 ms (criterion baseline recorded — this becomes the compile-speed regression gate).
-- [ ] **1.8 Gate.** CI green; tag `v0.0.2-types`; code review + branch finish per loop.
+- [x] **1.1 Query foundation.** Introduce the salsa-style query system (`necrosis_resolve::query`): inputs = file texts; queries = `parse(file)`, `tome_graph()`, `symbols(tome)`. All later phases add queries, never ad-hoc passes. Test: editing file B invalidates only queries touching B (invalidation-count test with a counting query cell).
+- [x] **1.2 Name resolution.** Tome import graph (cycle = `E102 circular tome import`), lexical scoping with shadowing, use-before-declaration (`E103`), `graft`/`expose` visibility (private-by-default per spec §4.1), `as` renames. Produce `necrosis_resolve::Resolved` (AST + symbol ids + visibility table). Tests: 30 positive/negative pairs incl. diamond imports and re-exports (spec §4.1 `expose graft`).
+- [x] **1.3 HM inference.** `necrosis_infer`: union-find type vars with occur check, let-polymorphism with value restriction, primitives + `pulse[T]` + tuples + arrays/slices. Mismatch diagnostics report expected and found tissues, a prognosis, and the declaration site when available. Tests: 60 inference cases (positive programs type to expected skeleton; negatives assert code+span); property test: annotation-stripped well-typed programs re-infer identically.
+- [x] **1.4 Primitives + operators.** Full operator table typing per spec grammar (incl. `++` str/Vec concat, `..`/`..=` ranges as first-class values). Document the overflow policy in `docs/arithmetic.md`. Phase 3 implements the runtime behavior when code generation is available.
+- [x] **1.5 Moves + initialization.** `necrosis_borrow` (part 1): every non-`Copy` use is a move (`~str`, `~Vec`, structs by default; `derive Copy` handled Phase 2); use-after-move = `E301 vessel was moved` with reckoning to the move; definite initialization (`vessel uninit` spec §4.3 → `E302 vessel was uninitiated`); unused vessel = `E303 vessel was never read` (fearless necrosis, spec §2.4) with `prognosis: prefix with _ to acknowledge decay`. Tests: 45 negative goldens and positive coverage for §5 core ownership. `derive Copy` and explicit lifetime syntax are tracked in Phase 2.
+- [x] **1.6 Local borrow checking.** A loan of a named vessel or field remains active through the holder’s last use. Shared-loan conflicts report `E304`, exclusive-loan conflicts report `E305`, and escaping local loans report `E306`. Diagnostics show the conflicting use and the origin. Phase 2 extends the CFG analysis to compound and interprocedural regions, including the explicit lifetime example in §5.3.
+- [x] **1.7 Check pipeline integration.** `necrosis check` = parse → resolve → infer → borrow, lesions deduped and sorted by span, summary line printed. `demo/phase1.sh` runs the exit demo. Bench: cold `check` on 10k lines < 200 ms. Run the dependency-free benchmark in `necrosis_check` and record its baseline.
+- [x] **1.8 Gate.** CI green; tag `v0.0.2-types`; code review + branch finish per loop.
 
-**Acceptance gates:** all spec §3-§5 examples check clean; ≥ 150 new tests; check-time bench recorded with budget; zero panics on corpus (fuzz `fuzz_check` 5 min smoke).
+**Acceptance gates:** The Phase 1 core examples from spec §§3–5 check without diagnostics or deferred analysis. The end-to-end conformance suite covers primitive and compound tissues, aliases, functions, vessels, fossils, imports, control flow, and local ownership and borrowing. Syntax and semantics explicitly assigned to Phase 2 remain Phase 2 conformance cases. At least 150 new tests pass, the check-time baseline meets its budget, and the five-minute `fuzz_check` smoke produces zero crashes.
+
+**Scope reconciliation:** §§3–5 also show user-defined tagged unions, bounded generics, destructuring, `derive Copy`, and explicit lifetime syntax. Those examples belong to the Phase 2 type-system and region milestones. Indexed loans conservatively overlap the collection. Temporaries and references embedded in values can still defer ownership analysis, which `necrosis check` reports.
 
 **Hands off to Phase 2:** `Resolved`, `Ty` (type representation), `BorrowOutcome`, CFG.
 
@@ -199,7 +201,7 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 - [ ] **2.2 Generics + graft bounds.** `[T]` params, `[T: Ord]` bounds, graft associated tissues (spec §6 `graft Iterator { tissue Item; }`), coherence: one impl per (graft, tissue) pair per tome (`E210 conflicting impl`), blanket impls allowed but flagged for review in docs. Method resolution: inherent → graft, by bound.
 - [ ] **2.3 Pattern matching.** `necrosis_match`: Maranget usefulness for exhaustiveness + redundancy (`E401 not exhaustive` renders the missing pattern; `W402 arm unreachable`). Literal, tuple, struct, nested constructor, `_`, binding patterns per grammar. Tests: 35 cases incl. the classic boolean-matrix suite.
 - [ ] **2.4 `match` as expression.** Arms yield values (spec grammar `match_expr`), type unification across arms, fallthrough `never` tissue honored (diverging arms).
-- [ ] **2.5 Mutable borrows + regions.** `&mut T` exclusive (spec §3.3 rules verbatim), two-phase borrows for method receivers, region inference over the Phase 1 CFG (`E305 borrow outlives lender` with regions rendered as line ranges). Tests: all spec §3.3/§5 examples + 25 new negatives.
+- [ ] **2.5 Mutable borrows + regions.** `&mut T` exclusive (spec §3.3 rules verbatim), two-phase borrows for method receivers, region inference over the Phase 1 CFG (`E306 borrow outlives lender` with regions rendered as line ranges). Tests: all spec §3.3/§5 examples + 25 new negatives.
 - [ ] **2.6 `derived`/`pulse` type rules.** Types land in Phase 1 inference; here: `derived` bodies may only read pulses and immutables (writing in a derived = `E403 derived caused side effects`), `pulse` writes require UI affinity or `spawn` (affinity check lands Phase 4; phase 2 enforces the type rules only). Coordinate with Phase 4 planning.
 - [ ] **2.7 Gate.** tag `v0.0.3-fulltype`; review loop.
 
@@ -235,9 +237,9 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ---
 
-## Phase 4 — Surface Semantics, Web Backend, Transfusion (4 weeks)
+## Phase 4 — Surface Semantics, Web Backend, UI Library, and Motion
 
-**Objective:** Spec §9 items 1-3: the compiler owns the tree; reactivity is static; the tree lowers to real HTML+CSS. Plus transfusion v1.
+**Objective:** Ship the first app-ready web release with the surface compiler, bundled `std::ui` components, the mature Grid Rot anatomy library, and the motion contract in spec §9.12–§9.13. Build transfusion for live iteration. Re-estimate the phase after the component and motion prototypes.
 
 **Exit demo:** `necrosis build --web` on a token-themed counter site emits static HTML+CSS that scores 100/100 on Lighthouse best-practices, no JS except the counter island (< 50 KB gz total); `necrosis watch` edits a `token` value and the browser updates < 100 ms with pulse state intact.
 
@@ -254,17 +256,19 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 - [ ] **4.5 WASM islands.** Pulse-reading regions compile to WASM (cranelift wasm target) + web-sys glue; island protocol: custom-event in, targeted DOM patch out; islands boot independently, no hydration (spec §9.8). Budget gate in CI: `wasm-opt -Oz` + gzip < 50 KB per island (fails build over budget). Tests: headless browser test (playwright or web-sys test harness) driving the counter island.
 - [ ] **4.6 Transfusion v1.** `necrosis watch`: file-watch → incremental queries → token/style-only edits patch live web preview via SSE (no recompile path: < 100 ms); surface edits rebuild islands and hot-swap; pulse state preserved by (tissue, field-name) key per spec §9.10, mismatch = lesion in watch UI, process keeps running. Tests: scripted edit sequences against watch server (state survives rename-stable edits; state reset reported on type change).
 - [ ] **4.7 `necrosis preview --web`.** Local server: static + islands + SSE. Browser open, ports logged in pathology voice (`specimen available at http://localhost:8917`).
-- [ ] **4.8 Gate.** tag `v0.2.0-web`; Lighthouse + budget + snapshot gates green in CI; review loop.
+- [ ] **4.8 UI library.** Ship typed layout, form, and overlay components in `std::ui` and the first branded components and recipes in `std::ui::anatomy`. Verify keyboard, focus, and assistive-technology behavior in the browser.
+- [ ] **4.9 Motion.** Prototype surface motion syntax and lower transitions, keyframes, springs, timelines, staggering, and layout changes into the shared surface plan. Test interruption, retargeting, and reduced motion. Build the anatomy showcase against the real library and measure it against §9.9.
+- [ ] **4.10 Gate.** Tag `v0.2.0-web` after the bundled component and motion showcase passes accessibility, performance, and functional checks. Keep the compiler preview milestones ahead of this release.
 
 **Acceptance gates:** spec §9.1-§9.8 web-relevant examples emitted and browser-verified; island budget enforced; ≥ 200 new tests; transfusion preserves state in scripted scenarios.
 
-**Hands off to Phase 5:** invalidation plan (consumed by native renderer), typed surface tree + property tables, token model.
+**Hands off to Phase 5:** typed surface tree, invalidation and motion plans, property tables, token model, and the web-tested component contracts.
 
 ---
 
-## Phase 5 — std::ui + Native GPU Renderer (4 weeks)
+## Phase 5 — Native GPU Renderer and UI Library Parity
 
-**Objective:** The GPUI-class native target: winit + wgpu tile renderer, skeleton layout, core widgets, design lints.
+**Objective:** Ship the native GPU renderer with the same bundled component and motion contracts as the web release. Re-estimate the phase after validating native widget and motion parity.
 
 **Exit demo:** The counter app runs native at 120 fps on an M-series MacBook Air (integrated GPU) with frame p95 < 8 ms; `necrosis preview` shows native and browser side-by-side, both live under transfusion.
 
@@ -283,7 +287,8 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 - [ ] **5.7 Accessibility.** Role tree → platform APIs (NSAccessibility first, AT-SPI next phase); `label:` enforcement wired to autopsy; VoiceOver smoke test checklist in `docs/a11y.md`.
 - [ ] **5.8 Design lints.** `necrosis_lint`: contrast (WCAG relative luminance; token pairs checked at definition per spec §9.7 — `W801 contrast 3.9:1 < 4.5:1 for token.ink on token.paper`), labels, off-token raw values, hit-target size. `autopsy --strict` promotes to errors. Tests: each lint has positive/negative goldens with exact message snapshots.
 - [ ] **5.9 `necrosis preview` (native + web).** Both live under transfusion (spec §9.11).
-- [ ] **5.10 Gate.** tag `v0.3.0-native-ui`; perf gates measured on real iGPU hardware, numbers recorded in `docs/perf/phase5.md`; review loop.
+- [ ] **5.10 Native motion parity.** Run the web showcase's surfaces on native. Verify the same component states, interrupted springs, staggered sequences, layout transitions, and reduced-motion behavior.
+- [ ] **5.11 Gate.** Tag `v0.3.0-native-ui` after native UI and motion parity. Measure the showcase on integrated GPU hardware and record the results in `docs/perf/phase5.md`.
 
 **Acceptance gates:** 120 fps + < 8 ms p95 + < 16 ms cold start on target hardware (M-series iGPU); ≥ 250 new tests; headless goldens green in CI; a11y smoke pass.
 
@@ -347,7 +352,7 @@ Sequenced by demand signals from the dogfood app; each is its own brainstorm →
 5. **WebGPU canvas backend** (spec §9.8 future row) — pixel-identical web target for app-like products; DOM stays default.
 6. **Self-hosted registry** — debride index with build-caching; only after adoption exists.
 7. **Text editing at depth** — multi-line Input, IME (§16.8), collaborative editing primitives.
-8. **Animation grammar** (§16.9) — spring/motion tokens; design pass with high-end-visual-design taste skills.
+8. **Advanced motion** — shader effects and more complex choreography build on the launch motion contract.
 
 ---
 

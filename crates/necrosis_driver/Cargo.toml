@@ -11,6 +11,8 @@ path = "src/main.rs"
 clap = { version = "=4.5.4", default-features = false, features = ["std", "help", "usage", "derive"] }
 necrosis_diags = { path = "../necrosis_diags" }
 necrosis_syntax = { path = "../necrosis_syntax" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_check = { path = "../necrosis_check" }
 
 [dev-dependencies]
 tempfile = "=3.8.1"

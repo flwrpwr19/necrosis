@@ -1,0 +1,15 @@
+[package]
+name = "necrosis_infer"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_syntax = { path = "../necrosis_syntax" }
+
+[dev-dependencies]
+proptest = "=1.4.0"

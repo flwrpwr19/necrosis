@@ -11,6 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 necrosis_diags = { path = "../crates/necrosis_diags" }
 necrosis_syntax = { path = "../crates/necrosis_syntax" }
+necrosis_resolve = { path = "../crates/necrosis_resolve" }
+necrosis_check = { path = "../crates/necrosis_check" }
 
 [workspace]
 resolver = "2"
@@ -18,6 +20,13 @@ resolver = "2"
 [[bin]]
 name = "fuzz_parse"
 path = "fuzz_targets/fuzz_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_check"
+path = "fuzz_targets/fuzz_check.rs"
 test = false
 doc = false
 bench = false

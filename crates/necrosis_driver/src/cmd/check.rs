@@ -3,14 +3,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use necrosis_diags::{Renderer, Severity, SourceMap};
+use necrosis_resolve::{query::Database, Module};
 use necrosis_syntax::parse_tome;
 
 use super::at_path;
 
-pub(crate) fn check(path: &Path, color: bool) -> io::Result<bool> {
+pub(crate) fn check(path: &Path, color: bool, syntax_only: bool) -> io::Result<bool> {
     let files = source_files(path)?;
     let mut sources = SourceMap::new();
     let mut lesions = Vec::new();
+    let mut database = Database::default();
+    let mut modules = Vec::new();
 
     for file in &files {
         let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
@@ -24,7 +27,23 @@ pub(crate) fn check(path: &Path, color: bool) -> io::Result<bool> {
             ));
         }
         let id = sources.add_file(&file.to_string_lossy(), &source);
-        lesions.extend(parse_tome(id, &source).lesions);
+        if syntax_only {
+            lesions.extend(parse_tome(id, &source).lesions);
+        } else {
+            let path = module_path(path, file)?;
+            database.set_source(id, &source);
+            modules.push(Module::new(id, path));
+        }
+    }
+
+    if !syntax_only {
+        let report = necrosis_check::check(&mut database, &modules);
+        let deferred_types = report.deferred_types.len();
+        let deferred_ownership = report.deferred_ownership.len();
+        if deferred_types != 0 || deferred_ownership != 0 {
+            eprintln!("note: semantic check incomplete ({deferred_types} deferred type regions, {deferred_ownership} deferred ownership bodies)");
+        }
+        lesions = report.lesions;
     }
 
     if !lesions.is_empty() {
@@ -43,6 +62,27 @@ pub(crate) fn check(path: &Path, color: bool) -> io::Result<bool> {
     Ok(!lesions
         .iter()
         .any(|lesion| lesion.severity == Severity::Error))
+}
+
+fn module_path(root: &Path, path: &Path) -> io::Result<Vec<String>> {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let relative = if relative.as_os_str().is_empty() {
+        Path::new(path.file_name().unwrap_or_default())
+    } else {
+        relative.strip_prefix("src").unwrap_or(relative)
+    };
+    let relative = relative.with_extension("");
+    relative
+        .iter()
+        .map(|part| {
+            part.to_str().map(str::to_owned).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} has a non-UTF-8 module path", path.display()),
+                )
+            })
+        })
+        .collect()
 }
 
 fn source_files(path: &Path) -> io::Result<Vec<PathBuf>> {

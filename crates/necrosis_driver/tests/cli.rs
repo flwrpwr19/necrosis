@@ -107,3 +107,70 @@ fn build_and_run_check_sources_and_clean_only_removes_target() {
         assert!(!stdout(&failed).contains("codegen"));
     }
 }
+
+#[test]
+fn check_reports_resolution_type_and_ownership_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (source, code) in [
+        ("rite main() { missing; }", "E101"),
+        ("rite main() { vessel x: int = true; }", "E201"),
+        (
+            "rite main() { vessel mut x = 1; vessel r = &mut x; x = 2; vessel _use = *r; }",
+            "E305",
+        ),
+        (
+            "rite take(x: ~str) {} rite main() { vessel x = ~\"x\"; take(x); take(x); }",
+            "E301",
+        ),
+    ] {
+        fs::write(root.join("main.nc"), source).unwrap();
+        let failed = run(root, &["check", "main.nc", "--no-color"]);
+        assert_eq!(failed.status.code(), Some(1), "{code}: {}", stderr(&failed));
+        assert!(stderr(&failed).contains(code), "{}", stderr(&failed));
+        if code == "E301" {
+            assert!(stderr(&failed).contains("reckoning:"));
+        }
+        let syntax = run(root, &["check", "--syntax-only", "main.nc"]);
+        assert!(syntax.status.success(), "{}", stderr(&syntax));
+        assert_eq!(stdout(&syntax), "0 lesions, 1 tome\n");
+    }
+}
+
+#[test]
+fn check_resolves_nested_tomes_under_the_project_source_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("src/util")).unwrap();
+    fs::write(
+        root.join("src/util/math.nc"),
+        "expose rite add(x: int) -> int { return x + 1; }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.nc"),
+        "graft util::math::add; rite main() -> int { return add(2); }",
+    )
+    .unwrap();
+    let checked = run(root, &["check", "."]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert_eq!(stdout(&checked), "0 lesions, 2 tomes\n");
+    assert!(stderr(&checked).is_empty(), "{}", stderr(&checked));
+}
+
+#[test]
+fn check_discloses_partial_semantic_coverage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("view.nc"), "surface View { Text(\"hello\") }").unwrap();
+    let checked = run(root, &["check", "view.nc"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert!(
+        stderr(&checked).contains("semantic check incomplete"),
+        "{}",
+        stderr(&checked)
+    );
+    let syntax = run(root, &["check", "view.nc", "--syntax-only"]);
+    assert!(syntax.status.success(), "{}", stderr(&syntax));
+    assert!(stderr(&syntax).is_empty(), "{}", stderr(&syntax));
+}

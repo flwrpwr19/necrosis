@@ -14,6 +14,18 @@ Positive `.nc` fixtures live in `crates/necrosis_syntax/tests/cases/positive/` a
 | `E002` | Unknown character |
 | `E003` | Invalid syntax or literal value |
 | `E004` | Malformed color literal |
+| `E101` | Unresolved name |
+| `E102` | Circular tome import |
+| `E103` | Use before declaration |
+| `E104` | Private name |
+| `E105` | Duplicate declaration |
+| `E201` | Invalid tissue constraint |
+| `E301` | Use after move |
+| `E302` | Use before initialization |
+| `E303` | Vessel was never read |
+| `E304` | Conflict with a shared loan |
+| `E305` | Conflict with an exclusive loan |
+| `E306` | Reference outlives its lender |
 | `E901` | CLI or filesystem error |
 
 The roadmap reserves `E0xxx` for syntax, `E1xxx` for resolution, `E2xxx` for types, `E3xxx` for borrowing, `E4xxx` for patterns, reactivity, and surfaces, and `W8xxx` for design lints. Diagnostic wording uses the pathology format in the language spec.
@@ -32,3 +44,17 @@ two-minute smoke completed 3,313,428 executions, and a subsequent run on the
 final parser source completed 250,000 executions. Both completed without
 crashes. The nightly and AddressSanitizer run requires the toolchain described
 in the [fuzzing guide](../fuzz/README.md).
+
+
+## Phase 1 release
+
+Use `./demo/phase1.sh` to see the multi-tome CLI check and its name, type,
+and move diagnostics. The [core conformance tests](../crates/necrosis_check/tests/phase1.rs)
+check the Phase 1 portions of spec §§3–5 with no deferred regions. The
+ownership suite includes 45 negative goldens for diagnostic codes,
+statement spans, and related locations. Phase 2 covers the examples
+that require user-defined enums, bounded generics, destructuring,
+`derive Copy`, or explicit lifetime regions.
+
+Run the [check benchmark](perf/phase1.md) and the [semantic fuzz target](../fuzz/README.md)
+before tagging compiler releases that change the semantic pipeline.

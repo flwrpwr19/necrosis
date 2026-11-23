@@ -1,4 +1,4 @@
-//! Phase 0 command-line driver.
+//! Necrosis command-line driver.
 
 #![deny(unsafe_code)]
 
@@ -17,9 +17,10 @@ fn main() -> ExitCode {
     let color = !cli.no_color && io::stdout().is_terminal();
     let result = match cli.command {
         Command::New { dir } => cmd::new::scaffold(&dir).map(|()| true),
-        Command::Check { path } | Command::Run { path } => cmd::check::check(&path, color),
+        Command::Check { path, syntax_only } => cmd::check::check(&path, color, syntax_only),
+        Command::Run { path } => cmd::check::check(&path, color, true),
         Command::Build { path } => {
-            let result = cmd::check::check(&path, color);
+            let result = cmd::check::check(&path, color, true);
             if matches!(result, Ok(true)) {
                 println!("build: codegen lands in Phase 3 (first pulse)");
             }

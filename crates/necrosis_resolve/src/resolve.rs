@@ -1,0 +1,389 @@
+//! Project-level declaration and import resolution.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use necrosis_diags::{FileId, Lesion, Severity, Span};
+use necrosis_syntax::ParseResult;
+
+use crate::query::{Database, Import, SymbolKind};
+use crate::scope::Scope;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module {
+    pub file: FileId,
+    pub path: Vec<String>,
+}
+
+impl Module {
+    pub fn new(file: FileId, path: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            file,
+            path: path.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// An index into the definitions of one resolution result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SymbolId(pub usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Symbol(SymbolId),
+    Module(FileId),
+    Builtin(&'static str),
+}
+
+#[derive(Debug)]
+pub struct Definition {
+    pub name: String,
+    pub span: Span,
+    pub kind: Option<SymbolKind>,
+}
+
+/// A resolved name occurrence. The span is the nearest enclosing AST node
+/// when the syntax tree has no separate span for the expression.
+#[derive(Debug)]
+pub struct Reference {
+    pub path: Vec<String>,
+    pub span: Span,
+    pub target: Target,
+}
+
+/// Semantic inputs for the type checker. References follow AST traversal order.
+#[derive(Debug, Default)]
+pub struct Resolved {
+    pub tomes: Vec<(FileId, Arc<ParseResult>)>,
+    pub definitions: Vec<Definition>,
+    pub references: Vec<Reference>,
+    pub lesions: Vec<Lesion>,
+    pub visibility: BTreeMap<u32, BTreeMap<String, Target>>,
+}
+
+impl Resolved {
+    #[must_use]
+    pub fn exports(&self, file: FileId) -> &BTreeMap<String, Target> {
+        static EMPTY: BTreeMap<String, Target> = BTreeMap::new();
+        self.visibility.get(&file.0).unwrap_or(&EMPTY)
+    }
+
+    pub(crate) fn define(&mut self, name: &str, span: Span, kind: Option<SymbolKind>) -> Target {
+        let id = SymbolId(self.definitions.len());
+        self.definitions.push(Definition {
+            name: name.into(),
+            span,
+            kind,
+        });
+        Target::Symbol(id)
+    }
+
+    pub(crate) fn lesion(&mut self, code: &str, span: Span, message: String, reckoning: Vec<Span>) {
+        self.lesions.push(Lesion {
+            severity: Severity::Error,
+            code: code.into(),
+            span,
+            message,
+            cause: None,
+            reckoning,
+            prognosis: None,
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Binding {
+    pub(crate) target: Target,
+    pub(crate) span: Span,
+    pub(crate) exported: bool,
+}
+
+pub(crate) type Tables = BTreeMap<u32, BTreeMap<String, Binding>>;
+
+pub(crate) fn member(tables: &Tables, target: Target, name: &str) -> Result<Target, Option<Span>> {
+    match target {
+        Target::Module(file) => match tables.get(&file.0).and_then(|table| table.get(name)) {
+            Some(binding) if binding.exported => Ok(binding.target),
+            Some(binding) => Err(Some(binding.span)),
+            None => Err(None),
+        },
+        Target::Builtin(parent) => builtin_member(parent, name).ok_or(None),
+        Target::Symbol(_) => Err(None),
+    }
+}
+
+pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
+    let names: &[&str] = match parent {
+        "std" => &[
+            "io",
+            "fmt",
+            "collections",
+            "ui",
+            "math",
+            "mem",
+            "ops",
+            "cmp",
+            "text",
+            "str",
+            "option",
+            "result",
+            "iter",
+        ],
+        "io" => &[
+            "println",
+            "eprintln",
+            "print",
+            "read_line",
+            "read_to_string",
+            "write",
+        ],
+        "fmt" => &["format", "display"],
+        "collections" => &["Vec", "Map", "Set", "Queue"],
+        "Vec" if name == "new" => return Some(Target::Builtin("Vec::new")),
+        "Map" | "Set" | "Queue" => &["new"],
+        "ui" => &[
+            "show", "Text", "Button", "Row", "Column", "Grid", "Scroll", "Overlay", "Spacer",
+            "Input",
+        ],
+        _ => &[],
+    };
+    names
+        .iter()
+        .copied()
+        .find(|item| *item == name)
+        .map(Target::Builtin)
+}
+
+pub(crate) fn missing(result: &mut Resolved, path: &[String], span: Span, private: Option<Span>) {
+    let name = path.join("::");
+    if let Some(declaration) = private {
+        result.lesion(
+            "E104",
+            span,
+            format!("name `{name}` is private"),
+            vec![declaration],
+        );
+    } else {
+        result.lesion(
+            "E101",
+            span,
+            format!("unresolved name `{name}`"),
+            Vec::new(),
+        );
+    }
+}
+
+struct Edge<'a> {
+    import: &'a Import,
+    base: Option<Target>,
+    suffix: &'a [String],
+}
+
+fn edges<'a>(imports: &'a [Import], paths: &BTreeMap<Vec<String>, FileId>) -> Vec<Edge<'a>> {
+    imports
+        .iter()
+        .map(|import| {
+            let local = (1..=import.path.len()).rev().find_map(|count| {
+                paths
+                    .get(&import.path[..count])
+                    .map(|&file| (Target::Module(file), count))
+            });
+            let base = local.or_else(|| {
+                (import.path.first().is_some_and(|part| part == "std"))
+                    .then_some((Target::Builtin("std"), 1))
+            });
+            Edge {
+                import,
+                base: base.map(|(target, _)| target),
+                suffix: &import.path[base.map_or(0, |(_, count)| count)..],
+            }
+        })
+        .collect()
+}
+
+fn insert(
+    table: &mut BTreeMap<String, Binding>,
+    name: &str,
+    binding: Binding,
+    result: &mut Resolved,
+) {
+    match table.entry(name.into()) {
+        std::collections::btree_map::Entry::Occupied(previous) => result.lesion(
+            "E105",
+            binding.span,
+            format!("duplicate declaration of `{name}`"),
+            vec![previous.get().span],
+        ),
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(binding);
+        }
+    }
+}
+
+/// Visit dependencies before their importers. A stack entry records the edge
+/// used to reach the file so cycles retain the original import spans.
+fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, result: &mut Resolved) {
+    let mut done = BTreeSet::new();
+    let mut active = BTreeSet::new();
+
+    for &root in edges.keys() {
+        if done.contains(&root) {
+            continue;
+        }
+        let mut stack = vec![(root, 0, None)];
+        active.insert(root);
+        while let Some((file, next, _)) = stack.last_mut() {
+            let current = *file;
+            let Some(edge) = edges[&current].get(*next) else {
+                active.remove(&current);
+                done.insert(current);
+                stack.pop();
+                continue;
+            };
+            let dependency = match edge.base {
+                Some(Target::Module(file)) => Some(file.0),
+                _ => None,
+            };
+            if let Some(dep) = dependency {
+                if active.contains(&dep) {
+                    *next += 1;
+                    let reckoning = stack
+                        .iter()
+                        .skip_while(|(file, _, _)| *file != dep)
+                        .skip(1)
+                        .filter_map(|(_, _, via)| *via)
+                        .collect();
+                    result.lesion(
+                        "E102",
+                        edge.import.span,
+                        "circular tome import".into(),
+                        reckoning,
+                    );
+                    continue;
+                }
+                if !done.contains(&dep) {
+                    active.insert(dep);
+                    stack.push((dep, 0, Some(edge.import.span)));
+                    continue;
+                }
+            }
+            *next += 1;
+            let target = edge.base.ok_or(None).and_then(|base| {
+                edge.suffix
+                    .iter()
+                    .try_fold(base, |target, part| member(tables, target, part))
+            });
+            let import = edge.import;
+            match target {
+                Ok(target) => {
+                    let name = import.alias.as_ref().or_else(|| import.path.last());
+                    if let Some(name) = name {
+                        insert(
+                            tables.entry(current).or_default(),
+                            name,
+                            Binding {
+                                target,
+                                span: import.span,
+                                exported: import.reexported,
+                            },
+                            result,
+                        );
+                    }
+                }
+                Err(private) => {
+                    missing(result, &import.path, import.span, private);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
+    let mut result = Resolved::default();
+    let graph = db.tome_graph();
+    let mut tables = Tables::new();
+    let mut paths = BTreeMap::new();
+
+    for module in modules {
+        let Some(parse) = db.parse(module.file) else {
+            continue;
+        };
+        if tables.contains_key(&module.file.0) {
+            continue;
+        }
+        let file = module.file;
+        let span = Span {
+            file,
+            start: 0,
+            end: 0,
+        };
+        match paths.entry(module.path.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => result.lesion(
+                "E105",
+                span,
+                format!("duplicate tome path `{}`", module.path.join("::")),
+                vec![Span {
+                    file: *entry.get(),
+                    ..span
+                }],
+            ),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(file);
+            }
+        }
+        result.lesions.extend(parse.lesions.iter().cloned());
+        result.tomes.push((file, parse));
+        let table = tables.entry(file.0).or_default();
+        if let Some(symbols) = db.symbols(file) {
+            for symbol in symbols.iter() {
+                let target = result.define(&symbol.name, symbol.span, Some(symbol.kind));
+                insert(
+                    table,
+                    &symbol.name,
+                    Binding {
+                        target,
+                        span: symbol.span,
+                        exported: symbol.exported,
+                    },
+                    &mut result,
+                );
+            }
+        }
+    }
+
+    let edges = tables
+        .keys()
+        .map(|&file| (file, edges(graph.imports(FileId(file)), &paths)))
+        .collect();
+    bind_imports(&edges, &mut tables, &mut result);
+    result.visibility = tables
+        .iter()
+        .map(|(&file, table)| {
+            (
+                file,
+                table
+                    .iter()
+                    .filter(|(_, binding)| binding.exported)
+                    .map(|(name, binding)| (name.clone(), binding.target))
+                    .collect(),
+            )
+        })
+        .collect();
+
+    let tomes = std::mem::take(&mut result.tomes);
+    for (file, parsed) in &tomes {
+        if parsed
+            .lesions
+            .iter()
+            .any(|lesion| lesion.severity == Severity::Error)
+        {
+            continue;
+        }
+        Scope::new(*file, &tables, &mut result).walk(&parsed.tome);
+    }
+    result.tomes = tomes;
+    result
+        .lesions
+        .sort_by_key(|lesion| (lesion.span.file.0, lesion.span.start));
+    result
+}

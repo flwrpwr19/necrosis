@@ -8,7 +8,8 @@ fn precedence_and_associativity() {
     let TomeItem::Rite(rite) = &result.tome.items[0].node else {
         panic!("expected rite")
     };
-    let Stmt::Expr(Expr::Binary(BinOp::Assign, a, rhs)) = &rite.body.as_ref().unwrap().stmts[0]
+    let Stmt::Expr(Expr::Binary(BinOp::Assign, a, rhs)) =
+        &rite.body.as_ref().unwrap().stmts[0].node
     else {
         panic!("expected assignment")
     };
@@ -33,8 +34,15 @@ fn recovers_at_statement_and_tome_boundaries() {
         panic!("expected rite")
     };
     assert_eq!(
-        first.body.as_ref().unwrap().stmts,
-        [Stmt::Return(Some(Expr::Int(42)))]
+        first
+            .body
+            .as_ref()
+            .unwrap()
+            .stmts
+            .iter()
+            .map(|stmt| &stmt.node)
+            .collect::<Vec<_>>(),
+        [&Stmt::Return(Some(Expr::Int(42)))]
     );
     for (lesion, unexpected) in result.lesions.iter().zip([";", "::"]) {
         assert_eq!(lesion.code, "E003");

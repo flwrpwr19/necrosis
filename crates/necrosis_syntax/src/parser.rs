@@ -6,7 +6,8 @@ use crate::ast::{
     AmbientStmt, Arm, BinOp, Block, DerivedDecl, ElementExpr, Expr, FieldDecl, ForStmt, FossilDecl,
     GenericParam, GraftDecl, GraftItem, GraftStmt, IfExpr, ImplBlock, MatchExpr, Param, Pattern,
     Property, RiteDecl, Spanned, Stmt, SurfaceBody, SurfaceDecl, SurfaceItem, TissueDecl,
-    TokenDecl, TokenVariant, Tome, TomeItem, Type, UnaryOp, VesselDecl, WhenBlock, WhileStmt,
+    TokenDecl, TokenVariant, Tome, TomeItem, Type, TypeAlias, UnaryOp, VesselDecl, WhenBlock,
+    WhileStmt,
 };
 use crate::lexer::lex;
 use crate::token::{Token, TokenKind};
@@ -31,6 +32,11 @@ pub fn parse_tome(file: FileId, src: &str) -> ParseResult {
         tome,
         lesions: parser.lesions,
     }
+}
+
+enum BlockPart {
+    Statement(Stmt),
+    Tail(Spanned<Expr>),
 }
 
 struct Parser {
@@ -77,7 +83,7 @@ impl Parser {
         let start = self.current_span().start;
         let node = match self.peek_kind() {
             Some(TokenKind::Rite) => self.parse_rite_decl().map(TomeItem::Rite),
-            Some(TokenKind::Tissue) => self.parse_tissue_decl().map(TomeItem::Tissue),
+            Some(TokenKind::Tissue) => self.parse_tissue_decl(),
             Some(TokenKind::Graft) => self.parse_graft(),
 
             Some(TokenKind::Impl) => self.parse_impl_block().map(TomeItem::Impl),
@@ -142,7 +148,7 @@ impl Parser {
         })
     }
 
-    fn parse_tissue_decl(&mut self) -> Option<TissueDecl> {
+    fn parse_tissue_decl(&mut self) -> Option<TomeItem> {
         let node_start = self.current_span().start;
         self.expect(TokenKind::Tissue)?;
         let name = self.expect_ident()?;
@@ -152,6 +158,17 @@ impl Parser {
         } else {
             Vec::new()
         };
+
+        if self.eat(TokenKind::Assign) {
+            let ty = self.parse_type()?;
+            self.expect(TokenKind::Semi)?;
+            return Some(TomeItem::TypeAlias(TypeAlias {
+                name,
+                generics,
+                ty,
+                span: self.span_from(node_start),
+            }));
+        }
 
         self.expect(TokenKind::LBrace)?;
         let mut fields = Vec::new();
@@ -175,12 +192,12 @@ impl Parser {
         self.expect(TokenKind::RBrace)?;
 
         let span = self.span_from(node_start);
-        Some(TissueDecl {
+        Some(TomeItem::Tissue(TissueDecl {
             name,
             generics,
             fields,
             span,
-        })
+        }))
     }
 
     fn parse_graft(&mut self) -> Option<TomeItem> {
@@ -917,24 +934,35 @@ impl Parser {
         let start = self.current_span().start;
         self.expect(TokenKind::LBrace)?;
         let mut stmts = Vec::new();
+        let mut tail = None;
         while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
             if self.starts_tome_only_item() {
                 break;
             }
             let before = self.position;
-            if let Some(stmt) = self.parse_stmt(allow_tail) {
-                stmts.push(stmt);
-            } else {
-                if self.position == before && self.peek_kind() != Some(TokenKind::RBrace) {
-                    self.bump();
+            let part_start = self.current_span().start;
+            match self.parse_block_part(allow_tail) {
+                Some(BlockPart::Statement(node)) => stmts.push(Spanned {
+                    node,
+                    span: self.span_from(part_start),
+                }),
+                Some(BlockPart::Tail(expr)) => {
+                    tail = Some(Box::new(expr));
+                    break;
                 }
-                self.synchronize_statement();
+                None => {
+                    if self.position == before && self.peek_kind() != Some(TokenKind::RBrace) {
+                        self.bump();
+                    }
+                    self.synchronize_statement();
+                }
             }
         }
         self.expect(TokenKind::RBrace)?;
 
         Some(Block {
             stmts,
+            tail,
             span: Span {
                 file: self.file,
                 start,
@@ -1406,8 +1434,9 @@ impl Parser {
         })
     }
 
-    fn parse_stmt(&mut self, allow_tail: bool) -> Option<Stmt> {
-        match self.peek_kind() {
+    fn parse_block_part(&mut self, allow_tail: bool) -> Option<BlockPart> {
+        let start = self.current_span().start;
+        let stmt = match self.peek_kind() {
             Some(TokenKind::Vessel) => self.parse_vessel_decl().map(Stmt::Let),
             Some(TokenKind::Fossil) => self.parse_fossil_decl().map(Stmt::Fossil),
             Some(TokenKind::Return) => {
@@ -1420,10 +1449,16 @@ impl Parser {
                 self.expect(TokenKind::Semi)?;
                 Some(Stmt::Return(value))
             }
-            Some(TokenKind::If) => self.parse_if_expr().map(Stmt::If),
+            Some(TokenKind::If) => {
+                let value = self.parse_if_expr()?;
+                return Some(self.control_flow_part(start, allow_tail, Stmt::If(value)));
+            }
             Some(TokenKind::While) => self.parse_while_stmt().map(Stmt::While),
             Some(TokenKind::For) => self.parse_for_stmt().map(Stmt::For),
-            Some(TokenKind::Match) => self.parse_match_expr().map(Stmt::Match),
+            Some(TokenKind::Match) => {
+                let value = self.parse_match_expr()?;
+                return Some(self.control_flow_part(start, allow_tail, Stmt::Match(value)));
+            }
             Some(TokenKind::Break) => {
                 self.bump();
                 let value = if self.peek_kind() == Some(TokenKind::Semi) {
@@ -1441,12 +1476,32 @@ impl Parser {
             }
             _ => {
                 let expr = self.parse_expr()?;
-                if !allow_tail || self.peek_kind() != Some(TokenKind::RBrace) {
-                    self.expect(TokenKind::Semi)?;
+                if allow_tail && self.peek_kind() == Some(TokenKind::RBrace) {
+                    return Some(BlockPart::Tail(Spanned {
+                        node: expr,
+                        span: self.span_from(start),
+                    }));
                 }
+                self.expect(TokenKind::Semi)?;
                 Some(Stmt::Expr(expr))
             }
+        }?;
+        Some(BlockPart::Statement(stmt))
+    }
+
+    fn control_flow_part(&mut self, start: u32, allow_tail: bool, stmt: Stmt) -> BlockPart {
+        if self.eat(TokenKind::Semi) || !allow_tail || self.peek_kind() != Some(TokenKind::RBrace) {
+            return BlockPart::Statement(stmt);
         }
+        let node = match stmt {
+            Stmt::If(value) => Expr::If(value),
+            Stmt::Match(value) => Expr::Match(value),
+            _ => return BlockPart::Statement(stmt),
+        };
+        BlockPart::Tail(Spanned {
+            node,
+            span: self.span_from(start),
+        })
     }
 
     fn parse_if_expr(&mut self) -> Option<IfExpr> {

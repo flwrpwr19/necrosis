@@ -56,6 +56,8 @@ The Grid Rot palette ships as the default token set of `std::ui`. Every Necrosis
 
 ## 2. Language Design Goals
 
+Necrosis is a programming language for native desktop applications and websites. Functions, types, and modules define application logic. Declarative surfaces, reactive state, and design tokens describe the interface in the same language. The compilation targets include native desktop binaries and websites built with HTML, CSS, and WebAssembly.
+
 1. **Minimal surface area.** Small syntax. No hidden complexity.
 2. **Explicit decay.** All resources have a visible lifecycle. Memory, handles, references — nothing is implicit.
 3. **Static by default.** Compile-time safety over runtime flexibility.
@@ -117,9 +119,11 @@ vessel count: pulse[int] = pulse(0);
 ### 3.3 Reference Tissues
 
 ```necrosis
-vessel owned: ~str = ~"hello";      // owned (heap)
-vessel borrowed: &str = &owned;     // immutable borrow
+vessel mut owned: ~str = ~"hello";     // owned (heap)
+vessel borrowed: &str = &owned;        // immutable borrow
+io::println(*borrowed);                // last use of the immutable borrow
 vessel mutable: &mut str = &mut owned; // mutable borrow
+*mutable = "updated";
 ```
 
 Borrow rules (enforced at compile time):
@@ -497,7 +501,7 @@ match scores.get("alice") {
 
 ## 9. Front-End Layer (Surface Model)
 
-Necrosis treats UI as a first-class language layer, not a library. Three commitments define it:
+Necrosis has a first-class UI language layer and a bundled component library, `std::ui`. The compiler checks and lowers surfaces. The library supplies the components and motion primitives used to build them. Three commitments define the compiler layer:
 
 1. **The compiler owns the view tree.** Surfaces are parsed into a typed tree, checked against token and property tables, and optimized from full knowledge of their structure. No macros, no runtime reflection.
 2. **Reactivity is static.** Dependencies between state and view are computed at compile time. No virtual DOM, no diffing, no manual memoization.
@@ -685,6 +689,63 @@ GPUI-class native rendering and Makepad-class iGPU behavior are the reference po
 ### 9.11 Preview
 
 `necrosis preview` opens the running surface tree in a native window and, for the web backend, in a browser simultaneously. Both stay live under transfusion, so designers and developers see the same truth.
+
+
+### 9.12 First-release UI library
+
+Ship `std::ui` with the first app-ready web release. The first native desktop
+release ships the same component and motion contract. The library ships with
+the toolchain and uses ordinary surfaces, functions, and tokens so developers
+can extend it in Necrosis. Compiler bootstrap releases can precede this gate.
+
+The initial library includes layout, text, input, buttons, lists, dialogs,
+overlays, and scroll containers. The same component contracts cover keyboard
+and pointer input, focus, disabled states, and accessible names.
+
+`std::ui::anatomy` bundles the official Grid Rot components, motion presets,
+and examples for a mature audience. Give its public API a dark, graphic
+medical vocabulary. Keep ordinary semantic roles and developer-provided
+labels available to assistive technology. Effects, copy, and colors come
+from replaceable tokens and presets so developers can set their app's
+visual tone.
+
+Provisional anatomy names for the first showcase:
+
+| Name | Role |
+| --- | --- |
+| `Clamp` | Button with press, focus, and disabled states |
+| `Cavity` | Layout container for nested surfaces |
+| `Membrane` | Dismissible modal overlay that manages focus |
+| `Suture` | Spring that follows a changing target |
+| `Incision` | Clipped reveal between views |
+| `Hemorrhage` | Masked spill effect for an accent or transition |
+| `NecroticBloom` | Layered opacity and distortion effect for a reveal |
+
+### 9.13 Motion
+
+Launch motion is part of the library contract. Support state transitions,
+keyframes, springs, parallel and sequential timelines, staggered children,
+and layout transitions for items that enter, leave, or change position.
+A transition can retarget mid-flight. It starts from the current rendered
+value, and springs carry their current velocity into the new target.
+
+Surfaces use typed values and motion tokens for durations, easing, and
+springs. The compiler lowers animation intent into the shared surface plan.
+Start with transform, opacity, color, and clipping. Effects that need
+expensive painting must have a bounded implementation. Static web content
+remains readable before any interactive region starts, and web motion uses
+CSS where it can express the same behavior. Native motion uses the retained
+renderer and stops scheduling frames once effects finish.
+
+Keyboard focus, hit testing, and accessible labels remain functional while
+components move. Reduced-motion mode replaces large movement and decorative
+effects with brief fades or immediate state changes. State changes and
+completion callbacks retain their meaning in both modes.
+
+The launch showcase must exercise an interruptible spring, a staggered
+keyframe sequence, and a layout transition. Verify normal and reduced
+motion on web first and again on native. Measure the showcase against the
+performance targets in §9.9.
 
 ---
 
@@ -1040,6 +1101,7 @@ program         = { tome_item };
 
 tome_item       = rite_decl
                 | tissue_decl
+                | type_alias
                 | graft_decl
                 | impl_block
                 | expose_stmt
@@ -1053,6 +1115,7 @@ tome_item       = rite_decl
 rite_decl       = "rite", ident, [generic_params], "(", [param_list], ")", ["->", tissue], block;
 
 tissue_decl     = "tissue", ident, [generic_params], "{", { field_decl }, "}";
+type_alias      = "tissue", ident, [generic_params], "=", tissue, ";";
 
 field_decl      = ident, ":", tissue, ",";
 
@@ -1188,7 +1251,7 @@ Property names inside `surface_item` resolve against the property table of the e
 6. **Macros:** Hygienic macro system or defer? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
 7. **Cross-compile:** Initial targets: Linux x64, macOS ARM64, Windows x64? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
 8. **Text input & IME:** Editing-grade text field with IME support on the native GPU backend — Phase 5 scope or deferred?
-9. **Animation:** Declarative transitions and spring tokens — extend the token system, or a separate motion grammar?
+9. **Motion syntax:** The launch contract is defined in §9.13. The property and timeline syntax still needs design and prototype validation.
 10. **WebGPU canvas backend:** Timeline for the pixel-identical web target alongside the DOM/CSS emitter?
 
 ---

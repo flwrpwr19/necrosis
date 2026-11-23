@@ -186,6 +186,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
+name = "necrosis_borrow"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_infer",
+ "necrosis_resolve",
+ "necrosis_syntax",
+]
+
+[[package]]
+name = "necrosis_check"
+version = "0.1.0"
+dependencies = [
+ "necrosis_borrow",
+ "necrosis_diags",
+ "necrosis_infer",
+ "necrosis_resolve",
+]
+
+[[package]]
 name = "necrosis_diags"
 version = "0.1.0"
 
@@ -194,9 +214,33 @@ name = "necrosis_driver"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "necrosis_check",
  "necrosis_diags",
+ "necrosis_resolve",
  "necrosis_syntax",
  "tempfile",
+]
+
+[[package]]
+name = "necrosis_infer"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_resolve",
+ "necrosis_syntax",
+ "proptest",
+]
+
+[[package]]
+name = "necrosis_motion"
+version = "0.1.0"
+
+[[package]]
+name = "necrosis_resolve"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_syntax",
 ]
 
 [[package]]
