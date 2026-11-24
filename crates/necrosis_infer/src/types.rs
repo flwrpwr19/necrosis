@@ -13,6 +13,13 @@ pub enum Ty {
         owner: SymbolId,
         name: String,
     },
+    /// An associated tissue selected by a receiver's graft bound.
+    Projection {
+        graft: SymbolId,
+        receiver: Box<Self>,
+        args: Box<[Self]>,
+        name: Box<str>,
+    },
     Int,
     Float,
     Bool,
@@ -28,6 +35,7 @@ pub enum Ty {
     Array(Box<Self>, u64),
     Slice(Box<Self>),
     Vec(Box<Self>),
+    Map(Box<Self>, Box<Self>),
     Range(Box<Self>),
     Pulse(Box<Self>),
     Option(Box<Self>),
@@ -43,17 +51,22 @@ pub enum Ty {
 
 impl Ty {
     pub(crate) fn children(&self) -> impl Iterator<Item = &Self> {
-        let first = if let Self::Result(ok, _) = self {
+        let first = if let Self::Result(ok, _)
+        | Self::Map(ok, _)
+        | Self::Projection { receiver: ok, .. } = self
+        {
             Some(ok.as_ref())
         } else {
             None
         };
         let (items, tail): (&[Self], Option<&Self>) = match self {
             Self::Tuple(items) | Self::Named(_, items) => (items, None),
+            Self::Projection { args, .. } => (args, None),
             Self::Function(params, ret) => (params, Some(ret)),
             Self::Array(inner, _)
             | Self::Slice(inner)
             | Self::Vec(inner)
+            | Self::Map(_, inner)
             | Self::Range(inner)
             | Self::Option(inner)
             | Self::Pulse(inner)
@@ -69,12 +82,24 @@ impl Ty {
         match self {
             Self::Tuple(items) => Self::Tuple(items.iter().map(map).collect()),
             Self::Named(id, items) => Self::Named(*id, items.iter().map(map).collect()),
+            Self::Projection {
+                graft,
+                receiver,
+                args,
+                name,
+            } => Self::Projection {
+                graft: *graft,
+                receiver: Box::new(map(receiver)),
+                args: args.iter().map(map).collect(),
+                name: name.clone(),
+            },
             Self::Function(params, ret) => {
                 Self::Function(params.iter().map(&mut map).collect(), Box::new(map(ret)))
             }
             Self::Array(inner, size) => Self::Array(Box::new(map(inner)), *size),
             Self::Slice(inner) => Self::Slice(Box::new(map(inner))),
             Self::Vec(inner) => Self::Vec(Box::new(map(inner))),
+            Self::Map(key, value) => Self::Map(Box::new(map(key)), Box::new(map(value))),
             Self::Range(inner) => Self::Range(Box::new(map(inner))),
             Self::Pulse(inner) => Self::Pulse(Box::new(map(inner))),
             Self::Option(inner) => Self::Option(Box::new(map(inner))),
@@ -94,6 +119,7 @@ impl std::fmt::Display for Ty {
         match self {
             Self::Var(var) => write!(f, "?{}", var.0),
             Self::Parameter { name, .. } => f.write_str(name),
+            Self::Projection { receiver, name, .. } => write!(f, "{receiver}::{name}"),
             Self::Int => f.write_str("int"),
             Self::Float => f.write_str("float"),
             Self::Bool => f.write_str("bool"),
@@ -116,6 +142,7 @@ impl std::fmt::Display for Ty {
             Self::Array(inner, len) => write!(f, "[{inner}; {len}]"),
             Self::Slice(inner) => write!(f, "[{inner}]"),
             Self::Vec(inner) => write!(f, "Vec[{inner}]"),
+            Self::Map(key, value) => write!(f, "Map[{key}, {value}]"),
             Self::Range(inner) => write!(f, "range[{inner}]"),
             Self::Pulse(inner) => write!(f, "pulse[{inner}]"),
             Self::Option(inner) => write!(f, "Option[{inner}]"),

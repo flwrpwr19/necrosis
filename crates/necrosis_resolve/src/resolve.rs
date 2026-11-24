@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use necrosis_diags::{FileId, Lesion, Severity, Span};
-use necrosis_syntax::ParseResult;
+use necrosis_syntax::{ParseResult, TomeItem};
 
 use crate::query::{Database, Import, SymbolKind};
 use crate::scope::Scope;
@@ -31,6 +31,7 @@ pub struct SymbolId(pub usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Symbol(SymbolId),
+    Variant { tissue: SymbolId, ordinal: usize },
     Module(FileId),
     Builtin(&'static str),
 }
@@ -58,6 +59,7 @@ pub struct Resolved {
     pub definitions: Vec<Definition>,
     pub references: Vec<Reference>,
     pub lesions: Vec<Lesion>,
+    pub(crate) enum_members: BTreeMap<usize, BTreeMap<String, usize>>,
     pub visibility: BTreeMap<u32, BTreeMap<String, Target>>,
 }
 
@@ -100,7 +102,12 @@ pub(crate) struct Binding {
 
 pub(crate) type Tables = BTreeMap<u32, BTreeMap<String, Binding>>;
 
-pub(crate) fn member(tables: &Tables, target: Target, name: &str) -> Result<Target, Option<Span>> {
+pub(crate) fn member(
+    tables: &Tables,
+    enum_members: &BTreeMap<usize, BTreeMap<String, usize>>,
+    target: Target,
+    name: &str,
+) -> Result<Target, Option<Span>> {
     match target {
         Target::Module(file) => match tables.get(&file.0).and_then(|table| table.get(name)) {
             Some(binding) if binding.exported => Ok(binding.target),
@@ -108,7 +115,12 @@ pub(crate) fn member(tables: &Tables, target: Target, name: &str) -> Result<Targ
             None => Err(None),
         },
         Target::Builtin(parent) => builtin_member(parent, name).ok_or(None),
-        Target::Symbol(_) => Err(None),
+        Target::Symbol(tissue) => enum_members
+            .get(&tissue.0)
+            .and_then(|members| members.get(name))
+            .map(|&ordinal| Target::Variant { tissue, ordinal })
+            .ok_or(None),
+        Target::Variant { .. } => Err(None),
     }
 }
 
@@ -138,9 +150,15 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
             "write",
         ],
         "fmt" => &["format", "display"],
+        "option" => &["Option"],
+        "result" => &["Result"],
+        "Option" => &["Some", "None"],
+        "Result" => &["Ok", "Err"],
         "collections" => &["Vec", "Map", "Set", "Queue"],
         "Vec" if name == "new" => return Some(Target::Builtin("Vec::new")),
-        "Map" | "Set" | "Queue" => &["new"],
+        "Map" if name == "new" => return Some(Target::Builtin("Map::new")),
+        "Set" | "Queue" => &["new"],
+        "ui" if name == "spawn" => return Some(Target::Builtin("ui::spawn")),
         "ui" => &[
             "show", "Text", "Button", "Row", "Column", "Grid", "Scroll", "Overlay", "Spacer",
             "Input",
@@ -269,9 +287,9 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
             }
             *next += 1;
             let target = edge.base.ok_or(None).and_then(|base| {
-                edge.suffix
-                    .iter()
-                    .try_fold(base, |target, part| member(tables, target, part))
+                edge.suffix.iter().try_fold(base, |target, part| {
+                    member(tables, &result.enum_members, target, part)
+                })
             });
             let import = edge.import;
             match target {
@@ -295,6 +313,50 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
                 }
             }
         }
+    }
+}
+
+fn register_enums(tables: &Tables, result: &mut Resolved) {
+    let mut duplicates = Vec::new();
+    for (file, parsed) in &result.tomes {
+        for item in &parsed.tome.items {
+            let (node, _) = crate::query::unwrap_export(&item.node);
+            let TomeItem::Enum(decl) = node else {
+                continue;
+            };
+            let Some(binding) = tables[&file.0].get(&decl.name) else {
+                continue;
+            };
+            let Target::Symbol(id) = binding.target else {
+                continue;
+            };
+            if binding.span != item.span {
+                continue;
+            }
+            let members = result.enum_members.entry(id.0).or_default();
+            for (ordinal, variant) in decl.variants.iter().enumerate() {
+                match members.entry(variant.name.clone()) {
+                    std::collections::btree_map::Entry::Occupied(previous) => {
+                        duplicates.push((
+                            variant.name.clone(),
+                            variant.span,
+                            decl.variants[*previous.get()].span,
+                        ));
+                    }
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(ordinal);
+                    }
+                }
+            }
+        }
+    }
+    for (name, span, previous) in duplicates {
+        result.lesion(
+            "E105",
+            span,
+            format!("duplicate variant `{name}`"),
+            vec![previous],
+        );
     }
 }
 
@@ -351,6 +413,7 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
         }
     }
 
+    register_enums(&tables, &mut result);
     let edges = tables
         .keys()
         .map(|&file| (file, edges(graph.imports(FileId(file)), &paths)))

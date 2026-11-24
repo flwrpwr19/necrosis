@@ -1,10 +1,10 @@
 //! Lower named fields and indexed storage to ownership places.
 
 use necrosis_diags::Span;
-use necrosis_infer::Ty;
-use necrosis_syntax::Expr;
+use necrosis_infer::{MethodReceiver, Ty};
+use necrosis_syntax::{Expr, UnaryOp};
 
-use super::{copy_type, BindingId, EventKind, Loan, Lower};
+use super::{carries_loan, BindingId, EventKind, Loan, Lower};
 
 struct Place {
     binding: BindingId,
@@ -67,6 +67,18 @@ impl Lower<'_> {
                 place.indexed = true;
                 Ok(place)
             }
+            Expr::Unary(UnaryOp::Deref, inner) => {
+                let mut place = self.projected(inner, span)?;
+                match place.ty {
+                    Ty::Ref { inner, .. } => {
+                        place.indirect = true;
+                        place.ty = *inner;
+                    }
+                    Ty::Owned(inner) => place.ty = *inner,
+                    _ => return Err(span),
+                }
+                Ok(place)
+            }
             _ => Err(span),
         }
     }
@@ -74,7 +86,9 @@ impl Lower<'_> {
     pub(super) fn projected_root(&self, expr: &Expr) -> Option<BindingId> {
         match expr {
             Expr::Ident(name) => self.binding(name),
-            Expr::Field(base, _) | Expr::Index(base, _) => self.projected_root(base),
+            Expr::Field(base, _) | Expr::Index(base, _) | Expr::Unary(UnaryOp::Deref, base) => {
+                self.projected_root(base)
+            }
             _ => None,
         }
     }
@@ -85,7 +99,9 @@ impl Lower<'_> {
                 self.index_operands(base, span)?;
                 self.expr(index, span, true)?;
             }
-            Expr::Field(base, _) => self.index_operands(base, span)?,
+            Expr::Field(base, _) | Expr::Unary(UnaryOp::Deref, base) => {
+                self.index_operands(base, span)?;
+            }
             _ => {}
         }
         Ok(())
@@ -99,7 +115,7 @@ impl Lower<'_> {
     ) -> Result<(), Span> {
         let place = self.projected(expr, span)?;
         self.index_operands(expr, span)?;
-        let kind = if consume && !copy_type(&place.ty).ok_or(span)? {
+        let kind = if consume && !self.inferred.is_copy(&place.ty).ok_or(span)? {
             if place.indexed || place.indirect {
                 return Err(span);
             }
@@ -129,7 +145,10 @@ impl Lower<'_> {
         span: Span,
         mutable: bool,
     ) -> Result<(), Span> {
-        if matches!(expr, Expr::Ident(_) | Expr::Field(..) | Expr::Index(..)) {
+        if matches!(
+            expr,
+            Expr::Ident(_) | Expr::Field(..) | Expr::Index(..) | Expr::Unary(UnaryOp::Deref, _)
+        ) {
             if self.projected_root(expr).is_none() {
                 return if matches!(expr, Expr::Ident(_)) {
                     Ok(())
@@ -138,9 +157,6 @@ impl Lower<'_> {
                 };
             }
             let place = self.projected(expr, span)?;
-            if place.indirect {
-                return Err(span);
-            }
             self.index_operands(expr, span)?;
             let kind = if mutable {
                 EventKind::MutBorrow
@@ -166,16 +182,152 @@ impl Lower<'_> {
             return Ok(None);
         }
         let place = self.projected(expr, span)?;
-        if place.indirect || matches!(place.ty, Ty::Ref { .. }) {
-            return Err(span);
-        }
+        let loan = self.new_loan(&place, span, mutable);
+        Ok(Some(EventKind::StoreBorrow(loan)))
+    }
+
+    fn new_loan(&mut self, place: &Place, span: Span, mutable: bool) -> usize {
         let id = self.graph.loans.len();
         self.graph.loans.push(Loan {
             lender: place.binding,
-            fields: place.fields,
+            fields: place.fields.clone(),
             origin: span,
             mutable,
+            indirect: place.indirect,
         });
-        Ok(Some(EventKind::StoreBorrow(id)))
+        id
+    }
+
+    pub(super) fn escape_borrow(&mut self, expr: &Expr, span: Span) -> Result<(), Span> {
+        if self.projected_root(expr).is_some() {
+            let place = self.projected(expr, span)?;
+            let kind = EventKind::EscapeBorrow {
+                indirect: place.indirect,
+            };
+            self.place_event(place.binding, place.fields, span, kind);
+        }
+        Ok(())
+    }
+
+    pub(super) fn method_call(
+        &mut self,
+        receiver: &Expr,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<(), Span> {
+        let storage = receiver_storage(receiver);
+        let place = self.projected(storage, span).ok();
+        let (mode, result) = self
+            .inferred
+            .method_signature(span, name, place.as_ref().map(|place| &place.ty))
+            .ok_or(span)?;
+        if stores_collection_items(
+            place
+                .as_ref()
+                .map(|place| &place.ty)
+                .or_else(|| self.inferred.expression(receiver)),
+            name,
+        ) && args.iter().any(|arg| self.carries_reference(arg, span))
+        {
+            return Err(span);
+        }
+        if carries_loan(result)
+            && (mode == MethodReceiver::Value
+                || place.is_none()
+                || args.iter().any(|arg| self.carries_reference(arg, span)))
+        {
+            return Err(span);
+        }
+        let mut reservation = None;
+        let mut receiver_holder = None;
+        if mode == MethodReceiver::Value {
+            self.expr(receiver, span, true)?;
+        } else if let Some(mut place) = place {
+            place.auto_deref();
+            self.index_operands(storage, span)?;
+            let explicit = !std::ptr::eq(storage, receiver);
+            let exclusive = matches!(receiver, Expr::Unary(UnaryOp::RefMut, _));
+            let two_phase = !explicit && mode == MethodReceiver::Mutable;
+            let event = if two_phase {
+                EventKind::ReserveBorrow
+            } else if exclusive {
+                EventKind::MutBorrow
+            } else {
+                EventKind::Read
+            };
+            self.place_event(place.binding, place.fields.clone(), span, event);
+            let loan = self.new_loan(&place, span, exclusive);
+            receiver_holder = Some(self.hold_reference(EventKind::StoreBorrow(loan), span));
+            if two_phase {
+                reservation = Some((place, loan));
+            }
+        } else {
+            self.expr(receiver, span, false)?;
+        }
+        let mut held: Vec<_> = self
+            .call_arguments(args, span)?
+            .into_iter()
+            .flatten()
+            .collect();
+        held.extend(receiver_holder);
+        if let Some((place, loan)) = reservation {
+            self.place_event(
+                place.binding,
+                place.fields,
+                span,
+                EventKind::ActivateBorrow(loan),
+            );
+        }
+        self.release_arguments(held, span);
+        Ok(())
+    }
+
+    pub(super) fn method_result(&self, receiver: &Expr, name: &str, span: Span) -> Option<&Ty> {
+        let place = self.projected(receiver_storage(receiver), span).ok();
+        self.inferred
+            .method_signature(span, name, place.as_ref().map(|place| &place.ty))
+            .map(|(_, result)| result)
+    }
+
+    pub(super) fn method_result_source(
+        &mut self,
+        receiver: &Expr,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<EventKind>, Span> {
+        let mut place = self.projected(receiver_storage(receiver), span)?;
+        let (mode, result) = self
+            .inferred
+            .method_signature(span, name, Some(&place.ty))
+            .ok_or(span)?;
+        if !carries_loan(result) {
+            return Ok(None);
+        }
+        if mode == MethodReceiver::Value || args.iter().any(|arg| self.carries_reference(arg, span))
+        {
+            return Err(span);
+        }
+        let mutable = mode == MethodReceiver::Mutable;
+        place.auto_deref();
+        Ok(Some(EventKind::StoreBorrow(
+            self.new_loan(&place, span, mutable),
+        )))
+    }
+}
+
+fn stores_collection_items(ty: Option<&Ty>, name: &str) -> bool {
+    let Some(mut ty) = ty else { return false };
+    while let Ty::Ref { inner, .. } | Ty::Owned(inner) = ty {
+        ty = inner;
+    }
+    matches!((ty, name), (Ty::Vec(_), "push") | (Ty::Map(..), "insert"))
+}
+
+fn receiver_storage(receiver: &Expr) -> &Expr {
+    match receiver {
+        Expr::Unary(UnaryOp::Ref | UnaryOp::RefMut, operand) => operand,
+        _ => receiver,
     }
 }

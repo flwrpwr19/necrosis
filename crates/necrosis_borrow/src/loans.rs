@@ -4,24 +4,30 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use necrosis_diags::{Lesion, Severity, Span};
 
-use crate::lower::{BindingId, Event, EventKind, Graph};
+use crate::lower::{BindingId, Event, EventKind, Graph, Loan};
 
 type Live = BTreeSet<BindingId>;
-type Origins = BTreeMap<BindingId, BTreeSet<usize>>;
+type Origins = BTreeMap<BindingId, BTreeSet<Origin>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    Parameter(BindingId),
+    Loan(usize),
+}
 
 pub(crate) fn analyze(graph: &Graph, lesions: &mut Vec<Lesion>) {
-    if graph.loans.is_empty() {
-        for event in graph.blocks.iter().flat_map(|block| &block.events) {
-            if matches!(event.kind, EventKind::EscapeBorrow) {
-                report_escape(
-                    graph,
-                    event,
-                    event.binding,
-                    graph.bindings[event.binding].span,
-                    lesions,
-                );
-            }
-        }
+    if graph.loans.is_empty()
+        && !graph
+            .blocks
+            .iter()
+            .flat_map(|block| &block.events)
+            .any(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::Escape | EventKind::EscapeBorrow { .. }
+                )
+            })
+    {
         return;
     }
 
@@ -85,13 +91,18 @@ fn transfer_live(live: &mut Live, event: &Event) {
         EventKind::Read
         | EventKind::Move
         | EventKind::MutBorrow
+        | EventKind::ReserveBorrow
+        | EventKind::ActivateBorrow(_)
         | EventKind::DerefWrite
         | EventKind::Escape
-        | EventKind::EscapeBorrow => {
+        | EventKind::EscapeBorrow { .. } => {
             live.insert(event.binding);
         }
         EventKind::StoreAlias { source, .. } => {
             live.remove(&event.binding);
+            live.insert(source);
+        }
+        EventKind::ExtendAlias { source, .. } => {
             live.insert(source);
         }
         EventKind::Write
@@ -104,7 +115,7 @@ fn transfer_live(live: &mut Live, event: &Event) {
 }
 
 fn solve_origins(graph: &Graph) -> Vec<Option<Origins>> {
-    let mut entries = vec![None; graph.blocks.len()];
+    let mut entries: Vec<Option<Origins>> = vec![None; graph.blocks.len()];
     entries[0] = Some(Origins::new());
     let mut queue = VecDeque::from([0]);
     while let Some(index) = queue.pop_front() {
@@ -137,7 +148,7 @@ fn solve_origins(graph: &Graph) -> Vec<Option<Origins>> {
 fn transfer_origins(graph: &Graph, origins: &mut Origins, event: &Event) {
     match event.kind {
         EventKind::StoreBorrow(id) => {
-            origins.insert(event.binding, BTreeSet::from([id]));
+            origins.insert(event.binding, BTreeSet::from([Origin::Loan(id)]));
         }
         EventKind::StoreAlias { source, moved } => {
             let loans = if moved {
@@ -151,22 +162,47 @@ fn transfer_origins(graph: &Graph, origins: &mut Origins, event: &Event) {
                 origins.remove(&event.binding);
             }
         }
+        EventKind::ExtendAlias { source, moved } => {
+            let loans = if moved {
+                origins.remove(&source)
+            } else {
+                origins.get(&source).cloned()
+            };
+            if let Some(loans) = loans {
+                origins.entry(event.binding).or_default().extend(loans);
+            }
+        }
+        EventKind::Write
+            if event.binding < graph.parameter_count
+                && event.span == graph.bindings[event.binding].span
+                && graph.bindings[event.binding].copy_pointee.is_some() =>
+        {
+            origins.insert(
+                event.binding,
+                BTreeSet::from([Origin::Parameter(event.binding)]),
+            );
+        }
         EventKind::Write | EventKind::Uninitialized => {
             origins.remove(&event.binding);
         }
         EventKind::EndScope => {
             origins.remove(&event.binding);
             origins.retain(|_, loans| {
-                loans.retain(|&loan| graph.loans[loan].lender != event.binding);
+                loans.retain(|loan| match *loan {
+                    Origin::Loan(id) => graph.loans[id].lender != event.binding,
+                    Origin::Parameter(_) => true,
+                });
                 !loans.is_empty()
             });
         }
         EventKind::Read
         | EventKind::Move
         | EventKind::MutBorrow
+        | EventKind::ReserveBorrow
+        | EventKind::ActivateBorrow(_)
         | EventKind::DerefWrite
         | EventKind::Escape
-        | EventKind::EscapeBorrow => {}
+        | EventKind::EscapeBorrow { .. } => {}
     }
 }
 
@@ -178,15 +214,10 @@ fn inspect(
     lesions: &mut Vec<Lesion>,
 ) {
     match event.kind {
-        EventKind::Escape => {
-            if let Some(loans) = origins.get(&event.binding) {
-                for &id in loans {
-                    let loan = &graph.loans[id];
-                    report_escape(graph, event, loan.lender, loan.origin, lesions);
-                }
-            }
+        EventKind::Escape | EventKind::EscapeBorrow { indirect: true } => {
+            inspect_escape(graph, event, origins, lesions);
         }
-        EventKind::EscapeBorrow => {
+        EventKind::EscapeBorrow { indirect: false } => {
             report_escape(
                 graph,
                 event,
@@ -199,20 +230,26 @@ fn inspect(
         | EventKind::Write
         | EventKind::Move
         | EventKind::MutBorrow
+        | EventKind::ReserveBorrow
+        | EventKind::ActivateBorrow(_)
         | EventKind::DerefWrite
         | EventKind::StoreBorrow(_)
         | EventKind::StoreAlias { .. }
+        | EventKind::ExtendAlias { .. }
         | EventKind::EndScope => {
-            let loan = live
-                .iter()
-                .filter_map(|holder| origins.get(holder))
-                .flatten()
-                .map(|&id| &graph.loans[id])
+            let loan = active_loans(graph, live, origins)
+                .into_iter()
+                .filter(|&id| {
+                    !matches!(event.kind,
+                    EventKind::ActivateBorrow(own) if id == own)
+                })
+                .map(|id| &graph.loans[id])
                 .find(|loan| {
                     loan.lender == event.binding
                         && (loan.fields.starts_with(&event.fields)
                             || event.fields.starts_with(&loan.fields))
-                        && (loan.mutable || !matches!(event.kind, EventKind::Read))
+                        && (loan.mutable
+                            || !matches!(event.kind, EventKind::Read | EventKind::ReserveBorrow))
                 });
             if let Some(loan) = loan {
                 if matches!(event.kind, EventKind::EndScope) {
@@ -221,7 +258,9 @@ fn inspect(
                     let operation = match event.kind {
                         EventKind::Read => "read",
                         EventKind::Move => "move",
-                        EventKind::MutBorrow => "mutably borrow",
+                        EventKind::MutBorrow
+                        | EventKind::ReserveBorrow
+                        | EventKind::ActivateBorrow(_) => "mutably borrow",
                         _ => "write to",
                     };
                     let name = &graph.bindings[event.binding].name;
@@ -230,16 +269,96 @@ fn inspect(
                     } else {
                         ("E304", "immutably")
                     };
-                    lesions.push(lesion(
+                    let diagnostic = lesion(
                         code,
                         event.span,
                         format!("cannot {operation} `{name}` while it is {kind} borrowed"),
                         loan.origin,
-                    ));
+                    );
+                    if !matches!(event.kind, EventKind::ActivateBorrow(_))
+                        || !lesions
+                            .iter()
+                            .rev()
+                            .take_while(|prior| prior.span == event.span)
+                            .any(|prior| {
+                                prior.code == diagnostic.code
+                                    && prior.message == diagnostic.message
+                                    && prior.reckoning == diagnostic.reckoning
+                            })
+                    {
+                        lesions.push(diagnostic);
+                    }
                 }
             }
         }
         EventKind::Uninitialized => {}
+    }
+}
+
+fn active_loans(graph: &Graph, live: &Live, origins: &Origins) -> BTreeSet<usize> {
+    let mut pending: Vec<_> = live
+        .iter()
+        .filter_map(|holder| origins.get(holder))
+        .flatten()
+        .copied()
+        .collect();
+    let mut active = BTreeSet::new();
+    while let Some(origin) = pending.pop() {
+        if let Origin::Loan(id) = origin {
+            if active.insert(id) {
+                if let Some(parents) = origins.get(&graph.loans[id].lender) {
+                    pending.extend(parents.iter().copied());
+                }
+            }
+        }
+    }
+    active
+}
+
+fn inspect_escape(graph: &Graph, event: &Event, origins: &Origins, lesions: &mut Vec<Lesion>) {
+    let mut pending: Vec<_> = origins
+        .get(&event.binding)
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
+    let mut visited = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        if !visited.insert(value) {
+            continue;
+        }
+        match value {
+            Origin::Loan(id) => {
+                let Loan {
+                    lender,
+                    origin,
+                    indirect,
+                    ..
+                } = graph.loans[id];
+                if indirect {
+                    pending.extend(origins.get(&lender).into_iter().flatten().copied());
+                } else {
+                    report_escape(graph, event, lender, origin, lesions);
+                }
+            }
+            Origin::Parameter(id) => {
+                if let Some(result) = &graph.result_region {
+                    let input = graph.parameter_regions[id].as_deref();
+                    if input != Some(result.as_str()) && input != Some("static") {
+                        let parameter = &graph.bindings[id];
+                        lesions.push(lesion(
+                            "E306",
+                            event.span,
+                            format!(
+                                "returning a borrow from `{}` requires lifetime `'{result}`",
+                                parameter.name
+                            ),
+                            parameter.span,
+                        ));
+                    }
+                }
+            }
+        }
     }
 }
 

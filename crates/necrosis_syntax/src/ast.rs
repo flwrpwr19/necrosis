@@ -30,6 +30,8 @@ pub struct Spanned<T> {
 pub enum TomeItem {
     Rite(RiteDecl),
     Tissue(TissueDecl),
+    Enum(EnumDecl),
+    DeriveCopy(Type),
     TypeAlias(TypeAlias),
     Graft(GraftDecl),
     Impl(ImplBlock),
@@ -60,6 +62,22 @@ pub struct TissueDecl {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+/// `tissue Name[generics] { Unit, Variant(int), }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDecl {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantDecl {
+    pub name: String,
+    pub payload: Vec<Type>,
     pub span: Span,
 }
 
@@ -105,6 +123,7 @@ pub struct ImplBlock {
     pub graft: Option<Type>,
     pub ty: Type,
     pub rites: Vec<RiteDecl>,
+    pub associated_types: Vec<TypeAlias>,
     pub span: Span,
 }
 
@@ -285,10 +304,12 @@ pub struct Arm {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Ident(String),
+    Binding(String),
     Wildcard,
     Literal(Expr),
     Tuple(Vec<Pattern>),
-    Variant(String, Vec<Pattern>),
+    Variant(Vec<String>, Vec<Pattern>),
+    Struct(Vec<String>, Vec<(String, Pattern)>),
 }
 
 /* ------------------------------------------------------------- expressions */
@@ -377,6 +398,12 @@ pub enum Type {
     Named { path: Vec<String>, args: Vec<Type> },
     /// `&T` or `&mut T`.
     Ref { mutable: bool, inner: Box<Type> },
+    /// `&'name T` or `&'name mut T` in a reference signature.
+    RegionRef {
+        lifetime: String,
+        mutable: bool,
+        inner: Box<Type>,
+    },
     /// `~T`.
     Owned(Box<Type>),
     /// `[T]`.

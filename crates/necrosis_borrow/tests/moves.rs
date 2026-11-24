@@ -823,10 +823,11 @@ fn a_reference_embedded_in_a_returned_variant_is_deferred() {
 }
 
 #[test]
-fn temporary_mutable_call_arguments_do_not_claim_complete_analysis() {
+fn user_defined_variant_reference_payloads_defer_region_analysis() {
     let result = analyze(
-        "rite use(left: &mut int, right: &mut int) {}
-        rite main() { vessel mut n = 1; use(&mut n, &mut n); }",
+        "tissue Pocket { Ref(&int), }
+        rite main() -> Pocket { vessel value = 1; return Pocket::Ref(&value); }",
     );
     assert_eq!(result.deferred.len(), 1);
+    assert!(result.lesions.is_empty());
 }

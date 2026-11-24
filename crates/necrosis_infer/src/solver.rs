@@ -112,6 +112,23 @@ impl Solver {
             (Ty::Named(id, a), Ty::Named(other, b)) if id == other && a.len() == b.len() => {
                 self.constrain_list(a, b)
             }
+            (
+                Ty::Projection {
+                    graft,
+                    receiver,
+                    args,
+                    name,
+                },
+                Ty::Projection {
+                    graft: other,
+                    receiver: base,
+                    args: others,
+                    name: member,
+                },
+            ) if graft == other && name == member && args.len() == others.len() => {
+                self.constrain_list(args, others)?;
+                self.constrain(receiver, base)
+            }
             (Ty::Function(a, ret), Ty::Function(b, other)) if a.len() == b.len() => {
                 self.constrain_list(a, b)?;
                 self.constrain(ret, other)
@@ -127,7 +144,8 @@ impl Solver {
                     mutable: right,
                 },
             ) if left == right => self.constrain(a, b),
-            (Ty::Result(ok, err), Ty::Result(other_ok, other_err)) => {
+            (Ty::Result(ok, err), Ty::Result(other_ok, other_err))
+            | (Ty::Map(ok, err), Ty::Map(other_ok, other_err)) => {
                 self.constrain(ok, other_ok)?;
                 self.constrain(err, other_err)
             }

@@ -55,6 +55,7 @@ fn apply(state: &mut State, event: &Event) {
         EventKind::Write
         | EventKind::StoreBorrow(_)
         | EventKind::StoreAlias { .. }
+        | EventKind::ExtendAlias { .. }
         | EventKind::EndScope => {
             state.remove(&event.binding);
         }
@@ -67,8 +68,10 @@ fn apply(state: &mut State, event: &Event) {
         EventKind::Read
         | EventKind::DerefWrite
         | EventKind::MutBorrow
+        | EventKind::ReserveBorrow
+        | EventKind::ActivateBorrow(_)
         | EventKind::Escape
-        | EventKind::EscapeBorrow => {}
+        | EventKind::EscapeBorrow { .. } => {}
     }
 }
 
@@ -116,7 +119,12 @@ pub(crate) fn analyze(graph: &Graph, lesions: &mut Vec<Lesion>) {
         for event in &block.events {
             if matches!(
                 event.kind,
-                EventKind::Read | EventKind::Move | EventKind::MutBorrow | EventKind::DerefWrite
+                EventKind::Read
+                    | EventKind::Move
+                    | EventKind::MutBorrow
+                    | EventKind::DerefWrite
+                    | EventKind::ReserveBorrow
+                    | EventKind::ActivateBorrow(_)
             ) {
                 used[event.binding] = true;
                 let fact = unavailable(&facts, event, false);

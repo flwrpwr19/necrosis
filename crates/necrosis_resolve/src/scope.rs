@@ -1,6 +1,6 @@
 //! Lexical lookup and AST traversal within one tome.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::{FileId, Span};
 use necrosis_syntax::{
@@ -16,6 +16,7 @@ struct Frame {
     active: BTreeMap<String, Target>,
     pending: BTreeMap<String, Vec<Span>>,
     builtins: &'static [&'static str],
+    generics: BTreeSet<String>,
 }
 
 pub(crate) struct Scope<'a> {
@@ -119,9 +120,9 @@ impl<'a> Scope<'a> {
             return;
         };
 
-        let target = rest
-            .iter()
-            .try_fold(target, |target, part| member(self.tables, target, part));
+        let target = rest.iter().try_fold(target, |target, part| {
+            member(self.tables, &self.result.enum_members, target, part)
+        });
         match target {
             Ok(target) => self.result.references.push(Reference {
                 path: path.to_vec(),
@@ -162,6 +163,15 @@ impl<'a> Scope<'a> {
                     scope.ty(&field.ty, field.span);
                 }
             }),
+            TomeItem::Enum(decl) => self.nested(|scope| {
+                scope.generics(&decl.generics, decl.span);
+                for variant in &decl.variants {
+                    for ty in &variant.payload {
+                        scope.ty(ty, variant.span);
+                    }
+                }
+            }),
+            TomeItem::DeriveCopy(ty) => self.ty(ty, outer),
             TomeItem::TypeAlias(decl) => self.nested(|scope| {
                 scope.generics(&decl.generics, decl.span);
                 scope.ty(&decl.ty, decl.span);
@@ -182,6 +192,12 @@ impl<'a> Scope<'a> {
                 scope.ty(&decl.ty, decl.span);
                 if let Some(graft) = &decl.graft {
                     scope.ty(graft, decl.span);
+                }
+                for associated in &decl.associated_types {
+                    scope.ty(&associated.ty, associated.span);
+                }
+                for associated in &decl.associated_types {
+                    scope.bind(&associated.name, associated.span);
                 }
                 for rite in &decl.rites {
                     scope.rite(rite);
@@ -215,6 +231,11 @@ impl<'a> Scope<'a> {
     fn generics(&mut self, params: &[GenericParam], span: Span) {
         for param in params {
             self.bind(&param.name, span);
+            self.frames
+                .last_mut()
+                .expect("generic scope")
+                .generics
+                .insert(param.name.clone());
         }
         for param in params {
             if let Some(bound) = &param.bound {
@@ -248,12 +269,23 @@ impl<'a> Scope<'a> {
     fn ty(&mut self, ty: &Type, span: Span) {
         match ty {
             Type::Named { path, args } => {
-                self.lookup(path, span);
+                if let Some(target) = self.generic_projection(path) {
+                    self.result.references.push(Reference {
+                        path: path.clone(),
+                        span,
+                        target,
+                    });
+                } else {
+                    self.lookup(path, span);
+                }
                 for arg in args {
                     self.ty(arg, span);
                 }
             }
-            Type::Ref { inner, .. } | Type::Owned(inner) | Type::Slice(inner) => {
+            Type::Ref { inner, .. }
+            | Type::RegionRef { inner, .. }
+            | Type::Owned(inner)
+            | Type::Slice(inner) => {
                 self.ty(inner, span);
             }
             Type::Array(inner, size) => {
@@ -277,6 +309,20 @@ impl<'a> Scope<'a> {
             }
             Type::Unit => {}
         }
+    }
+
+    fn generic_projection(&self, path: &[String]) -> Option<Target> {
+        let [base, _] = path else { return None };
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|frame| {
+                frame
+                    .active
+                    .get(base)
+                    .map(|target| frame.generics.contains(base).then_some(*target))
+            })
+            .flatten()
     }
 
     fn vessel(&mut self, decl: &VesselDecl) {
@@ -365,13 +411,29 @@ impl<'a> Scope<'a> {
         }
     }
 
+    fn is_imported_variant(&self, name: &str) -> bool {
+        let shadowed = self
+            .frames
+            .iter()
+            .any(|frame| frame.active.contains_key(name));
+        !shadowed
+            && self.tables[&self.file.0].get(name).is_some_and(|binding| {
+                matches!(
+                    binding.target,
+                    Target::Variant { .. } | Target::Builtin("None")
+                )
+            })
+    }
+
     fn pattern(&mut self, node: &Pattern, span: Span) {
         match node {
-            Pattern::Ident(name) if name == "None" => self.name(name, span),
-            Pattern::Ident(name) => self.bind(name, span),
-            Pattern::Literal(value) => self.expr(value, span),
-            Pattern::Variant(name, children) => {
+            Pattern::Ident(name) if name == "None" || self.is_imported_variant(name) => {
                 self.name(name, span);
+            }
+            Pattern::Ident(name) | Pattern::Binding(name) => self.bind(name, span),
+            Pattern::Literal(value) => self.expr(value, span),
+            Pattern::Variant(path, children) => {
+                self.lookup(path, span);
                 for child in children {
                     self.pattern(child, span);
                 }
@@ -379,6 +441,12 @@ impl<'a> Scope<'a> {
             Pattern::Tuple(children) => {
                 for child in children {
                     self.pattern(child, span);
+                }
+            }
+            Pattern::Struct(path, fields) => {
+                self.lookup(path, span);
+                for (_, value) in fields {
+                    self.pattern(value, span);
                 }
             }
             Pattern::Wildcard => {}

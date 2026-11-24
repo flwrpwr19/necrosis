@@ -324,7 +324,7 @@ rite main() -> void {
 
 - Primitives (`int`, `float`, `bool`, `char`) implement `Copy` — passed by value, original remains valid
 - Heap-allocated types (`~str`, `~Vec[T]`) are moved by default
-- Custom tissues can derive `Copy` if all fields implement `Copy`
+- Records and enums can derive `Copy` if all fields and variant payloads implement `Copy`. A generic tissue derives it conditionally for the arguments that contribute to those fields and payloads.
 
 ```necrosis
 tissue Point {
@@ -360,6 +360,11 @@ Most lifetimes are inferred by the compiler (lifetime elision).
 ## 6. Graft (Traits / Interfaces)
 
 ```necrosis
+graft std::io;
+
+tissue Point { x: float, y: float, }
+tissue Rect { x: float, y: float, w: float, h: float, }
+
 // Define a graft
 graft Drawable {
     rite draw(&self) -> void;
@@ -369,7 +374,7 @@ graft Drawable {
 // Implement a graft
 impl Drawable for Point {
     rite draw(&self) -> void {
-        io::println("Point at (" ++ self.x ++ ", " ++ self.y ++ ")");
+        io::println("Point at ({self.x}, {self.y})");
     }
 
     rite bounds(&self) -> Rect {
@@ -387,7 +392,27 @@ graft Iterator {
     tissue Item;
     rite next(&mut self) -> Option;
 }
+
+tissue Single { value: Option[int], }
+
+impl Iterator for Single {
+    tissue Item = int;
+
+    rite next(&mut self) -> Option[Item] {
+        vessel value = self.value;
+        self.value = None;
+        return value;
+    }
+}
 ```
+
+An implementation defines each associated tissue declared by the graft. In
+an iterator graft with a single associated tissue named `Item`, a bare
+`Option` return means `Option[Item]`.
+
+A blanket implementation such as `impl[T: Ord] Ordered for T` applies to
+every tissue satisfying its bound. Review its scope before adding another
+implementation that could also provide the same method.
 
 ---
 
@@ -471,7 +496,9 @@ ERROR [lesion: src/main.nc:42]
 ### 8.2 Vec (Dynamic Array)
 
 ```necrosis
-vessel nums: Vec[int] = Vec::new();
+graft std::collections::Vec;
+
+vessel mut nums: Vec[int] = Vec::new();
 nums.push(1);
 nums.push(2);
 nums.push(3);
@@ -480,14 +507,16 @@ for n in &nums {
     io::println(n);
 }
 
-vessel first: Option = nums.get(0);
-vessel last: Option = nums.pop();
+vessel first: Option[&int] = nums.get(0); // Borrows the element.
+vessel last: Option[int] = nums.pop();   // Removes an owned element.
 ```
 
 ### 8.3 Map (Hash Map)
 
 ```necrosis
-vessel scores: Map[str, int] = Map::new();
+graft std::collections::Map;
+
+vessel mut scores: Map[str, int] = Map::new();
 scores.insert("alice", 100);
 scores.insert("bob", 85);
 
@@ -566,9 +595,16 @@ surface Stats(model: Counter) {
 ```
 
 - `derived` values re-evaluate only when a pulse they read changes. Their dependencies are computed by the compiler, not declared by hand.
+- A `derived` initializer may read pulses and immutable values. Writes, exclusive borrows, and calls without verified read-only effects are rejected.
 - String interpolation in `Text` counts as a pulse read and is tracked like any other.
 - Pulse writes invalidate dependents immediately; within a frame, writes are coalesced (one layout, one paint).
 - `pulse` is the one interior-mutable tissue. It is UI-affinity: pulses may only be written from the UI thread (or from work explicitly spawned onto it). This keeps the borrow checker unchanged.
+
+Use `ui::spawn(rite() { model.count = model.count + 1; });` to explicitly
+schedule a pulse write on the UI thread. The type checker accepts writes
+inside a surface's event handler or an inline callback passed to
+`std::ui::spawn`. The runtime's event signatures and thread-affinity
+analysis belong to the surface backend.
 
 ### 9.3 Ambient (Scoped Context)
 
@@ -1045,7 +1081,7 @@ graft std::collections::Vec;
 graft std::io;
 
 rite filter[T](items: &[T], predicate: fn(&T) -> bool) -> Vec[T] {
-    vessel result: Vec[T] = Vec::new();
+    vessel mut result: Vec[T] = Vec::new();
     for item in items {
         if predicate(item) {
             result.push(*item);
@@ -1101,6 +1137,8 @@ program         = { tome_item };
 
 tome_item       = rite_decl
                 | tissue_decl
+                | enum_decl
+                | derive_copy
                 | type_alias
                 | graft_decl
                 | impl_block
@@ -1116,14 +1154,21 @@ rite_decl       = "rite", ident, [generic_params], "(", [param_list], ")", ["->"
 
 tissue_decl     = "tissue", ident, [generic_params], "{", { field_decl }, "}";
 type_alias      = "tissue", ident, [generic_params], "=", tissue, ";";
+enum_decl       = "tissue", ident, [generic_params], "{", variant_decl,
+                  { ",", variant_decl }, [","], "}";
+variant_decl    = ident, ["(", [tissue, {",", tissue}, [","]], ")"];
+derive_copy     = "derive", "Copy", "for", path, ";";
 
 field_decl      = ident, ":", tissue, ",";
 
 graft_decl      = "graft", ident, [generic_params], "{", { graft_item }, "}";
 
-graft_item      = "rite", ident, "(", [param_list], ")", ["->", tissue], ";";
+graft_item      = "rite", ident, "(", [param_list], ")", ["->", tissue], ";"
+                | "tissue", ident, ";";
 
-impl_block      = "impl", [generic_params], [tissue, "for"], tissue, "{", { rite_decl }, "}";
+impl_block      = "impl", [generic_params], [tissue, "for"], tissue,
+                  "{", { rite_decl | associated_tissue }, "}";
+associated_tissue = "tissue", ident, "=", tissue, ";";
 
 expose_stmt     = "expose", tome_item;
 
@@ -1228,14 +1273,21 @@ field_init      = ident, ":", expr;
 pattern         = ident
                 | "_"
                 | literal
-                | ident, "(", [pattern, {",", pattern}], ")"
-                | "(" , pattern, ")"
+                | path, "(", [pattern, {",", pattern}], ")"
+                | ident, "::", path
+                | "(", [pattern, {",", pattern}, [","]], ")"
+                | path, "{", [pattern_field, {",", pattern_field}, [","]], "}"
                 ;
+pattern_field   = ident, [":", pattern];
 
 generic_params  = "[", ident, {",", ident}, "]";
 path            = ident, {"::", ident};
 ident           = letter, {letter | digit | "_"};
 ```
+
+A record pattern can list fields in any order. An omitted field matches any
+value. A field name by itself binds that field to a variable of the same name.
+A single-element tuple pattern uses a trailing comma, as in `(value,)`.
 
 Property names inside `surface_item` resolve against the property table of the enclosing element; unknown properties are static lesions, not runtime no-ops.
 

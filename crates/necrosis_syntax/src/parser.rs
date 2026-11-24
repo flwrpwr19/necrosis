@@ -3,11 +3,11 @@
 use necrosis_diags::{FileId, Lesion, Severity, Span};
 
 use crate::ast::{
-    AmbientStmt, Arm, BinOp, Block, DerivedDecl, ElementExpr, Expr, FieldDecl, ForStmt, FossilDecl,
-    GenericParam, GraftDecl, GraftItem, GraftStmt, IfExpr, ImplBlock, MatchExpr, Param, Pattern,
-    Property, RiteDecl, Spanned, Stmt, SurfaceBody, SurfaceDecl, SurfaceItem, TissueDecl,
-    TokenDecl, TokenVariant, Tome, TomeItem, Type, TypeAlias, UnaryOp, VesselDecl, WhenBlock,
-    WhileStmt,
+    AmbientStmt, Arm, BinOp, Block, DerivedDecl, ElementExpr, EnumDecl, Expr, FieldDecl, ForStmt,
+    FossilDecl, GenericParam, GraftDecl, GraftItem, GraftStmt, IfExpr, ImplBlock, MatchExpr, Param,
+    Pattern, Property, RiteDecl, Spanned, Stmt, SurfaceBody, SurfaceDecl, SurfaceItem, TissueDecl,
+    TokenDecl, TokenVariant, Tome, TomeItem, Type, TypeAlias, UnaryOp, VariantDecl, VesselDecl,
+    WhenBlock, WhileStmt,
 };
 use crate::lexer::lex;
 use crate::token::{Token, TokenKind};
@@ -84,6 +84,7 @@ impl Parser {
         let node = match self.peek_kind() {
             Some(TokenKind::Rite) => self.parse_rite_decl().map(TomeItem::Rite),
             Some(TokenKind::Tissue) => self.parse_tissue_decl(),
+            Some(TokenKind::Ident) if self.starts_derive() => self.parse_derive_copy(),
             Some(TokenKind::Graft) => self.parse_graft(),
 
             Some(TokenKind::Impl) => self.parse_impl_block().map(TomeItem::Impl),
@@ -111,6 +112,27 @@ impl Parser {
                 end,
             },
         })
+    }
+
+    fn starts_derive(&self) -> bool {
+        self.peek()
+            .is_some_and(|token| token.kind == TokenKind::Ident && token.text == "derive")
+    }
+
+    fn parse_derive_copy(&mut self) -> Option<TomeItem> {
+        self.bump();
+        if !self
+            .peek()
+            .is_some_and(|token| token.kind == TokenKind::Ident && token.text == "Copy")
+        {
+            self.error("E003", "expected `Copy` after `derive`", None, None);
+            return None;
+        }
+        self.bump();
+        self.expect(TokenKind::For)?;
+        let ty = self.parse_type()?;
+        self.expect(TokenKind::Semi)?;
+        Some(TomeItem::DeriveCopy(ty))
     }
 
     fn parse_rite_decl(&mut self) -> Option<RiteDecl> {
@@ -171,6 +193,23 @@ impl Parser {
         }
 
         self.expect(TokenKind::LBrace)?;
+        if self.peek_kind() == Some(TokenKind::Ident)
+            && self.tokens.get(self.position + 1).is_some_and(|token| {
+                matches!(
+                    token.kind,
+                    TokenKind::Comma | TokenKind::LParen | TokenKind::RBrace
+                )
+            })
+        {
+            let variants = self.parse_variants()?;
+            self.expect(TokenKind::RBrace)?;
+            return Some(TomeItem::Enum(EnumDecl {
+                name,
+                generics,
+                variants,
+                span: self.span_from(node_start),
+            }));
+        }
         let mut fields = Vec::new();
         while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
             let field_start = self.current_span().start;
@@ -198,6 +237,33 @@ impl Parser {
             fields,
             span,
         }))
+    }
+
+    fn parse_variants(&mut self) -> Option<Vec<VariantDecl>> {
+        let mut variants = Vec::new();
+        while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
+            let start = self.current_span().start;
+            let name = self.expect_ident()?;
+            let mut payload = Vec::new();
+            if self.eat(TokenKind::LParen) {
+                while self.peek_kind() != Some(TokenKind::RParen) && !self.at_end() {
+                    payload.push(self.parse_type()?);
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen)?;
+            }
+            variants.push(VariantDecl {
+                name,
+                payload,
+                span: self.span_from(start),
+            });
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        Some(variants)
     }
 
     fn parse_graft(&mut self) -> Option<TomeItem> {
@@ -370,16 +436,29 @@ impl Parser {
         self.nested(Self::parse_type_inner)
     }
 
+    fn parse_reference_type(&mut self) -> Option<Type> {
+        let prefix = self.bump()?;
+        let already_mutable = prefix.kind == TokenKind::AmpMut;
+        let lifetime = if self.peek_kind() == Some(TokenKind::Lifetime) {
+            Some(self.bump()?.text[1..].to_owned())
+        } else {
+            None
+        };
+        let mutable = already_mutable || self.eat(TokenKind::Mut);
+        let inner = Box::new(self.parse_type()?);
+        Some(match lifetime {
+            Some(lifetime) => Type::RegionRef {
+                lifetime,
+                mutable,
+                inner,
+            },
+            None => Type::Ref { mutable, inner },
+        })
+    }
+
     fn parse_type_inner(&mut self) -> Option<Type> {
         match self.peek_kind() {
-            Some(TokenKind::Amp | TokenKind::AmpMut) => {
-                let mutable = self.eat(TokenKind::AmpMut) || {
-                    self.bump();
-                    self.eat(TokenKind::Mut)
-                };
-                let inner = Box::new(self.parse_type()?);
-                Some(Type::Ref { mutable, inner })
-            }
+            Some(TokenKind::Amp | TokenKind::AmpMut) => self.parse_reference_type(),
             Some(TokenKind::Tilde) => {
                 self.bump();
                 let inner = Box::new(self.parse_type()?);
@@ -619,6 +698,9 @@ impl Parser {
     fn synchronize_tome(&mut self) {
         // Skip tokens until we find something that looks like a tome item start
         while !self.at_end() {
+            if self.starts_derive() {
+                return;
+            }
             match self.peek_kind() {
                 Some(
                     TokenKind::Rite
@@ -700,9 +782,23 @@ impl Parser {
 
         self.expect(TokenKind::LBrace)?;
         let mut rites = Vec::new();
+        let mut associated_types = Vec::new();
         while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
             if self.peek_kind() == Some(TokenKind::Rite) {
                 rites.push(self.parse_rite_decl()?);
+            } else if graft.is_some() && self.peek_kind() == Some(TokenKind::Tissue) {
+                let start = self.current_span().start;
+                self.bump();
+                let name = self.expect_ident()?;
+                self.expect(TokenKind::Assign)?;
+                let ty = self.parse_type()?;
+                self.expect(TokenKind::Semi)?;
+                associated_types.push(TypeAlias {
+                    name,
+                    generics: Vec::new(),
+                    ty,
+                    span: self.span_from(start),
+                });
             } else {
                 self.expect(TokenKind::Rite)?;
             }
@@ -715,6 +811,7 @@ impl Parser {
             graft,
             ty,
             rites,
+            associated_types,
             span,
         })
     }
@@ -1592,28 +1689,52 @@ impl Parser {
         self.nested(Self::parse_pattern_inner)
     }
 
+    fn parse_pattern_fields(&mut self) -> Option<Vec<(String, Pattern)>> {
+        let mut fields = Vec::new();
+        while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
+            let name = self.expect_ident()?;
+            let value = if self.eat(TokenKind::Colon) {
+                self.parse_pattern()?
+            } else {
+                Pattern::Binding(name.clone())
+            };
+            fields.push((name, value));
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace)?;
+        Some(fields)
+    }
+
     fn parse_pattern_inner(&mut self) -> Option<Pattern> {
         match self.peek_kind() {
             Some(TokenKind::Ident) => {
                 let name = self.expect_ident()?;
                 if name == "_" {
-                    Some(Pattern::Wildcard)
-                } else if self.peek_kind() == Some(TokenKind::LParen) {
-                    self.bump();
+                    return Some(Pattern::Wildcard);
+                }
+                let mut path = vec![name];
+                while self.eat(TokenKind::PathSep) {
+                    path.push(self.expect_ident()?);
+                }
+                if self.eat(TokenKind::LBrace) {
+                    self.parse_pattern_fields()
+                        .map(|fields| Pattern::Struct(path, fields))
+                } else if self.eat(TokenKind::LParen) {
                     let mut subpatterns = Vec::new();
-                    if self.peek_kind() != Some(TokenKind::RParen) {
-                        loop {
-                            subpatterns.push(self.parse_pattern()?);
-                            if self.peek_kind() != Some(TokenKind::Comma) {
-                                break;
-                            }
-                            self.bump();
+                    while self.peek_kind() != Some(TokenKind::RParen) && !self.at_end() {
+                        subpatterns.push(self.parse_pattern()?);
+                        if !self.eat(TokenKind::Comma) {
+                            break;
                         }
                     }
                     self.expect(TokenKind::RParen)?;
-                    Some(Pattern::Variant(name, subpatterns))
+                    Some(Pattern::Variant(path, subpatterns))
+                } else if path.len() == 1 {
+                    Some(Pattern::Ident(path.pop()?))
                 } else {
-                    Some(Pattern::Ident(name))
+                    Some(Pattern::Variant(path, Vec::new()))
                 }
             }
             Some(
@@ -1628,8 +1749,29 @@ impl Parser {
                 let expr = self.parse_primary_expr(false)?;
                 Some(Pattern::Literal(expr))
             }
+            Some(TokenKind::Minus) => {
+                self.bump();
+                if matches!(self.peek_kind(), Some(TokenKind::Int | TokenKind::Float)) {
+                    let number = self.parse_primary_expr(false)?;
+                    Some(Pattern::Literal(Expr::Unary(
+                        UnaryOp::Neg,
+                        Box::new(number),
+                    )))
+                } else {
+                    self.error(
+                        "E003",
+                        "expected a number after `-` in a pattern",
+                        None,
+                        None,
+                    );
+                    None
+                }
+            }
             Some(TokenKind::LParen) => {
                 self.bump();
+                if self.eat(TokenKind::RParen) {
+                    return Some(Pattern::Tuple(Vec::new()));
+                }
                 let first = self.parse_pattern()?;
                 if self.peek_kind() == Some(TokenKind::Comma) {
                     let mut patterns = vec![first];

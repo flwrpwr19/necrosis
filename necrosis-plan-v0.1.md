@@ -197,17 +197,20 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ### Tasks
 
-- [ ] **2.1 Structs + enums.** Field ordering, `Copy` derivation rules (spec §5.2: all fields `Copy`), struct literals with type-checked field sets (`E205 missing field `y``, `E206 unknown field`), enum constructors as paths (`Ok`, `Err` usable bare or `Result::Ok`).
-- [ ] **2.2 Generics + graft bounds.** `[T]` params, `[T: Ord]` bounds, graft associated tissues (spec §6 `graft Iterator { tissue Item; }`), coherence: one impl per (graft, tissue) pair per tome (`E210 conflicting impl`), blanket impls allowed but flagged for review in docs. Method resolution: inherent → graft, by bound.
-- [ ] **2.3 Pattern matching.** `necrosis_match`: Maranget usefulness for exhaustiveness + redundancy (`E401 not exhaustive` renders the missing pattern; `W402 arm unreachable`). Literal, tuple, struct, nested constructor, `_`, binding patterns per grammar. Tests: 35 cases incl. the classic boolean-matrix suite.
-- [ ] **2.4 `match` as expression.** Arms yield values (spec grammar `match_expr`), type unification across arms, fallthrough `never` tissue honored (diverging arms).
-- [ ] **2.5 Mutable borrows + regions.** `&mut T` exclusive (spec §3.3 rules verbatim), two-phase borrows for method receivers, region inference over the Phase 1 CFG (`E306 borrow outlives lender` with regions rendered as line ranges). Tests: all spec §3.3/§5 examples + 25 new negatives.
-- [ ] **2.6 `derived`/`pulse` type rules.** Types land in Phase 1 inference; here: `derived` bodies may only read pulses and immutables (writing in a derived = `E403 derived caused side effects`), `pulse` writes require UI affinity or `spawn` (affinity check lands Phase 4; phase 2 enforces the type rules only). Coordinate with Phase 4 planning.
-- [ ] **2.7 Gate.** tag `v0.0.3-fulltype`; review loop.
+- [x] **2.1 Structs + enums.** Field ordering, `Copy` derivation rules (spec §5.2: all fields `Copy`), struct literals with type-checked field sets (`E205 missing field `y``, `E206 unknown field`), enum constructors as paths (`Ok`, `Err` usable bare or `Result::Ok`).
+- [x] **2.2 Generics + graft bounds.** `[T]` params, `[T: Ord]` bounds, graft associated tissues (spec §6 `graft Iterator { tissue Item; }`), coherence: one impl per (graft, tissue) pair per tome (`E210 conflicting impl`), blanket impls allowed but flagged for review in docs. Method resolution: inherent → graft, by bound.
+  - The checker resolves inherent methods, concrete and blanket graft impls, and calls through generic bounds. It checks associated tissues and rejects overlapping impls within a tome.
+- [x] **2.3 Pattern matching.** `necrosis_match`: Maranget usefulness for exhaustiveness + redundancy (`E401 not exhaustive` renders the missing pattern; `W402 arm unreachable`). Literal, tuple, struct, nested constructor, `_`, binding patterns per grammar. Tests: 35 cases incl. the classic boolean-matrix suite.
+- [x] **2.4 `match` as expression.** Arms yield values (spec grammar `match_expr`), type unification across arms, fallthrough `never` tissue honored (diverging arms).
+- [x] **2.5 Mutable borrows + regions.** `&mut T` exclusive (spec §3.3 rules verbatim), two-phase borrows for method receivers, region inference over the Phase 1 CFG (`E306 borrow outlives lender` with regions rendered as line ranges). Tests: all spec §3.3/§5 examples + 25 new negatives.
+- [x] **2.6 `derived`/`pulse` type rules.** Types land in Phase 1 inference; here: `derived` bodies may only read pulses and immutables (writing in a derived = `E403 derived caused side effects`), `pulse` writes require UI affinity or `spawn` (affinity check lands Phase 4; phase 2 enforces the type rules only). Coordinate with Phase 4 planning.
+- [x] **2.7 Gate.** tag `v0.0.3-fulltype`; review loop.
 
 **Acceptance gates:** spec §6 + §8 examples clean; ≥ 180 new tests; exhaustiveness messages contain the concrete missing pattern (asserted in goldens).
 
-**Hands off to Phase 3:** fully-typed `Resolved`; borrow-verified CFG per function.
+**Release:** `v0.0.3-fulltype`. See the [Phase 2 verification record](docs/superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
+
+**Hands off to Phase 3:** typed `Resolved` and borrow-verified CFGs for supported functions. Compound reference storage and indirect reference-returning calls without a tracked origin remain explicitly deferred.
 
 ---
 

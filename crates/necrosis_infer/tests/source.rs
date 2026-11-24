@@ -483,15 +483,17 @@ fn option_propagation_requires_an_option_return() {
 }
 
 #[test]
-fn incomplete_match_coverage_remains_deferred() {
+fn incomplete_match_coverage_reports_the_missing_pattern() {
     let (typed, _) = check(&[(
         "app",
         "expose rite main(input: Option[int]) -> int {
              return match input { Some(0) => 0, None => 1, };
          }",
     )]);
-    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
-    assert_eq!(typed.deferred.len(), 1);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E401");
+    assert!(typed.lesions[0].message.contains("Some(1)"));
+    assert!(typed.deferred.is_empty());
 }
 
 #[test]
@@ -531,6 +533,14 @@ fn record_errors_point_to_the_bad_value_or_field() {
              input.missing;
          }",
     )]);
+    assert_eq!(
+        typed
+            .lesions
+            .iter()
+            .map(|lesion| lesion.code.as_str())
+            .collect::<Vec<_>>(),
+        ["E201", "E205", "E206", "E201", "E206"]
+    );
     let messages: Vec<_> = typed
         .lesions
         .iter()
@@ -840,4 +850,431 @@ fn aliases_reject_exponentially_expanding_types() {
     let (typed, _) = check(&[("app", &src)]);
     assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
     assert!(typed.lesions[0].message.contains("oversized type"));
+}
+
+#[test]
+fn generic_enum_constructors_infer_their_payload_types() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Message[T] { Item(T), End, }
+         expose rite main() -> Message[int] { return Message::Item(42); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn imported_enum_variants_have_nominal_types() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft model::Status; graft model::Status::Ready as Done;
+                 expose rite main() -> Status { return Done; }",
+        ),
+        ("model", "expose tissue Status { Ready, Error(str), }"),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn bad_variant_payloads_report_the_constructor_site() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Event { Click(int, int), Closed, }
+         expose rite main() -> Event { return Event::Click(1, false); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(
+        typed.lesions[0].message,
+        "mismatched tissue: expected `int`, found `bool`"
+    );
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn builtin_variants_can_be_qualified() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main() -> Result[Option[int], str] { return Result::Ok(Option::Some(42)); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty());
+}
+
+#[test]
+fn enum_match_checks_payload_bindings_and_unit_variants() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft model::Message; graft model::Message::End as Done;
+                 expose rite main(m: Message[int]) -> int {
+                     return match m { Message::Item(value) => value, Done => 0, };
+                 }",
+        ),
+        ("model", "expose tissue Message[T] { Item(T), End, }"),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn enum_pattern_cannot_match_a_different_tissue_with_the_same_payload() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue First { Item(int), } tissue Second { Item(int), }
+         expose rite main(m: First) -> int { return match m { Second::Item(value) => value, }; }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+}
+
+#[test]
+fn builtin_qualified_patterns_cover_the_same_cases_as_bare_patterns() {
+    let (typed, _) = check(&[(
+        "app",
+        "expose rite main(value: Option[int]) -> int {
+             return match value { Option::Some(n) => n, Option::None => 0, };
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn cannot_derive_copy_for_owned_fields_or_mutable_reference_payloads() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Message { text: ~str, }
+         derive Copy for Message;
+         tissue Event { Write(&mut int), Done, }
+         derive Copy for Event;
+         expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed
+        .lesions
+        .iter()
+        .all(|lesion| lesion.code == "E202" && lesion.reckoning.len() == 1));
+}
+
+#[test]
+fn record_layout_preserves_declaration_order_and_specializes_types() {
+    let (typed, main) = check(&[(
+        "app",
+        "tissue Record[T] { z: T, a: bool, }
+         expose vessel main: Record[int] = Record { a: false, z: 42 };",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let Target::Symbol(main) = main else {
+        panic!("expected vessel");
+    };
+    let layout = typed.fields(typed.symbol(main).unwrap()).unwrap();
+    assert_eq!(layout, [("z".into(), Ty::Int), ("a".into(), Ty::Bool)]);
+}
+
+#[test]
+fn copy_derivation_rejects_foreign_tissues_and_cyclic_copy_dependencies() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft lib::Foreign; derive Copy for Foreign;
+                 tissue Node { next: Node, } derive Copy for Node; expose rite main() {}",
+        ),
+        ("lib", "expose tissue Foreign { n: int, }"),
+    ]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed.lesions.iter().all(|lesion| lesion.code == "E202"));
+}
+
+#[test]
+fn duplicate_copy_derivations_point_to_the_original() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Point { x: int, } derive Copy for Point; derive Copy for Point; expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].message, "duplicate Copy derivation");
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn checks_inherent_method_bodies_and_calls_across_impl_blocks() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Counter { count: int, }
+         expose rite main(counter: Counter) -> int {
+             vessel mut copy = counter.duplicate();
+             copy.add(2);
+             vessel reference = &mut copy;
+             reference.add(3);
+             return reference.read();
+         }
+         impl Counter {
+             rite duplicate(&self) -> Self {
+                 return Counter { count: self.read() };
+             }
+             rite add(&mut self, delta: int) { self.count = self.count + delta; }
+         }
+         impl Counter {
+             rite read(&self) -> int { return self.count; }
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn diagnoses_inherent_method_body_and_call_type_mismatches() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Counter { count: int, }
+         impl Counter {
+             rite wrong(&self) -> bool { return self.count; }
+             rite add(&mut self, delta: int) { self.count = delta; }
+         }
+         expose rite main(counter: &mut Counter) { counter.add(true); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 2, "{:?}", typed.lesions);
+    assert!(typed.lesions.iter().all(|lesion| lesion.code == "E201"));
+    assert_eq!(typed.lesions[1].reckoning.len(), 1);
+}
+
+#[test]
+fn mutable_and_consuming_receivers_respect_access() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Counter { count: int, }
+         impl Counter {
+             rite reset(&mut self) { self.count = 0; }
+             rite consume(self) -> int { return self.count; }
+         }
+         expose rite main(value: Counter, shared: &Counter) {
+             value.reset();
+             shared.reset();
+             shared.consume();
+         }",
+    )]);
+    assert_eq!(typed.lesions.len(), 3, "{:?}", typed.lesions);
+    for lesion in &typed.lesions[..2] {
+        assert!(lesion.message.contains("mutable receiver"));
+        assert_eq!(lesion.reckoning.len(), 1);
+    }
+    assert_eq!(typed.lesions[2].code, "E201");
+}
+
+#[test]
+fn duplicate_inherent_methods_are_rejected_across_blocks() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Counter { count: int, }
+         impl Counter { rite read(&self) -> int { return self.count; } }
+         impl Counter { rite read(self) -> bool { return true; } }
+         expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E210");
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn generic_inherent_method_uses_receiver_types_at_each_call() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell[T] { value: T, }
+         impl[Item] Cell[Item] {
+             rite get(&self) -> Item { return self.value; }
+             rite set(&mut self, value: Item) { self.value = value; }
+             rite replace(self, value: Item) -> Self { return Cell { value: value }; }
+             rite copy_value(&self) -> Item { return self.get(); }
+         }
+         expose rite main() -> (int, bool) {
+             vessel mut count = Cell { value: 1 };
+             count.set(42);
+             vessel flag = Cell { value: true };
+             return (count.copy_value(), flag.replace(false).get());
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn generic_inherent_method_rejects_argument_with_different_tissue() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell[T] { value: T, }
+         impl[Item] Cell[Item] {
+             rite set(&mut self, value: Item) { self.value = value; }
+         }
+         expose rite main(cell: &mut Cell[int]) { cell.set(false); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn generic_inherent_method_keeps_impl_argument_positions() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Pair[L, R] { left: L, right: R, }
+         tissue Alias[L, R] = Pair[L, R];
+         impl[Right, Left] Alias[Left, Right] {
+             rite second(&self) -> Right { return self.right; }
+         }
+         expose rite main(pair: Pair[int, bool]) -> bool { return pair.second(); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn generic_inherent_method_body_cannot_assume_a_concrete_type() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell[T] { value: T, }
+         impl[Item] Cell[Item] {
+             rite get(&self) -> Item { return 1; }
+         }
+         expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+}
+
+#[test]
+fn inherent_method_generics_are_inferred_independently_at_each_call() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell[T] { value: T, }
+         impl[Item] Cell[Item] {
+             rite pair[Other](&self, value: Other) -> (Item, Other) {
+                 return (self.value, value);
+             }
+             rite echo[Item](&self, value: Item) -> Item { return value; }
+         }
+         expose rite main(cell: Cell[int]) -> ((int, bool), (int, str), bool) {
+             return (cell.pair(true), cell.pair(\"text\"), cell.echo(false));
+         }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn inherent_method_generics_enforce_consistency_within_a_call() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell { value: int, }
+         impl Cell { rite same[T](&self, left: T, right: T) -> T { return left; } }
+         expose rite main(cell: Cell) { cell.same(1, true); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E201");
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn specialized_inherent_method_is_unavailable_on_another_instantiation() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue Cell[T] { value: T, }
+         impl Cell[int] { rite get(&self) -> int { return self.value; } }
+         expose rite main(cell: Cell[bool]) { cell.get(); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert_eq!(typed.deferred.len(), 1, "{:?}", typed.deferred);
+}
+
+#[test]
+fn concrete_graft_dispatch_checks_imported_contracts_and_self() {
+    let (typed, _) = check(&[
+        (
+            "app",
+            "graft contract::Snapshot;
+             tissue Counter { value: int, }
+             expose rite main(counter: Counter) -> int { return counter.snapshot(2).value; }
+             impl Snapshot for Counter {
+                 rite snapshot(&self, increment: int) -> Self {
+                     return Counter { value: self.value + increment };
+                 }
+             }",
+        ),
+        (
+            "contract",
+            "expose graft Snapshot { rite snapshot(&self, n: int) -> Self; }",
+        ),
+    ]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn inherent_method_takes_precedence_over_concrete_graft() {
+    let (typed, _) = check(&[(
+        "app",
+        "tissue State { count: int, }
+         graft Inspect { rite read(&self) -> int; }
+         impl Inspect for State { rite read(&self) -> int { return self.count; } }
+         impl State { rite read(&self) -> bool { return true; } }
+         expose rite main(state: State) -> bool { return state.read(); }",
+    )]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    assert!(typed.deferred.is_empty(), "{:?}", typed.deferred);
+}
+
+#[test]
+fn concrete_graft_impl_reports_missing_extra_and_mismatched_rites() {
+    let (typed, _) = check(&[(
+        "app",
+        "graft Inspect {
+             rite read(&self, n: int) -> int;
+             rite reset(&mut self);
+             rite closed(&self) -> bool;
+         }
+         tissue State { count: int, }
+         impl Inspect for State {
+             rite read(&mut self, n: int) -> int { return n; }
+             rite closed(&self) -> int { return self.count; }
+             rite extra(&self) {}
+         }
+         expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 4, "{:?}", typed.lesions);
+    assert!(typed
+        .lesions
+        .iter()
+        .all(|lesion| lesion.code == "E211" && lesion.reckoning.len() == 1));
+}
+
+#[test]
+fn duplicate_concrete_graft_impls_are_rejected() {
+    let (typed, _) = check(&[(
+        "app",
+        "graft Marker {}
+         tissue State { count: int, }
+         impl Marker for State {}
+         impl Marker for State {}
+         expose rite main() {}",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E210");
+    assert_eq!(typed.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn concrete_graft_dispatch_reports_ambiguous_method_candidates() {
+    let (typed, _) = check(&[(
+        "app",
+        "graft Left { rite read(&self) -> int; }
+         graft Right { rite read(&self) -> int; }
+         tissue State { count: int, }
+         impl Left for State { rite read(&self) -> int { return self.count; } }
+         impl Right for State { rite read(&self) -> int { return self.count; } }
+         expose rite main(state: State) -> int { return state.read(); }",
+    )]);
+    assert_eq!(typed.lesions.len(), 1, "{:?}", typed.lesions);
+    assert_eq!(typed.lesions[0].code, "E212");
+    assert_eq!(typed.lesions[0].reckoning.len(), 2);
 }

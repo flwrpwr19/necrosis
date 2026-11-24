@@ -226,10 +226,15 @@ name = "necrosis_infer"
 version = "0.1.0"
 dependencies = [
  "necrosis_diags",
+ "necrosis_match",
  "necrosis_resolve",
  "necrosis_syntax",
  "proptest",
 ]
+
+[[package]]
+name = "necrosis_match"
+version = "0.1.0"
 
 [[package]]
 name = "necrosis_motion"

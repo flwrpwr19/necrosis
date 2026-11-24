@@ -30,6 +30,7 @@ execution are planned for Phase 3.
 ./scripts/ci.sh
 ./demo/phase0.sh
 ./demo/phase1.sh
+./demo/phase2.sh
 cargo bench --locked -p necrosis_check --bench check
 ```
 

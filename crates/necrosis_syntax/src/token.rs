@@ -20,6 +20,7 @@ pub enum TokenKind {
     Float,
     Str,
     Char,
+    Lifetime,
     Color,
     Length,
     Duration,
@@ -160,6 +161,7 @@ impl TokenKind {
             | TokenKind::Float
             | TokenKind::Str
             | TokenKind::Char
+            | TokenKind::Lifetime
             | TokenKind::Color
             | TokenKind::Length
             | TokenKind::Duration

@@ -24,14 +24,18 @@ impl Access {
     }
 }
 
-struct Place {
-    ty: Ty,
+pub(super) struct Place {
+    pub(super) ty: Ty,
     access: Access,
-    origin: Option<Span>,
+    pub(super) origin: Option<Span>,
 }
 
 impl Place {
-    fn auto_deref(mut self) -> Self {
+    pub(super) fn is_writable(&self) -> bool {
+        self.access == Access::Mutable
+    }
+
+    pub(super) fn auto_deref(mut self) -> Self {
         loop {
             self.ty = match self.ty {
                 Ty::Ref { mutable, inner } => {
@@ -53,6 +57,9 @@ impl Checker<'_> {
         span: Span,
         ret: Option<&Ty>,
     ) -> Option<Ty> {
+        if !self.derived_effect("write to a vessel", span, None) {
+            return None;
+        }
         let actual = self.expr(right, span, ret);
         if !is_place(left) {
             self.type_error(
@@ -64,6 +71,20 @@ impl Checker<'_> {
         }
 
         let place = self.place(left, span, ret)?;
+        if let Ty::Pulse(payload) = self.solver.normalize(&place.ty) {
+            if self.reactive_context != super::reactive::Context::SurfaceEvent {
+                self.type_lesion(
+                    "E407",
+                    span,
+                    "pulse writes require a UI event context".into(),
+                    place.origin,
+                );
+                return None;
+            }
+            return self
+                .check_pair(Some(&payload), actual.as_ref(), span, place.origin)
+                .then_some(*payload);
+        }
         if place.access != Access::Mutable {
             let message = match named_path(left) {
                 Some(path) => format!("cannot assign to immutable name `{}`", path.join("::")),
@@ -84,6 +105,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn borrow_mut(&mut self, value: &Expr, span: Span, ret: Option<&Ty>) -> Option<Ty> {
+        if !self.derived_effect("borrow a vessel mutably", span, None) {
+            return None;
+        }
         if !is_place(value) {
             self.type_error(span, "mutable borrowing requires a place".into(), None);
             return None;
@@ -145,7 +169,12 @@ impl Checker<'_> {
         }
     }
 
-    fn place_base(&mut self, expr: &Expr, span: Span, ret: Option<&Ty>) -> Option<Place> {
+    pub(super) fn place_base(
+        &mut self,
+        expr: &Expr,
+        span: Span,
+        ret: Option<&Ty>,
+    ) -> Option<Place> {
         let mut base = if is_place(expr) {
             self.place(expr, span, ret)?
         } else {

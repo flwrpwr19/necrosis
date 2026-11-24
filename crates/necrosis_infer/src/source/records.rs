@@ -20,11 +20,40 @@ struct Field {
 }
 
 impl RecordShape {
+    pub(super) fn copy_fields(&self) -> Option<impl Iterator<Item = (&Ty, Span)>> {
+        self.complete
+            .then(|| self.fields.values().map(|field| (&field.ty, field.span)))
+    }
+
     pub(super) fn normalize(mut self, solver: &crate::Solver) -> Self {
         for field in self.fields.values_mut() {
             field.ty = solver.normalize(&field.ty);
         }
         self
+    }
+
+    pub(super) fn ordered(
+        &self,
+        id: SymbolId,
+        params: &[String],
+        args: &[Ty],
+    ) -> Option<Vec<(String, Ty)>> {
+        if !self.complete {
+            return None;
+        }
+        let replacements = params
+            .iter()
+            .map(String::as_str)
+            .zip(args.iter().cloned())
+            .collect();
+        let mut fields: Vec<_> = self.fields.iter().collect();
+        fields.sort_unstable_by_key(|(_, field)| field.span.start);
+        Some(
+            fields
+                .into_iter()
+                .map(|(name, field)| (name.clone(), specialize(&field.ty, id, &replacements)))
+                .collect(),
+        )
     }
 
     pub(super) fn field(
@@ -103,7 +132,7 @@ impl Checker<'_> {
         self.records.insert(id.0, RecordShape { fields, complete });
     }
 
-    pub(super) fn record_type(&mut self, id: SymbolId, args: &[Type], span: Span) -> Option<Ty> {
+    pub(super) fn nominal_type(&mut self, id: SymbolId, args: &[Type], span: Span) -> Option<Ty> {
         let arity = self.generic_names[&id.0].len();
         if args.len() != arity {
             let decl = &self.definitions[id.0];
@@ -177,7 +206,8 @@ impl Checker<'_> {
             .map(|(name, field)| (name.clone(), field.span))
             .collect();
         for (field, origin) in missing {
-            self.type_error(
+            self.type_lesion(
+                "E205",
                 span,
                 format!("missing field `{field}` in `{name}`"),
                 Some(origin),
@@ -233,7 +263,8 @@ impl Checker<'_> {
         }
         let Some(field) = shape.fields.get(name) else {
             let decl = &self.definitions[id.0];
-            self.type_error(
+            self.type_lesion(
+                "E206",
                 span,
                 format!("unknown field `{name}` on `{}`", decl.name),
                 Some(decl.span),

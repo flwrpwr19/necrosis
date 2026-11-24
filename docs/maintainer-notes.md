@@ -20,12 +20,23 @@ Positive `.nc` fixtures live in `crates/necrosis_syntax/tests/cases/positive/` a
 | `E104` | Private name |
 | `E105` | Duplicate declaration |
 | `E201` | Invalid tissue constraint |
+| `E202` | Invalid Copy derivation |
+| `E205` | Missing record field |
+| `E206` | Unknown record field |
+| `E210` | Conflicting method or graft impl |
+| `E211` | Invalid graft contract or implementation |
+| `E212` | Ambiguous graft method |
+| `E213` | Unmet or invalid generic graft bound |
 | `E301` | Use after move |
 | `E302` | Use before initialization |
 | `E303` | Vessel was never read |
 | `E304` | Conflict with a shared loan |
 | `E305` | Conflict with an exclusive loan |
 | `E306` | Reference outlives its lender |
+| `E401` | Non-exhaustive match |
+| `W402` | Unreachable match arm |
+| `E403` | Derived expression uses effects or non-reactive mutable storage |
+| `E407` | Pulse write outside a UI event or spawn callback |
 | `E901` | CLI or filesystem error |
 
 The roadmap reserves `E0xxx` for syntax, `E1xxx` for resolution, `E2xxx` for types, `E3xxx` for borrowing, `E4xxx` for patterns, reactivity, and surfaces, and `W8xxx` for design lints. Diagnostic wording uses the pathology format in the language spec.
@@ -58,3 +69,13 @@ that require user-defined enums, bounded generics, destructuring,
 
 Run the [check benchmark](perf/phase1.md) and the [semantic fuzz target](../fuzz/README.md)
 before tagging compiler releases that change the semantic pipeline.
+
+## Phase 2 release
+
+Run `./demo/phase2.sh` for the graft and collection examples and the
+non-exhaustive match diagnostic. The checker reports deferred ownership
+for references in unsupported compound storage and indirect calls whose
+return origin cannot be tracked. Surface layout and runtime affinity
+analysis remain part of Phase 4.
+
+See the [Phase 2 verification record](superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).

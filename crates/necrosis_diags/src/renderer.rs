@@ -72,6 +72,13 @@ impl Renderer {
                 .map(|frame| {
                     let (frame_line, _) = sm.line_col(frame.file, frame.start);
                     let frame_name = sm.name(frame.file);
+                    if code == "E306" {
+                        let end = frame.end.saturating_sub(1).max(frame.start);
+                        let (end_line, _) = sm.line_col(frame.file, end);
+                        if end_line > frame_line {
+                            return format!("{frame_name}:{frame_line}–{end_line}");
+                        }
+                    }
                     format!("{frame_name}:{frame_line}")
                 })
                 .collect::<Vec<_>>()

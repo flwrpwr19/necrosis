@@ -1,9 +1,17 @@
 //! Type inference for resolved core-language declarations and expressions.
 
 mod aliases;
+mod bounds;
+mod collections;
+mod copy;
+mod enums;
+mod grafts;
+mod methods;
 mod operators;
 mod patterns;
 mod places;
+mod projections;
+mod reactive;
 mod records;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,18 +22,35 @@ use necrosis_syntax::{Block, Expr, IfExpr, Param, RiteDecl, Stmt, TomeItem, Type
 
 use crate::{BindingMode, Scheme, Solver, Ty, TypeError};
 
+pub use methods::MethodReceiver;
+
 /// The types inferred so far, alongside diagnostics and unsupported regions.
 #[derive(Debug, Default)]
 pub struct Inferred {
     symbols: BTreeMap<usize, Ty>,
+    copy_rules: copy::Rules,
     records: BTreeMap<usize, records::RecordShape>,
     generic_names: BTreeMap<usize, Vec<String>>,
     locals: BTreeMap<Site, BTreeMap<String, Ty>>,
+    unreachable_match_arms: BTreeSet<Site>,
+    method_calls: BTreeMap<Site, Vec<methods::CallSite>>,
+    expressions: BTreeMap<usize, Ty>,
     pub lesions: Vec<Lesion>,
     pub deferred: Vec<Span>,
 }
 
 impl Inferred {
+    /// Type of an expression in the AST used for this inference result.
+    #[must_use]
+    pub fn expression(&self, expression: &Expr) -> Option<&Ty> {
+        self.expressions.get(&expression_id(expression))
+    }
+    /// Whether preceding match arms cover this arm.
+    #[must_use]
+    pub fn unreachable_match_arm(&self, span: Span) -> bool {
+        self.unreachable_match_arms.contains(&site(span))
+    }
+
     /// Return the inferred type of a project-level declaration.
     #[must_use]
     pub fn symbol(&self, symbol: SymbolId) -> Option<&Ty> {
@@ -47,6 +72,17 @@ impl Inferred {
         self.records
             .get(&id.0)?
             .field(*id, self.generic_names.get(&id.0)?, args, name)
+    }
+
+    /// Specialized record fields in declaration order.
+    #[must_use]
+    pub fn fields(&self, receiver: &Ty) -> Option<Vec<(String, Ty)>> {
+        let Ty::Named(id, args) = receiver else {
+            return None;
+        };
+        self.records
+            .get(&id.0)?
+            .ordered(*id, self.generic_names.get(&id.0)?, args)
     }
 }
 
@@ -70,7 +106,14 @@ pub fn infer(resolved: &Resolved) -> Inferred {
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
             checker.register_record(&item.node, item.span);
+            checker.register_enum(&item.node, item.span);
             checker.register_alias(&item.node, item.span);
+            checker.register_graft(&item.node, item.span);
+        }
+    }
+    for (_, parsed) in &resolved.tomes {
+        for item in &parsed.tome.items {
+            checker.declare_graft(&item.node, item.span);
         }
     }
     for (_, parsed) in &resolved.tomes {
@@ -80,16 +123,28 @@ pub fn infer(resolved: &Resolved) -> Inferred {
     }
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
+            checker.declare_methods(&item.node);
+        }
+    }
+    for (_, parsed) in &resolved.tomes {
+        for item in &parsed.tome.items {
             checker.item(&item.node, item.span);
         }
     }
-    checker.finish()
+    let copy_rules = checker.derive_copy_rules(resolved);
+    checker.check_bound_obligations();
+    checker.resolve_projections(true);
+    checker.finish(copy_rules)
 }
 
 type Site = (u32, u32, u32);
 
 fn site(span: Span) -> Site {
     (span.file.0, span.start, span.end)
+}
+
+fn expression_id(expression: &Expr) -> usize {
+    std::ptr::NonNull::from(expression).as_ptr() as usize
 }
 
 struct Local {
@@ -106,13 +161,29 @@ struct Checker<'a> {
     aliases: BTreeMap<usize, aliases::Alias>,
     alias_schemes: BTreeMap<usize, Option<Scheme>>,
     active_aliases: BTreeSet<usize>,
+    enums: BTreeMap<usize, Option<Vec<enums::Variant>>>,
     records: BTreeMap<usize, records::RecordShape>,
+    methods: BTreeMap<usize, BTreeMap<String, Vec<methods::Method>>>,
+    grafts: BTreeMap<usize, grafts::Contract>,
+    graft_headers: BTreeMap<usize, &'a necrosis_syntax::GraftDecl>,
+    graft_impls: BTreeMap<Option<usize>, BTreeMap<usize, Vec<grafts::Implementation>>>,
+    bounds: BTreeMap<(usize, String), bounds::Bound>,
+    associated_types: BTreeMap<(Site, String), Ty>,
+    obligations: Vec<bounds::Obligation>,
+    projections: Vec<projections::Pending>,
+    method_calls: BTreeMap<Site, Vec<methods::CallSite>>,
+    expressions: BTreeMap<usize, Ty>,
+    impl_receivers: BTreeMap<Site, Ty>,
+    method_type_scopes: BTreeSet<Site>,
+    active_self: Option<Ty>,
+    reactive_context: reactive::Context,
     active_generic_owner: Option<SymbolId>,
     declarations: BTreeMap<(Site, &'a str), SymbolId>,
     references: BTreeMap<Site, BTreeMap<&'a [String], Target>>,
     definitions: &'a [necrosis_resolve::Definition],
     locals: Vec<BTreeMap<String, Local>>,
     local_types: BTreeMap<Site, BTreeMap<String, Ty>>,
+    unreachable_match_arms: BTreeSet<Site>,
     lesions: Vec<Lesion>,
     deferred: Vec<Span>,
 }
@@ -144,7 +215,22 @@ impl<'a> Checker<'a> {
             globals: BTreeMap::new(),
             mutable_globals: BTreeSet::new(),
             generic_names: BTreeMap::new(),
+            enums: BTreeMap::new(),
             records: BTreeMap::new(),
+            methods: BTreeMap::new(),
+            grafts: BTreeMap::new(),
+            graft_headers: BTreeMap::new(),
+            graft_impls: BTreeMap::new(),
+            bounds: BTreeMap::new(),
+            associated_types: BTreeMap::new(),
+            obligations: Vec::new(),
+            projections: Vec::new(),
+            method_calls: BTreeMap::new(),
+            expressions: BTreeMap::new(),
+            impl_receivers: BTreeMap::new(),
+            method_type_scopes: BTreeSet::new(),
+            active_self: None,
+            reactive_context: reactive::Context::Ordinary,
             active_generic_owner: None,
             aliases: BTreeMap::new(),
             alias_schemes: BTreeMap::new(),
@@ -154,15 +240,33 @@ impl<'a> Checker<'a> {
             definitions: &resolved.definitions,
             locals: Vec::new(),
             local_types: BTreeMap::new(),
+            unreachable_match_arms: BTreeSet::new(),
             lesions: Vec::new(),
             deferred: Vec::new(),
         }
     }
 
-    fn finish(mut self) -> Inferred {
+    fn finish(mut self, copy_rules: copy::Rules) -> Inferred {
         self.deferred.sort_by_key(|span| site(*span));
         self.deferred.dedup();
         Inferred {
+            copy_rules,
+            expressions: self
+                .expressions
+                .into_iter()
+                .map(|(id, ty)| (id, self.solver.normalize(&ty)))
+                .collect(),
+            method_calls: self
+                .method_calls
+                .into_iter()
+                .map(|(site, mut calls)| {
+                    for call in &mut calls {
+                        call.receiver = self.solver.normalize(&call.receiver);
+                        call.result = self.solver.normalize(&call.result);
+                    }
+                    (site, calls)
+                })
+                .collect(),
             symbols: self
                 .globals
                 .into_iter()
@@ -185,6 +289,7 @@ impl<'a> Checker<'a> {
                 .map(|(id, shape)| (id, shape.normalize(&self.solver)))
                 .collect(),
             generic_names: self.generic_names,
+            unreachable_match_arms: self.unreachable_match_arms,
             lesions: self.lesions,
             deferred: self.deferred,
         }
@@ -208,6 +313,10 @@ impl<'a> Checker<'a> {
             TomeItem::Rite(rite) => (&rite.name, self.signature(rite, span)),
             TomeItem::Tissue(record) => {
                 self.declare_fields(record, span);
+                return;
+            }
+            TomeItem::Enum(decl) => {
+                self.declare_enum(decl, span);
                 return;
             }
             TomeItem::TypeAlias(decl) => {
@@ -236,9 +345,6 @@ impl<'a> Checker<'a> {
 
     fn signature(&mut self, rite: &RiteDecl, span: Span) -> Option<Ty> {
         let owner = self.declaration(&rite.name, span)?;
-        if rite.generics.iter().any(|param| param.bound.is_some()) {
-            return self.defer(span);
-        }
         if !rite.generics.is_empty() {
             self.generic_names.insert(
                 owner.0,
@@ -249,18 +355,32 @@ impl<'a> Checker<'a> {
             );
         }
         self.active_generic_owner = Some(owner);
-        let params = rite
-            .params
+        let signature = self
+            .declare_bounds(owner, &rite.generics, rite.span)
+            .and_then(|()| self.rite_signature(rite));
+        self.active_generic_owner = None;
+        signature.map(|(params, ret)| Ty::Function(params, Box::new(ret)))
+    }
+
+    fn rite_signature(&mut self, rite: &RiteDecl) -> Option<(Vec<Ty>, Ty)> {
+        self.parameter_signature(&rite.params, rite.ret.as_ref(), rite.span)
+    }
+
+    fn parameter_signature(
+        &mut self,
+        params: &[Param],
+        ret: Option<&Type>,
+        span: Span,
+    ) -> Option<(Vec<Ty>, Ty)> {
+        let params = params
             .iter()
             .map(|param| self.annotation(&param.ty, param.span))
             .collect::<Option<Vec<_>>>();
-        let ret = match &rite.ret {
-            Some(ret) => self.annotation(ret, rite.span),
+        let ret = match ret {
+            Some(ret) => self.annotation(ret, span),
             None => Some(Ty::Void),
         };
-        self.active_generic_owner = None;
-        let (params, ret) = params.zip(ret)?;
-        Some(Ty::Function(params, Box::new(ret)))
+        params.zip(ret)
     }
 
     fn declaration(&self, name: &str, span: Span) -> Option<SymbolId> {
@@ -276,6 +396,8 @@ impl<'a> Checker<'a> {
         match item {
             TomeItem::Expose(inner) => self.item(&inner.node, span),
             TomeItem::Rite(rite) => self.rite(rite, span),
+            TomeItem::Impl(block) => self.check_methods(block),
+            TomeItem::Surface(surface) => self.check_surface(surface),
             TomeItem::Vessel(decl) => {
                 if let Some(init) = &decl.init {
                     let actual = self.expr(init, decl.span, None);
@@ -288,8 +410,13 @@ impl<'a> Checker<'a> {
                 let expected = self.global(&decl.name, span);
                 self.check_pair(expected.as_ref(), actual.as_ref(), decl.span, None);
             }
-            TomeItem::Tissue(_) | TomeItem::TypeAlias(_) | TomeItem::GraftStmt(_) => {}
-            _ => self.deferred.push(span),
+            TomeItem::Tissue(_)
+            | TomeItem::Enum(_)
+            | TomeItem::TypeAlias(_)
+            | TomeItem::Graft(_)
+            | TomeItem::GraftStmt(_)
+            | TomeItem::DeriveCopy(_) => {}
+            TomeItem::Token(_) => self.deferred.push(span),
         }
     }
 
@@ -299,6 +426,11 @@ impl<'a> Checker<'a> {
             return;
         };
         self.active_generic_owner = self.declaration(&rite.name, span);
+        self.rite_body(rite, params, &ret);
+        self.active_generic_owner = None;
+    }
+
+    fn rite_body(&mut self, rite: &RiteDecl, params: Vec<Ty>, ret: &Ty) {
         self.locals.push(BTreeMap::new());
         for (param, ty) in rite.params.iter().zip(params) {
             self.bind(
@@ -311,14 +443,17 @@ impl<'a> Checker<'a> {
         }
         if let Some(body) = &rite.body {
             let before = (self.deferred.len(), self.lesions.len());
-            let fallthrough = self.block(body, Some(&ret));
-            if before == (self.deferred.len(), self.lesions.len()) && fallthrough != Some(Ty::Never)
+            let fallthrough = self.block(body, Some(ret));
+            if before.0 == self.deferred.len()
+                && self.lesions[before.1..]
+                    .iter()
+                    .all(|lesion| lesion.severity != Severity::Error)
+                && fallthrough != Some(Ty::Never)
             {
-                self.check_pair(Some(&ret), fallthrough.as_ref(), body.span, None);
+                self.check_pair(Some(ret), fallthrough.as_ref(), body.span, None);
             }
         }
         self.locals.pop();
-        self.active_generic_owner = None;
     }
 
     fn block(&mut self, block: &Block, ret: Option<&Ty>) -> Option<Ty> {
@@ -479,6 +614,16 @@ impl<'a> Checker<'a> {
                     .flat_map(|frame| frame.values())
                     .filter_map(|local| local.scheme.as_ref().map(|scheme| scheme.body().clone()))
                     .chain(self.globals.values().cloned())
+                    .chain(
+                        self.obligations
+                            .iter()
+                            .map(|obligation| obligation.ty.clone()),
+                    )
+                    .chain(
+                        self.projections
+                            .iter()
+                            .map(|projection| projection.result.clone()),
+                    )
                     .collect()
             } else {
                 Vec::new()
@@ -498,10 +643,12 @@ impl<'a> Checker<'a> {
     fn annotation(&mut self, ty: &Type, span: Span) -> Option<Ty> {
         match ty {
             Type::Named { path, args } => self.named_type(path, args, span),
-            Type::Ref { mutable, inner } => Some(Ty::Ref {
-                mutable: *mutable,
-                inner: Box::new(self.annotation(inner, span)?),
-            }),
+            Type::Ref { mutable, inner } | Type::RegionRef { mutable, inner, .. } => {
+                Some(Ty::Ref {
+                    mutable: *mutable,
+                    inner: Box::new(self.annotation(inner, span)?),
+                })
+            }
             Type::Owned(inner) => Some(Ty::Owned(Box::new(self.annotation(inner, span)?))),
             Type::Slice(inner) => Some(Ty::Slice(Box::new(self.annotation(inner, span)?))),
             Type::Array(inner, size) => {
@@ -535,6 +682,24 @@ impl<'a> Checker<'a> {
     }
 
     fn named_type(&mut self, path: &[String], args: &[Type], span: Span) -> Option<Ty> {
+        if let ([parameter, member], Some(Target::Symbol(id))) = (path, self.target(path, span)) {
+            if self.definitions[id.0].kind.is_none() {
+                return self.project_parameter(id, parameter, member, args, span);
+            }
+        }
+        if let Some(Target::Symbol(id)) = self.target(path, span) {
+            let definition = &self.definitions[id.0];
+            if let Some(associated) = self
+                .associated_types
+                .get(&(site(definition.span), definition.name.clone()))
+            {
+                return if args.is_empty() {
+                    Some(associated.clone())
+                } else {
+                    self.defer(span)
+                };
+            }
+        }
         if let (Some(owner), [name]) = (self.active_generic_owner, path) {
             if self
                 .generic_names
@@ -552,6 +717,24 @@ impl<'a> Checker<'a> {
             }
         }
         match self.target(path, span) {
+            Some(Target::Symbol(id))
+                if self.definitions[id.0].kind.is_none()
+                    && self
+                        .method_type_scopes
+                        .contains(&site(self.definitions[id.0].span)) =>
+            {
+                if args.is_empty() {
+                    Some(Ty::Parameter {
+                        owner: id,
+                        name: self.definitions[id.0].name.clone(),
+                    })
+                } else {
+                    self.defer(span)
+                }
+            }
+            Some(Target::Builtin("Self")) if args.is_empty() => {
+                self.active_self.clone().or_else(|| self.defer(span))
+            }
             Some(Target::Builtin("Option")) => match args {
                 [] => Some(Ty::Option(Box::new(self.solver.fresh()))),
                 [inner] => Some(Ty::Option(Box::new(self.annotation(inner, span)?))),
@@ -574,20 +757,32 @@ impl<'a> Checker<'a> {
             Some(Target::Builtin("Vec")) if args.len() == 1 => {
                 Some(Ty::Vec(Box::new(self.annotation(&args[0], span)?)))
             }
+            Some(Target::Builtin("Map")) if args.len() == 2 => Some(Ty::Map(
+                Box::new(self.annotation(&args[0], span)?),
+                Box::new(self.annotation(&args[1], span)?),
+            )),
             Some(Target::Builtin(name)) if args.is_empty() => {
                 primitive(name).or_else(|| self.defer(span))
             }
             Some(Target::Symbol(id)) if self.aliases.contains_key(&id.0) => {
                 self.expand_alias(id, args, span)
             }
-            Some(Target::Symbol(id)) if self.records.contains_key(&id.0) => {
-                self.record_type(id, args, span)
+            Some(Target::Symbol(id))
+                if self.records.contains_key(&id.0) || self.enums.contains_key(&id.0) =>
+            {
+                self.nominal_type(id, args, span)
             }
             _ => self.defer(span),
         }
     }
 
     fn expr(&mut self, expr: &Expr, span: Span, ret: Option<&Ty>) -> Option<Ty> {
+        let ty = self.expr_inner(expr, span, ret)?;
+        self.expressions.insert(expression_id(expr), ty.clone());
+        Some(ty)
+    }
+
+    fn expr_inner(&mut self, expr: &Expr, span: Span, ret: Option<&Ty>) -> Option<Ty> {
         match expr {
             Expr::Int(_) => Some(Ty::Int),
             Expr::Float(_) => Some(Ty::Float),
@@ -618,6 +813,12 @@ impl<'a> Checker<'a> {
                 complete.then_some(Ty::Array(Box::new(element), items.len() as u64))
             }
             Expr::Call(callee, args) => self.call(callee, args, span, ret),
+            Expr::Method(receiver, name, args) => {
+                if !self.derived_effect("call a method with unverified effects", span, None) {
+                    return None;
+                }
+                self.method_call(receiver, name, args, span, ret)
+            }
             Expr::Unary(op, value) => self.unary(*op, value, span, ret),
             Expr::Binary(op, left, right) => self.binary(*op, left, right, span, ret),
             Expr::Range(start, end, _) => self.range(start, end, span, ret),
@@ -626,7 +827,7 @@ impl<'a> Checker<'a> {
             Expr::Field(base, name) => self.field(base, name, span, ret),
             Expr::Block(block) => self.block(block, ret),
             Expr::If(node) => self.if_value(node, span, ret, true),
-            Expr::Closure(params, body) => self.closure(params, body),
+            Expr::Closure(params, body) => self.ordinary_closure(params, body),
             Expr::Match(node) => self.match_value(node, span, ret, true),
             Expr::Try(value) => self.propagate(value, span, ret),
             Expr::Return(value) => {
@@ -641,28 +842,46 @@ impl<'a> Checker<'a> {
     fn value(&mut self, path: &[String], span: Span) -> Option<(Ty, Option<Span>)> {
         if let [name] = path {
             if let Some(local) = self.locals.iter().rev().find_map(|frame| frame.get(name)) {
-                return local
-                    .scheme
-                    .as_ref()
-                    .map(|scheme| (self.solver.instantiate(scheme), Some(local.span)));
+                let ty = self.solver.instantiate(local.scheme.as_ref()?);
+                let (mutable, origin) = (local.mutable, local.span);
+                return self
+                    .reactive_read(&ty, mutable, span, origin)
+                    .then_some((ty, Some(origin)));
             }
         }
         match self.target(path, span) {
             Some(Target::Symbol(id)) => {
-                let Some(ty) = self.globals.get(&id.0) else {
+                let Some(ty) = self.globals.get(&id.0).cloned() else {
                     return self.defer(span);
                 };
                 let ty = if let Some(names) = self.generic_names.get(&id.0) {
-                    let replacements = names
+                    let replacements: BTreeMap<_, _> = names
                         .iter()
                         .map(|name| (name.as_str(), self.solver.fresh()))
                         .collect();
-                    specialize(ty, id, &replacements)
+                    let obligations = replacements
+                        .iter()
+                        .filter_map(|(name, ty)| {
+                            self.bound(id, name).map(|bound| bounds::Obligation {
+                                ty: ty.clone(),
+                                bound: bound.specialize(id, &replacements),
+                                span,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    self.obligations.extend(obligations);
+                    let specialized = specialize(&ty, id, &replacements);
+                    self.instantiate_projections(&specialized, span)
                 } else {
-                    ty.clone()
+                    ty
                 };
-                Some((ty, Some(self.definitions[id.0].span)))
+                let origin = self.definitions[id.0].span;
+                self.reactive_read(&ty, self.mutable_globals.contains(&id.0), span, origin)
+                    .then_some((ty, Some(origin)))
             }
+            Some(Target::Variant { tissue, ordinal }) => self
+                .enum_variant(tissue, ordinal, span)
+                .map(|(ty, origin)| (ty, Some(origin))),
             Some(Target::Builtin(name @ ("Some" | "None" | "Ok" | "Err"))) => {
                 Some((self.variant_value(name), None))
             }
@@ -686,6 +905,12 @@ impl<'a> Checker<'a> {
                     None,
                 ))
             }
+            Some(Target::Builtin("Map::new")) => {
+                let key = self.solver.fresh();
+                let value = self.solver.fresh();
+                let map = Ty::Map(Box::new(key), Box::new(value));
+                Some((Ty::Function(Vec::new(), Box::new(map)), None))
+            }
             Some(Target::Builtin("pulse")) => {
                 let item = self.solver.fresh();
                 Some((
@@ -693,36 +918,67 @@ impl<'a> Checker<'a> {
                     None,
                 ))
             }
+            Some(Target::Builtin("ui::spawn")) => {
+                let callback = Ty::Function(Vec::new(), Box::new(Ty::Void));
+                Some((Ty::Function(vec![callback], Box::new(Ty::Void)), None))
+            }
             _ => self.defer(span),
         }
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr], span: Span, ret: Option<&Ty>) -> Option<Ty> {
+        if !self.derived_call_allowed(callee, span) {
+            return None;
+        }
         let callable = match callee {
             Expr::Ident(name) => self.value(std::slice::from_ref(name), span),
             Expr::Path(path) => self.value(path, span),
             _ => self.expr(callee, span, ret).map(|ty| (ty, None)),
         };
+        let ui_spawn = self.is_ui_spawn(callee, span);
         let params = args
             .iter()
-            .map(|arg| self.expr(arg, span, ret))
+            .map(|arg| match arg {
+                Expr::Closure(params, block) if ui_spawn => {
+                    self.surface_event_closure(params, block)
+                }
+                _ => self.expr(arg, span, ret),
+            })
             .collect::<Option<Vec<_>>>();
         let ((callable, origin), params) = callable.zip(params)?;
+        self.check_call(&callable, params, span, origin)
+    }
+
+    fn check_call(
+        &mut self,
+        callable: &Ty,
+        params: Vec<Ty>,
+        span: Span,
+        origin: Option<Span>,
+    ) -> Option<Ty> {
         let result = self.solver.fresh();
-        let success = if let Ty::Function(expected, _) = self.solver.normalize(&callable) {
+        let success = if let Ty::Function(expected, _) = self.solver.normalize(callable) {
             let mut actual = params;
             for (expected, actual) in expected.iter().zip(&mut actual) {
+                if let Some(payload) = self.pulse_read_for(expected, actual) {
+                    *actual = payload;
+                }
                 if let Some(coerced) = self.coerce_borrow(expected, actual) {
                     *actual = coerced;
                 }
             }
             let call = Ty::Function(actual, Box::new(result.clone()));
-            self.check_pair(Some(&callable), Some(&call), span, origin)
+            self.check_pair(Some(callable), Some(&call), span, origin)
         } else {
             let call = Ty::Function(params, Box::new(result.clone()));
-            self.check_pair(Some(&call), Some(&callable), span, origin)
+            self.check_pair(Some(&call), Some(callable), span, origin)
         };
-        success.then_some(result)
+        if success {
+            self.resolve_projections(false);
+            Some(result)
+        } else {
+            None
+        }
     }
 
     fn coerce_borrow(&self, expected: &Ty, found: &Ty) -> Option<Ty> {
@@ -769,6 +1025,8 @@ impl<'a> Checker<'a> {
         let Some((expected, found)) = expected.zip(found) else {
             return false;
         };
+        let payload = self.pulse_read_for(expected, found);
+        let found = payload.as_ref().unwrap_or(found);
         let coerced = self.coerce_borrow(expected, found);
         let Err(error) = self
             .solver
@@ -794,9 +1052,13 @@ impl<'a> Checker<'a> {
     }
 
     fn type_error(&mut self, span: Span, message: String, origin: Option<Span>) {
+        self.type_lesion("E201", span, message, origin);
+    }
+
+    fn type_lesion(&mut self, code: &str, span: Span, message: String, origin: Option<Span>) {
         self.lesions.push(Lesion {
             severity: Severity::Error,
-            code: "E201".into(),
+            code: code.into(),
             span,
             message,
             cause: None,

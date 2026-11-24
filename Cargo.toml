@@ -5,6 +5,7 @@ members = [
     "crates/necrosis_syntax",
     "crates/necrosis_resolve",
     "crates/necrosis_infer",
+    "crates/necrosis_match",
     "crates/necrosis_borrow",
     "crates/necrosis_check",
     "crates/necrosis_motion",

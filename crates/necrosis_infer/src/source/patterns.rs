@@ -1,3 +1,5 @@
+mod usefulness;
+
 use std::collections::BTreeMap;
 
 use necrosis_diags::Span;
@@ -16,30 +18,42 @@ impl Checker<'_> {
         used: bool,
     ) -> Option<Ty> {
         let scrutinee = self.expr(&node.scrutinee, span, ret);
-        let mut output = Ty::Never;
-        let mut valid = scrutinee.is_some();
+        let mut valid_patterns = scrutinee.is_some();
+        let mut outputs = Vec::new();
         for arm in &node.arms {
             self.locals.push(BTreeMap::new());
-            valid &= self.pattern(&arm.pattern, scrutinee.as_ref(), arm.span);
-            let value = self.expr(&arm.body, arm.span, ret);
+            valid_patterns &= self.pattern(&arm.pattern, scrutinee.as_ref(), arm.span);
+            outputs.push(self.expr(&arm.body, arm.span, ret));
             self.locals.pop();
-            match value {
-                Some(Ty::Never) => {}
-                Some(ty) if output == Ty::Never => output = ty,
-                Some(ty) if used && valid => {
-                    valid &= self.check_pair(Some(&output), Some(&ty), arm.span, None);
-                }
-                Some(_) => {}
-                None => valid = false,
-            }
         }
 
         let scrutinee = self.solver.normalize(&scrutinee?);
-        if !valid {
+        if !valid_patterns {
             return None;
         }
-        if !covers_match(node, &scrutinee) {
-            return self.defer(span);
+        let reachable = self.check_match_coverage(node, span, &scrutinee)?;
+        let mut output = Ty::Never;
+        let mut valid = true;
+        for ((arm, value), reaches) in node.arms.iter().zip(outputs).zip(reachable) {
+            if !reaches {
+                continue;
+            }
+            let Some(ty) = value else {
+                valid = false;
+                continue;
+            };
+            let ty = self.solver.normalize(&ty);
+            if ty == Ty::Never {
+                continue;
+            }
+            if output == Ty::Never {
+                output = ty;
+            } else if used && valid {
+                valid &= self.check_pair(Some(&output), Some(&ty), arm.span, None);
+            }
+        }
+        if !valid {
+            return None;
         }
         if !used && output != Ty::Never {
             Some(Ty::Void)
@@ -51,18 +65,27 @@ impl Checker<'_> {
     fn pattern(&mut self, pattern: &Pattern, expected: Option<&Ty>, span: Span) -> bool {
         match pattern {
             Pattern::Wildcard => expected.is_some(),
-            Pattern::Ident(name) if name == "None" => {
-                if self.target(std::slice::from_ref(name), span) == Some(Target::Builtin("None")) {
-                    let ty = self.variant_value(name);
-                    self.check_pair(expected, Some(&ty), span, None)
+            Pattern::Ident(name) | Pattern::Binding(name) => {
+                let path = std::slice::from_ref(name);
+                if matches!(pattern, Pattern::Ident(_))
+                    && matches!(
+                        self.target(path, span),
+                        Some(Target::Variant { .. } | Target::Builtin("None"))
+                    )
+                {
+                    self.variant_pattern(path, &[], expected, span)
                 } else {
-                    self.deferred.push(span);
-                    false
+                    if self
+                        .locals
+                        .last()
+                        .is_some_and(|frame| frame.contains_key(name))
+                    {
+                        self.type_error(span, format!("duplicate pattern binding `{name}`"), None);
+                        return false;
+                    }
+                    self.bind(name, expected, span, BindingMode::Monomorphic, false);
+                    expected.is_some()
                 }
-            }
-            Pattern::Ident(name) => {
-                self.bind(name, expected, span, BindingMode::Monomorphic, false);
-                expected.is_some()
             }
             Pattern::Literal(value) => {
                 let ty = self.expr(value, span, None);
@@ -78,34 +101,101 @@ impl Checker<'_> {
                 }
                 valid
             }
+            Pattern::Struct(path, fields) => self.struct_pattern(path, fields, expected, span),
             Pattern::Variant(name, children) => {
                 self.variant_pattern(name, children, expected, span)
             }
         }
     }
 
+    fn struct_pattern(
+        &mut self,
+        path: &[String],
+        fields: &[(String, Pattern)],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> bool {
+        let Some(Target::Symbol(id)) = self.target(path, span) else {
+            return false;
+        };
+        let Some(shape) = self.records.get(&id.0) else {
+            self.type_error(
+                span,
+                format!("`{}` is not a record tissue", path.join("::")),
+                None,
+            );
+            return false;
+        };
+        let params = &self.generic_names[&id.0];
+        let args: Vec<_> = params.iter().map(|_| self.solver.fresh()).collect();
+        let Some(layout) = shape.ordered(id, params, &args) else {
+            self.defer::<()>(span);
+            return false;
+        };
+        let shape = Ty::Named(id, args);
+        let matches = self.check_pair(expected, Some(&shape), span, None);
+        let mut valid = matches;
+        let mut names = std::collections::BTreeSet::new();
+        for (name, pattern) in fields {
+            if !names.insert(name) {
+                self.type_error(span, format!("duplicate pattern field `{name}`"), None);
+                valid = false;
+                continue;
+            }
+            let binding_type = layout
+                .iter()
+                .find(|(field, _)| field == name)
+                .map(|(_, ty)| ty);
+            if binding_type.is_none() {
+                self.type_lesion(
+                    "E206",
+                    span,
+                    format!("unknown pattern field `{name}`"),
+                    None,
+                );
+            }
+            valid &= self.pattern(pattern, binding_type.filter(|_| matches), span);
+        }
+        valid
+    }
+
     fn variant_pattern(
         &mut self,
-        name: &String,
+        path: &[String],
         children: &[Pattern],
         expected: Option<&Ty>,
         span: Span,
     ) -> bool {
-        let target = self.target(std::slice::from_ref(name), span);
-        let supported = matches!(target, Some(Target::Builtin("Some" | "Ok" | "Err")));
-        if !supported {
-            if target == Some(Target::Builtin("None")) {
-                self.type_error(span, "`None` has no payload pattern".into(), None);
-            } else {
-                self.deferred.push(span);
+        let variant = match self.target(path, span) {
+            Some(Target::Builtin(name @ ("Some" | "None" | "Ok" | "Err"))) => {
+                Some(self.variant_value(name))
             }
-        } else if children.len() != 1 {
-            self.type_error(span, format!("`{name}` expects one payload pattern"), None);
-        } else if let Ty::Function(params, output) = self.variant_value(name) {
-            let matches = self.check_pair(expected, Some(&output), span, None);
-            return self.pattern(&children[0], matches.then_some(&params[0]), span) && matches;
+            Some(Target::Variant { tissue, ordinal }) => {
+                self.enum_variant(tissue, ordinal, span).map(|(ty, _)| ty)
+            }
+            _ => self.defer(span),
+        };
+        if let Some(variant) = variant {
+            let (params, output) = match variant {
+                Ty::Function(params, output) => (params, *output),
+                ty => (Vec::new(), ty),
+            };
+            if params.len() == children.len() {
+                let matches = self.check_pair(expected, Some(&output), span, None);
+                let mut valid = matches;
+                for (child, ty) in children.iter().zip(&params) {
+                    valid &= self.pattern(child, matches.then_some(ty), span);
+                }
+                return valid;
+            }
+            let name = path.join("::");
+            let message = match params.len() {
+                0 => format!("`{name}` has no payload pattern"),
+                1 => format!("`{name}` expects one payload pattern"),
+                count => format!("`{name}` expects {count} payload patterns"),
+            };
+            self.type_error(span, message, None);
         }
-
         for child in children {
             self.pattern(child, None, span);
         }
@@ -163,32 +253,17 @@ impl Checker<'_> {
     }
 }
 
-fn covers_match(node: &MatchExpr, scrutinee: &Ty) -> bool {
-    if node.arms.iter().any(|arm| irrefutable(&arm.pattern)) {
-        return true;
-    }
-    let covers_variant = |expected: &str| {
-        node.arms.iter().any(|arm| match &arm.pattern {
-            Pattern::Variant(name, payload) => name == expected && payload.iter().all(irrefutable),
-            Pattern::Ident(name) => name == expected,
-            _ => false,
-        })
-    };
-    match scrutinee {
-        Ty::Option(_) => covers_variant("Some") && covers_variant("None"),
-        Ty::Result(..) => covers_variant("Ok") && covers_variant("Err"),
-        Ty::Bool => [true, false].into_iter().all(|value| {
-            node.arms.iter().any(|arm| matches!(&arm.pattern, Pattern::Literal(Expr::Bool(found)) if *found == value))
-        }),
-        _ => false,
-    }
-}
-
-fn irrefutable(pattern: &Pattern) -> bool {
-    match pattern {
-        Pattern::Wildcard => true,
-        Pattern::Ident(name) => name != "None",
-        Pattern::Tuple(items) => items.iter().all(irrefutable),
-        Pattern::Literal(_) | Pattern::Variant(..) => false,
+impl Checker<'_> {
+    fn pattern_variant(&self, pattern: &Pattern, span: Span) -> Option<Target> {
+        match pattern {
+            Pattern::Ident(name) => {
+                self.target(std::slice::from_ref(name), span)
+                    .filter(|target| {
+                        matches!(target, Target::Variant { .. } | Target::Builtin("None"))
+                    })
+            }
+            Pattern::Variant(path, _) => self.target(path, span),
+            _ => None,
+        }
     }
 }

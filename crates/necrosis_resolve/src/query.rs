@@ -22,6 +22,7 @@ pub struct Symbol {
 pub enum SymbolKind {
     Rite,
     Tissue,
+    Enum,
     TypeAlias,
     Graft,
     Fossil,
@@ -141,6 +142,7 @@ impl Database {
                 let (name, kind) = match node {
                     TomeItem::Rite(decl) => (decl.name.clone(), SymbolKind::Rite),
                     TomeItem::Tissue(decl) => (decl.name.clone(), SymbolKind::Tissue),
+                    TomeItem::Enum(decl) => (decl.name.clone(), SymbolKind::Enum),
                     TomeItem::TypeAlias(decl) => (decl.name.clone(), SymbolKind::TypeAlias),
                     TomeItem::Graft(decl) => (decl.name.clone(), SymbolKind::Graft),
                     TomeItem::Fossil(decl) => (decl.name.clone(), SymbolKind::Fossil),
@@ -225,7 +227,7 @@ impl Database {
     }
 }
 
-fn unwrap_export(mut node: &TomeItem) -> (&TomeItem, bool) {
+pub(crate) fn unwrap_export(mut node: &TomeItem) -> (&TomeItem, bool) {
     let mut exported = false;
     while let TomeItem::Expose(inner) = node {
         exported = true;

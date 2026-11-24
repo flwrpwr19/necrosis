@@ -7,6 +7,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
+necrosis_match = { path = "../necrosis_match" }
 necrosis_resolve = { path = "../necrosis_resolve" }
 necrosis_diags = { path = "../necrosis_diags" }
 necrosis_syntax = { path = "../necrosis_syntax" }

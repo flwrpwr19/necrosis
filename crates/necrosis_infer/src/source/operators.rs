@@ -1,7 +1,7 @@
 use necrosis_diags::Span;
 use necrosis_syntax::{BinOp, Expr, UnaryOp};
 
-use super::Checker;
+use super::{bounds::Bound, Checker};
 use crate::Ty;
 
 impl Checker<'_> {
@@ -27,6 +27,7 @@ impl Checker<'_> {
                 .check_pair(Some(&Ty::Bool), Some(&ty), span, None)
                 .then_some(Ty::Bool),
             UnaryOp::Neg => {
+                let ty = self.pulse_value(ty);
                 self.validate_operand(
                     &self.solver.normalize(&ty),
                     numeric,
@@ -36,6 +37,11 @@ impl Checker<'_> {
                 Some(ty)
             }
             UnaryOp::Deref => match self.solver.normalize(&ty) {
+                Ty::Ref { mutable: true, .. }
+                    if !self.derived_effect("read an exclusive reference", span, None) =>
+                {
+                    None
+                }
                 Ty::Ref { inner, .. } | Ty::Owned(inner) => Some(*inner),
                 Ty::Var(_) => self.defer(span),
                 other => {
@@ -60,6 +66,7 @@ impl Checker<'_> {
         let lhs = self.expr(left, span, ret);
         let rhs = self.expr(right, span, ret);
         let (lhs, rhs) = lhs.zip(rhs)?;
+        let (lhs, rhs) = (self.pulse_value(lhs), self.pulse_value(rhs));
 
         let (valid, message, boolean): (fn(&Ty) -> bool, &str, bool) = match op {
             BinOp::And | BinOp::Or => {
@@ -90,7 +97,14 @@ impl Checker<'_> {
             return self.defer(span);
         }
         for ty in [&left, &right] {
-            if !matches!(ty, Ty::Var(_)) {
+            let bounded_comparison = match op {
+                BinOp::Eq | BinOp::Neq => self.supports_bound(ty, &Bound::Eq),
+                BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+                    self.supports_bound(ty, &Bound::Ord)
+                }
+                _ => false,
+            };
+            if !matches!(ty, Ty::Var(_)) && !bounded_comparison {
                 self.validate_operand(ty, valid, message, span)?;
             }
         }
@@ -185,11 +199,11 @@ fn numeric(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float)
 }
 
-fn ordered(ty: &Ty) -> bool {
+pub(super) fn ordered(ty: &Ty) -> bool {
     numeric(ty) || matches!(ty, Ty::Char | Ty::Str | Ty::Length | Ty::Duration)
 }
 
-fn equatable(ty: &Ty) -> bool {
+pub(super) fn equatable(ty: &Ty) -> bool {
     ordered(ty) || matches!(ty, Ty::Bool | Ty::Color)
 }
 

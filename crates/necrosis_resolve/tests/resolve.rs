@@ -410,3 +410,21 @@ fn application_logic_and_surface_resolve_in_the_same_tome() {
     };
     assert_eq!(result.definitions[symbol.0].name, "increment");
 }
+
+#[test]
+fn private_enum_variants_cannot_be_imported() {
+    let result = resolve(&[
+        ("app", "graft model::State::Ready;"),
+        ("model", "tissue State { Ready, }"),
+    ]);
+    assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
+    assert_eq!(result.lesions[0].code, "E104");
+}
+
+#[test]
+fn duplicate_variant_names_report_the_original_declaration() {
+    let result = resolve(&[("app", "tissue State { Ready, Ready(int), }")]);
+    assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
+    assert_eq!(result.lesions[0].code, "E105");
+    assert_eq!(result.lesions[0].reckoning.len(), 1);
+}

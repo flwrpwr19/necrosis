@@ -10,4 +10,4 @@ pub use types::{Ty, Var};
 
 mod source;
 
-pub use source::{infer, Inferred};
+pub use source::{infer, Inferred, MethodReceiver};

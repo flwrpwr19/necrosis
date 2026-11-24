@@ -187,7 +187,11 @@ impl<'a> Lexer<'a> {
             match c {
                 '/' => self.slash(),
                 '"' => self.string(),
-                '\'' => self.character(),
+                '\'' => {
+                    if !self.lifetime() {
+                        self.character();
+                    }
+                }
                 '#' => self.color(),
                 '&' => self.ampersand(),
                 _ if c.is_ascii_digit() => self.number(),
@@ -379,6 +383,29 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+    }
+
+    fn lifetime(&mut self) -> bool {
+        if !matches!(
+            self.tokens.last().map(|token| token.kind),
+            Some(TokenKind::Amp)
+        ) {
+            return false;
+        }
+        let start = self.pos;
+        let after_quote = &self.src[start + 1..];
+        if !after_quote.starts_with(is_ident_start) {
+            return false;
+        }
+        let name_end = after_quote
+            .find(|c| !is_ident_continue(c))
+            .unwrap_or(after_quote.len());
+        if after_quote[name_end..].starts_with('\'') {
+            return false;
+        }
+        self.pos = start + 1 + name_end;
+        self.push_payload(TokenKind::Lifetime, start, &self.src[start..self.pos]);
+        true
     }
 
     fn character(&mut self) {

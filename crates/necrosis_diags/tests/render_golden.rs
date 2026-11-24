@@ -178,3 +178,32 @@ fn reckoning_stack_order() {
         )
     );
 }
+
+#[test]
+fn borrow_region_reckoning_shows_both_lines_of_multiline_origin() {
+    let mut sm = SourceMap::new();
+    let file = sm.add_file("src/regions.nc", "vessel p =\n    &source;\nreturn p;\n");
+    let text = sm.text(file);
+    let return_start = offset(text.find("return").unwrap());
+    let report = Renderer { color: false }.render(
+        &sm,
+        &[Lesion {
+            reckoning: vec![Span {
+                file,
+                start: 0,
+                end: return_start,
+            }],
+            ..lesion(
+                Severity::Error,
+                "E306",
+                Span {
+                    file,
+                    start: return_start,
+                    end: return_start + 9,
+                },
+                "reference outlives its lender",
+            )
+        }],
+    );
+    assert!(report.contains("src/regions.nc:1–2"), "{report}");
+}
