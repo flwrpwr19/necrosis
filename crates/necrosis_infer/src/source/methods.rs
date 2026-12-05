@@ -34,6 +34,27 @@ pub(super) struct CallSite {
 }
 
 impl Inferred {
+    /// The declaration selected by a statically resolved method expression.
+    #[must_use]
+    pub fn method_target(&self, expression: &Expr) -> Option<Span> {
+        self.method_targets
+            .get(&super::expression_id(expression))
+            .copied()
+    }
+
+    /// Graft identity and arguments for a method selected through a bound.
+    #[must_use]
+    pub fn graft_call(&self, expression: &Expr) -> Option<(SymbolId, &[Ty])> {
+        let (graft, arguments) = self.graft_calls.get(&super::expression_id(expression))?;
+        Some((*graft, arguments))
+    }
+
+    /// Checked function tissue of a method implementation.
+    #[must_use]
+    pub fn method_declaration(&self, span: Span) -> Option<&Ty> {
+        self.method_declarations.get(&site(span))
+    }
+
     /// Receiver access and result type used by ownership lowering.
     #[must_use]
     pub fn method_signature(
@@ -207,7 +228,12 @@ impl Checker<'_> {
             };
             let Some(method) = method else { continue };
             if method.span == rite.span {
-                self.rite_body(rite, method.params.clone(), &method.ret.clone());
+                let (params, ret) = (method.params.clone(), method.ret.clone());
+                self.method_declarations.insert(
+                    site(rite.span),
+                    Ty::Function(params.clone(), Box::new(ret.clone())),
+                );
+                self.rite_body(rite, params, &ret);
             }
         }
         self.active_self = None;
@@ -215,6 +241,7 @@ impl Checker<'_> {
 
     pub(super) fn method_call(
         &mut self,
+        expression: &Expr,
         receiver: &Expr,
         name: &str,
         args: &[Expr],
@@ -293,6 +320,13 @@ impl Checker<'_> {
             },
         );
         let result = self.check_call(&signature, actual, span, Some(method.span))?;
+        let id = super::expression_id(expression);
+        self.method_targets.insert(id, method.span);
+        if let Ty::Parameter { owner, name } = &receiver.ty {
+            if let Some(super::bounds::Bound::Graft(graft, arguments)) = self.bound(*owner, name) {
+                self.graft_calls.insert(id, (graft, arguments));
+            }
+        }
         for (&index, argument) in &replacements {
             let definition = &self.definitions[index];
             if definition.span == method.span {

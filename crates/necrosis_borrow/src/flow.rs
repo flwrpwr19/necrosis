@@ -44,7 +44,9 @@ fn apply(state: &mut State, event: &Event) {
                 )]),
             );
         }
-        EventKind::Write if !event.fields.is_empty() => {
+        EventKind::Write | EventKind::StoreBorrow(_) | EventKind::StoreAlias(_)
+            if !event.fields.is_empty() =>
+        {
             if let Some(facts) = state.get_mut(&event.binding) {
                 facts.retain(|fields, _| !fields.starts_with(&event.fields));
                 if facts.is_empty() {
@@ -54,8 +56,8 @@ fn apply(state: &mut State, event: &Event) {
         }
         EventKind::Write
         | EventKind::StoreBorrow(_)
-        | EventKind::StoreAlias { .. }
-        | EventKind::ExtendAlias { .. }
+        | EventKind::StoreAlias(_)
+        | EventKind::ExtendAlias(_)
         | EventKind::EndScope => {
             state.remove(&event.binding);
         }
@@ -129,7 +131,12 @@ pub(crate) fn analyze(graph: &Graph, lesions: &mut Vec<Lesion>) {
                 used[event.binding] = true;
                 let fact = unavailable(&facts, event, false);
                 report_read(fact, &graph.bindings[event.binding], event.span, lesions);
-            } else if matches!(event.kind, EventKind::Write) && !event.fields.is_empty() {
+            } else if !event.fields.is_empty()
+                && matches!(
+                    event.kind,
+                    EventKind::Write | EventKind::StoreBorrow(_) | EventKind::StoreAlias(_)
+                )
+            {
                 let fact = unavailable(&facts, event, true);
                 report_read(fact, &graph.bindings[event.binding], event.span, lesions);
             }

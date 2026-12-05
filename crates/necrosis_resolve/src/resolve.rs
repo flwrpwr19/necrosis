@@ -13,6 +13,7 @@ use crate::scope::Scope;
 pub struct Module {
     pub file: FileId,
     pub path: Vec<String>,
+    bundled: bool,
 }
 
 impl Module {
@@ -20,6 +21,16 @@ impl Module {
         Self {
             file,
             path: path.into_iter().map(Into::into).collect(),
+            bundled: false,
+        }
+    }
+
+    /// A compiler-supplied tome under `std` with private intrinsic access.
+    #[must_use]
+    pub fn bundled_std(file: FileId, name: &str) -> Self {
+        Self {
+            bundled: true,
+            ..Self::new(file, ["std", name])
         }
     }
 }
@@ -60,10 +71,16 @@ pub struct Resolved {
     pub references: Vec<Reference>,
     pub lesions: Vec<Lesion>,
     pub(crate) enum_members: BTreeMap<usize, BTreeMap<String, usize>>,
+    pub(crate) bundled_std: BTreeMap<String, FileId>,
     pub visibility: BTreeMap<u32, BTreeMap<String, Target>>,
 }
 
 impl Resolved {
+    #[must_use]
+    pub fn is_bundled_std(&self, file: FileId) -> bool {
+        self.bundled_std.values().any(|&bundled| bundled == file)
+    }
+
     #[must_use]
     pub fn exports(&self, file: FileId) -> &BTreeMap<String, Target> {
         static EMPTY: BTreeMap<String, Target> = BTreeMap::new();
@@ -104,7 +121,7 @@ pub(crate) type Tables = BTreeMap<u32, BTreeMap<String, Binding>>;
 
 pub(crate) fn member(
     tables: &Tables,
-    enum_members: &BTreeMap<usize, BTreeMap<String, usize>>,
+    resolved: &Resolved,
     target: Target,
     name: &str,
 ) -> Result<Target, Option<Span>> {
@@ -114,8 +131,13 @@ pub(crate) fn member(
             Some(binding) => Err(Some(binding.span)),
             None => Err(None),
         },
+        Target::Builtin("std") if resolved.bundled_std.contains_key(name) => {
+            Ok(Target::Module(resolved.bundled_std[name]))
+        }
+        Target::Builtin("intrinsic") => builtin_member("std", name).ok_or(None),
         Target::Builtin(parent) => builtin_member(parent, name).ok_or(None),
-        Target::Symbol(tissue) => enum_members
+        Target::Symbol(tissue) => resolved
+            .enum_members
             .get(&tissue.0)
             .and_then(|members| members.get(name))
             .map(|&ordinal| Target::Variant { tissue, ordinal })
@@ -157,7 +179,8 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
         "collections" => &["Vec", "Map", "Set", "Queue"],
         "Vec" if name == "new" => return Some(Target::Builtin("Vec::new")),
         "Map" if name == "new" => return Some(Target::Builtin("Map::new")),
-        "Set" | "Queue" => &["new"],
+        "Set" if name == "new" => return Some(Target::Builtin("Set::new")),
+        "Queue" if name == "new" => return Some(Target::Builtin("Queue::new")),
         "ui" if name == "spawn" => return Some(Target::Builtin("ui::spawn")),
         "ui" => &[
             "show", "Text", "Button", "Row", "Column", "Grid", "Scroll", "Overlay", "Spacer",
@@ -197,18 +220,29 @@ struct Edge<'a> {
     suffix: &'a [String],
 }
 
-fn edges<'a>(imports: &'a [Import], paths: &BTreeMap<Vec<String>, FileId>) -> Vec<Edge<'a>> {
+fn edges<'a>(
+    imports: &'a [Import],
+    paths: &BTreeMap<Vec<String>, FileId>,
+    bundled: bool,
+) -> Vec<Edge<'a>> {
     imports
         .iter()
         .map(|import| {
+            if bundled && import.path.first().is_some_and(|name| name == "intrinsic") {
+                return Edge {
+                    import,
+                    base: Some(Target::Builtin("intrinsic")),
+                    suffix: &import.path[1..],
+                };
+            }
             let local = (1..=import.path.len()).rev().find_map(|count| {
                 paths
                     .get(&import.path[..count])
                     .map(|&file| (Target::Module(file), count))
             });
-            let base = local.or_else(|| {
-                (import.path.first().is_some_and(|part| part == "std"))
-                    .then_some((Target::Builtin("std"), 1))
+            let base = local.or_else(|| match import.path.first().map(String::as_str) {
+                Some("std") => Some((Target::Builtin("std"), 1)),
+                _ => None,
             });
             Edge {
                 import,
@@ -287,9 +321,9 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
             }
             *next += 1;
             let target = edge.base.ok_or(None).and_then(|base| {
-                edge.suffix.iter().try_fold(base, |target, part| {
-                    member(tables, &result.enum_members, target, part)
-                })
+                edge.suffix
+                    .iter()
+                    .try_fold(base, |target, part| member(tables, result, target, part))
             });
             let import = edge.import;
             match target {
@@ -374,6 +408,11 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
             continue;
         }
         let file = module.file;
+        if module.bundled {
+            if let [_, name] = module.path.as_slice() {
+                result.bundled_std.insert(name.clone(), file);
+            }
+        }
         let span = Span {
             file,
             start: 0,
@@ -416,7 +455,10 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
     register_enums(&tables, &mut result);
     let edges = tables
         .keys()
-        .map(|&file| (file, edges(graph.imports(FileId(file)), &paths)))
+        .map(|&file| {
+            let bundled = result.is_bundled_std(FileId(file));
+            (file, edges(graph.imports(FileId(file)), &paths, bundled))
+        })
         .collect();
     bind_imports(&edges, &mut tables, &mut result);
     result.visibility = tables

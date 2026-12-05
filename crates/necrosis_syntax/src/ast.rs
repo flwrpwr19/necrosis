@@ -29,6 +29,10 @@ pub struct Spanned<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TomeItem {
     Rite(RiteDecl),
+    /// A parameterless test rite with an implicit void result.
+    Culture(RiteDecl),
+    /// A C ABI rite. An absent body declares an imported symbol.
+    ExternC(RiteDecl),
     Tissue(TissueDecl),
     Enum(EnumDecl),
     DeriveCopy(Type),

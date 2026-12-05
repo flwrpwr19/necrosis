@@ -1,7 +1,7 @@
 graft std::collections::Vec;
 graft std::io;
 
-rite filter[T](items: &[T], predicate: fn(&T) -> bool) -> Vec[T] {
+rite filter[T: Copy](items: &[T], predicate: fn(&T) -> bool) -> Vec[T] {
     vessel mut result: Vec[T] = Vec::new();
     for item in items {
         if predicate(item) {

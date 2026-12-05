@@ -6,7 +6,7 @@ use necrosis_diags::Span;
 use necrosis_resolve::{Resolved, SymbolId, Target};
 use necrosis_syntax::{TomeItem, Type};
 
-use super::{Checker, Inferred};
+use super::{bounds::Bound, Checker, Inferred};
 use crate::Ty;
 
 pub(super) type Rules = BTreeMap<usize, Vec<usize>>;
@@ -16,25 +16,21 @@ impl Inferred {
     /// yields no result, so ownership checking can report partial coverage.
     #[must_use]
     pub fn is_copy(&self, ty: &Ty) -> Option<bool> {
-        match ty {
-            Ty::Var(_) => None,
-            Ty::Named(owner, args) => {
-                let Some(required) = self.copy_rules.get(&owner.0) else {
-                    return Some(false);
-                };
-                required.iter().try_fold(true, |copy, &index| {
-                    Some(self.is_copy(args.get(index)?)? && copy)
-                })
-            }
-            ty if structural(ty) => ty
-                .children()
-                .try_fold(true, |copy, field| Some(self.is_copy(field)? && copy)),
-            ty => Some(copy_leaf(ty)),
-        }
+        is_copy(ty, &self.copy_rules, &|owner, name| {
+            self.copy_parameters
+                .get(&owner.0)
+                .is_some_and(|names| names.contains(name))
+        })
     }
 }
 
 impl Checker<'_> {
+    pub(super) fn copy_status(&self, ty: &Ty) -> Option<bool> {
+        is_copy(ty, &self.copy_rules, &|owner, name| {
+            self.bound(owner, name) == Some(Bound::Copy)
+        })
+    }
+
     pub(super) fn derive_copy_rules(&mut self, resolved: &Resolved) -> Rules {
         let mut requested = BTreeMap::new();
         for (_, parsed) in &resolved.tomes {
@@ -117,6 +113,29 @@ impl Checker<'_> {
             None,
         );
         None
+    }
+}
+
+fn is_copy(
+    ty: &Ty,
+    rules: &Rules,
+    copy_parameter: &impl Fn(SymbolId, &str) -> bool,
+) -> Option<bool> {
+    match ty {
+        Ty::Var(_) => None,
+        Ty::Parameter { owner, name } => Some(copy_parameter(*owner, name)),
+        Ty::Named(owner, args) => {
+            let Some(required) = rules.get(&owner.0) else {
+                return Some(false);
+            };
+            required.iter().try_fold(true, |copy, &index| {
+                Some(is_copy(args.get(index)?, rules, copy_parameter)? && copy)
+            })
+        }
+        ty if structural(ty) => ty.children().try_fold(true, |copy, field| {
+            Some(is_copy(field, rules, copy_parameter)? && copy)
+        }),
+        ty => Some(copy_leaf(ty)),
     }
 }
 

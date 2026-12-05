@@ -5,6 +5,7 @@ mod bounds;
 mod collections;
 mod copy;
 mod enums;
+mod format;
 mod grafts;
 mod methods;
 mod operators;
@@ -29,11 +30,18 @@ pub use methods::MethodReceiver;
 pub struct Inferred {
     symbols: BTreeMap<usize, Ty>,
     copy_rules: copy::Rules,
+    copy_parameters: BTreeMap<usize, BTreeSet<String>>,
     records: BTreeMap<usize, records::RecordShape>,
+    enum_payloads: BTreeMap<usize, Vec<Vec<Ty>>>,
     generic_names: BTreeMap<usize, Vec<String>>,
     locals: BTreeMap<Site, BTreeMap<String, Ty>>,
     unreachable_match_arms: BTreeSet<Site>,
     method_calls: BTreeMap<Site, Vec<methods::CallSite>>,
+    method_targets: BTreeMap<usize, Span>,
+    graft_calls: BTreeMap<usize, (SymbolId, Vec<Ty>)>,
+    native_witnesses: Vec<grafts::NativeWitness>,
+    method_declarations: BTreeMap<Site, Ty>,
+    iterator_targets: BTreeMap<Site, Span>,
     expressions: BTreeMap<usize, Ty>,
     pub lesions: Vec<Lesion>,
     pub deferred: Vec<Span>,
@@ -84,6 +92,36 @@ impl Inferred {
             .get(&id.0)?
             .ordered(*id, self.generic_names.get(&id.0)?, args)
     }
+
+    /// Whether the named tissue is an enum.
+    #[must_use]
+    pub fn is_enum(&self, receiver: &Ty) -> bool {
+        matches!(receiver, Ty::Named(id, _) if self.enum_payloads.contains_key(&id.0))
+    }
+
+    /// Specialized payload types for the variant in declaration order.
+    #[must_use]
+    pub fn variant_payload(&self, receiver: &Ty, ordinal: usize) -> Option<Vec<Ty>> {
+        let Ty::Named(id, args) = receiver else {
+            return None;
+        };
+        let payload = self.enum_payloads.get(&id.0)?.get(ordinal)?;
+        let names = self.generic_names.get(&id.0)?;
+        if names.len() != args.len() {
+            return None;
+        }
+        let replacements = names
+            .iter()
+            .map(String::as_str)
+            .zip(args.iter().cloned())
+            .collect();
+        Some(
+            payload
+                .iter()
+                .map(|ty| specialize(ty, *id, &replacements))
+                .collect(),
+        )
+    }
 }
 
 /// Check supported core syntax after name resolution succeeds.
@@ -121,6 +159,9 @@ pub fn infer(resolved: &Resolved) -> Inferred {
             checker.declare(&item.node, item.span);
         }
     }
+    // Method applicability and call obligations use the same structural
+    // Copy rules as ownership analysis.
+    checker.copy_rules = checker.derive_copy_rules(resolved);
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
             checker.declare_methods(&item.node);
@@ -131,10 +172,9 @@ pub fn infer(resolved: &Resolved) -> Inferred {
             checker.item(&item.node, item.span);
         }
     }
-    let copy_rules = checker.derive_copy_rules(resolved);
     checker.check_bound_obligations();
     checker.resolve_projections(true);
-    checker.finish(copy_rules)
+    checker.finish()
 }
 
 type Site = (u32, u32, u32);
@@ -158,6 +198,7 @@ struct Checker<'a> {
     globals: BTreeMap<usize, Ty>,
     mutable_globals: BTreeSet<usize>,
     generic_names: BTreeMap<usize, Vec<String>>,
+    copy_rules: copy::Rules,
     aliases: BTreeMap<usize, aliases::Alias>,
     alias_schemes: BTreeMap<usize, Option<Scheme>>,
     active_aliases: BTreeSet<usize>,
@@ -172,6 +213,10 @@ struct Checker<'a> {
     obligations: Vec<bounds::Obligation>,
     projections: Vec<projections::Pending>,
     method_calls: BTreeMap<Site, Vec<methods::CallSite>>,
+    method_targets: BTreeMap<usize, Span>,
+    graft_calls: BTreeMap<usize, (SymbolId, Vec<Ty>)>,
+    method_declarations: BTreeMap<Site, Ty>,
+    iterator_targets: BTreeMap<Site, Span>,
     expressions: BTreeMap<usize, Ty>,
     impl_receivers: BTreeMap<Site, Ty>,
     method_type_scopes: BTreeSet<Site>,
@@ -215,6 +260,7 @@ impl<'a> Checker<'a> {
             globals: BTreeMap::new(),
             mutable_globals: BTreeSet::new(),
             generic_names: BTreeMap::new(),
+            copy_rules: BTreeMap::new(),
             enums: BTreeMap::new(),
             records: BTreeMap::new(),
             methods: BTreeMap::new(),
@@ -226,6 +272,10 @@ impl<'a> Checker<'a> {
             obligations: Vec::new(),
             projections: Vec::new(),
             method_calls: BTreeMap::new(),
+            method_targets: BTreeMap::new(),
+            graft_calls: BTreeMap::new(),
+            method_declarations: BTreeMap::new(),
+            iterator_targets: BTreeMap::new(),
             expressions: BTreeMap::new(),
             impl_receivers: BTreeMap::new(),
             method_type_scopes: BTreeSet::new(),
@@ -246,11 +296,28 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn finish(mut self, copy_rules: copy::Rules) -> Inferred {
+    fn finish(mut self) -> Inferred {
+        let native_witnesses = self.native_witnesses();
         self.deferred.sort_by_key(|span| site(*span));
         self.deferred.dedup();
+        let mut copy_parameters = BTreeMap::<_, BTreeSet<_>>::new();
+        for ((owner, name), bound) in self.bounds {
+            if bound == bounds::Bound::Copy {
+                copy_parameters.entry(owner).or_default().insert(name);
+            }
+        }
         Inferred {
-            copy_rules,
+            copy_rules: self.copy_rules,
+            copy_parameters,
+            method_targets: self.method_targets,
+            graft_calls: self.graft_calls,
+            native_witnesses,
+            iterator_targets: self.iterator_targets,
+            method_declarations: self
+                .method_declarations
+                .into_iter()
+                .map(|(span, ty)| (span, self.solver.normalize(&ty)))
+                .collect(),
             expressions: self
                 .expressions
                 .into_iter()
@@ -288,6 +355,25 @@ impl<'a> Checker<'a> {
                 .into_iter()
                 .map(|(id, shape)| (id, shape.normalize(&self.solver)))
                 .collect(),
+            enum_payloads: self
+                .enums
+                .into_iter()
+                .filter_map(|(id, variants)| {
+                    Some((
+                        id,
+                        variants?
+                            .into_iter()
+                            .map(|variant| {
+                                variant
+                                    .payload
+                                    .iter()
+                                    .map(|ty| self.solver.normalize(ty))
+                                    .collect()
+                            })
+                            .collect(),
+                    ))
+                })
+                .collect(),
             generic_names: self.generic_names,
             unreachable_match_arms: self.unreachable_match_arms,
             lesions: self.lesions,
@@ -310,7 +396,9 @@ impl<'a> Checker<'a> {
                 self.declare(&inner.node, span);
                 return;
             }
-            TomeItem::Rite(rite) => (&rite.name, self.signature(rite, span)),
+            TomeItem::Rite(rite) | TomeItem::Culture(rite) | TomeItem::ExternC(rite) => {
+                (&rite.name, self.signature(rite, span))
+            }
             TomeItem::Tissue(record) => {
                 self.declare_fields(record, span);
                 return;
@@ -395,7 +483,24 @@ impl<'a> Checker<'a> {
     fn item(&mut self, item: &TomeItem, span: Span) {
         match item {
             TomeItem::Expose(inner) => self.item(&inner.node, span),
-            TomeItem::Rite(rite) => self.rite(rite, span),
+            TomeItem::Rite(rite) | TomeItem::Culture(rite) => self.rite(rite, span),
+            TomeItem::ExternC(rite) => {
+                if let Some(Ty::Function(params, result)) = self.global(&rite.name, span) {
+                    if rite.name == "main"
+                        || !rite.generics.is_empty()
+                        || params.iter().any(|ty| *ty != Ty::Int)
+                        || !matches!(*result, Ty::Int | Ty::Void)
+                    {
+                        self.type_lesion(
+                            "E214", span,
+                            "C ABI requires a non-generic rite with int parameters and int or void return, named other than main".into(),
+                            None,
+                        );
+                        return;
+                    }
+                }
+                self.rite(rite, span);
+            }
             TomeItem::Impl(block) => self.check_methods(block),
             TomeItem::Surface(surface) => self.check_surface(surface),
             TomeItem::Vessel(decl) => {
@@ -761,6 +866,12 @@ impl<'a> Checker<'a> {
                 Box::new(self.annotation(&args[0], span)?),
                 Box::new(self.annotation(&args[1], span)?),
             )),
+            Some(Target::Builtin("Set")) if args.len() == 1 => {
+                Some(Ty::Set(Box::new(self.annotation(&args[0], span)?)))
+            }
+            Some(Target::Builtin("Queue")) if args.len() == 1 => {
+                Some(Ty::Queue(Box::new(self.annotation(&args[0], span)?)))
+            }
             Some(Target::Builtin(name)) if args.is_empty() => {
                 primitive(name).or_else(|| self.defer(span))
             }
@@ -817,7 +928,7 @@ impl<'a> Checker<'a> {
                 if !self.derived_effect("call a method with unverified effects", span, None) {
                     return None;
                 }
-                self.method_call(receiver, name, args, span, ret)
+                self.method_call(expr, receiver, name, args, span, ret)
             }
             Expr::Unary(op, value) => self.unary(*op, value, span, ret),
             Expr::Binary(op, left, right) => self.binary(*op, left, right, span, ret),
@@ -832,7 +943,9 @@ impl<'a> Checker<'a> {
             Expr::Try(value) => self.propagate(value, span, ret),
             Expr::Return(value) => {
                 let actual = self.expr(value, span, ret);
-                self.check_pair(ret, actual.as_ref(), span, None);
+                if actual != Some(Ty::Never) {
+                    self.check_pair(ret, actual.as_ref(), span, None);
+                }
                 Some(Ty::Never)
             }
             _ => self.defer(span),
@@ -882,53 +995,74 @@ impl<'a> Checker<'a> {
             Some(Target::Variant { tissue, ordinal }) => self
                 .enum_variant(tissue, ordinal, span)
                 .map(|(ty, origin)| (ty, Some(origin))),
-            Some(Target::Builtin(name @ ("Some" | "None" | "Ok" | "Err"))) => {
-                Some((self.variant_value(name), None))
-            }
-            Some(Target::Builtin("println" | "eprintln" | "print")) => {
-                // Display bounds are checked once graft constraints are available.
-                let item = self.solver.fresh();
-                Some((Ty::Function(vec![item], Box::new(Ty::Void)), None))
-            }
-            Some(Target::Builtin("read_to_string")) => {
-                let output = Ty::Result(Box::new(Ty::Str), Box::new(Ty::Str));
-                Some((Ty::Function(vec![Ty::Str], Box::new(output)), None))
-            }
-            Some(Target::Builtin("write")) => {
-                let output = Ty::Result(Box::new(Ty::Void), Box::new(Ty::Str));
-                Some((Ty::Function(vec![Ty::Str, Ty::Str], Box::new(output)), None))
-            }
-            Some(Target::Builtin("Vec::new")) => {
-                let item = self.solver.fresh();
-                Some((
-                    Ty::Function(vec![], Box::new(Ty::Vec(Box::new(item)))),
-                    None,
-                ))
-            }
-            Some(Target::Builtin("Map::new")) => {
-                let key = self.solver.fresh();
-                let value = self.solver.fresh();
-                let map = Ty::Map(Box::new(key), Box::new(value));
-                Some((Ty::Function(Vec::new(), Box::new(map)), None))
-            }
-            Some(Target::Builtin("pulse")) => {
-                let item = self.solver.fresh();
-                Some((
-                    Ty::Function(vec![item.clone()], Box::new(Ty::Pulse(Box::new(item)))),
-                    None,
-                ))
-            }
-            Some(Target::Builtin("ui::spawn")) => {
-                let callback = Ty::Function(Vec::new(), Box::new(Ty::Void));
-                Some((Ty::Function(vec![callback], Box::new(Ty::Void)), None))
-            }
+            Some(Target::Builtin(name)) => self.builtin_value(name, span).map(|ty| (ty, None)),
             _ => self.defer(span),
         }
+    }
+
+    fn builtin_value(&mut self, name: &str, span: Span) -> Option<Ty> {
+        let function = |params, output| Ty::Function(params, Box::new(output));
+        let result = |value| Ty::Result(Box::new(value), Box::new(Ty::Str));
+        Some(match name {
+            "Some" | "None" | "Ok" | "Err" => self.variant_value(name),
+            "panic" => function(vec![Ty::Str], Ty::Never),
+            "format" => {
+                self.type_error(
+                    span,
+                    "format must be called directly with a literal template".into(),
+                    None,
+                );
+                return None;
+            }
+            "assert_eq" => {
+                let operand = self.solver.fresh();
+                self.obligations.push(bounds::Obligation {
+                    ty: operand.clone(),
+                    bound: bounds::Bound::Eq,
+                    span,
+                });
+                function(vec![operand.clone(), operand], Ty::Void)
+            }
+            "println" | "eprintln" | "print" => {
+                // Display bounds are checked once graft constraints are available.
+                function(vec![self.solver.fresh()], Ty::Void)
+            }
+            "display" => function(vec![self.solver.fresh()], Ty::Str),
+            "read_line" => function(Vec::new(), result(Ty::Str)),
+            "read_to_string" => function(vec![Ty::Str], result(Ty::Str)),
+            "write" => function(vec![Ty::Str, Ty::Str], result(Ty::Void)),
+            "Vec::new" => function(Vec::new(), Ty::Vec(Box::new(self.solver.fresh()))),
+            "Map::new" => {
+                let key = self.solver.fresh();
+                let value = self.solver.fresh();
+                function(Vec::new(), Ty::Map(Box::new(key), Box::new(value)))
+            }
+            "Set::new" => function(Vec::new(), Ty::Set(Box::new(self.solver.fresh()))),
+            "Queue::new" => function(Vec::new(), Ty::Queue(Box::new(self.solver.fresh()))),
+            "pulse" => {
+                let item = self.solver.fresh();
+                function(vec![item.clone()], Ty::Pulse(Box::new(item)))
+            }
+            "ui::spawn" => function(vec![function(Vec::new(), Ty::Void)], Ty::Void),
+            _ => return self.defer(span),
+        })
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr], span: Span, ret: Option<&Ty>) -> Option<Ty> {
         if !self.derived_call_allowed(callee, span) {
             return None;
+        }
+        let target = match callee {
+            Expr::Ident(name) => self.target(std::slice::from_ref(name), span),
+            Expr::Path(path) => self.target(path, span),
+            _ => None,
+        };
+        match target {
+            Some(Target::Builtin("format")) => return self.check_format(args, Ty::Str, span, ret),
+            Some(Target::Builtin("panic")) if args.len() > 1 => {
+                return self.check_format(args, Ty::Never, span, ret);
+            }
+            _ => {}
         }
         let callable = match callee {
             Expr::Ident(name) => self.value(std::slice::from_ref(name), span),
@@ -975,7 +1109,12 @@ impl<'a> Checker<'a> {
         };
         if success {
             self.resolve_projections(false);
-            Some(result)
+            // Block reachability checks must see a diverging call immediately.
+            if self.solver.normalize(&result) == Ty::Never {
+                Some(Ty::Never)
+            } else {
+                Some(result)
+            }
         } else {
             None
         }

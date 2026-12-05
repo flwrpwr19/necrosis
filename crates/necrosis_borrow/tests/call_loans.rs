@@ -551,11 +551,16 @@ unsupported_origin!(
      rite take(a: &int, b: &mut int) {}
      rite main() { vessel mut n = 0; take(id(&n), &mut n); }"
 );
-unsupported_origin!(
-    reference_returned_via_a_field_is_disclosed_as_deferred,
-    "tissue Holder { value: &int, }
-     rite main(holder: Holder) -> &'a int { return holder.value; }"
-);
+#[test]
+fn unannotated_field_does_not_supply_an_explicit_return_region() {
+    conflict(
+        "tissue Holder { value: &int, }
+         rite main(holder: Holder) -> &'a int { return holder.value; }",
+        "E306",
+        "return holder.value;",
+        "holder: Holder",
+    );
+}
 unsupported_origin!(
     reference_written_to_a_field_is_disclosed_as_deferred,
     "tissue Holder { value: &int, }
@@ -569,3 +574,44 @@ unsupported_origin!(
 unsupported_origin!(match_reference_in_record_result_is_disclosed_as_deferred,
     "tissue Holder { value: &int, }
      rite main(flag: bool) -> Holder { vessel n = 0; return Holder { value: match flag { true => &n, false => &n, } }; }");
+
+#[test]
+fn borrowed_iteration_cannot_return_an_item_from_a_local_collection() {
+    let result = analyze(
+        "rite escape(incoming: &int) -> &int {
+             vessel local = [1];
+             for item in &local { return item; }
+             return incoming;
+         }",
+    );
+    assert!(result.deferred.is_empty(), "{:?}", result.deferred);
+    assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
+    assert_eq!(result.lesions[0].code, "E306");
+    assert_eq!(result.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn borrowed_iteration_holds_the_collection_through_the_loop_body() {
+    let result = analyze(
+        "rite main() {
+             vessel mut values = [1];
+             for item in &values { values[0] = *item; break; }
+         }",
+    );
+    assert!(result.deferred.is_empty(), "{:?}", result.deferred);
+    assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
+    assert_eq!(result.lesions[0].code, "E304");
+    assert_eq!(result.lesions[0].reckoning.len(), 1);
+}
+
+#[test]
+fn borrowed_iteration_can_return_an_item_with_the_input_region() {
+    let result = analyze(
+        "rite first(values: &'a [int], fallback: &'a int) -> &'a int {
+             for item in values { return item; }
+             return fallback;
+         }",
+    );
+    assert!(result.deferred.is_empty(), "{:?}", result.deferred);
+    assert!(result.lesions.is_empty(), "{:?}", result.lesions);
+}

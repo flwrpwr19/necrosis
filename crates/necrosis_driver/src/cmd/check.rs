@@ -2,18 +2,40 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use necrosis_diags::{Renderer, Severity, SourceMap};
+use necrosis_diags::{Lesion, Renderer, Severity, SourceMap, Span};
 use necrosis_resolve::{query::Database, Module};
 use necrosis_syntax::parse_tome;
 
 use super::at_path;
 
-pub(crate) fn check(path: &Path, color: bool, syntax_only: bool) -> io::Result<bool> {
-    let files = source_files(path)?;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode<'a> {
+    Syntax,
+    Semantic,
+    Verify {
+        integration: bool,
+        entry: Option<&'a Path>,
+    },
+}
+
+pub(crate) struct Checked {
+    pub(crate) success: bool,
+    pub(crate) verified: Option<(necrosis_check::VerifiedProgram, SourceMap)>,
+}
+
+pub(crate) fn check(path: &Path, color: bool, mode: Mode<'_>) -> io::Result<Checked> {
+    let files = source_files(path, mode)?;
+    if matches!(mode, Mode::Verify { .. }) && files.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: no Necrosis source files", path.display()),
+        ));
+    }
     let mut sources = SourceMap::new();
     let mut lesions = Vec::new();
     let mut database = Database::default();
     let mut modules = Vec::new();
+    let mut verified = None;
 
     for file in &files {
         let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
@@ -27,7 +49,7 @@ pub(crate) fn check(path: &Path, color: bool, syntax_only: bool) -> io::Result<b
             ));
         }
         let id = sources.add_file(&file.to_string_lossy(), &source);
-        if syntax_only {
+        if mode == Mode::Syntax {
             lesions.extend(parse_tome(id, &source).lesions);
         } else {
             let path = module_path(path, file)?;
@@ -36,14 +58,45 @@ pub(crate) fn check(path: &Path, color: bool, syntax_only: bool) -> io::Result<b
         }
     }
 
-    if !syntax_only {
-        let report = necrosis_check::check(&mut database, &modules);
-        let deferred_types = report.deferred_types.len();
-        let deferred_ownership = report.deferred_ownership.len();
-        if deferred_types != 0 || deferred_ownership != 0 {
-            eprintln!("note: semantic check incomplete ({deferred_types} deferred type regions, {deferred_ownership} deferred ownership bodies)");
+    if !modules.is_empty() {
+        super::stdlib::add(&mut sources, &mut database, &mut modules);
+    }
+
+    match mode {
+        Mode::Syntax => {}
+        Mode::Semantic => {
+            let report = necrosis_check::check(&mut database, &modules);
+            let deferred_types = report.deferred_types.len();
+            let deferred_ownership = report.deferred_ownership.len();
+            if deferred_types != 0 || deferred_ownership != 0 {
+                eprintln!("note: semantic check incomplete ({deferred_types} deferred type regions, {deferred_ownership} deferred ownership bodies)");
+            }
+            lesions = report.lesions;
         }
-        lesions = report.lesions;
+        Mode::Verify { .. } => match necrosis_check::verify(&mut database, &modules) {
+            Ok(program) => {
+                lesions.clone_from(&program.report().lesions);
+                verified = Some(program);
+            }
+            Err(report) => {
+                let semantic_errors = report.has_errors();
+                lesions = report.lesions;
+                if !semantic_errors {
+                    lesions.extend(
+                        report
+                            .deferred_types
+                            .into_iter()
+                            .map(|span| incomplete(span, "type")),
+                    );
+                    lesions.extend(
+                        report
+                            .deferred_ownership
+                            .into_iter()
+                            .map(|span| incomplete(span, "ownership")),
+                    );
+                }
+            }
+        },
     }
 
     if !lesions.is_empty() {
@@ -57,11 +110,28 @@ pub(crate) fn check(path: &Path, color: bool, syntax_only: bool) -> io::Result<b
         "lesions"
     };
     let tome_label = if tome_count == 1 { "tome" } else { "tomes" };
-    println!("{lesion_count} {lesion_label}, {tome_count} {tome_label}");
+    if !matches!(mode, Mode::Verify { .. }) {
+        println!("{lesion_count} {lesion_label}, {tome_count} {tome_label}");
+    }
 
-    Ok(!lesions
-        .iter()
-        .any(|lesion| lesion.severity == Severity::Error))
+    Ok(Checked {
+        success: !lesions
+            .iter()
+            .any(|lesion| lesion.severity == Severity::Error),
+        verified: verified.map(|program| (program, sources)),
+    })
+}
+
+fn incomplete(span: Span, stage: &str) -> Lesion {
+    Lesion {
+        severity: Severity::Error,
+        code: "E903".into(),
+        span,
+        message: format!("{stage} checking is incomplete for this source region"),
+        cause: None,
+        reckoning: Vec::new(),
+        prognosis: None,
+    }
 }
 
 fn module_path(root: &Path, path: &Path) -> io::Result<Vec<String>> {
@@ -85,7 +155,7 @@ fn module_path(root: &Path, path: &Path) -> io::Result<Vec<String>> {
         .collect()
 }
 
-fn source_files(path: &Path) -> io::Result<Vec<PathBuf>> {
+fn source_files(path: &Path, mode: Mode<'_>) -> io::Result<Vec<PathBuf>> {
     let metadata = fs::metadata(path).map_err(|error| at_path(path, &error))?;
     if metadata.is_file() {
         return Ok(vec![path.to_owned()]);
@@ -98,7 +168,25 @@ fn source_files(path: &Path) -> io::Result<Vec<PathBuf>> {
     }
 
     let mut files = Vec::new();
-    let mut pending = vec![path.to_owned()];
+    let pending_root = path;
+    let src = path.join("src");
+    let mut pending = if matches!(mode, Mode::Verify { .. }) && src.is_dir() {
+        let tests = path.join("tests");
+        let mut roots = vec![src];
+        if matches!(
+            mode,
+            Mode::Verify {
+                integration: true,
+                ..
+            }
+        ) && tests.is_dir()
+        {
+            roots.push(tests);
+        }
+        roots
+    } else {
+        vec![path.to_owned()]
+    };
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir).map_err(|error| at_path(&dir, &error))? {
             let entry = entry.map_err(|error| at_path(&dir, &error))?;
@@ -106,9 +194,38 @@ fn source_files(path: &Path) -> io::Result<Vec<PathBuf>> {
             // Traversing only real directories avoids loops through symlinks.
             let kind = entry.file_type().map_err(|error| at_path(&path, &error))?;
             if kind.is_dir() {
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == "target" || name == ".git")
+                    || (matches!(
+                        mode,
+                        Mode::Verify {
+                            integration: false,
+                            ..
+                        }
+                    ) && path
+                        .strip_prefix(pending_root)
+                        .is_ok_and(|relative| relative == Path::new("tests")))
+                {
+                    continue;
+                }
                 pending.push(path);
             } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "nc") {
                 files.push(path);
+            }
+        }
+    }
+    if let Mode::Verify {
+        entry: Some(entry), ..
+    } = mode
+    {
+        if !files.iter().any(|file| file == entry) {
+            let canonical = fs::canonicalize(entry).map_err(|error| at_path(entry, &error))?;
+            if !files
+                .iter()
+                .any(|file| fs::canonicalize(file).is_ok_and(|file| file == canonical))
+            {
+                files.push(entry.to_owned());
             }
         }
     }

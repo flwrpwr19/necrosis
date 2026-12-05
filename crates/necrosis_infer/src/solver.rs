@@ -151,6 +151,8 @@ impl Solver {
             }
             (Ty::Option(a), Ty::Option(b))
             | (Ty::Vec(a), Ty::Vec(b))
+            | (Ty::Set(a), Ty::Set(b))
+            | (Ty::Queue(a), Ty::Queue(b))
             | (Ty::Range(a), Ty::Range(b))
             | (Ty::Pulse(a), Ty::Pulse(b))
             | (Ty::Slice(a), Ty::Slice(b))

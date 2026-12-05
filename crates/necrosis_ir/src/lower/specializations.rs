@@ -1,0 +1,232 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use necrosis_diags::{FileId, Span};
+use necrosis_infer::Ty;
+use necrosis_resolve::{SymbolId, Target};
+use necrosis_syntax::Expr;
+
+use super::{site, unsupported, Builder, Context, LowerError};
+
+#[derive(Clone)]
+pub(super) struct Instance {
+    pub(super) source: SymbolId,
+    pub(super) symbol: SymbolId,
+    pub(super) callbacks: Vec<SymbolId>,
+    pub(super) types: Substitution,
+    pub(super) witness_file: Option<FileId>,
+}
+
+impl Instance {
+    pub(super) fn ordinary(source: SymbolId) -> Self {
+        Self {
+            source,
+            symbol: source,
+            callbacks: Vec::new(),
+            types: BTreeMap::new(),
+            witness_file: None,
+        }
+    }
+}
+
+pub(super) type Substitution = BTreeMap<(usize, String), Ty>;
+type InstanceKey = (usize, Vec<usize>);
+type InstanceDetails = (Substitution, Option<FileId>, SymbolId);
+
+#[derive(Default)]
+struct Queue {
+    symbols: BTreeMap<InstanceKey, Vec<InstanceDetails>>,
+    pending: Vec<Instance>,
+}
+
+pub(super) struct Specializations {
+    first_symbol: usize,
+    queue: RefCell<Queue>,
+}
+
+impl Specializations {
+    pub(super) fn new(first_symbol: usize) -> Self {
+        Self {
+            first_symbol,
+            queue: RefCell::default(),
+        }
+    }
+
+    pub(super) fn get(&self, index: usize) -> Option<Instance> {
+        self.queue.borrow().pending.get(index).cloned()
+    }
+
+    pub(super) fn request_typed(
+        &self,
+        source: SymbolId,
+        callbacks: Vec<SymbolId>,
+        types: Substitution,
+        witness_file: Option<FileId>,
+    ) -> SymbolId {
+        let mut queue = self.queue.borrow_mut();
+        let key = (source.0, callbacks.iter().map(|symbol| symbol.0).collect());
+        if let Some((_, _, symbol)) = queue
+            .symbols
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .find(|(arguments, file, _)| arguments == &types && file == &witness_file)
+        {
+            return *symbol;
+        }
+        let symbol = SymbolId(self.first_symbol + queue.pending.len());
+        queue.pending.push(Instance {
+            source,
+            symbol,
+            callbacks,
+            types: types.clone(),
+            witness_file,
+        });
+        queue
+            .symbols
+            .entry(key)
+            .or_default()
+            .push((types, witness_file, symbol));
+        symbol
+    }
+}
+
+impl Context<'_> {
+    pub(super) fn signature(
+        &self,
+        source: SymbolId,
+        span: Span,
+    ) -> Result<(&[Ty], &Ty), LowerError> {
+        let signature = self.inferred.symbol(source).or_else(|| {
+            let method = self.rites.get(&source.0)?;
+            self.inferred.method_declaration(method.span)
+        });
+        let Some(Ty::Function(parameters, result)) = signature else {
+            return Err(unsupported(span, "rite signature has no inferred type"));
+        };
+        Ok((parameters, result))
+    }
+
+    pub(super) fn specializes(&self, symbol: SymbolId, span: Span) -> Result<bool, LowerError> {
+        let (parameters, _) = self.signature(symbol, span)?;
+        Ok(self
+            .rites
+            .get(&symbol.0)
+            .is_some_and(|rite| !rite.generics.is_empty())
+            || parameters.iter().any(|ty| matches!(ty, Ty::Function(..))))
+    }
+
+    pub(super) fn target(&self, path: &[String], span: Span) -> Option<Target> {
+        self.references.get(&site(span))?.get(path).copied()
+    }
+}
+
+impl Builder<'_> {
+    pub(super) fn callback(&self, name: &str, span: Span) -> Option<SymbolId> {
+        self.local(name, span).err()?;
+        self.callbacks.get(name).copied()
+    }
+
+    fn rite_argument(&self, expr: &Expr, span: Span) -> Result<SymbolId, LowerError> {
+        let path = match expr {
+            Expr::Ident(name) if self.local(name, span).is_err() => {
+                if let Some(callback) = self.callback(name, span) {
+                    return Ok(callback);
+                }
+                std::slice::from_ref(name)
+            }
+            Expr::Path(path) => path.as_slice(),
+            _ => return Err(unsupported(span, "callback must be a known rite")),
+        };
+        let Some(Target::Symbol(rite)) = self.context.target(path, span) else {
+            return Err(unsupported(span, "callback must be a known rite"));
+        };
+        if self.context.specializes(rite, span)? {
+            return Err(unsupported(
+                span,
+                "callback must have a concrete native signature",
+            ));
+        }
+        Ok(rite)
+    }
+
+    /// Specialize int-generic rites for statically named callbacks. The callback
+    /// identities are part of the instance key and need no runtime slots.
+    pub(super) fn specialize_call<'expr>(
+        &self,
+        target: SymbolId,
+        args: &'expr [Expr],
+        result: &Ty,
+        span: Span,
+    ) -> Result<(SymbolId, Vec<&'expr Expr>), LowerError> {
+        if !self.context.specializes(target, span)? {
+            return Ok((target, args.iter().collect()));
+        }
+        let (parameters, output) = self.context.signature(target, span)?;
+        let mut types = BTreeMap::new();
+        collect_generics(output, result, &mut types);
+        let mut callbacks = Vec::new();
+        let mut values = Vec::new();
+        for (parameter, arg) in parameters.iter().zip(args) {
+            collect_generics(parameter, &self.native_ty(arg, span)?, &mut types);
+            if matches!(parameter, Ty::Function(..)) {
+                callbacks.push(self.rite_argument(arg, span)?);
+            } else {
+                values.push(arg);
+            }
+        }
+        let witness_file = (!types.is_empty()).then_some(self.witness_file.unwrap_or(span.file));
+        Ok((
+            self.context
+                .specializations
+                .request_typed(target, callbacks, types, witness_file),
+            values,
+        ))
+    }
+}
+
+pub(super) fn collect_generics(template: &Ty, actual: &Ty, types: &mut Substitution) {
+    if let Ty::Parameter { owner, name } = template {
+        types.insert((owner.0, name.clone()), actual.clone());
+        return;
+    }
+    for (expected, found) in template.children().zip(actual.children()) {
+        collect_generics(expected, found, types);
+    }
+}
+
+impl Context<'_> {
+    pub(super) fn apply_types(&self, ty: &Ty, types: &Substitution, file: FileId) -> Ty {
+        if let Ty::Parameter { owner, name } = ty {
+            return types
+                .get(&(owner.0, name.clone()))
+                .cloned()
+                .unwrap_or_else(|| ty.clone());
+        }
+        let mapped = ty.map_children(|child| self.apply_types(child, types, file));
+        if let Ty::Projection {
+            graft,
+            receiver,
+            args,
+            name,
+        } = &mapped
+        {
+            if let Some(associated) = self
+                .inferred
+                .graft_witness_associated(*graft, receiver, args, file, name)
+            {
+                return associated.clone();
+            }
+        }
+        mapped
+    }
+}
+
+impl Builder<'_> {
+    pub(super) fn native_ty(&self, expression: &Expr, span: Span) -> Result<Ty, LowerError> {
+        self.ty(expression, span).map(|ty| {
+            self.context
+                .apply_types(ty, &self.types, self.witness_file.unwrap_or(span.file))
+        })
+    }
+}

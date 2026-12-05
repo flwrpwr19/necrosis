@@ -325,6 +325,7 @@ rite main() -> void {
 - Primitives (`int`, `float`, `bool`, `char`) implement `Copy` — passed by value, original remains valid
 - Heap-allocated types (`~str`, `~Vec[T]`) are moved by default
 - Records and enums can derive `Copy` if all fields and variant payloads implement `Copy`. A generic tissue derives it conditionally for the arguments that contribute to those fields and payloads.
+- A generic rite can require `T: Copy` to reuse values of `T` or copy them through a shared reference. Callers must supply a tissue that implements `Copy`.
 
 ```necrosis
 tissue Point {
@@ -511,6 +512,11 @@ vessel first: Option[&int] = nums.get(0); // Borrows the element.
 vessel last: Option[int] = nums.pop();   // Removes an owned element.
 ```
 
+Native vectors support `int`, `bool`, `str`, records, tuples, enums,
+`Option`, and `Result` with supported payloads. Indexing and iteration
+use the vector's element tissue. `get` returns a borrowed element,
+and `pop` returns an owned element.
+
 ### 8.3 Map (Hash Map)
 
 ```necrosis
@@ -525,6 +531,77 @@ match scores.get("alice") {
     None => io::println("not found"),
 }
 ```
+
+Native maps and sets accept `int`, `bool`, and `str` as keys or set
+elements. String keys compare their complete UTF-8 byte sequences.
+Map values support `int`, `bool`, `str`, records, tuples, enums,
+`Option`, and `Result` with supported payloads. Inserting an existing
+map key replaces its value without changing the map's length.
+
+`Set.insert` returns `true` when it adds a new element. Use
+`Set.contains` to test membership.
+
+`Queue[T]` removes elements in insertion order. `push` adds an element,
+`peek` returns `Option[&T]` for the front element, and `pop` removes and
+returns it as `Option[T]`. Queues support the same element tissues as vectors.
+
+### 8.4 Strings
+
+| Method | Result |
+|--------|--------|
+| `text.len()` | Number of UTF-8 bytes |
+| `text.is_empty()` | Whether the string has zero bytes |
+| `text.trim()` | String without leading or trailing Unicode whitespace |
+| `text.uppercase()` | Locale-independent Unicode uppercase, including mappings that expand |
+| `text.slice(start, end)` | `Some(str)` for the half-open byte range, or `None` if the range is reversed, out of bounds, or splits a UTF-8 code point |
+| `text.parse()` | `Some(int)` for a signed decimal integer in range, or `None` for an invalid string |
+| `text.split(separator)` | `Vec[str]` of pieces separated by exact matches to the separator |
+
+`parse` accepts ASCII digits with an optional leading `+` or `-`.
+Use `trim` first if the input may contain surrounding whitespace.
+
+`split` preserves empty pieces, including those before a leading separator
+or after a trailing one. An empty separator produces one piece per Unicode
+scalar value, with an empty piece at each end.
+
+```necrosis
+rite main() {
+    match " 42 ".trim().parse() {
+        Some(value) => io::println(value),
+        None => io::println("invalid integer"),
+    }
+}
+```
+
+### 8.5 Formatting
+
+`fmt::format` returns a `str`. Its first argument is a string literal.
+Each `{}` inserts the next argument, which can be an `int`, `bool`, or `str`.
+Write `{{` or `}}` for a literal brace. The checker requires one argument
+per placeholder.
+
+```necrosis
+graft std::fmt;
+
+rite main() {
+    vessel count = 42;
+    io::println(fmt::format("{{count: {}}}", count));
+}
+```
+
+`panic` accepts the same template syntax when called with formatting
+arguments. With a single argument, it prints the message as supplied.
+
+### 8.6 Iterators
+
+Import `std::iter::Iterator` to implement the graft on your own tissue.
+Define its associated `Item` tissue and implement `next(&mut self)`.
+A `for` loop calls `next` until it returns `None`.
+
+`std::iter::map(source, transform)` consumes an iterator and returns a
+`Vec` of transformed items. `std::iter::filter(source, keep)` returns a
+`Vec` of the items for which `keep(&item)` returns `true`. Both rites
+collect items in iteration order.
 
 ---
 
@@ -885,6 +962,41 @@ path = "src/main.nc"
 backend = "dom"            # "dom" (default) or "webgpu" (future)
 ```
 
+### 11.2 C interoperation
+
+Use `extern "C" rite` to share an integer function with C. End the
+declaration with a semicolon to import a C symbol. Supply a body to export
+the Necrosis rite under its declared name. On native targets, `int` uses
+the C `int64_t` representation, and a rite may return `void`.
+
+```necrosis
+extern "C" rite adjust(value: int) -> int;
+extern "C" rite double_value(value: int) -> int {
+    return value * 2;
+}
+
+rite main() {
+    io::println(adjust(20));
+}
+```
+
+```c
+#include <stdint.h>
+
+extern int64_t double_value(int64_t);
+
+int64_t adjust(int64_t value) {
+    return double_value(value + 1);
+}
+```
+
+Add the C source path relative to the project root in `Necrosis.toml`.
+
+```toml
+[native]
+sources = ["bridge.c"]
+```
+
 ---
 
 ## 12. Compiler Architecture
@@ -1080,7 +1192,7 @@ rite main() -> void {
 graft std::collections::Vec;
 graft std::io;
 
-rite filter[T](items: &[T], predicate: fn(&T) -> bool) -> Vec[T] {
+rite filter[T: Copy](items: &[T], predicate: fn(&T) -> bool) -> Vec[T] {
     vessel mut result: Vec[T] = Vec::new();
     for item in items {
         if predicate(item) {

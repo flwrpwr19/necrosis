@@ -2,8 +2,11 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+pub(crate) mod build;
 pub(crate) mod check;
+mod manifest;
 pub(crate) mod new;
+mod stdlib;
 
 pub(crate) fn clean() -> io::Result<()> {
     let path = Path::new("target");

@@ -189,8 +189,7 @@ impl Checker<'_> {
                 }),
                 _ => self.defer(span),
             },
-            // Custom iterators need graft semantics.
-            _ => self.defer(span),
+            receiver => self.iterator_item(&receiver, span),
         }
     }
 }

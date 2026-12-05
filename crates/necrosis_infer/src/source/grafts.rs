@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use necrosis_diags::Span;
+use necrosis_diags::{FileId, Span};
 use necrosis_resolve::{query::SymbolKind, SymbolId, Target};
 use necrosis_syntax::{ImplBlock, RiteDecl, TomeItem, Type};
 
 use super::{
     bounds::{Bound, Obligation},
     methods::{substitute, Method},
-    site, specialize, Checker,
+    site, specialize, Checker, Inferred,
 };
 use crate::Ty;
 
@@ -29,7 +29,154 @@ pub(super) struct Implementation {
     associated: BTreeMap<String, Ty>,
 }
 
+#[derive(Debug)]
+pub(super) struct NativeWitness {
+    graft: SymbolId,
+    file: FileId,
+    receiver: Ty,
+    arguments: Vec<Ty>,
+    methods: BTreeMap<String, Span>,
+    associated: BTreeMap<String, Ty>,
+}
+
+impl Inferred {
+    /// Method body from a unique concrete graft witness.
+    #[must_use]
+    pub fn graft_witness_method(
+        &self,
+        graft: SymbolId,
+        receiver: &Ty,
+        arguments: &[Ty],
+        file: FileId,
+        name: &str,
+    ) -> Option<Span> {
+        self.graft_witness(graft, receiver, arguments, file)?
+            .methods
+            .get(name)
+            .copied()
+    }
+
+    /// Associated tissue from a unique concrete graft witness.
+    #[must_use]
+    pub fn graft_witness_associated(
+        &self,
+        graft: SymbolId,
+        receiver: &Ty,
+        arguments: &[Ty],
+        file: FileId,
+        name: &str,
+    ) -> Option<&Ty> {
+        self.graft_witness(graft, receiver, arguments, file)?
+            .associated
+            .get(name)
+    }
+
+    fn graft_witness(
+        &self,
+        graft: SymbolId,
+        receiver: &Ty,
+        arguments: &[Ty],
+        file: FileId,
+    ) -> Option<&NativeWitness> {
+        let mut matches = self.native_witnesses.iter().filter(|witness| {
+            witness.graft == graft
+                && &witness.receiver == receiver
+                && witness.arguments == arguments
+        });
+        let mut local = matches.clone().filter(|witness| witness.file == file);
+        if let Some(witness) = local.next() {
+            return local.next().is_none().then_some(witness);
+        }
+        let witness = matches.next()?;
+        matches.next().is_none().then_some(witness)
+    }
+
+    /// The checked `Iterator::next` implementation for a custom for-loop.
+    #[must_use]
+    pub fn iterator_target(&self, span: Span) -> Option<Span> {
+        self.iterator_targets.get(&site(span)).copied()
+    }
+}
+
 impl<'a> Checker<'a> {
+    pub(super) fn native_witnesses(&self) -> Vec<NativeWitness> {
+        self.graft_impls
+            .values()
+            .flat_map(BTreeMap::iter)
+            .flat_map(|(&graft, implementations)| {
+                implementations
+                    .iter()
+                    .map(move |implementation| NativeWitness {
+                        graft: SymbolId(graft),
+                        file: implementation.span.file,
+                        receiver: self.solver.normalize(&implementation.receiver),
+                        arguments: implementation
+                            .arguments
+                            .iter()
+                            .map(|ty| self.solver.normalize(ty))
+                            .collect(),
+                        methods: implementation
+                            .methods
+                            .iter()
+                            .map(|(name, method)| (name.clone(), method.span))
+                            .collect(),
+                        associated: implementation
+                            .associated
+                            .iter()
+                            .map(|(name, ty)| (name.clone(), self.solver.normalize(ty)))
+                            .collect(),
+                    })
+            })
+            .collect()
+    }
+    pub(super) fn iterator_item(&mut self, receiver: &Ty, span: Span) -> Option<Ty> {
+        let mut candidates: Vec<_> = self
+            .graft_candidates(receiver)
+            .flat_map(BTreeMap::iter)
+            .filter(|(&graft, _)| self.definitions[graft].name == "Iterator")
+            .flat_map(|(_, implementations)| implementations)
+            .filter_map(|implementation| {
+                if !implementation.arguments.is_empty() {
+                    return None;
+                }
+                let method = implementation.methods.get("next")?;
+                let [Ty::Ref { mutable: true, .. }] = method.params.as_slice() else {
+                    return None;
+                };
+                let Ty::Option(item) = &method.ret else {
+                    return None;
+                };
+                let replacements =
+                    self.applicable_arguments(implementation, receiver, &mut Vec::new())?;
+                Some((
+                    method.span,
+                    substitute(item, &mut |owner| replacements.get(&owner.0).cloned()),
+                ))
+            })
+            .collect();
+        if candidates
+            .iter()
+            .any(|(method, _)| method.file == span.file)
+        {
+            candidates.retain(|(method, _)| method.file == span.file);
+        }
+        let [(method, item)] = candidates.as_slice() else {
+            if candidates.is_empty() {
+                return self.defer(span);
+            }
+            self.type_lesion(
+                "E212",
+                span,
+                "multiple Iterator implementations apply".into(),
+                None,
+            );
+            self.lesions.last_mut()?.reckoning =
+                candidates.into_iter().map(|(span, _)| span).collect();
+            return None;
+        };
+        self.iterator_targets.insert(site(span), *method);
+        Some(item.clone())
+    }
     pub(super) fn register_graft(&mut self, item: &'a TomeItem, span: Span) {
         match item {
             TomeItem::Expose(inner) => self.register_graft(&inner.node, span),

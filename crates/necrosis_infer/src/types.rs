@@ -36,6 +36,8 @@ pub enum Ty {
     Slice(Box<Self>),
     Vec(Box<Self>),
     Map(Box<Self>, Box<Self>),
+    Set(Box<Self>),
+    Queue(Box<Self>),
     Range(Box<Self>),
     Pulse(Box<Self>),
     Option(Box<Self>),
@@ -50,7 +52,8 @@ pub enum Ty {
 }
 
 impl Ty {
-    pub(crate) fn children(&self) -> impl Iterator<Item = &Self> {
+    /// Immediate component types in declaration order.
+    pub fn children(&self) -> impl Iterator<Item = &Self> {
         let first = if let Self::Result(ok, _)
         | Self::Map(ok, _)
         | Self::Projection { receiver: ok, .. } = self
@@ -67,6 +70,8 @@ impl Ty {
             | Self::Slice(inner)
             | Self::Vec(inner)
             | Self::Map(_, inner)
+            | Self::Set(inner)
+            | Self::Queue(inner)
             | Self::Range(inner)
             | Self::Option(inner)
             | Self::Pulse(inner)
@@ -78,7 +83,9 @@ impl Ty {
         first.into_iter().chain(items).chain(tail)
     }
 
-    pub(crate) fn map_children(&self, mut map: impl FnMut(&Self) -> Self) -> Self {
+    /// Transform each immediate component while preserving the type constructor.
+    #[must_use]
+    pub fn map_children(&self, mut map: impl FnMut(&Self) -> Self) -> Self {
         match self {
             Self::Tuple(items) => Self::Tuple(items.iter().map(map).collect()),
             Self::Named(id, items) => Self::Named(*id, items.iter().map(map).collect()),
@@ -100,6 +107,8 @@ impl Ty {
             Self::Slice(inner) => Self::Slice(Box::new(map(inner))),
             Self::Vec(inner) => Self::Vec(Box::new(map(inner))),
             Self::Map(key, value) => Self::Map(Box::new(map(key)), Box::new(map(value))),
+            Self::Set(inner) => Self::Set(Box::new(map(inner))),
+            Self::Queue(inner) => Self::Queue(Box::new(map(inner))),
             Self::Range(inner) => Self::Range(Box::new(map(inner))),
             Self::Pulse(inner) => Self::Pulse(Box::new(map(inner))),
             Self::Option(inner) => Self::Option(Box::new(map(inner))),
@@ -143,6 +152,8 @@ impl std::fmt::Display for Ty {
             Self::Slice(inner) => write!(f, "[{inner}]"),
             Self::Vec(inner) => write!(f, "Vec[{inner}]"),
             Self::Map(key, value) => write!(f, "Map[{key}, {value}]"),
+            Self::Set(inner) => write!(f, "Set[{inner}]"),
+            Self::Queue(inner) => write!(f, "Queue[{inner}]"),
             Self::Range(inner) => write!(f, "range[{inner}]"),
             Self::Pulse(inner) => write!(f, "pulse[{inner}]"),
             Self::Option(inner) => write!(f, "Option[{inner}]"),

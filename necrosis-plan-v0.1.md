@@ -1,46 +1,21 @@
-# Necrosis Build Plan — Master Roadmap (v0.1)
+# Necrosis Roadmap
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement phase tasks task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
->
-> **Plan grain:** This is the master roadmap. Each phase below is executed from its own detailed TDD plan (written with the writing-plans skill into `docs/superpowers/plans/YYYY-MM-DD-necrosis-phase-N.md` immediately before that phase starts). This document fixes scope, interfaces, gates, and tooling; the per-phase plans fix 2-5 minute steps.
+Necrosis is a statically typed language for native desktop applications and websites, with built-in UI and motion. Source files use `.nc`. Version 1.0 targets stable web and native tooling. The roadmap ends with a release built without Rust. See the [language specification](necrosis-spec-v0.3.md).
 
-**Goal:** Build Necrosis, a Rust-inspired programming language for native desktop applications and websites. The language combines a systems-language core with first-class UI (Section 9 of the spec). Version 1.0 targets self-hosting and ships native GPU and web backends.
+## Current status
 
-**Architecture:** Query-based incremental compiler (salsa-style) written in Rust, lowering `.nc` source through lexer → parser → resolution → HM inference → borrow check → reactivity lowering → MIR → two backends: Cranelift (native + WASM) and a DOM/CSS web emitter. Native UI via a wgpu tile renderer and a Taffy-backed layout engine (`skeleton`).
+**Phase 3 is complete, with seven of seven tasks done.** The latest tag is `v0.1.0-first-pulse`. It ships a native compiler, bundled standard library, lexical allocation runtime, and working `build`, `run`, and `test` commands. Native execution was verified on macOS ARM64 and in a Linux x64 guest. Phase 4 is next.
 
-**Tech Stack:** Rust 2021 (bootstrap), clap (CLI), salsa (incrementality), cranelift (codegen), winit + wgpu (native UI), taffy (layout), cosmic-text (shaping), web-sys/wasm-bindgen (web islands), insta (snapshots), proptest + cargo-fuzz (robustness), criterion (perf gates).
-
-**Spec:** `necrosis-spec-v0.2.md` — the plan argues from the spec; executors read both. Where this plan resolves a spec open question, the Resolution Log below records it, and the spec gets a v0.3 update in Phase 0 Task 1.
-
----
-
-## How to Use This Plan
-
-Every phase runs the same loop:
-
-1. **Isolate** — using-git-worktrees: branch per phase (`phase/N-<name>`).
-2. **Design** — brainstorming for any subsystem whose design is still open (see "Design-open?" per phase). Closed designs skip straight to planning.
-3. **Plan** — writing-plans: write the phase's detailed TDD plan, self-review it, get human sign-off.
-4. **Execute** — subagent-driven-development (fresh subagent per task, two-stage review) or executing-plans (inline batches with checkpoints). Use dispatching-parallel-agents only for tasks touching disjoint crates (declared per phase below).
-5. **Verify** — verification-before-completion at every task and at phase gates. systematic-debugging on any failure — never patch symptoms.
-6. **Review** — requesting-code-review after each task cluster; receiving-code-review discipline when applying feedback.
-7. **Land** — finishing-a-development-branch: merge to main, tag, update the changelog.
-8. **Persist** — record new build/test commands and conventions in memory + (once they stabilize) a project skill via writing-skills (Phase 0 Task 8 creates `necrosis-dev`).
-
-**Commits:** every task ends in a commit (Conventional Commits: `feat(lexer): ...`). Phase gates require a green `cargo ci` (see Global Constraints).
-
----
+Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open. [Phase 3 verification record](docs/superpowers/plans/2026-11-25-necrosis-phase-3-completion.md)
 
 ## Global Constraints
-
-Copied verbatim from the spec; every task implicitly inherits these.
 
 - Performance gates (spec §9.9, release-blocking): 120 fps sustained animation on integrated GPUs; input → pixels p95 < 8 ms; cold start hello window < 16 ms; web island payload < 50 KB gzipped.
 - Error output must follow the pathology report format (spec §7.3) — no exception, including lexer errors.
 - Terminology (spec §1.3) is normative for all user-facing strings, docs, and CLI verbs (`rite`, `vessel`, `lesion`, `autopsy`, `culture`, `necrotize`, `debride`, `pathology`, `transfusion`, `surface`, `pulse`, `derived`, `ambient`, `token`, `skeleton`).
 - Minimal surface area (spec §2.1): every feature must justify a new keyword. Defer: async/await, macros, async runtime.
 - Fearless necrosis (spec §2.4): unused vessels are compile-time errors from Phase 1 onward — never a lint.
-- Bootstrap language is Rust; std tomes migrate to `.nc` per Phase 7. No new runtime dependencies in `necrosis_syntax` or `necrosis_diags` (they must stay embeddable for the LSP and playground).
+- Rust remains the bootstrap language during the migration. The standard library moves to `.nc` in Phase 7. No new runtime dependencies in `necrosis_syntax` or `necrosis_diags` (they must stay embeddable for the LSP and playground).
 - Platforms, in order: macOS ARM64, Linux x64, Windows x64, WebAssembly (spec §16.7 resolved below).
 - Rust MSRV: 1.75. Crates are `#![deny(unsafe_code)]` except `necrosis_ui_gpu` and `necrosis_codegen` (documented `unsafe` only, with `// SAFETY:` comments).
 
@@ -53,7 +28,7 @@ Spec §16 open questions, resolved for planning. Each is revisitable; changes re
 | # | Question | Decision | Rationale |
 |---|----------|----------|-----------|
 | 1 | Backend (§16.1) | **Cranelift first, LLVM second** | Cranelift compiles fast (transfusion needs it), emits native + WASM with one API, far simpler to embed. LLVM added in Phase 7 for peak optimization only. Spec §12.1 "LLVM, initial" becomes "Cranelift, initial" in v0.3. |
-| 2 | Bootstrap language (§16.2) | **Rust** | Ecosystem alignment: cranelift, wgpu, taffy, cosmic-text, salsa, wasm-bindgen are all first-class Rust. Ownership model matches Necrosis 1:1, easing eventual self-hosting. |
+| 2 | Bootstrap language (§16.2) | **Rust** | Ecosystem alignment: cranelift, wgpu, taffy, cosmic-text, salsa, wasm-bindgen are all first-class Rust. The ownership models share concepts that help with the port. |
 | 3 | Package registry (§16.3) | **Git-based (Go model) first** | `Necrosis.toml` points at git repos + semver ranges. Self-hosted registry deferred to post-1.0. `necrosis add gh:user/repo` works day one. |
 | 4 | Async (§16.4) | **Defer past 1.0** | UI needs `spawn`-onto-UI-thread and a small worker pool, not full async. `pulse` covers reactivity. Revisit with real workload data. |
 | 5 | FFI (§16.5) | **`extern "C"` minimal, Phase 3** | Both directions (call C, export `extern "C" rite`). No automatic binding generation in v0.x. |
@@ -110,111 +85,27 @@ Dependency direction (enforced by `cargo deny` ban rules): `syntax → diags`; `
 
 ---
 
-## Timeline Overview
+## Release milestones
 
-Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as realistic buffer. Releases are tagged at phase gates.
+Each release requires its acceptance checks. Start the Rust dependency audit during Phase 3 and work on replacement components alongside the release phases as their interfaces become usable.
 
-| Phase | Name | Effort | Release at gate |
-|-------|------|--------|-----------------|
-| 0 | Bootstrap: lexer, parser, AST, CLI, repo | 2 w | `v0.0.1-lexes` |
-| 1 | Core: resolve, infer, primitives, moves | 2 w | `v0.0.2-types` |
-| 2 | Type system: structs, enums, generics, grafts, patterns, regions | 2 w | `v0.0.3-fulltype` |
-| 3 | std + Cranelift codegen: programs run | 2 w | `v0.1.0-first-pulse` |
-| 4 | Surface semantics, web backend, UI library, and motion | 4 w planned before launch scope change | `v0.2.0-web` |
-| 5 | Native GPU renderer and UI library parity | 4 w planned before launch scope change | `v0.3.0-native-ui` |
-| 6 | Polish: toolchain verbs, Windows, perf gates | 2 w | `v0.4.0-toolchain` |
-| 7 | Editor services + optimization + dogfood | ongoing | `v0.5.0` → `v1.0.0-necrosis` |
-| 8+ | Horizon: self-hosting, macros, async, mobile, registry | — | post-1.0 |
+| Phase | Status | Release and exit gate |
+|---|---|---|
+| 0 · Bootstrap | Released | `v0.0.1-lexes` · Parser, diagnostics, and project scaffolding. |
+| 1 · Core language | Released | `v0.0.2-types` · Name resolution, inference, and move checking. |
+| 2 · Type system | Released | `v0.0.3-fulltype` · Grafts, pattern matching, and checked borrow regions. |
+| 3 · Native programs | Released | `v0.1.0-first-pulse` · Native execution, standard library, and culture tests. |
+| 4 · Web UI and motion | Planned | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
+| 5 · Native UI parity | Planned | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
+| 6 · Toolchain and Windows | Planned | `v0.4.0-toolchain` · Ship the `.nc` formatter, package and docs tools, and Windows support. |
+| 7 · Editor tooling and 1.0 | Planned | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
+| 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
 
----
-
-## Phase 0 — Bootstrap (2 weeks)
-
-**Objective:** Every `.nc` file in the spec parses; every syntax error is a pathology report; `necrosis new` scaffolds a project.
-
-**Exit demo:** `necrosis new hello && necrosis check hello/src/main.nc` prints "0 lesions, 1 tome" for the spec's hello-world, and prints a formatted lesion for 20 seeded-broken variants in `tests/cases/negative/`.
-
-**Design-open?** No — spec §15 grammar is final. Skip brainstorming.
-
-**Parallelizable:** lexer and CLI scaffold are disjoint after Task 1 — dispatching-parallel-agents allowed there.
-
-### Tasks
-
-- [ ] **0.1 Repo scaffold.** `git init`; workspace `Cargo.toml` with `workspace.lints` (clippy: `warn(clippy::all, clippy::pedantic)`, rustc: `deny(unused_must_use)`); `rust-toolchain.toml`; CI yaml running `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, `cargo bench --no-run`. Create all crates from the file-structure section as empty lib crates with one test each (CI green from commit one). Spec v0.3 update: apply Resolution Log (§12.1 backend wording, §16 answers). Commit: `chore: scaffold necrosis workspace`.
-- [ ] **0.2 SourceMap + Lesion.** `necrosis_diags`: `SourceMap` (file id, line/col from byte offset, O(1) line lookup via monotonic offset table), `Lesion { severity, code, span, message, cause: Option, reckoning: Vec<Span>, prognosis: Option }`, `Renderer` emitting spec §7.3 format with `^` carets, color via `anstyle` (driver-level only). Tests: `renders_pathology_format`, `multiline_caret`, `reckoning_stack_order`. Codes: `E0xxx` syntax, `E1xxx` resolve, `E2xxx` types, `E3xxx` borrow, `E4xxx` patterns/reactivity/surface semantics, `W8xxx` autopsy.
-- [ ] **0.3 Lexer.** `necrosis_syntax::lexer`: keywords from spec §15 (rite, vessel, mut, tissue, graft, expose, fossil, surface, token, derived, ambient, when, impl, for, in, while, if, else, match, return, break, continue, as, true, false), the full operator set including `++ -> => :: .. ..= & &mut ~`, literals per grammar (`int_lit`, `float_lit`, `str_lit` with `\n \t \" \\ \{` escapes, `char_lit`, `color_lit` `#RGB|#RRGGBB`, `length_lit` `px`, `duration_lit` `ms`), line/block/`///` doc comments (doc comments yield `DocComment` tokens with the text payload — Phase 6 needs them), unicode identifiers (XID_Start/XID_Continue via `unicode-ident`). Error recovery: one bad char = one lesion, lexing continues. Tests: round-trip property test (`proptest`: token stream re-renders to source modulo whitespace), 40 golden token cases, 10 negative cases each asserting the exact lesion code.
-- [ ] **0.4 AST + spans.** `necrosis_syntax::ast`: one enum per spec §15 nonterminal that carries children (`TomeItem`, `Stmt`, `Expr`, `Pattern`, `SurfaceItem`, ...), every node wrapped in `Spanned<T>`; root type `Tome` (list of `TomeItem`). `Debug` rendering doubles as snapshot format. Test: AST snapshot for the spec's own §14 examples (they are the golden corpus — copy all 7 into `tests/cases/positive/`).
-- [ ] **0.5 Parser.** `necrosis_syntax::parser`: recursive descent + precedence climbing (`||` < `&&` < `==,!=` < `<,>,<=,>=` < `+,-,++` < `*,/,%` < unary `!,-,&,&mut,~` < postfix call/index/field/method). Error recovery via follow-set synchronization: statement level recovers at `;`, tome-item level at the next keyword. Targets: every test in `tests/cases/` produces either a clean AST or ≥1 lesion — never a panic. Tests: all spec §14 examples parse; 25 negative cases assert (code, span); `cargo fuzz` target `fuzz_parse` run 5 min in CI (smoke level).
-- [ ] **0.6 Pathology report integration.** Parser errors route through `necrosis_diags::Renderer`. Golden test: `tests/lesions/syntax/*.md` snapshots, reviewed by hand for clinical tone (spec §2.5). Add `tests/cases/negative/README.md` documenting how to add a negative case (source + expected code + span).
-- [ ] **0.7 CLI scaffold.** `necrosis_driver` with clap: `new` (writes `Necrosis.toml` per spec §11.1 + `src/main.nc` hello + `assets/` + `tests/`), `build`, `run`, `check` (check = parse only for now, prints lesion summary line `N lesions, M tomes`), `clean`. `new` is tested by building the scaffold in a tempdir and running `check` on it. Commit cadence: one commit per verb.
-- [ ] **0.8 Project skill + memory.** Run writing-skills: create project skill `necrosis-dev` (build: `cargo ci` = fmt+clippy+test; add-case recipe; lesion-code registry) in the project skills directory per Crush convention, and store the same in memory. This skill is updated at each phase gate.
-- [ ] **0.9 Gate.** verification-before-completion checklist: full CI green; `necrosis check` demo scripted in `demo/phase0.sh`; tag `v0.0.1-lexes`; requesting-code-review on the whole phase diff; finishing-a-development-branch.
-
-**Acceptance gates:** 0 clippy/fmt violations; ≥ 400 lexer/parser tests green; fuzz smoke clean; every spec §14 example parses; pathology snapshot review signed off.
-
-**Hands off to Phase 1:** `Span`, `Lesion`, `Ast`, parser entry `parse_tome(src: &str) -> (Tome, Vec<Lesion>)`.
+Earlier implementation records cover [Phase 0](docs/superpowers/plans/2026-11-08-necrosis-phase-0.md), [Phase 1](docs/superpowers/plans/2026-11-23-necrosis-phase-1-release.md), and [Phase 2](docs/superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
 
 ---
 
-## Phase 1 — Core (2 weeks)
-
-**Objective:** Name resolution, HM inference, and move/initialization checking over functions, vessels, primitives — checked, not yet executed.
-
-**Exit demo:** `necrosis check` on a roughly 300-line project reports `E101` for unresolved names, `E201` for type mismatches, and `E301` for use after move. The move diagnostic points to the earlier statement in its reckoning.
-
-**Design-open?** Partially — HM inference + query architecture interplay. Run brainstorming (short) on Task 1.2 before planning.
-
-**Parallelizable:** resolve and infer are sequential (infer consumes resolve). Borrow after infer. No parallel dispatch.
-
-### Tasks
-
-- [x] **1.1 Query foundation.** Introduce the salsa-style query system (`necrosis_resolve::query`): inputs = file texts; queries = `parse(file)`, `tome_graph()`, `symbols(tome)`. All later phases add queries, never ad-hoc passes. Test: editing file B invalidates only queries touching B (invalidation-count test with a counting query cell).
-- [x] **1.2 Name resolution.** Tome import graph (cycle = `E102 circular tome import`), lexical scoping with shadowing, use-before-declaration (`E103`), `graft`/`expose` visibility (private-by-default per spec §4.1), `as` renames. Produce `necrosis_resolve::Resolved` (AST + symbol ids + visibility table). Tests: 30 positive/negative pairs incl. diamond imports and re-exports (spec §4.1 `expose graft`).
-- [x] **1.3 HM inference.** `necrosis_infer`: union-find type vars with occur check, let-polymorphism with value restriction, primitives + `pulse[T]` + tuples + arrays/slices. Mismatch diagnostics report expected and found tissues, a prognosis, and the declaration site when available. Tests: 60 inference cases (positive programs type to expected skeleton; negatives assert code+span); property test: annotation-stripped well-typed programs re-infer identically.
-- [x] **1.4 Primitives + operators.** Full operator table typing per spec grammar (incl. `++` str/Vec concat, `..`/`..=` ranges as first-class values). Document the overflow policy in `docs/arithmetic.md`. Phase 3 implements the runtime behavior when code generation is available.
-- [x] **1.5 Moves + initialization.** `necrosis_borrow` (part 1): every non-`Copy` use is a move (`~str`, `~Vec`, structs by default; `derive Copy` handled Phase 2); use-after-move = `E301 vessel was moved` with reckoning to the move; definite initialization (`vessel uninit` spec §4.3 → `E302 vessel was uninitiated`); unused vessel = `E303 vessel was never read` (fearless necrosis, spec §2.4) with `prognosis: prefix with _ to acknowledge decay`. Tests: 45 negative goldens and positive coverage for §5 core ownership. `derive Copy` and explicit lifetime syntax are tracked in Phase 2.
-- [x] **1.6 Local borrow checking.** A loan of a named vessel or field remains active through the holder’s last use. Shared-loan conflicts report `E304`, exclusive-loan conflicts report `E305`, and escaping local loans report `E306`. Diagnostics show the conflicting use and the origin. Phase 2 extends the CFG analysis to compound and interprocedural regions, including the explicit lifetime example in §5.3.
-- [x] **1.7 Check pipeline integration.** `necrosis check` = parse → resolve → infer → borrow, lesions deduped and sorted by span, summary line printed. `demo/phase1.sh` runs the exit demo. Bench: cold `check` on 10k lines < 200 ms. Run the dependency-free benchmark in `necrosis_check` and record its baseline.
-- [x] **1.8 Gate.** CI green; tag `v0.0.2-types`; code review + branch finish per loop.
-
-**Acceptance gates:** The Phase 1 core examples from spec §§3–5 check without diagnostics or deferred analysis. The end-to-end conformance suite covers primitive and compound tissues, aliases, functions, vessels, fossils, imports, control flow, and local ownership and borrowing. Syntax and semantics explicitly assigned to Phase 2 remain Phase 2 conformance cases. At least 150 new tests pass, the check-time baseline meets its budget, and the five-minute `fuzz_check` smoke produces zero crashes.
-
-**Scope reconciliation:** §§3–5 also show user-defined tagged unions, bounded generics, destructuring, `derive Copy`, and explicit lifetime syntax. Those examples belong to the Phase 2 type-system and region milestones. Indexed loans conservatively overlap the collection. Temporaries and references embedded in values can still defer ownership analysis, which `necrosis check` reports.
-
-**Hands off to Phase 2:** `Resolved`, `Ty` (type representation), `BorrowOutcome`, CFG.
-
----
-
-## Phase 2 — Type System Completion (2 weeks)
-
-**Objective:** Structs, enums, generics with graft bounds, exhaustive pattern matching, mutable borrows, region inference.
-
-**Exit demo:** spec §6 `Drawable`/`Point` and §8.2-8.3 `Vec`/`Map` programs check clean; a 12-arm match with one missing variant yields `E401 match not exhaustive: missing `Err(str)`` with the exact missing pattern in the message.
-
-**Design-open?** No — grafts follow spec §6. Skip brainstorming; go straight to writing-plans.
-
-**Parallelizable:** match exhaustiveness (Task 2.3) is disjoint from borrow regions (Task 2.5) — parallel agents allowed.
-
-### Tasks
-
-- [x] **2.1 Structs + enums.** Field ordering, `Copy` derivation rules (spec §5.2: all fields `Copy`), struct literals with type-checked field sets (`E205 missing field `y``, `E206 unknown field`), enum constructors as paths (`Ok`, `Err` usable bare or `Result::Ok`).
-- [x] **2.2 Generics + graft bounds.** `[T]` params, `[T: Ord]` bounds, graft associated tissues (spec §6 `graft Iterator { tissue Item; }`), coherence: one impl per (graft, tissue) pair per tome (`E210 conflicting impl`), blanket impls allowed but flagged for review in docs. Method resolution: inherent → graft, by bound.
-  - The checker resolves inherent methods, concrete and blanket graft impls, and calls through generic bounds. It checks associated tissues and rejects overlapping impls within a tome.
-- [x] **2.3 Pattern matching.** `necrosis_match`: Maranget usefulness for exhaustiveness + redundancy (`E401 not exhaustive` renders the missing pattern; `W402 arm unreachable`). Literal, tuple, struct, nested constructor, `_`, binding patterns per grammar. Tests: 35 cases incl. the classic boolean-matrix suite.
-- [x] **2.4 `match` as expression.** Arms yield values (spec grammar `match_expr`), type unification across arms, fallthrough `never` tissue honored (diverging arms).
-- [x] **2.5 Mutable borrows + regions.** `&mut T` exclusive (spec §3.3 rules verbatim), two-phase borrows for method receivers, region inference over the Phase 1 CFG (`E306 borrow outlives lender` with regions rendered as line ranges). Tests: all spec §3.3/§5 examples + 25 new negatives.
-- [x] **2.6 `derived`/`pulse` type rules.** Types land in Phase 1 inference; here: `derived` bodies may only read pulses and immutables (writing in a derived = `E403 derived caused side effects`), `pulse` writes require UI affinity or `spawn` (affinity check lands Phase 4; phase 2 enforces the type rules only). Coordinate with Phase 4 planning.
-- [x] **2.7 Gate.** tag `v0.0.3-fulltype`; review loop.
-
-**Acceptance gates:** spec §6 + §8 examples clean; ≥ 180 new tests; exhaustiveness messages contain the concrete missing pattern (asserted in goldens).
-
-**Release:** `v0.0.3-fulltype`. See the [Phase 2 verification record](docs/superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
-
-**Hands off to Phase 3:** typed `Resolved` and borrow-verified CFGs for supported functions. Compound reference storage and indirect reference-returning calls without a tracked origin remain explicitly deferred.
-
----
-
-## Phase 3 — std + Codegen: Programs Run (2 weeks)
+## Phase 3 — std + Codegen: Programs Run
 
 **Objective:** First execution. Cranelift backend, runtime, and enough std to write real programs. This resolves the spec milestone gap (spec §13 had no codegen phase before std); the Resolution Log records Cranelift-first.
 
@@ -226,15 +117,22 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ### Tasks
 
-- [ ] **3.1 MIR.** `necrosis_ir`: SSA-like per spec §12 ("simplified, SSA-like"): blocks, assigns, borrows erased to raw ops + lifetime regions attached, calls, aggregates, switches. Builder + a `dot` dumper (`NECROSIS_DUMP_MIR=1 necrosis build` writes `.dot` files). Round-trip tests: MIR prints and re-parses (verification of the verifier).
-- [ ] **3.2 Cranelift backend.** `necrosis_codegen`: function lowering (straightline, calls via a simple frame layout), statics for fossils, vtable-free graft dispatch (witness tables, speculative devirt in Phase 7), panic = call `necrosis_rt::lesion_exit(LesionRecord*)`. Target: macOS ARM64 + Linux x64. Tests: run 50 positive golden programs, assert stdout/exit codes (`tests/cases/positive/*.nc` + `.out` files).
-- [ ] **3.3 Runtime.** `necrosis_rt` (inside codegen crate): startup, stack growth, bump allocator for `~` (regions freed at scope exit; leak detector in debug), `panic` → lesion-formatted stderr + exit 1, `extern "C"` ABI (Resolution Log #5) both directions with a C test compiled by cc crate.
-- [ ] **3.4 `necrosis build/run/test` wired.** `build` produces `target/debug/<cyst>`; `run` = build + exec; incremental: reuse query system — only re-codegen changed tomes; assert incremental rebuild < 30% of clean build on the 10k-line bench corpus.
-- [ ] **3.5 std tomes (Rust-backed intrinsics).** Per spec §8.1: io (println/eprintln/read_line/read_to_string/write), fmt (display + `{}` interpolation), collections (Vec, Map, Set, Queue), str (len, slice, split, trim, parse, uppercase), option/result/iter (Iterator graft with map/filter/for-impl). Implemented as intrinsics + `.nc` wrappers (migration to pure `.nc` in Phase 7). Tests: 80 std unit cultures + every spec §8/§13/§14 example as goldens.
-- [ ] **3.6 Culture test framework.** `necrosis test`: `culture` blocks in tomes + `tests/` integration tomes; assertion macros `assert_eq!`-style without macros (generic `rite assert_eq[T: Eq](got: T, want: T)`); output: `culture: 42 passed, 0 lesions`. Filter `--lib`.
-- [ ] **3.7 Gate.** tag `v0.1.0-first-pulse` (first runnable release); review loop; update `necrosis-dev` skill.
+- [x] **3.1 MIR.** `necrosis_ir`: SSA-like per spec §12 ("simplified, SSA-like"): blocks, assigns, borrows erased to raw ops + lifetime regions attached, calls, aggregates, switches. Builder + a `dot` dumper (`NECROSIS_DUMP_MIR=1 necrosis build` writes `.dot` files). Round-trip tests: MIR prints and re-parses (verification of the verifier).
+  - Verified MIR covers control flow, typed collections, records, tuples, enum payloads, and concrete generic specialization. Native rites can return records whose borrows come from their inputs. Source analysis tracks tuple, record, and fixed mutable-reference array slot moves and loans independently. MIR tracks constant field indices, combines possible origins for a dynamic index, and rejects returning a loan from the current frame. Call summaries still retain the union of possible input loans. Reference writes through aliases remain deferred.
+- [x] **3.2 Cranelift backend.** `necrosis_codegen`: function lowering (straightline, calls via a simple frame layout), statics for fossils, vtable-free graft dispatch (witness tables, speculative devirt in Phase 7), panic = call `necrosis_rt::lesion_exit(LesionRecord*)`. Target: macOS ARM64 + Linux x64. Tests: run 50 positive golden programs, assert stdout/exit codes (`tests/cases/positive/*.nc` + `.out` files).
+  - Native generation links Cranelift objects, emits literal fossils as statics, and specializes bounded rites to concrete graft witnesses. More than 100 native source goldens run on macOS ARM64. An x86-64 Linux guest in QEMU executed generated programs, cultures, and both directions of the integer C ABI.
+- [x] **3.3 Runtime.** `necrosis_rt` (inside codegen crate): startup, stack growth, bump allocator for `~` (regions freed at scope exit; leak detector in debug), `panic` → lesion-formatted stderr + exit 1, `extern "C"` ABI (Resolution Log #5) both directions with a C test compiled by cc crate.
+  - Startup, stack probes, runtime lesions, and integer C ABI calls in both directions work. Explicitly owned native values use bump regions that transfer between rites and release their storage at lexical scope exit. These include integers, Booleans, strings, Vec, Map, Set, Queue, records, tuples, enums, Option, and Result with supported payloads. The debug leak check runs with `NECROSIS_DEBUG_LEAKS=1`.
+- [x] **3.4 `necrosis build/run/test` wired.** `build` produces `target/debug/<cyst>`; `run` = build + exec; incremental: reuse query system — only re-codegen changed tomes; assert incremental rebuild < 30% of clean build on the 10k-line bench corpus.
+  - The CLI honors the manifest's default binary and publishes native artifacts atomically. Stable native symbols let unchanged tomes reuse their objects when rites or tomes are added. The linker receives the entry tome and the tomes its object depends on. The 10,000-line benchmark measured a 51 ms median rebuild and a 182 ms median clean build across five trials on macOS ARM64, a 27.8% ratio.
+- [x] **3.5 std tomes.** Native intrinsics and bundled `.nc` tomes supply I/O, formatting, Vec, Map, Set, Queue, strings, Option, Result, and iterators. The `Iterator` graft supports `next`, `for`, and the `std::iter::map` and `std::iter::filter` rites. Test the 80 standard-library cultures and the Phase 3 examples as native programs.
+  - Native vectors, queues, and map values support integers, Booleans, strings, records, tuples, enums, Option, and Result values with supported payloads. Native map keys and set elements accept integers, Booleans, and strings. Standard tomes ship with the CLI. The UI examples belong to Phases 4 and 5.
+- [x] **3.6 Culture test framework.** `necrosis test` discovers `culture` blocks in application and integration tomes, runs each in its own process, and summarizes any lesions. `--lib` excludes integration tomes. `assert_eq` checks its Eq bound and runs for int, bool, and str.
+- [x] **3.7 Gate.** tag `v0.1.0-first-pulse` (first runnable release); review loop; update `necrosis-dev` skill.
 
 **Acceptance gates:** spec §13-§14 runnable examples all pass; ≥ 130 new tests; hello binary < 1 MB, cold `main` < 5 ms (bench); no std intrinsic exposed without a golden test.
+
+The workspace gate passed on pinned and stable Rust with 849 tests on each toolchain, including 132 native goldens. The native exit demo passed on macOS ARM64, and the Linux x64 smoke test covered native execution, cultures, C interop, and compound borrows. On macOS ARM64, Hello World measured 95,416 bytes and 2.13 ms median startup across 15 fresh processes. The 10,000-line corpus rebuilt in 28.3% of the median clean build time.
 
 **Hands off to Phase 4:** MIR, working `build`/`run`; web backend targets MIR? No — web backend consumes the typed surface tree directly (decided in Task 4.2); MIR is native-only for now.
 
@@ -299,7 +197,7 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ---
 
-## Phase 6 — Polish: Toolchain + Windows + Gates (2 weeks)
+## Phase 6 — Polish: Toolchain + Windows + Gates
 
 **Objective:** The toolchain verbs from spec §10 all exist and are pleasant; Windows ships; performance gates become CI-enforced release criteria.
 
@@ -324,7 +222,7 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ---
 
-## Phase 7 — Editor Services, Optimization, Dogfood (ongoing, ~3 months to 1.0)
+## Phase 7 — Editor Services, Optimization, Dogfood
 
 **Objective:** LSP, LLVM pass, cross-compilation, core WASM, and the proof: build a real product in Necrosis.
 
@@ -344,18 +242,26 @@ Effort units are spec weeks (1 focused human-week ≈ 40h). Multiply by 1.5 as r
 
 ---
 
-## Phase 8+ — Post-1.0 Horizon
+## Phase 8 — Self-hosting and Rust retirement
 
-Sequenced by demand signals from the dogfood app; each is its own brainstorm → spec → plan cycle.
+Start the dependency audit during Phase 3. Run the standard-library port, compiler port, and replacement prototypes in parallel where their interfaces allow. Keep the Rust compiler available for differential testing until the replacement passes the same corpus, diagnostics, and release checks.
 
-1. **Self-hosting** — rewrite compiler in Necrosis (ownership maps 1:1 from Rust; MIR/codegen first, syntax last). Track as a long-running branch with differential testing: both compilers must emit identical MIR for the corpus.
-2. **Hygienic macros** (§16.6 revisited) — only if Phase 5-7 produced repeated patterns surfaces can't express.
-3. **async/await** (§16.4 revisited) — driven by real network-heavy workloads in the dogfood app.
-4. **Mobile backends** — iOS/Android via native GPU renderer (wgpu supports both); voice: platform webviews are a non-goal.
-5. **WebGPU canvas backend** (spec §9.8 future row) — pixel-identical web target for app-like products; DOM stays default.
-6. **Self-hosted registry** — debride index with build-caching; only after adoption exists.
-7. **Text editing at depth** — multi-line Input, IME (§16.8), collaborative editing primitives.
-8. **Advanced motion** — shader effects and more complex choreography build on the launch motion contract.
+| Milestone | Deliverable | Exit check |
+|---|---|---|
+| Dependency audit | The [baseline inventory](docs/rust-dependency-inventory.md) maps compiler, fuzz, runtime, tooling, and planned UI dependencies to migration tasks. | Audit the source, build-tool, and binary dependency manifests again when selecting and shipping replacements. |
+| Compiler stages | Port standard-library routines and bring up a Necrosis-written MIR reader, verifier, and compiler driver. Keep the existing backend behind a temporary bridge. | The bootstrap and new stages agree on the shared MIR corpus, diagnostics, and native execution fixtures. |
+| Front-end parity | Finish the Necrosis front end and standard-library port. Prototype non-Rust replacements for the remaining backend and platform bridges. | The new front end matches the bootstrap corpus. Replacement prototypes cover native code generation, web output, and the desktop showcase. |
+| Self-hosting | Self-host the compiler. Use the Necrosis-built compiler to rebuild itself and make it the default release path. | Two successive compiler generations pass the conformance corpus and emit equivalent normalized MIR and release artifacts. Audit any Rust libraries still used by the self-hosted build. |
+| Build and dependency cutover | Switch release builds to the replacement backend and platform stack. Remove Rust from active tooling, packaging, and CI. | A clean CI runner builds and tests the toolchain and showcases for the supported native and web targets without installing Rust or Cargo. Verify the full dependency and link manifests. |
+| **Rust retirement** | **Retire Rust.** Remove the Rust bootstrap from the active tree and ship the first release with no Rust requirement or Rust-built components. | Build from audited non-Rust bootstrap sources on clean runners, without opaque seed binaries or cached Rust artifacts. Verify the compiler, CLI, standard library, runtime, native UI and web builds, editor tooling, and release pipeline. The source and binary dependency manifests account for all shipped components. |
+
+The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
+
+The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance gates before making it the default. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
+
+## Post-1.0 backlog
+
+Prioritize macros, async, mobile backends, a WebGPU canvas target, a hosted registry, deeper text editing, and advanced motion based on what the showcase apps need and the work left to retire Rust.
 
 ---
 
@@ -389,7 +295,7 @@ Environment-specific (when working in Orca): orchestration for supervised multi-
 - **UI goldens:** headless wgpu readback pixel-compare (tolerance) + layout box goldens; deterministic via bundled font.
 - **Performance:** criterion benches; budgets = spec §9.9 gates; bench-gate job blocks release tags.
 - **Browser:** headless drive of islands (counter click-path) in CI.
-- **Differential (Phase 8+):** bootstrap vs self-hosted compiler MIR equality.
+- **Differential (self-hosting track):** bootstrap vs self-hosted compiler MIR equality.
 
 ---
 
@@ -407,8 +313,7 @@ Environment-specific (when working in Orca): orchestration for supervised multi-
 
 ---
 
-## Next Actions (start of Phase 0)
+## Next release work
 
-1. Run writing-plans for Phase 0 → `docs/superpowers/plans/2026-11-08-necrosis-phase-0.md` (bite-sized TDD steps for tasks 0.1-0.9).
-2. Human approves that plan.
-3. using-git-worktrees → `phase/0-bootstrap`, execute via subagent-driven-development.
+1. Start Phase 4 with token resolution and surface typing.
+2. Use the [baseline Rust dependency inventory](docs/rust-dependency-inventory.md) for compiler and library replacement work.

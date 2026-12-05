@@ -1,0 +1,18 @@
+[package]
+name = "necrosis_codegen"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+cranelift-codegen = "=0.104.3"
+cranelift-frontend = "=0.104.3"
+cranelift-module = "=0.104.3"
+cranelift-native = "=0.104.3"
+cranelift-object = "=0.104.3"
+necrosis_ir = { path = "../necrosis_ir" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_diags = { path = "../necrosis_diags" }
+tempfile = "=3.8.1"

@@ -21,6 +21,7 @@ pub struct Symbol {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
     Rite,
+    Culture,
     Tissue,
     Enum,
     TypeAlias,
@@ -140,7 +141,10 @@ impl Database {
             .filter_map(|item| {
                 let (node, exported) = unwrap_export(&item.node);
                 let (name, kind) = match node {
-                    TomeItem::Rite(decl) => (decl.name.clone(), SymbolKind::Rite),
+                    TomeItem::Rite(decl) | TomeItem::ExternC(decl) => {
+                        (decl.name.clone(), SymbolKind::Rite)
+                    }
+                    TomeItem::Culture(decl) => (decl.name.clone(), SymbolKind::Culture),
                     TomeItem::Tissue(decl) => (decl.name.clone(), SymbolKind::Tissue),
                     TomeItem::Enum(decl) => (decl.name.clone(), SymbolKind::Enum),
                     TomeItem::TypeAlias(decl) => (decl.name.clone(), SymbolKind::TypeAlias),

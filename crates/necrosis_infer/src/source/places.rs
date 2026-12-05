@@ -185,6 +185,8 @@ impl Checker<'_> {
             }
         };
         base.ty = self.solver.normalize(&base.ty);
+        self.expressions
+            .insert(super::expression_id(expr), base.ty.clone());
         Some(base)
     }
 

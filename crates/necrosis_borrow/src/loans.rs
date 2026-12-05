@@ -4,10 +4,28 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use necrosis_diags::{Lesion, Severity, Span};
 
-use crate::lower::{BindingId, Event, EventKind, Graph, Loan};
+use crate::lower::{Alias, BindingId, Event, EventKind, Graph, Loan};
 
-type Live = BTreeSet<BindingId>;
-type Origins = BTreeMap<BindingId, BTreeSet<Origin>>;
+type Live = BTreeSet<(BindingId, Vec<String>)>;
+type ProjectedOrigins = BTreeMap<Vec<String>, BTreeSet<Origin>>;
+type Origins = BTreeMap<BindingId, ProjectedOrigins>;
+
+fn overlaps(left: &[String], right: &[String]) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+
+fn origins_at<'a>(
+    origins: &'a Origins,
+    binding: BindingId,
+    fields: &'a [String],
+) -> impl Iterator<Item = Origin> + 'a {
+    origins
+        .get(&binding)
+        .into_iter()
+        .flatten()
+        .filter(move |(path, _)| overlaps(path, fields))
+        .flat_map(|(_, origins)| origins.iter().copied())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
@@ -71,7 +89,7 @@ fn solve_liveness(graph: &Graph) -> Vec<Live> {
         let exit: Live = block
             .successors
             .iter()
-            .flat_map(|&next| entries[next].iter().copied())
+            .flat_map(|&next| entries[next].iter().cloned())
             .collect();
         let mut entry = exit.clone();
         for event in block.events.iter().rev() {
@@ -87,6 +105,11 @@ fn solve_liveness(graph: &Graph) -> Vec<Live> {
 }
 
 fn transfer_live(live: &mut Live, event: &Event) {
+    let remove = |live: &mut Live| {
+        live.retain(|(binding, fields)| {
+            *binding != event.binding || !fields.starts_with(&event.fields)
+        });
+    };
     match event.kind {
         EventKind::Read
         | EventKind::Move
@@ -96,20 +119,20 @@ fn transfer_live(live: &mut Live, event: &Event) {
         | EventKind::DerefWrite
         | EventKind::Escape
         | EventKind::EscapeBorrow { .. } => {
-            live.insert(event.binding);
+            live.insert((event.binding, event.fields.clone()));
         }
-        EventKind::StoreAlias { source, .. } => {
-            live.remove(&event.binding);
-            live.insert(source);
+        EventKind::StoreAlias(ref alias) => {
+            remove(live);
+            live.insert((alias.source, alias.fields.clone()));
         }
-        EventKind::ExtendAlias { source, .. } => {
-            live.insert(source);
+        EventKind::ExtendAlias(ref alias) => {
+            live.insert((alias.source, alias.fields.clone()));
         }
         EventKind::Write
         | EventKind::Uninitialized
         | EventKind::EndScope
         | EventKind::StoreBorrow(_) => {
-            live.remove(&event.binding);
+            remove(live);
         }
     }
 }
@@ -127,11 +150,14 @@ fn solve_origins(graph: &Graph) -> Vec<Option<Origins>> {
         for &successor in &block.successors {
             if let Some(entry) = &mut entries[successor] {
                 let mut changed = false;
-                for (&holder, loans) in &state {
-                    let before = entry.entry(holder).or_default();
-                    let size = before.len();
-                    before.extend(loans.iter().copied());
-                    changed |= size != before.len();
+                for (&holder, fields) in &state {
+                    let prior = entry.entry(holder).or_default();
+                    for (path, loans) in fields {
+                        let before = prior.entry(path.clone()).or_default();
+                        let size = before.len();
+                        before.extend(loans.iter().copied());
+                        changed |= size != before.len();
+                    }
                 }
                 if changed {
                     queue.push_back(successor);
@@ -145,54 +171,88 @@ fn solve_origins(graph: &Graph) -> Vec<Option<Origins>> {
     entries
 }
 
+fn clear_origins(origins: &mut Origins, binding: BindingId, fields: &[String]) {
+    if let Some(paths) = origins.get_mut(&binding) {
+        paths.retain(|path, _| !path.starts_with(fields));
+        if paths.is_empty() {
+            origins.remove(&binding);
+        }
+    }
+}
+
+fn alias_origins(origins: &mut Origins, event: &Event, alias: &Alias) {
+    let mut copied = ProjectedOrigins::new();
+    if let Some(paths) = origins.get(&alias.source) {
+        for (path, loans) in paths {
+            if !overlaps(path, &alias.fields) {
+                continue;
+            }
+            let mut target = event.fields.clone();
+            if !alias.flatten {
+                // An opaque ancestor can contribute to any descendant.
+                target.extend(
+                    path.strip_prefix(alias.fields.as_slice())
+                        .unwrap_or(&[])
+                        .iter()
+                        .cloned(),
+                );
+            }
+            copied.entry(target).or_default().extend(loans);
+        }
+    }
+    if alias.moved {
+        clear_origins(origins, alias.source, &alias.fields);
+    }
+    if matches!(event.kind, EventKind::StoreAlias(_)) {
+        clear_origins(origins, event.binding, &event.fields);
+    }
+    if !copied.is_empty() {
+        let dest = origins.entry(event.binding).or_default();
+        for (path, loans) in copied {
+            dest.entry(path).or_default().extend(loans);
+        }
+    }
+}
+
 fn transfer_origins(graph: &Graph, origins: &mut Origins, event: &Event) {
     match event.kind {
         EventKind::StoreBorrow(id) => {
-            origins.insert(event.binding, BTreeSet::from([Origin::Loan(id)]));
+            clear_origins(origins, event.binding, &event.fields);
+            origins
+                .entry(event.binding)
+                .or_default()
+                .insert(event.fields.clone(), BTreeSet::from([Origin::Loan(id)]));
         }
-        EventKind::StoreAlias { source, moved } => {
-            let loans = if moved {
-                origins.remove(&source)
-            } else {
-                origins.get(&source).cloned()
-            };
-            if let Some(loans) = loans {
-                origins.insert(event.binding, loans);
-            } else {
-                origins.remove(&event.binding);
-            }
-        }
-        EventKind::ExtendAlias { source, moved } => {
-            let loans = if moved {
-                origins.remove(&source)
-            } else {
-                origins.get(&source).cloned()
-            };
-            if let Some(loans) = loans {
-                origins.entry(event.binding).or_default().extend(loans);
-            }
+        EventKind::StoreAlias(ref alias) | EventKind::ExtendAlias(ref alias) => {
+            alias_origins(origins, event, alias);
         }
         EventKind::Write
             if event.binding < graph.parameter_count
                 && event.span == graph.bindings[event.binding].span
-                && graph.bindings[event.binding].copy_pointee.is_some() =>
+                && graph.bindings[event.binding].holds_loan =>
         {
             origins.insert(
                 event.binding,
-                BTreeSet::from([Origin::Parameter(event.binding)]),
+                BTreeMap::from([(
+                    Vec::new(),
+                    BTreeSet::from([Origin::Parameter(event.binding)]),
+                )]),
             );
         }
         EventKind::Write | EventKind::Uninitialized => {
-            origins.remove(&event.binding);
+            clear_origins(origins, event.binding, &event.fields);
         }
         EventKind::EndScope => {
             origins.remove(&event.binding);
-            origins.retain(|_, loans| {
-                loans.retain(|loan| match *loan {
-                    Origin::Loan(id) => graph.loans[id].lender != event.binding,
-                    Origin::Parameter(_) => true,
+            origins.retain(|_, fields| {
+                fields.retain(|_, loans| {
+                    loans.retain(|loan| match *loan {
+                        Origin::Loan(id) => graph.loans[id].lender != event.binding,
+                        Origin::Parameter(_) => true,
+                    });
+                    !loans.is_empty()
                 });
-                !loans.is_empty()
+                !fields.is_empty()
             });
         }
         EventKind::Read
@@ -234,8 +294,8 @@ fn inspect(
         | EventKind::ActivateBorrow(_)
         | EventKind::DerefWrite
         | EventKind::StoreBorrow(_)
-        | EventKind::StoreAlias { .. }
-        | EventKind::ExtendAlias { .. }
+        | EventKind::StoreAlias(_)
+        | EventKind::ExtendAlias(_)
         | EventKind::EndScope => {
             let loan = active_loans(graph, live, origins)
                 .into_iter()
@@ -246,8 +306,7 @@ fn inspect(
                 .map(|id| &graph.loans[id])
                 .find(|loan| {
                     loan.lender == event.binding
-                        && (loan.fields.starts_with(&event.fields)
-                            || event.fields.starts_with(&loan.fields))
+                        && overlaps(&loan.fields, &event.fields)
                         && (loan.mutable
                             || !matches!(event.kind, EventKind::Read | EventKind::ReserveBorrow))
                 });
@@ -298,17 +357,14 @@ fn inspect(
 fn active_loans(graph: &Graph, live: &Live, origins: &Origins) -> BTreeSet<usize> {
     let mut pending: Vec<_> = live
         .iter()
-        .filter_map(|holder| origins.get(holder))
-        .flatten()
-        .copied()
+        .flat_map(|(binding, fields)| origins_at(origins, *binding, fields))
         .collect();
     let mut active = BTreeSet::new();
     while let Some(origin) = pending.pop() {
         if let Origin::Loan(id) = origin {
             if active.insert(id) {
-                if let Some(parents) = origins.get(&graph.loans[id].lender) {
-                    pending.extend(parents.iter().copied());
-                }
+                let loan = &graph.loans[id];
+                pending.extend(origins_at(origins, loan.lender, &loan.fields));
             }
         }
     }
@@ -316,12 +372,7 @@ fn active_loans(graph: &Graph, live: &Live, origins: &Origins) -> BTreeSet<usize
 }
 
 fn inspect_escape(graph: &Graph, event: &Event, origins: &Origins, lesions: &mut Vec<Lesion>) {
-    let mut pending: Vec<_> = origins
-        .get(&event.binding)
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect();
+    let mut pending: Vec<_> = origins_at(origins, event.binding, &event.fields).collect();
     let mut visited = BTreeSet::new();
     while let Some(value) = pending.pop() {
         if !visited.insert(value) {
@@ -333,10 +384,11 @@ fn inspect_escape(graph: &Graph, event: &Event, origins: &Origins, lesions: &mut
                     lender,
                     origin,
                     indirect,
+                    ref fields,
                     ..
                 } = graph.loans[id];
                 if indirect {
-                    pending.extend(origins.get(&lender).into_iter().flatten().copied());
+                    pending.extend(origins_at(origins, lender, fields));
                 } else {
                     report_escape(graph, event, lender, origin, lesions);
                 }

@@ -1,0 +1,549 @@
+//! Typed, backend-independent control flow for verified Necrosis programs.
+
+mod dot;
+mod lower;
+mod text;
+mod verify;
+
+use necrosis_diags::Span;
+use necrosis_resolve::SymbolId;
+
+pub use lower::lower;
+
+/// A source construct the MIR lowering cannot represent yet.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LowerError {
+    pub span: Span,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    Int,
+    Bool,
+    MutIntRef,
+    MutBoolRef,
+    MutStrRef,
+    MutRecordRef,
+    Str,
+    OwnedStr,
+    OwnedInt,
+    OwnedBool,
+    OwnedIntVec,
+    OwnedStrVec,
+    OwnedTypedVec(VectorElement),
+    OwnedMap(Option<(HashKey, MapValue)>),
+    OwnedSet(Option<HashKey>),
+    OwnedQueue(Option<MapValue>),
+    OwnedRecord,
+    OwnedOption,
+    OwnedResult,
+    StrVec,
+    Vector(VectorElement),
+    Result,
+    Option,
+    Map,
+    TypedMap(HashKey, MapValue),
+    Set,
+    TypedSet(HashKey),
+    Queue,
+    TypedQueue(MapValue),
+    Record,
+    /// An aggregate containing stack-backed mutable references.
+    LocalRecord,
+    /// A native handle to a live integer collection.
+    Handle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashKey {
+    Int,
+    Bool,
+    Str,
+}
+
+impl HashKey {
+    const fn from_tissue(tissue: Scalar) -> Option<Self> {
+        match tissue {
+            Scalar::Int => Some(Self::Int),
+            Scalar::Bool => Some(Self::Bool),
+            Scalar::Str => Some(Self::Str),
+            _ => None,
+        }
+    }
+
+    const fn tissue(self) -> Scalar {
+        match self {
+            Self::Int => Scalar::Int,
+            Self::Bool => Scalar::Bool,
+            Self::Str => Scalar::Str,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapValue {
+    Int,
+    Str,
+    Other(VectorElement),
+}
+
+impl MapValue {
+    const fn from_tissue(tissue: Scalar) -> Option<Self> {
+        let value = match tissue {
+            Scalar::Int => Self::Int,
+            Scalar::Str => Self::Str,
+            Scalar::Bool => Self::Other(VectorElement::Bool),
+            Scalar::Record => Self::Other(VectorElement::Record),
+            Scalar::Option => Self::Other(VectorElement::Option),
+            Scalar::Result => Self::Other(VectorElement::Result),
+            _ => return None,
+        };
+        Some(value)
+    }
+
+    const fn tissue(self) -> Scalar {
+        match self {
+            Self::Int => Scalar::Int,
+            Self::Str => Scalar::Str,
+            Self::Other(element) => element.tissue(),
+        }
+    }
+}
+
+/// Element tissues for vectors using the typed native operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorElement {
+    Bool,
+    Record,
+    Option,
+    Result,
+}
+
+impl VectorElement {
+    #[must_use]
+    pub const fn tissue(self) -> Scalar {
+        match self {
+            Self::Bool => Scalar::Bool,
+            Self::Record => Scalar::Record,
+            Self::Option => Scalar::Option,
+            Self::Result => Scalar::Result,
+        }
+    }
+}
+
+impl Scalar {
+    pub(crate) const fn tracks_borrow_origin(self) -> bool {
+        self.referent().is_some() || matches!(self, Self::LocalRecord)
+    }
+
+    #[must_use]
+    pub const fn owned_value(self) -> Option<Self> {
+        match self {
+            Self::OwnedStr => Some(Self::Str),
+            Self::OwnedInt => Some(Self::Int),
+            Self::OwnedBool => Some(Self::Bool),
+            Self::OwnedIntVec => Some(Self::Handle),
+            Self::OwnedStrVec => Some(Self::StrVec),
+            Self::OwnedTypedVec(element) => Some(Self::Vector(element)),
+            Self::OwnedMap(Some((key, value))) => Some(Self::TypedMap(key, value)),
+            Self::OwnedMap(None) => Some(Self::Map),
+            Self::OwnedSet(Some(key)) => Some(Self::TypedSet(key)),
+            Self::OwnedSet(None) => Some(Self::Set),
+            Self::OwnedQueue(Some(element)) => Some(Self::TypedQueue(element)),
+            Self::OwnedQueue(None) => Some(Self::Queue),
+            Self::OwnedRecord => Some(Self::Record),
+            Self::OwnedOption => Some(Self::Option),
+            Self::OwnedResult => Some(Self::Result),
+            _ => None,
+        }
+    }
+
+    const fn owned(self) -> Option<Self> {
+        match self {
+            Self::Str => Some(Self::OwnedStr),
+            Self::Int => Some(Self::OwnedInt),
+            Self::Bool => Some(Self::OwnedBool),
+            Self::Handle => Some(Self::OwnedIntVec),
+            Self::StrVec => Some(Self::OwnedStrVec),
+            Self::Vector(element) => Some(Self::OwnedTypedVec(element)),
+            Self::TypedMap(key, value) => Some(Self::OwnedMap(Some((key, value)))),
+            Self::Map => Some(Self::OwnedMap(None)),
+            Self::TypedSet(key) => Some(Self::OwnedSet(Some(key))),
+            Self::Set => Some(Self::OwnedSet(None)),
+            Self::TypedQueue(element) => Some(Self::OwnedQueue(Some(element))),
+            Self::Queue => Some(Self::OwnedQueue(None)),
+            Self::Record => Some(Self::OwnedRecord),
+            Self::Option => Some(Self::OwnedOption),
+            Self::Result => Some(Self::OwnedResult),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn vector_element(self) -> Option<Self> {
+        match self {
+            Self::Handle => Some(Self::Int),
+            Self::StrVec => Some(Self::Str),
+            Self::Vector(element) => Some(element.tissue()),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn referent(self) -> Option<Self> {
+        match self {
+            Self::MutIntRef => Some(Self::Int),
+            Self::MutBoolRef => Some(Self::Bool),
+            Self::MutStrRef => Some(Self::Str),
+            Self::MutRecordRef => Some(Self::Record),
+            _ => None,
+        }
+    }
+
+    const fn mutable_reference(self) -> Option<Self> {
+        match self {
+            Self::Int => Some(Self::MutIntRef),
+            Self::Bool => Some(Self::MutBoolRef),
+            Self::Str => Some(Self::MutStrRef),
+            Self::Record => Some(Self::MutRecordRef),
+            _ => None,
+        }
+    }
+    const fn queue(element: Scalar) -> Option<Self> {
+        match MapValue::from_tissue(element) {
+            Some(MapValue::Int) => Some(Self::Queue),
+            Some(element) => Some(Self::TypedQueue(element)),
+            None => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn queue_tissue(self) -> Option<Self> {
+        match self {
+            Self::Queue => Some(Self::Int),
+            Self::TypedQueue(element) => Some(element.tissue()),
+            _ => None,
+        }
+    }
+
+    const fn set(key: Scalar) -> Option<Self> {
+        match HashKey::from_tissue(key) {
+            Some(HashKey::Int) => Some(Self::Set),
+            Some(key) => Some(Self::TypedSet(key)),
+            None => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn set_tissue(self) -> Option<Self> {
+        match self {
+            Self::Set => Some(Self::Int),
+            Self::TypedSet(key) => Some(key.tissue()),
+            _ => None,
+        }
+    }
+
+    const fn map(key: Scalar, value: Scalar) -> Option<Self> {
+        match (HashKey::from_tissue(key), MapValue::from_tissue(value)) {
+            (Some(HashKey::Str), Some(MapValue::Int)) => Some(Self::Map),
+            (Some(key), Some(value)) => Some(Self::TypedMap(key, value)),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn map_tissues(self) -> Option<(Self, Self)> {
+        match self {
+            Self::Map => Some((Self::Str, Self::Int)),
+            Self::TypedMap(key, value) => Some((key.tissue(), value.tissue())),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_native_payload(self) -> bool {
+        matches!(
+            self,
+            Self::Int | Self::Bool | Self::Str | Self::Record | Self::Option | Self::Result
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TempId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Int(i64),
+    Bool(bool),
+    Temp(TempId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binary {
+    // Signed arithmetic follows the debug overflow and release wrapping
+    // policy when lowered to a native backend.
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unary {
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intrinsic {
+    Println,
+    Eprintln,
+    StrConcat,
+    StrUppercase,
+    StrLen,
+    StrTrim,
+    StrSlice,
+    StrParse,
+    StrSplit,
+    Display,
+    FormatJoin,
+    ResultOk,
+    ResultOkStr,
+    ResultErr,
+    ResultIsOk,
+    ResultInt,
+    ResultPayload,
+    ResultStr,
+    ResultError,
+    ReadToString,
+    ReadLine,
+    OwnStr,
+    OwnVector,
+    OwnCollection,
+    OwnAggregate,
+    OwnBits,
+    Write,
+    AssertEq,
+    VecNew,
+    StrVecNew,
+    StrVecPush,
+    StrVecGet,
+    StrVecPop,
+    StrVecLen,
+    StrVecIndex,
+    TypedVecNew,
+    TypedVecPush,
+    TypedVecGet,
+    TypedVecPop,
+    TypedVecLen,
+    TypedVecIndex,
+    RecordNew,
+    RecordSet,
+    RecordGet,
+    VecPush,
+    VecGet,
+    VecPop,
+    MapNew,
+    MapInsert,
+    MapGet,
+    MapLen,
+    SetNew,
+    SetInsert,
+    SetContains,
+    SetLen,
+    QueueNew,
+    QueuePush,
+    QueuePop,
+    QueuePeek,
+    QueueLen,
+    OptionSome,
+    OptionNone,
+    OptionIsSome,
+    OptionInt,
+    OptionPayload,
+    Len,
+    Index,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Callee {
+    Rite(SymbolId),
+    Intrinsic(Intrinsic),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub functions: Vec<Function>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    pub name: String,
+    pub symbol: SymbolId,
+    pub span: Span,
+    /// The first `parameters` local slots are initialized by the caller.
+    pub parameters: usize,
+    pub locals: Vec<Scalar>,
+    pub temporaries: Vec<Scalar>,
+    pub return_type: Option<Scalar>,
+    /// Block zero is the entry point.
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub instructions: Vec<Instruction>,
+    pub terminator: Terminator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Instruction {
+    pub span: Span,
+    pub kind: InstructionKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstructionKind {
+    String {
+        out: TempId,
+        value: String,
+    },
+    Load {
+        out: TempId,
+        local: LocalId,
+    },
+    Store {
+        local: LocalId,
+        value: Value,
+    },
+    /// Borrow an initialized slot in the current native frame.
+    BorrowLocal {
+        out: TempId,
+        local: LocalId,
+    },
+    LoadRef {
+        out: TempId,
+        reference: Value,
+    },
+    StoreRef {
+        reference: Value,
+        value: Value,
+    },
+    TakeOwned {
+        out: TempId,
+        local: LocalId,
+    },
+    ReadOwned {
+        out: TempId,
+        place: OwnerSlot,
+    },
+    DropOwned {
+        place: OwnerSlot,
+    },
+    OwnedVector {
+        out: Option<TempId>,
+        place: OwnerSlot,
+        op: VectorOperation,
+        arg: Option<Value>,
+    },
+    OwnedCollection {
+        out: Option<TempId>,
+        place: OwnerSlot,
+        op: Intrinsic,
+        args: Vec<Value>,
+    },
+    Unary {
+        out: TempId,
+        op: Unary,
+        input: Value,
+    },
+    Binary {
+        out: TempId,
+        op: Binary,
+        left: Value,
+        right: Value,
+    },
+    Call {
+        out: Option<TempId>,
+        callee: Callee,
+        args: Vec<Value>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerSlot {
+    Local(LocalId),
+    Temp(TempId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorOperation {
+    Len,
+    Index,
+    Get,
+    Push,
+    Pop,
+}
+
+impl VectorOperation {
+    #[must_use]
+    pub const fn signature(self, element: Scalar) -> (Option<Scalar>, Option<Scalar>) {
+        match self {
+            Self::Len => (None, Some(Scalar::Int)),
+            Self::Index => (Some(Scalar::Int), Some(element)),
+            Self::Get => (Some(Scalar::Int), Some(Scalar::Option)),
+            Self::Push => (Some(element), None),
+            Self::Pop => (None, Some(Scalar::Option)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Terminator {
+    Jump(BlockId),
+    Branch {
+        condition: Value,
+        yes: BlockId,
+        no: BlockId,
+    },
+    Switch {
+        input: Value,
+        cases: Vec<(i64, BlockId)>,
+        otherwise: BlockId,
+    },
+    Return(Option<Value>),
+    Panic(Value),
+    /// An external C declaration with a signature and no executable body.
+    Extern,
+}
+
+/// A malformed MIR operation and the source region it came from.
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerifyError {
+    pub symbol: SymbolId,
+    pub block: Option<BlockId>,
+    pub span: Span,
+    pub message: String,
+}
+
+/// A failure to read or verify textual MIR.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextError {
+    Syntax { line: usize, message: String },
+    Invalid(VerifyError),
+}

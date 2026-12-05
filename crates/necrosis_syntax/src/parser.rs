@@ -83,6 +83,8 @@ impl Parser {
         let start = self.current_span().start;
         let node = match self.peek_kind() {
             Some(TokenKind::Rite) => self.parse_rite_decl().map(TomeItem::Rite),
+            Some(TokenKind::Culture) => self.parse_culture().map(TomeItem::Culture),
+            Some(TokenKind::Extern) => self.parse_extern_c().map(TomeItem::ExternC),
             Some(TokenKind::Tissue) => self.parse_tissue_decl(),
             Some(TokenKind::Ident) if self.starts_derive() => self.parse_derive_copy(),
             Some(TokenKind::Graft) => self.parse_graft(),
@@ -97,7 +99,7 @@ impl Parser {
                 self.error(
                     "E003",
                     "expected a tome item",
-                    Some("items start with `rite`, `tissue`, `graft`, `impl`, `expose`, `fossil`, `vessel`, `token`, or `surface`"),
+                    Some("items start with `rite`, `culture`, `extern`, `tissue`, `graft`, `impl`, `expose`, `fossil`, `vessel`, `token`, or `surface`"),
                     Some("start a new item"),
                 );
                 return None;
@@ -136,7 +138,24 @@ impl Parser {
     }
 
     fn parse_rite_decl(&mut self) -> Option<RiteDecl> {
-        let node_start = self.current_span().start;
+        self.parse_rite(self.current_span().start, false)
+    }
+
+    fn parse_extern_c(&mut self) -> Option<RiteDecl> {
+        let start = self.current_span().start;
+        self.expect(TokenKind::Extern)?;
+        if !self
+            .peek()
+            .is_some_and(|token| token.kind == TokenKind::Str && token.text == "\"C\"")
+        {
+            self.error("E003", "expected `\"C\"` after `extern`", None, None);
+            return None;
+        }
+        self.bump();
+        self.parse_rite(start, true)
+    }
+
+    fn parse_rite(&mut self, node_start: u32, foreign: bool) -> Option<RiteDecl> {
         self.expect(TokenKind::Rite)?;
         let name = self.expect_ident()?;
 
@@ -157,7 +176,11 @@ impl Parser {
             None
         };
 
-        let body = Some(self.parse_block(false)?);
+        let body = if foreign && self.eat(TokenKind::Semi) {
+            None
+        } else {
+            Some(self.parse_block(false)?)
+        };
 
         let span = self.span_from(node_start);
         Some(RiteDecl {
@@ -167,6 +190,21 @@ impl Parser {
             ret,
             body,
             span,
+        })
+    }
+
+    fn parse_culture(&mut self) -> Option<RiteDecl> {
+        let start = self.current_span().start;
+        self.expect(TokenKind::Culture)?;
+        let name = self.expect_ident()?;
+        let body = self.parse_block(false)?;
+        Some(RiteDecl {
+            name,
+            generics: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+            body: Some(body),
+            span: self.span_from(start),
         })
     }
 
@@ -704,6 +742,8 @@ impl Parser {
             match self.peek_kind() {
                 Some(
                     TokenKind::Rite
+                    | TokenKind::Culture
+                    | TokenKind::Extern
                     | TokenKind::Tissue
                     | TokenKind::Graft
                     | TokenKind::Impl
@@ -728,6 +768,8 @@ impl Parser {
                 .is_some_and(|next| next.kind == TokenKind::Ident),
             Some(
                 TokenKind::Tissue
+                | TokenKind::Culture
+                | TokenKind::Extern
                 | TokenKind::Graft
                 | TokenKind::Impl
                 | TokenKind::Expose

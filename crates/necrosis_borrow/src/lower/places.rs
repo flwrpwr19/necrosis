@@ -4,7 +4,7 @@ use necrosis_diags::Span;
 use necrosis_infer::{MethodReceiver, Ty};
 use necrosis_syntax::{Expr, UnaryOp};
 
-use super::{carries_loan, BindingId, EventKind, Loan, Lower};
+use super::{Alias, BindingId, EventKind, Loan, Lower};
 
 struct Place {
     binding: BindingId,
@@ -56,6 +56,17 @@ impl Lower<'_> {
             Expr::Index(base, index) => {
                 let mut place = self.projected(base, span)?;
                 place.auto_deref();
+                let exclusive_slot = match (&place.ty, index.as_ref()) {
+                    (Ty::Array(item, _), Expr::Int(index))
+                        if matches!(item.as_ref(), Ty::Ref { mutable: true, .. })
+                            && !place.indexed
+                            && !place.indirect
+                            && *index >= 0 =>
+                    {
+                        Some(index.to_string())
+                    }
+                    _ => None,
+                };
                 let (Ty::Array(item, _) | Ty::Slice(item) | Ty::Vec(item)) = place.ty else {
                     return Err(span);
                 };
@@ -64,7 +75,11 @@ impl Lower<'_> {
                 } else {
                     *item
                 };
-                place.indexed = true;
+                if let Some(slot) = exclusive_slot {
+                    place.fields.push(slot);
+                } else {
+                    place.indexed = true;
+                }
                 Ok(place)
             }
             Expr::Unary(UnaryOp::Deref, inner) => {
@@ -91,6 +106,37 @@ impl Lower<'_> {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn projection_source(
+        &self,
+        expr: &Expr,
+        span: Span,
+    ) -> Result<Option<EventKind>, Span> {
+        let place = self.projected(expr, span)?;
+        if !self.graph.bindings[place.binding].holds_loan {
+            return Err(span);
+        }
+        if place.indexed {
+            let Expr::Index(base, _) = expr else {
+                return Err(span);
+            };
+            let mut container = self.projected(base, span)?;
+            container.auto_deref();
+            if !matches!(container.ty, Ty::Array(..))
+                || !matches!(place.ty, Ty::Ref { mutable: false, .. })
+            {
+                return Err(span);
+            }
+        }
+        let moved =
+            !place.indexed && !place.indirect && !self.inferred.is_copy(&place.ty).ok_or(span)?;
+        Ok(Some(EventKind::StoreAlias(Alias {
+            source: place.binding,
+            fields: place.fields,
+            moved,
+            flatten: place.indirect,
+        })))
     }
 
     fn index_operands(&mut self, expr: &Expr, span: Span) -> Result<(), Span> {
@@ -127,10 +173,23 @@ impl Lower<'_> {
         Ok(())
     }
 
-    pub(super) fn write_projection(&mut self, expr: &Expr, span: Span) -> Result<(), Span> {
+    pub(super) fn write_projection(
+        &mut self,
+        expr: &Expr,
+        value: &Expr,
+        span: Span,
+    ) -> Result<(), Span> {
         let place = self.projected(expr, span)?;
         self.index_operands(expr, span)?;
-        let kind = if place.indirect || place.indexed {
+        let through_alias = place.indirect || place.indexed;
+        let kind = if self.carries_reference(value, span) {
+            // Updating provenance requires a unique destination path.
+            if through_alias || !matches!(expr, Expr::Field(..) | Expr::Index(..)) {
+                return Err(span);
+            }
+            self.reference_source(value, span)?
+                .unwrap_or(EventKind::Write)
+        } else if through_alias {
             EventKind::DerefWrite
         } else {
             EventKind::Write
@@ -232,7 +291,7 @@ impl Lower<'_> {
         {
             return Err(span);
         }
-        if carries_loan(result)
+        if self.carries_loan(result)
             && (mode == MethodReceiver::Value
                 || place.is_none()
                 || args.iter().any(|arg| self.carries_reference(arg, span)))
@@ -302,7 +361,7 @@ impl Lower<'_> {
             .inferred
             .method_signature(span, name, Some(&place.ty))
             .ok_or(span)?;
-        if !carries_loan(result) {
+        if !self.carries_loan(result) {
             return Ok(None);
         }
         if mode == MethodReceiver::Value || args.iter().any(|arg| self.carries_reference(arg, span))
@@ -322,7 +381,10 @@ fn stores_collection_items(ty: Option<&Ty>, name: &str) -> bool {
     while let Ty::Ref { inner, .. } | Ty::Owned(inner) = ty {
         ty = inner;
     }
-    matches!((ty, name), (Ty::Vec(_), "push") | (Ty::Map(..), "insert"))
+    matches!(
+        (ty, name),
+        (Ty::Vec(_) | Ty::Queue(_), "push") | (Ty::Map(..) | Ty::Set(_), "insert")
+    )
 }
 
 fn receiver_storage(receiver: &Expr) -> &Expr {

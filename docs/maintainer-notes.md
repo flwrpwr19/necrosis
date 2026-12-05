@@ -27,6 +27,8 @@ Positive `.nc` fixtures live in `crates/necrosis_syntax/tests/cases/positive/` a
 | `E211` | Invalid graft contract or implementation |
 | `E212` | Ambiguous graft method |
 | `E213` | Unmet or invalid generic graft bound |
+| `E214` | Unsupported C ABI signature |
+| `E299` | Native integer overflow |
 | `E301` | Use after move |
 | `E302` | Use before initialization |
 | `E303` | Vessel was never read |
@@ -38,6 +40,10 @@ Positive `.nc` fixtures live in `crates/necrosis_syntax/tests/cases/positive/` a
 | `E403` | Derived expression uses effects or non-reactive mutable storage |
 | `E407` | Pulse write outside a UI event or spawn callback |
 | `E901` | CLI or filesystem error |
+| `E903` | Verification required for code generation is incomplete |
+| `E904` | Source construct cannot be lowered to MIR |
+| `E905` | Invalid lowered MIR |
+| `E906` | Native entry, code generation, or linking error |
 
 The roadmap reserves `E0xxx` for syntax, `E1xxx` for resolution, `E2xxx` for types, `E3xxx` for borrowing, `E4xxx` for patterns, reactivity, and surfaces, and `W8xxx` for design lints. Diagnostic wording uses the pathology format in the language spec.
 
@@ -79,3 +85,18 @@ return origin cannot be tracked. Surface layout and runtime affinity
 analysis remain part of Phase 4.
 
 See the [Phase 2 verification record](superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
+
+## Phase 3 native verification
+
+`./demo/phase3.sh` executes Hello World, Fibonacci, the generic filter,
+library and integration cultures, and a `main` that returns `Err`.
+`cargo test -p necrosis_driver --test native_goldens --test native_grafts --test std_cultures --test cli`
+also checks C linking, graft dispatch, iterator adapters, bundled tomes,
+incremental rebuilds, and the 80 native standard-library cultures.
+
+Set `NECROSIS_DEBUG_LEAKS=1` when running a native executable to check
+that all lexical owner regions were released on normal program exit.
+
+Build the compiler with `cargo build --locked --release -p necrosis_driver`,
+then run `python3 scripts/phase3-perf.py` to measure executable size, process
+startup, and recompilation after editing one tome in the 10,000-line corpus.

@@ -1,0 +1,594 @@
+#include <errno.h>
+#include <inttypes.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+_Noreturn void necrosis_rt_lesion_exit(const char *message) {
+    fprintf(stderr, "%s\n", message);
+    exit(1);
+}
+
+void necrosis_rt_print_int(int64_t value) {
+    printf("%" PRId64 "\n", value);
+}
+
+void necrosis_rt_print_bool(int64_t value) {
+    puts(value ? "true" : "false");
+}
+
+static _Noreturn void overflow(void) {
+    necrosis_rt_lesion_exit("lesion E299: arithmetic overflow");
+}
+
+int64_t necrosis_rt_add(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_add_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+int64_t necrosis_rt_sub(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_sub_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+int64_t necrosis_rt_mul(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_mul_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+void necrosis_rt_assert_eq(int64_t actual, int64_t expected) {
+    if (actual != expected) {
+        char message[128];
+        snprintf(message, sizeof(message),
+                 "lesion: assert_eq failed (got %" PRId64 ", expected %" PRId64 ")",
+                 actual, expected);
+        necrosis_rt_lesion_exit(message);
+    }
+}
+
+/*
+ * Native handles belong to the program's startup region. The allocator
+ * releases them as a group on both ordinary return and lesion exit.
+ */
+typedef struct AllocationPage AllocationPage;
+struct AllocationPage {
+    AllocationPage *previous;
+    size_t used;
+    size_t capacity;
+    max_align_t alignment;
+};
+
+typedef struct {
+    AllocationPage *pages;
+    size_t minimum_page_size;
+} Region;
+
+static Region startup_region = {.minimum_page_size = 4096};
+
+static void release_region(Region *region) {
+    while (region->pages) {
+        AllocationPage *page = region->pages;
+        region->pages = page->previous;
+        free(page);
+    }
+}
+
+static void release_allocations(void) {
+    release_region(&startup_region);
+}
+
+static void *allocate_in_region(Region *region, size_t size) {
+    size_t alignment = _Alignof(max_align_t);
+    if (size > SIZE_MAX - (alignment - 1)) {
+        necrosis_rt_lesion_exit("lesion: native allocation is too large");
+    }
+    size_t padded = (size + alignment - 1) / alignment * alignment;
+    AllocationPage *page = region->pages;
+    if (!page || padded > page->capacity - page->used) {
+        size_t minimum = region->minimum_page_size;
+        size_t capacity = padded > minimum ? padded : minimum;
+        if (capacity > SIZE_MAX - sizeof(AllocationPage)) {
+            necrosis_rt_lesion_exit("lesion: native allocation is too large");
+        }
+        page = malloc(sizeof(AllocationPage) + capacity);
+        if (!page) {
+            necrosis_rt_lesion_exit("lesion: native allocation failed");
+        }
+        page->previous = region->pages;
+        page->used = 0;
+        page->capacity = capacity;
+        region->pages = page;
+    }
+    void *result = (unsigned char *)(page + 1) + page->used;
+    page->used += padded;
+    return result;
+}
+
+static void *region_alloc(size_t size) {
+    if (!startup_region.pages && atexit(release_allocations) != 0) {
+        necrosis_rt_lesion_exit("lesion: could not register native allocation cleanup");
+    }
+    return allocate_in_region(&startup_region, size);
+}
+
+typedef struct {
+    size_t length;
+    size_t capacity;
+    uint64_t *values;
+} Vector;
+
+void *necrosis_rt_vec_new(void) {
+    Vector *vector = region_alloc(sizeof(Vector));
+    *vector = (Vector){0};
+    return vector;
+}
+
+static void push_in_region(Region *region, Vector *vector, uint64_t value) {
+    if (vector->length == vector->capacity) {
+        if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
+            necrosis_rt_lesion_exit("lesion: vector is too large");
+        }
+        size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
+        uint64_t *values = allocate_in_region(region, capacity * sizeof(*values));
+        if (vector->length) {
+            memcpy(values, vector->values, vector->length * sizeof(*values));
+        }
+        vector->values = values;
+        vector->capacity = capacity;
+    }
+    vector->values[vector->length++] = value;
+}
+
+static void vector_push(Vector *vector, uint64_t value) {
+    push_in_region(&startup_region, vector, value);
+}
+
+void necrosis_rt_vec_push(void *handle, int64_t value) {
+    vector_push(handle, (uint64_t)value);
+}
+
+void necrosis_rt_vec_push_bits(void *handle, uint64_t value) {
+    vector_push(handle, value);
+}
+
+int64_t necrosis_rt_vec_len(const void *handle) {
+    const Vector *vector = handle;
+    return (int64_t)vector->length;
+}
+
+static int vector_has_index(const Vector *vector, int64_t index) {
+    return index >= 0 && (uint64_t)index < vector->length;
+}
+
+static uint64_t vector_index(const Vector *vector, int64_t index) {
+    if (!vector_has_index(vector, index)) {
+        necrosis_rt_lesion_exit("lesion: index out of bounds");
+    }
+    return vector->values[index];
+}
+
+uint64_t necrosis_rt_vec_index_bits(const void *handle, int64_t index) {
+    return vector_index(handle, index);
+}
+
+int64_t necrosis_rt_vec_index(const void *handle, int64_t index) {
+    uint64_t bits = vector_index(handle, index);
+    int64_t result;
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+int64_t necrosis_rt_div(int64_t left, int64_t right) {
+    if (right == 0) {
+        necrosis_rt_lesion_exit("lesion: division by zero");
+    }
+    if (left == INT64_MIN && right == -1) {
+        overflow();
+    }
+    return left / right;
+}
+
+int64_t necrosis_rt_div_wrapping(int64_t left, int64_t right) {
+    return left == INT64_MIN && right == -1 ? INT64_MIN : necrosis_rt_div(left, right);
+}
+
+int64_t necrosis_rt_rem(int64_t left, int64_t right) {
+    if (right == 0) {
+        necrosis_rt_lesion_exit("lesion: division by zero");
+    }
+    return right == -1 ? 0 : left % right;
+}
+
+typedef struct {
+    uint64_t length;
+    unsigned char bytes[];
+} String;
+
+int64_t necrosis_rt_str_equal(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    return left->length == right->length
+        && memcmp(left->bytes, right->bytes, left->length) == 0;
+}
+
+void necrosis_rt_assert_eq_str(const void *actual, const void *expected) {
+    if (!necrosis_rt_str_equal(actual, expected)) {
+        necrosis_rt_lesion_exit("lesion: assert_eq failed (strings differ)");
+    }
+}
+
+void necrosis_rt_print_str(const void *handle) {
+    const String *string = handle;
+    fwrite(string->bytes, 1, string->length, stdout);
+    fputc('\n', stdout);
+}
+
+void necrosis_rt_eprint_str(const void *handle) {
+    const String *string = handle;
+    fwrite(string->bytes, 1, string->length, stderr);
+    fputc('\n', stderr);
+}
+
+_Noreturn void necrosis_rt_panic(const void *handle) {
+    const String *string = handle;
+    fputs("lesion: ", stderr);
+    necrosis_rt_eprint_str(string);
+    exit(1);
+}
+
+static String *string_alloc(size_t length) {
+    if (length > SIZE_MAX - sizeof(String) - 1) {
+        necrosis_rt_lesion_exit("lesion: string is too large");
+    }
+    String *string = region_alloc(sizeof(String) + length + 1);
+    string->length = length;
+    string->bytes[length] = '\0';
+    return string;
+}
+
+static const String *string_copy(const char *bytes) {
+    size_t length = strlen(bytes);
+    String *string = string_alloc(length);
+    memcpy(string->bytes, bytes, length);
+    return string;
+}
+
+typedef struct OwnerAllocation OwnerAllocation;
+struct OwnerAllocation {
+    OwnerAllocation *previous;
+    OwnerAllocation *next;
+    Region region;
+    void *value;
+};
+
+static OwnerAllocation *owners;
+static int owned_cleanup_registered;
+
+void necrosis_rt_drop_owned(OwnerAllocation *owner) {
+    if (!owner) {
+        return;
+    }
+    if (owner->previous) {
+        owner->previous->next = owner->next;
+    } else {
+        owners = owner->next;
+    }
+    if (owner->next) {
+        owner->next->previous = owner->previous;
+    }
+    release_region(&owner->region);
+    free(owner);
+}
+
+static void release_owners(void) {
+    while (owners) {
+        necrosis_rt_drop_owned(owners);
+    }
+}
+
+void necrosis_rt_check_owners(void) {
+    if (owners && getenv("NECROSIS_DEBUG_LEAKS")) {
+        necrosis_rt_lesion_exit("lesion: native owners survived scope cleanup");
+    }
+}
+
+static OwnerAllocation *new_owner(size_t size) {
+    if (!owned_cleanup_registered) {
+        if (atexit(release_owners) != 0) {
+            necrosis_rt_lesion_exit("lesion: could not register native owner cleanup");
+        }
+        owned_cleanup_registered = 1;
+    }
+    OwnerAllocation *owner = malloc(sizeof(OwnerAllocation));
+    if (!owner) {
+        necrosis_rt_lesion_exit("lesion: native allocation failed");
+    }
+    owner->previous = NULL;
+    owner->next = owners;
+    owner->region = (Region){.minimum_page_size = 256};
+    if (owners) {
+        owners->previous = owner;
+    }
+    owners = owner;
+    owner->value = allocate_in_region(&owner->region, size);
+    return owner;
+}
+
+void *necrosis_rt_own_str(const String *source) {
+    if (source->length > SIZE_MAX - sizeof(String) - 1) {
+        necrosis_rt_lesion_exit("lesion: owned string is too large");
+    }
+    OwnerAllocation *owner = new_owner(sizeof(String) + source->length + 1);
+    String *copy = owner->value;
+    copy->length = source->length;
+    memcpy(copy->bytes, source->bytes, source->length);
+    copy->bytes[source->length] = 0;
+    return owner;
+}
+
+void *necrosis_rt_read_owned_str(const OwnerAllocation *owner) {
+    const String *value = owner->value;
+    String *copy = string_alloc(value->length);
+    memcpy(copy->bytes, value->bytes, value->length);
+    return copy;
+}
+
+void *necrosis_rt_own_vector(const Vector *source) {
+    OwnerAllocation *owner = new_owner(sizeof(Vector));
+    Vector *copy = owner->value;
+    *copy = (Vector){.length = source->length, .capacity = source->length};
+    if (source->length) {
+        size_t bytes = source->length * sizeof(*source->values);
+        copy->values = allocate_in_region(&owner->region, bytes);
+        memcpy(copy->values, source->values, bytes);
+    }
+    return owner;
+}
+
+void *necrosis_rt_new_owned_vector(void) {
+    OwnerAllocation *owner = new_owner(sizeof(Vector));
+    *(Vector *)owner->value = (Vector){0};
+    return owner;
+}
+
+void *necrosis_rt_read_owned_vector(const OwnerAllocation *owner) {
+    const Vector *source = owner->value;
+    Vector *copy = necrosis_rt_vec_new();
+    if (source->length) {
+        size_t bytes = source->length * sizeof(*source->values);
+        copy->values = region_alloc(bytes);
+        memcpy(copy->values, source->values, bytes);
+        copy->length = source->length;
+        copy->capacity = source->length;
+    }
+    return copy;
+}
+
+void *necrosis_rt_owner_payload(OwnerAllocation *owner) {
+    return owner->value;
+}
+
+void necrosis_rt_owned_vector_push(OwnerAllocation *owner, uint64_t value) {
+    push_in_region(&owner->region, owner->value, value);
+}
+
+static void *own_copy(const void *value, size_t size) {
+    OwnerAllocation *owner = new_owner(size);
+    memcpy(owner->value, value, size);
+    return owner;
+}
+
+static void *read_owner_copy(const OwnerAllocation *owner, size_t size) {
+    void *value = region_alloc(size);
+    memcpy(value, owner->value, size);
+    return value;
+}
+
+void *necrosis_rt_own_bits(uint64_t bits) {
+    return own_copy(&bits, sizeof(bits));
+}
+
+uint64_t necrosis_rt_read_owned_bits(const OwnerAllocation *owner) {
+    uint64_t bits;
+    memcpy(&bits, owner->value, sizeof(bits));
+    return bits;
+}
+
+void *necrosis_rt_str_concat(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    if (left->length > SIZE_MAX - right->length) {
+        necrosis_rt_lesion_exit("lesion: string is too large");
+    }
+    String *joined = string_alloc(left->length + right->length);
+    memcpy(joined->bytes, left->bytes, left->length);
+    memcpy(joined->bytes + left->length, right->bytes, right->length);
+    return joined;
+}
+
+typedef enum {
+    PAYLOAD_INT = 1,
+    PAYLOAD_STR = 3,
+    RESULT_ERROR = -1
+} RuntimeTag;
+
+typedef struct {
+    int64_t tag;
+    uint64_t bits;
+} Result;
+
+void *necrosis_rt_own_result(const Result *source) {
+    return own_copy(source, sizeof(*source));
+}
+
+void *necrosis_rt_read_owned_result(const OwnerAllocation *owner) {
+    return read_owner_copy(owner, sizeof(Result));
+}
+
+void *necrosis_rt_result_wrap(int64_t tag, uint64_t bits) {
+    Result *result = region_alloc(sizeof(Result));
+    *result = (Result){.tag = tag, .bits = bits};
+    return result;
+}
+
+void *necrosis_rt_result_ok(int64_t value) {
+    return necrosis_rt_result_wrap(PAYLOAD_INT, (uint64_t)value);
+}
+
+void *necrosis_rt_result_ok_str(const void *value) {
+    return necrosis_rt_result_wrap(PAYLOAD_STR, (uintptr_t)value);
+}
+
+void *necrosis_rt_result_err(const void *error) {
+    return necrosis_rt_result_wrap(RESULT_ERROR, (uintptr_t)error);
+}
+
+int64_t necrosis_rt_result_is_ok(const void *handle) {
+    const Result *result = handle;
+    return result->tag != RESULT_ERROR;
+}
+
+uint64_t necrosis_rt_result_payload(const void *handle, int64_t tag) {
+    const Result *result = handle;
+    if (result->tag != tag) {
+        necrosis_rt_lesion_exit("lesion: invalid native Result payload");
+    }
+    return result->bits;
+}
+
+int64_t necrosis_rt_result_int(const void *handle) {
+    return (int64_t)necrosis_rt_result_payload(handle, PAYLOAD_INT);
+}
+
+const void *necrosis_rt_result_str(const void *handle) {
+    return (const void *)(uintptr_t)necrosis_rt_result_payload(handle, PAYLOAD_STR);
+}
+
+const void *necrosis_rt_result_error(const void *handle) {
+    return (const void *)(uintptr_t)necrosis_rt_result_payload(handle, RESULT_ERROR);
+}
+
+int necrosis_rt_result_status(const void *handle) {
+    const Result *result = handle;
+    if (result->tag == RESULT_ERROR) {
+        necrosis_rt_panic((const void *)(uintptr_t)result->bits);
+    }
+    return 0;
+}
+
+static void *file_error(int error) {
+    return necrosis_rt_result_err(string_copy(error ? strerror(error) : "file operation failed"));
+}
+
+static FILE *open_path(const String *path, const char *mode) {
+    if (memchr(path->bytes, '\0', path->length)) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return fopen((const char *)path->bytes, mode);
+}
+
+static int valid_utf8(const unsigned char *data, size_t length) {
+    size_t i = 0;
+    while (i < length) {
+        unsigned char byte = data[i++];
+        if (byte < 0x80) {
+            continue;
+        }
+        if (byte < 0xC2 || byte > 0xF4) {
+            return 0;
+        }
+        size_t tails = byte < 0xE0 ? 1 : byte < 0xF0 ? 2 : 3;
+        if (length - i < tails) {
+            return 0;
+        }
+        unsigned char next = data[i];
+        if ((byte == 0xE0 && next < 0xA0) || (byte == 0xED && next >= 0xA0)
+            || (byte == 0xF0 && next < 0x90) || (byte == 0xF4 && next >= 0x90)) {
+            return 0;
+        }
+        for (size_t j = 0; j < tails; ++j) {
+            if ((data[i++] & 0xC0) != 0x80) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+void *necrosis_rt_read_to_string(const void *path) {
+    FILE *file = open_path(path, "rb");
+    if (!file) {
+        return file_error(errno);
+    }
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t capacity = 0;
+    unsigned char chunk[4096];
+    int error = 0;
+    for (;;) {
+        size_t count = fread(chunk, 1, sizeof(chunk), file);
+        if (count > SIZE_MAX - length) {
+            error = EOVERFLOW;
+            break;
+        }
+        if (length + count > capacity) {
+            capacity = capacity < SIZE_MAX / 2 && capacity * 2 >= length + count
+                ? capacity * 2 : length + count;
+            unsigned char *expanded = realloc(bytes, capacity);
+            if (!expanded) {
+                error = ENOMEM;
+                break;
+            }
+            bytes = expanded;
+        }
+        if (count) {
+            memcpy(bytes + length, chunk, count);
+            length += count;
+        }
+        if (count != sizeof(chunk)) {
+            if (ferror(file)) {
+                error = errno ? errno : EIO;
+            }
+            break;
+        }
+    }
+    fclose(file);
+    if (error || !valid_utf8(bytes, length)) {
+        free(bytes);
+        return error ? file_error(error) : necrosis_rt_result_err(string_copy("file is not valid UTF-8"));
+    }
+    String *string = string_alloc(length);
+    if (length) {
+        memcpy(string->bytes, bytes, length);
+    }
+    free(bytes);
+    return necrosis_rt_result_ok_str(string);
+}
+
+void *necrosis_rt_write(const void *path, const void *contents_handle) {
+    const String *contents = contents_handle;
+    FILE *file = open_path(path, "wb");
+    if (!file) {
+        return file_error(errno);
+    }
+    int error = 0;
+    if (fwrite(contents->bytes, 1, contents->length, file) != contents->length) {
+        error = errno ? errno : EIO;
+    }
+    if (fclose(file) != 0 && !error) {
+        error = errno ? errno : EIO;
+    }
+    return error ? file_error(error) : necrosis_rt_result_ok(0);
+}

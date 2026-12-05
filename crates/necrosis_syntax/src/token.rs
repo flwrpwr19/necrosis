@@ -28,6 +28,8 @@ pub enum TokenKind {
     Eof,
     // keywords
     Rite,
+    Culture,
+    Extern,
     Vessel,
     Mut,
     Tissue,
@@ -97,6 +99,8 @@ impl TokenKind {
     pub fn spelling(self) -> Option<&'static str> {
         let spelling = match self {
             TokenKind::Rite => "rite",
+            TokenKind::Culture => "culture",
+            TokenKind::Extern => "extern",
             TokenKind::Vessel => "vessel",
             TokenKind::Mut => "mut",
             TokenKind::Tissue => "tissue",

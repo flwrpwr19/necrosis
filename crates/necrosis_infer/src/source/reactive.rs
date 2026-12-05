@@ -156,7 +156,9 @@ impl Checker<'_> {
             _ => return self.derived_effect("call a rite with unverified effects", span, None),
         };
         match self.target(path, span) {
-            Some(Target::Variant { .. } | Target::Builtin("Some" | "None" | "Ok" | "Err")) => true,
+            Some(
+                Target::Variant { .. } | Target::Builtin("Some" | "None" | "Ok" | "Err" | "format"),
+            ) => true,
             Some(Target::Symbol(id)) => self.derived_effect(
                 "call a rite with unverified effects",
                 span,

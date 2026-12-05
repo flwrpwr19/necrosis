@@ -1,3 +1,4 @@
+mod compounds;
 mod places;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +45,7 @@ pub(crate) struct Binding {
     pub(crate) report_unused: bool,
     ty: Ty,
     copy: bool,
-    pub(crate) copy_pointee: Option<bool>,
+    pub(crate) holds_loan: bool,
 }
 
 pub(crate) struct Loan {
@@ -68,15 +69,15 @@ pub(crate) struct Event {
     pub(crate) kind: EventKind,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum EventKind {
     Uninitialized,
     Write,
     Read,
     Move,
     StoreBorrow(usize),
-    StoreAlias { source: BindingId, moved: bool },
-    ExtendAlias { source: BindingId, moved: bool },
+    StoreAlias(Alias),
+    ExtendAlias(Alias),
     DerefWrite,
     MutBorrow,
     ReserveBorrow,
@@ -84,6 +85,33 @@ pub(crate) enum EventKind {
     EndScope,
     Escape,
     EscapeBorrow { indirect: bool },
+}
+
+#[derive(Clone)]
+pub(crate) struct Alias {
+    pub(crate) source: BindingId,
+    pub(crate) fields: Vec<String>,
+    pub(crate) moved: bool,
+    // Field correspondence is unknown for call summaries.
+    pub(crate) flatten: bool,
+}
+
+impl Alias {
+    fn whole(source: BindingId, moved: bool) -> Self {
+        Self {
+            source,
+            fields: Vec::new(),
+            moved,
+            flatten: false,
+        }
+    }
+
+    fn call_summary(source: BindingId) -> Self {
+        Self {
+            flatten: true,
+            ..Self::whole(source, false)
+        }
+    }
 }
 
 pub(crate) fn lower(
@@ -97,6 +125,7 @@ pub(crate) fn lower(
         constructors,
         call_regions,
         call_results: BTreeMap::new(),
+        compound_results: BTreeMap::new(),
         graph: Graph {
             blocks: vec![BasicBlock::default()],
             parameter_regions: rite.params.iter().map(|param| region(&param.ty)).collect(),
@@ -131,6 +160,7 @@ struct Lower<'a> {
     constructors: &'a ConstructorSites<'a>,
     call_regions: &'a CallRegions<'a>,
     call_results: BTreeMap<NonNull<Expr>, BindingId>,
+    compound_results: BTreeMap<NonNull<Expr>, BindingId>,
     graph: Graph,
     scopes: Vec<Scope>,
     loops: Vec<Loop>,
@@ -192,10 +222,7 @@ impl Lower<'_> {
             report_unused: vessel && !name.starts_with('_'),
             ty: ty.clone(),
             copy,
-            copy_pointee: match ty {
-                Ty::Ref { inner, .. } => Some(self.inferred.is_copy(inner) == Some(true)),
-                _ => None,
-            },
+            holds_loan: self.carries_loan(ty),
         });
         let scope = self.scopes.last_mut().expect("lexical scope");
         scope.names.insert(name.into(), id);
@@ -267,7 +294,7 @@ impl Lower<'_> {
                     let reference_typed = self
                         .inferred
                         .local(&decl.name, decl.span)
-                        .is_some_and(carries_loan);
+                        .is_some_and(|ty| self.carries_loan(ty));
                     if reference_typed && self.current.is_some() {
                         self.reference_source(init, decl.span)?
                     } else {
@@ -294,7 +321,7 @@ impl Lower<'_> {
                     let reference_typed = self
                         .inferred
                         .local(&decl.name, decl.span)
-                        .is_some_and(carries_loan);
+                        .is_some_and(|ty| self.carries_loan(ty));
                     let reference = if reference_typed {
                         self.reference_source(&decl.value, decl.span)?
                     } else {
@@ -393,6 +420,15 @@ impl Lower<'_> {
         // The iterable is evaluated once. Each visit to the header can
         // produce an item or end iteration.
         self.expr(&node.iterable, span, true)?;
+        if self.current.is_none() {
+            return Ok(());
+        }
+        let iterator = if self.carries_reference(&node.iterable, span) {
+            let origin = self.reference_source(&node.iterable, span)?.ok_or(span)?;
+            Some(self.hold_reference(origin, span))
+        } else {
+            None
+        };
         let Some(targets) = self.enter_loop() else {
             return Ok(());
         };
@@ -402,11 +438,22 @@ impl Lower<'_> {
         self.link(targets.header, body);
         self.current = Some(body);
         self.scopes.push(Scope::default());
-        self.bind(&node.binding, node.body.span, false, true)?;
+        let item = self.bind(&node.binding, node.body.span, false, true)?;
+        if self.graph.bindings[item].holds_loan {
+            self.event(
+                item,
+                node.body.span,
+                EventKind::StoreAlias(Alias::whole(iterator.ok_or(span)?, false)),
+            );
+        }
         self.block(&node.body)?;
         self.end_scopes(self.scopes.len() - 1, scope_end(node.body.span));
         self.scopes.pop();
         self.leave_loop();
+        if let Some(iterator) = iterator {
+            self.event(iterator, span, EventKind::Read);
+            self.event(iterator, span, EventKind::EndScope);
+        }
         Ok(())
     }
 
@@ -479,7 +526,7 @@ impl Lower<'_> {
             self.link(dispatch, start);
             self.current = Some(start);
             self.scopes.push(Scope::default());
-            self.bind_pattern(&arm.pattern, arm.span, source)?;
+            self.bind_pattern(&arm.pattern, arm.span, source, &[])?;
             self.branch_value(&arm.body, arm.span, returning)?;
             self.end_scopes(self.scopes.len() - 1, arm.span);
             self.scopes.pop();
@@ -503,33 +550,41 @@ impl Lower<'_> {
         node: &Pattern,
         span: Span,
         source: Option<BindingId>,
+        path: &[String],
     ) -> Result<(), Span> {
         match node {
             Pattern::Ident(name) | Pattern::Binding(name)
                 if self.inferred.local(name, span).is_some() =>
             {
                 let target = self.bind(name, span, false, true)?;
-                if let Some(source) =
-                    source.filter(|_| carries_loan(&self.graph.bindings[target].ty))
-                {
+                if let Some(source) = source.filter(|_| self.graph.bindings[target].holds_loan) {
                     self.event(
                         target,
                         span,
-                        EventKind::StoreAlias {
-                            source,
-                            moved: false,
-                        },
+                        EventKind::StoreAlias(Alias {
+                            fields: path.to_vec(),
+                            ..Alias::whole(source, false)
+                        }),
                     );
                 }
             }
-            Pattern::Tuple(items) | Pattern::Variant(_, items) => {
+            Pattern::Tuple(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let mut fields = path.to_vec();
+                    fields.push(index.to_string());
+                    self.bind_pattern(item, span, source, &fields)?;
+                }
+            }
+            Pattern::Variant(_, items) => {
                 for item in items {
-                    self.bind_pattern(item, span, source)?;
+                    self.bind_pattern(item, span, source, path)?;
                 }
             }
             Pattern::Struct(_, fields) => {
-                for (_, pattern) in fields {
-                    self.bind_pattern(pattern, span, source)?;
+                for (name, pattern) in fields {
+                    let mut fields = path.to_vec();
+                    fields.push(name.clone());
+                    self.bind_pattern(pattern, span, source, &fields)?;
                 }
             }
             Pattern::Ident(_) | Pattern::Binding(_) | Pattern::Wildcard | Pattern::Literal(_) => {}
@@ -539,9 +594,8 @@ impl Lower<'_> {
 
     fn reference_source(&mut self, value: &Expr, span: Span) -> Result<Option<EventKind>, Span> {
         match value {
-            Expr::Ident(name) => Ok(self.binding(name).map(|source| EventKind::StoreAlias {
-                source,
-                moved: !self.graph.bindings[source].copy,
+            Expr::Ident(name) => Ok(self.binding(name).map(|source| {
+                EventKind::StoreAlias(Alias::whole(source, !self.graph.bindings[source].copy))
             })),
             Expr::Path(_) => Ok(None),
             Expr::Unary(op @ (UnaryOp::Ref | UnaryOp::RefMut), operand) => {
@@ -555,22 +609,17 @@ impl Lower<'_> {
                     .call_results
                     .get(&NonNull::from(callee.as_ref()))
                     .ok_or(span)?;
-                Ok(Some(EventKind::StoreAlias {
-                    source,
-                    moved: true,
-                }))
+                Ok(Some(EventKind::StoreAlias(Alias::whole(source, true))))
+            }
+            Expr::Tuple(_) | Expr::Array(_) | Expr::Struct(..) | Expr::Record(_) => Ok(self
+                .compound_results
+                .get(&NonNull::from(value))
+                .map(|&source| EventKind::StoreAlias(Alias::whole(source, true)))),
+            Expr::Field(..) | Expr::Index(..) | Expr::Unary(UnaryOp::Deref, _) => {
+                self.projection_source(value, span)
             }
             _ => Err(span),
         }
-    }
-
-    fn named_reference(&self, value: &Expr, span: Span) -> Result<BindingId, Span> {
-        let Expr::Ident(name) = value else {
-            return Err(span);
-        };
-        self.binding(name)
-            .filter(|&id| self.graph.bindings[id].copy_pointee.is_some())
-            .ok_or(span)
     }
 
     fn return_value(&mut self, value: &Expr, span: Span) -> Result<(), Span> {
@@ -590,7 +639,7 @@ impl Lower<'_> {
             Expr::Ident(name) => {
                 if let Some(id) = self
                     .binding(name)
-                    .filter(|&id| carries_loan(&self.graph.bindings[id].ty))
+                    .filter(|&id| self.graph.bindings[id].holds_loan)
                 {
                     self.event(id, span, EventKind::Escape);
                 }
@@ -598,13 +647,12 @@ impl Lower<'_> {
             Expr::Unary(UnaryOp::Ref | UnaryOp::RefMut, operand) => {
                 self.escape_borrow(operand, span)?;
             }
-            Expr::Method(..) | Expr::Call(..) if self.carries_reference(value, span) => {
+            _ if self.carries_reference(value, span) => {
                 if let Some(origin) = self.reference_source(value, span)? {
                     let holder = self.hold_reference(origin, span);
                     self.event(holder, span, EventKind::Escape);
                 }
             }
-            _ if self.carries_reference(value, span) => return Err(span),
             _ => {}
         }
         Ok(())
@@ -619,14 +667,11 @@ impl Lower<'_> {
     }
 
     fn assignment(&mut self, target: &Expr, value: &Expr, span: Span) -> Result<(), Span> {
-        if !matches!(target, Expr::Ident(_)) && self.carries_reference(value, span) {
-            return Err(span);
-        }
         self.expr(value, span, true)?;
         match target {
             Expr::Ident(name) => {
                 if let Some(id) = self.binding(name) {
-                    let kind = if carries_loan(&self.graph.bindings[id].ty) {
+                    let kind = if self.graph.bindings[id].holds_loan {
                         self.reference_source(value, span)?
                             .unwrap_or(EventKind::Write)
                     } else {
@@ -635,10 +680,8 @@ impl Lower<'_> {
                     self.event(id, span, kind);
                 }
             }
-            Expr::Field(..) | Expr::Index(..) => self.write_projection(target, span)?,
-            Expr::Unary(UnaryOp::Deref, reference) => {
-                let id = self.named_reference(reference, span)?;
-                self.event(id, span, EventKind::DerefWrite);
+            Expr::Field(..) | Expr::Index(..) | Expr::Unary(UnaryOp::Deref, _) => {
+                self.write_projection(target, value, span)?;
             }
             _ => return Err(span),
         }
@@ -662,26 +705,17 @@ impl Lower<'_> {
         self.expr(callee, span, false)?;
         let held = self.call_arguments(args, span)?;
         if let Some(positions) = self.call_regions(callee, span) {
-            let mut lenders = positions
+            let lenders = positions
                 .iter()
-                .map(|&position| held.get(position).copied().flatten());
-            let first = lenders.next().flatten().ok_or(span)?;
-            let rest = lenders.collect::<Option<Vec<_>>>().ok_or(span)?;
-            let result = self.hold_reference(
-                EventKind::StoreAlias {
-                    source: first,
-                    moved: false,
-                },
-                span,
-            );
-            for source in rest {
+                .map(|&position| held.get(position).copied())
+                .collect::<Option<Vec<_>>>()
+                .ok_or(span)?;
+            let result = self.hold_reference(EventKind::Write, span);
+            for source in lenders.into_iter().flatten() {
                 self.event(
                     result,
                     span,
-                    EventKind::ExtendAlias {
-                        source,
-                        moved: false,
-                    },
+                    EventKind::ExtendAlias(Alias::call_summary(source)),
                 );
             }
             self.call_results.insert(NonNull::from(callee), result);
@@ -728,7 +762,7 @@ impl Lower<'_> {
             report_unused: false,
             ty: Ty::Void,
             copy: false,
-            copy_pointee: None,
+            holds_loan: false,
         });
         self.event(holder, span, origin);
         holder
@@ -743,32 +777,18 @@ impl Lower<'_> {
         }
     }
 
-    fn compound<'a>(
-        &mut self,
-        parts: impl Iterator<Item = &'a Expr>,
-        span: Span,
-    ) -> Result<(), Span> {
-        for part in parts {
-            if self.carries_reference(part, span) {
-                return Err(span);
-            }
-            self.expr(part, span, true)?;
-        }
-        Ok(())
-    }
-
     fn carries_reference(&self, value: &Expr, span: Span) -> bool {
         if let Some(ty) = self.inferred.expression(value) {
-            return carries_loan(ty);
+            return self.carries_loan(ty);
         }
         match value {
             Expr::Unary(UnaryOp::Ref | UnaryOp::RefMut, _) => true,
             Expr::Ident(name) => self
                 .binding(name)
-                .is_some_and(|id| carries_loan(&self.graph.bindings[id].ty)),
+                .is_some_and(|id| self.graph.bindings[id].holds_loan),
             Expr::Method(receiver, name, _) => self
                 .method_result(receiver, name, span)
-                .is_some_and(carries_loan),
+                .is_some_and(|ty| self.carries_loan(ty)),
             Expr::Call(callee, _) => self.call_regions(callee, span).is_some(),
             Expr::Block(block) => block
                 .tail
@@ -814,12 +834,8 @@ impl Lower<'_> {
             Expr::Unary(op @ (UnaryOp::Ref | UnaryOp::RefMut), value) => {
                 self.read_borrow(value, span, *op == UnaryOp::RefMut)?;
             }
-            Expr::Unary(UnaryOp::Deref, reference) if consume => {
-                let id = self.named_reference(reference, span)?;
-                if self.graph.bindings[id].copy_pointee != Some(true) {
-                    return Err(span);
-                }
-                self.event(id, span, EventKind::Read);
+            Expr::Unary(UnaryOp::Deref, _) if consume => {
+                self.read_projection(expr, span, true)?;
             }
             Expr::Unary(UnaryOp::Not | UnaryOp::Neg | UnaryOp::Owned, value)
             | Expr::NamedArgument(_, value) => {
@@ -827,13 +843,41 @@ impl Lower<'_> {
             }
             Expr::Call(callee, args) => self.call(callee, args, span)?,
             Expr::Method(receiver, name, args) => self.method_call(receiver, name, args, span)?,
-            Expr::Tuple(items) | Expr::Array(items) => self.compound(items.iter(), span)?,
+            Expr::Tuple(items) => self.compound(
+                expr,
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| (vec![index.to_string()], item)),
+                span,
+            )?,
+            Expr::Array(items) => {
+                self.compound(
+                    expr,
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| (vec![index.to_string()], item)),
+                    span,
+                )?;
+            }
             Expr::Struct(_, fields) | Expr::Record(fields) => {
-                self.compound(fields.iter().map(|(_, item)| item), span)?;
+                self.compound(
+                    expr,
+                    fields.iter().map(|(name, item)| (vec![name.clone()], item)),
+                    span,
+                )?;
             }
             Expr::If(node) => self.if_expr(node, span, false)?,
             Expr::Match(node) => self.match_expr(node, span, false)?,
-            Expr::Try(value) => self.expr(value, span, true)?,
+            Expr::Try(value) => {
+                // Propagation can return the error payload even when the
+                // success tissue carries no loan.
+                if self.carries_reference(value, span) {
+                    return Err(span);
+                }
+                self.expr(value, span, true)?;
+            }
             Expr::Block(block) => self.block(block)?,
             Expr::Return(value) => {
                 self.return_value(value, span)?;
@@ -867,14 +911,5 @@ fn region(ty: &Type) -> Option<String> {
     match ty {
         Type::RegionRef { lifetime, .. } => Some(lifetime.clone()),
         _ => None,
-    }
-}
-
-fn carries_loan(ty: &Ty) -> bool {
-    match ty {
-        Ty::Ref { .. } => true,
-        Ty::Option(inner) => carries_loan(inner),
-        Ty::Result(ok, error) => carries_loan(ok) || carries_loan(error),
-        _ => false,
     }
 }

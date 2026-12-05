@@ -89,3 +89,42 @@ fn syntax_errors_stop_resolution_across_tomes() {
     assert_eq!(result.lesions[0].code, "E003");
     assert_eq!(result.lesions[0].span.file, FileId(1));
 }
+
+#[test]
+fn verified_program_retains_the_resolved_tree_and_inferred_types() {
+    let mut database = Database::default();
+    let file = FileId(0);
+    database.set_source(file, "expose rite main() -> int { return 1; }");
+    let modules = [Module::new(file, ["app"])];
+    let program = necrosis_check::verify(&mut database, &modules).unwrap();
+    let necrosis_resolve::Target::Symbol(main) = program.resolved().exports(file)["main"] else {
+        panic!("expected rite symbol");
+    };
+    assert_eq!(
+        program.inferred().symbol(main).unwrap().to_string(),
+        "fn() -> int"
+    );
+    assert!(program.report().lesions.is_empty());
+}
+
+#[test]
+fn verified_program_rejects_both_kinds_of_deferred_analysis() {
+    let mut database = Database::default();
+    let file = FileId(0);
+    database.set_source(file, "surface View {} vessel global = 1;");
+    let modules = [Module::new(file, ["app"])];
+    let partial = necrosis_check::verify(&mut database, &modules).unwrap_err();
+    assert!(!partial.has_errors());
+    assert_eq!(partial.deferred_types.len(), 1);
+    assert_eq!(partial.deferred_ownership.len(), 1);
+}
+
+#[test]
+fn verify_rejects_a_requested_module_without_source() {
+    let mut database = Database::default();
+    let file = FileId(9);
+    let modules = [Module::new(file, ["missing"])];
+    let report = necrosis_check::verify(&mut database, &modules).unwrap_err();
+    assert!(report.has_errors());
+    assert_eq!(report.missing_sources, [file]);
+}

@@ -121,7 +121,7 @@ impl<'a> Scope<'a> {
         };
 
         let target = rest.iter().try_fold(target, |target, part| {
-            member(self.tables, &self.result.enum_members, target, part)
+            member(self.tables, self.result, target, part)
         });
         match target {
             Ok(target) => self.result.references.push(Reference {
@@ -140,7 +140,14 @@ impl<'a> Scope<'a> {
             .flat_map(|frame| frame.builtins.iter().copied())
             .find(|builtin| *builtin == name)
             .map(Target::Builtin)
-            .or_else(|| prelude(name))
+            .or_else(|| {
+                if name == "io" {
+                    if let Some(&file) = self.result.bundled_std.get(name) {
+                        return Some(Target::Module(file));
+                    }
+                }
+                prelude(name)
+            })
     }
 
     fn name(&mut self, name: &str, span: Span) {
@@ -156,7 +163,9 @@ impl<'a> Scope<'a> {
     fn item(&mut self, item: &TomeItem, outer: Span) {
         match item {
             TomeItem::Expose(item) => self.item(&item.node, outer),
-            TomeItem::Rite(rite) => self.rite(rite),
+            TomeItem::Rite(rite) | TomeItem::Culture(rite) | TomeItem::ExternC(rite) => {
+                self.rite(rite);
+            }
             TomeItem::Tissue(decl) => self.nested(|scope| {
                 scope.generics(&decl.generics, decl.span);
                 for field in &decl.fields {
@@ -577,6 +586,8 @@ fn prelude(name: &str) -> Option<Target> {
         "Ord",
         "Eq",
         "Copy",
+        "assert_eq",
+        "panic",
         "pulse",
         "Result",
         "Option",

@@ -29,16 +29,26 @@ pub(crate) enum Command {
         syntax_only: bool,
     },
 
-    /// Check syntax and report when code generation is available.
+    /// Compile a native executable.
     Build {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
 
-    /// Check syntax in preparation for running the program.
+    /// Compile and run a native executable.
     Run {
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+
+    /// Run culture blocks.
+    #[command(visible_alias = "culture")]
+    Test {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Run only cultures in application tomes.
+        #[arg(long)]
+        lib: bool,
     },
 
     /// Remove the current project's target directory.

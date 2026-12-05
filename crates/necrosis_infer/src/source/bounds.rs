@@ -17,6 +17,7 @@ pub(super) enum Bound {
     Graft(SymbolId, Vec<Ty>),
     Ord,
     Eq,
+    Copy,
 }
 
 impl Bound {
@@ -103,6 +104,7 @@ impl Checker<'_> {
         match self.target(path, span) {
             Some(Target::Builtin("Ord")) if args.is_empty() => Some(Bound::Ord),
             Some(Target::Builtin("Eq")) if args.is_empty() => Some(Bound::Eq),
+            Some(Target::Builtin("Copy")) if args.is_empty() => Some(Bound::Copy),
             Some(Target::Symbol(id)) if self.definitions[id.0].kind == Some(SymbolKind::Graft) => {
                 let Some(contract) = self.graft_headers.get(&id.0) else {
                     return self.defer(span);
@@ -165,6 +167,7 @@ impl Checker<'_> {
             }
             Bound::Ord => super::operators::ordered(ty),
             Bound::Eq => super::operators::equatable(ty),
+            Bound::Copy => self.copy_status(ty) == Some(true),
         }
     }
 
@@ -175,9 +178,11 @@ impl Checker<'_> {
     pub(super) fn check_bound_obligations(&mut self) {
         for obligation in std::mem::take(&mut self.obligations) {
             let ty = self.solver.normalize(&obligation.ty);
-            if matches!(ty, Ty::Var(_)) {
+            let bound = obligation.bound.normalize(&self.solver);
+            if matches!(ty, Ty::Var(_)) || (bound == Bound::Copy && self.copy_status(&ty).is_none())
+            {
                 self.deferred.push(obligation.span);
-            } else if !self.supports_bound(&ty, &obligation.bound.normalize(&self.solver)) {
+            } else if !self.supports_bound(&ty, &bound) {
                 let (name, definition) = match obligation.bound {
                     Bound::Graft(id, _) => {
                         let definition = &self.definitions[id.0];
@@ -185,6 +190,7 @@ impl Checker<'_> {
                     }
                     Bound::Ord => ("Ord", None),
                     Bound::Eq => ("Eq", None),
+                    Bound::Copy => ("Copy", None),
                 };
                 self.type_lesion(
                     "E213",

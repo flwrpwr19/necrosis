@@ -80,6 +80,8 @@ pub fn render_tokens(tokens: &[Token]) -> String {
 /// One row per keyword, checked in identifier position.
 const KEYWORDS: &[(&str, TokenKind)] = &[
     ("rite", TokenKind::Rite),
+    ("culture", TokenKind::Culture),
+    ("extern", TokenKind::Extern),
     ("vessel", TokenKind::Vessel),
     ("mut", TokenKind::Mut),
     ("tissue", TokenKind::Tissue),
