@@ -87,6 +87,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
 
     verify_damage(&mut renderer);
     verify_gradient(&mut renderer);
+    verify_blur(&mut renderer);
 }
 
 fn verify_damage(renderer: &mut OffscreenRenderer) {
@@ -155,4 +156,33 @@ fn verify_gradient(renderer: &mut OffscreenRenderer) {
     }
     assert!(renderer.draw(256, 16, 2.0, [0; 4], &[gradient]).unwrap());
     assert_eq!(&renderer.read_rgba().unwrap()[..4], [0, 0, 255, 255]);
+}
+
+fn verify_blur(renderer: &mut OffscreenRenderer) {
+    let blurred = |x| Paint::BlurredQuad {
+        bounds: rect(x, 12.0, 24.0, 24.0),
+        radius: 4.0,
+        blur: 8.0,
+        color: [255; 4],
+    };
+    let pixel_alpha = |rgba: &[u8], x: usize| rgba[(24 * 256 + x) * 4 + 3];
+    assert!(renderer
+        .draw(256, 64, 1.0, [0; 4], &[blurred(66.0)])
+        .unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    assert_eq!(pixel_alpha(&rgba, 54), 0);
+    assert!((1..128).contains(&pixel_alpha(&rgba, 61)));
+    assert_eq!(pixel_alpha(&rgba, 78), 255);
+
+    assert!(renderer
+        .draw(256, 64, 1.0, [0; 4], &[blurred(140.0)])
+        .unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    assert_eq!(
+        pixel_alpha(&rgba, 61),
+        0,
+        "the old halo is removed across the tile edge"
+    );
+    assert!((1..128).contains(&pixel_alpha(&rgba, 135)));
+    assert_eq!(pixel_alpha(&rgba, 152), 255);
 }

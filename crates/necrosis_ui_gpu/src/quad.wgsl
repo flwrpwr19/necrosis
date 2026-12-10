@@ -5,7 +5,8 @@ struct Shape {
     gradient: vec4<f32>,
     radius: f32,
     parent: u32,
-    padding: vec2<u32>,
+    blur: f32,
+    padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> quads: array<Shape>;
@@ -23,8 +24,10 @@ fn vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) qua
         vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
         vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
     );
-    let rect = quads[quad].rect;
-    let point = rect.xy + rect.zw * corners[vertex_index];
+    let shape = quads[quad];
+    let rect = shape.rect;
+    let margin = vec2(shape.blur);
+    let point = rect.xy - margin + (rect.zw + 2.0 * margin) * corners[vertex_index];
     let ndc = point / viewport.xy * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
     return Vertex(vec4(ndc, 0.0, 1.0), quad);
 }
@@ -37,6 +40,9 @@ fn coverage(shape: Shape, point: vec2<f32>) -> f32 {
     let radius = min(shape.radius, min(half_size.x, half_size.y));
     let q = abs(point - shape.rect.xy - half_size) - half_size + vec2(radius);
     let distance = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    if shape.blur > 0.0 {
+        return 1.0 - smoothstep(-shape.blur, shape.blur, distance);
+    }
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 

@@ -20,6 +20,14 @@ pub enum Paint {
         radius: f32,
         color: [u8; 4],
     },
+    /// A rounded quad with a soft edge. Blur is the distance in logical
+    /// pixels that the soft edge extends to either side of its outline.
+    BlurredQuad {
+        bounds: Rect,
+        radius: f32,
+        blur: f32,
+        color: [u8; 4],
+    },
     /// Two-stop linear gradient. Endpoints use viewport coordinates. Colors
     /// clamp outside the segment and interpolate in premultiplied linear light.
     /// Coincident endpoints use the end color throughout the quad.

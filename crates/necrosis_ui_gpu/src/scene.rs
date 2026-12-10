@@ -16,6 +16,7 @@ struct Shape {
     gradient: [f32; 4],
     radius: f32,
     parent: u32,
+    blur: f32,
 }
 
 impl Shape {
@@ -51,7 +52,36 @@ impl Shape {
             gradient: [0.0; 4],
             radius,
             parent,
+            blur: 0.0,
         })
+    }
+
+    fn with_blur(mut self, blur: f32, scale: f32) -> Result<Self, RenderError> {
+        let blur = blur * scale;
+        if !blur.is_finite() || blur < 0.0 {
+            return Err(RenderError::InvalidGeometry);
+        }
+        if blur > 0.0 {
+            self.blur = blur.max(0.5);
+        }
+        let [x, y, width, height] = self.paint_rect();
+        if [x, y, width, height, x + width, y + height]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            Ok(self)
+        } else {
+            Err(RenderError::InvalidGeometry)
+        }
+    }
+
+    fn paint_rect(&self) -> [f32; 4] {
+        let [x, y, width, height] = self.rect;
+        if width == 0.0 || height == 0.0 {
+            return [x, y, 0.0, 0.0];
+        }
+        let blur = self.blur;
+        [x - blur, y - blur, width + 2.0 * blur, height + 2.0 * blur]
     }
 
     fn encode(&self, bytes: &mut Vec<u8>) {
@@ -65,7 +95,8 @@ impl Shape {
                 .flat_map(f32::to_le_bytes),
         );
         bytes.extend(self.parent.to_le_bytes());
-        bytes.extend([0; 8]);
+        bytes.extend(self.blur.to_le_bytes());
+        bytes.extend([0; 4]);
     }
 }
 
@@ -110,6 +141,15 @@ impl Scene {
                     scene
                         .quads
                         .push(Shape::new(*bounds, *radius, *color, *clip, scale)?);
+                }
+                Some(Paint::BlurredQuad {
+                    bounds,
+                    radius,
+                    blur,
+                    color,
+                }) => {
+                    let shape = Shape::new(*bounds, *radius, *color, *clip, scale)?;
+                    scene.quads.push(shape.with_blur(*blur, scale)?);
                 }
                 Some(Paint::GradientQuad {
                     bounds,
@@ -163,7 +203,7 @@ impl Scene {
             let new = self.quads.get(index);
             if old != new {
                 for shape in [old, new].into_iter().flatten() {
-                    let [x, y, w, h] = shape.rect;
+                    let [x, y, w, h] = shape.paint_rect();
                     if let (Some(xs), Some(ys)) =
                         (tile_range(x, w, width), tile_range(y, h, height))
                     {
@@ -223,6 +263,7 @@ impl Scene {
             gradient: [0.0; 4],
             radius: 0.0,
             parent: NO_CLIP,
+            blur: 0.0,
         });
         let quads = encode(&self.quads, background)?;
         let clips = encode(&self.clips, None)?;
