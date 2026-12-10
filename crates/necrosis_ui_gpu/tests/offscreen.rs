@@ -1,0 +1,124 @@
+use necrosis_layout::{Paint, Point, Rect, Size};
+use necrosis_ui_gpu::OffscreenRenderer;
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        origin: Point { x, y },
+        size: Size { width, height },
+    }
+}
+
+#[test]
+fn offscreen_rounding_clips_composition_and_retention() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..wgpu::InstanceDescriptor::default()
+    });
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("headless GPU adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("offscreen test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+        },
+        None,
+    ))
+    .unwrap();
+    let mut renderer = OffscreenRenderer::new(device, queue);
+    let navy = [0, 0, 64, 255];
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let scene = [
+        Paint::Quad {
+            bounds: rect(1.0, 1.0, 26.0, 24.0),
+            radius: 5.0,
+            color: red,
+        },
+        Paint::Clip {
+            bounds: rect(4.0, 4.0, 14.0, 14.0),
+            radius: 0.0,
+            children: vec![Paint::Clip {
+                bounds: rect(8.0, 8.0, 14.0, 14.0),
+                radius: 4.0,
+                children: vec![Paint::Quad {
+                    bounds: rect(0.0, 0.0, 32.0, 28.0),
+                    radius: 0.0,
+                    color: green,
+                }],
+            }],
+        },
+        Paint::Quad {
+            bounds: rect(27.0, 1.0, 4.0, 4.0),
+            radius: 0.0,
+            color: green,
+        },
+    ];
+
+    assert!(renderer.draw(64, 56, 2.0, navy, &scene).unwrap());
+    assert!(!renderer.draw(64, 56, 2.0, navy, &scene).unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    let pixel = |x: usize, y: usize| &rgba[(64 * y + x) * 4..(64 * y + x + 1) * 4];
+    assert_eq!(
+        pixel(2, 2),
+        navy,
+        "rounded quad leaves its extreme corner clear"
+    );
+    assert_eq!(
+        pixel(16, 16),
+        red,
+        "the nested rounded clip masks its corner"
+    );
+    assert_eq!(
+        pixel(25, 25),
+        green,
+        "the clipped quad paints over the red quad"
+    );
+    assert_eq!(
+        pixel(37, 25),
+        red,
+        "the enclosing clip limits the nested clip"
+    );
+    assert_eq!(pixel(58, 5), green, "a sibling draws outside closed clips");
+
+    assert!(renderer.draw(20, 20, 1.0, navy, &[]).unwrap());
+    assert_eq!(renderer.read_rgba().unwrap(), navy.repeat(400));
+
+    verify_damage(&mut renderer);
+}
+
+fn verify_damage(renderer: &mut OffscreenRenderer) {
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let clear = [255, 0, 255, 0];
+    let mut moving = [
+        Paint::Quad {
+            bounds: rect(3.0, 2.0, 8.0, 8.0),
+            radius: 0.0,
+            color: red,
+        },
+        Paint::Quad {
+            bounds: rect(70.0, 2.0, 8.0, 8.0),
+            radius: 0.0,
+            color: green,
+        },
+    ];
+    renderer.draw(256, 128, 1.0, clear, &moving).unwrap();
+    moving[0] = Paint::Quad {
+        bounds: rect(133.0, 2.0, 8.0, 8.0),
+        radius: 0.0,
+        color: red,
+    };
+    assert!(renderer.draw(256, 128, 1.0, clear, &moving).unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    let pixel = |x: usize, y: usize| &rgba[(256 * y + x) * 4..(256 * y + x + 1) * 4];
+    assert_eq!(
+        pixel(4, 3),
+        [0; 4],
+        "the old tile clears to premultiplied transparency"
+    );
+    assert_eq!(pixel(71, 3), green, "the undamaged tile retains its pixels");
+    assert_eq!(pixel(134, 3), red, "the moved quad appears in its new tile");
+    assert!(!renderer.draw(256, 128, 1.0, clear, &moving).unwrap());
+}

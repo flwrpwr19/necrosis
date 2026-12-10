@@ -18,6 +18,9 @@ jobs:
           toolchain: "1.75"
           components: rustfmt, clippy
 
+      - name: Install the Mesa Vulkan software driver
+        run: sudo apt-get install -y mesa-vulkan-drivers
+
       - name: Run CI checks
         run: ./scripts/ci.sh
 

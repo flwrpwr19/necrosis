@@ -1,0 +1,14 @@
+[package]
+name = "necrosis_ui_gpu"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_layout = { path = "../necrosis_layout" }
+wgpu = { version = "=0.19.4", default-features = false, features = ["wgsl", "metal"] }
+
+[dev-dependencies]
+pollster = "=0.3.0"

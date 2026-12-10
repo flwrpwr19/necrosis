@@ -58,7 +58,7 @@ The fuzz graph adds nine transitive-only packages through `libfuzzer-sys` (`arbi
 | Roadmap component | Boundary and retirement task |
 | --- | --- |
 | WebAssembly and browser glue (`web-sys`, `wasm-bindgen`) | Preserve the typed surface and invalidation plan → island module and DOM patch interface. Prototype a direct WebAssembly emitter and browser bindings. `wasm-bindgen` already appears through the target-specific Cranelift dependency graph. The compiler workspace has no direct browser glue dependency or island backend. |
-| Native graphics (`wgpu`) | Keep device and surface lifecycle and GPU commands behind the renderer interface. Use the shared paint list for replacement comparisons and check headless goldens, damage handling and frame budgets. |
+| Native graphics (`wgpu` 0.19.4) | `necrosis_ui_gpu` owns the offscreen target and issues GPU commands from the shared paint list. Use the shared paint list for replacement comparisons and check headless goldens, damage handling and frame budgets. |
 | Layout (vendored Taffy 0.7.7) | `necrosis_layout` keeps Taffy types behind its layout engine. Port layout to Necrosis and compare flex/grid, scroll, and breakpoint goldens. |
 | Text (`cosmic-text`, `fontdb`) | Keep font discovery, shaping, metrics and rasterization behind a platform text interface. Compare glyph placement and script coverage with the replacement. |
 | Platform integration (`winit`) | Isolate window, input, frame scheduling and platform accessibility adapters from rendering and widget state. Verify events, focus, DPI changes and assistive technology on each supported platform. |
