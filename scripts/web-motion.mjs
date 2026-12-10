@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -195,10 +195,31 @@ async function browser(reduced) {
   let socket;
   try {
     const portFile = join(profile, "DevToolsActivePort");
-    await until(() => existsSync(portFile), "Chromium");
-    const [port] = readFileSync(portFile, "utf8").split("\n");
     const url = await until(async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      if (process.exitCode !== null || process.signalCode !== null) {
+        throw new Error(`Chromium exited before exposing DevTools (${process.signalCode ?? process.exitCode})`);
+      }
+      let contents;
+      try {
+        contents = readFileSync(portFile, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+      // Chrome can create the file before writing its selected port.
+      const port = Number(contents.match(/^([1-9]\d{0,4})\r?\n/)?.[1]);
+      if (!Number.isInteger(port) || port > 65_535) return;
+      let response;
+      try {
+        response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+          signal: AbortSignal.timeout(500),
+        });
+      } catch (error) {
+        if (error.cause?.code === "ECONNREFUSED" || error.name === "TimeoutError") return;
+        throw error;
+      }
+      if (!response.ok) throw new Error(`Chromium DevTools returned HTTP ${response.status}`);
+      const targets = await response.json();
       return targets.find(target => target.url === pathToFileURL(output).href)?.webSocketDebuggerUrl;
     }, "showcase tab");
     socket = new WebSocket(url);
@@ -230,9 +251,10 @@ async function browser(reduced) {
     return result;
   } finally {
     socket?.close();
-    if (process.exitCode === null) {
+    if (process.exitCode === null && process.signalCode === null) {
+      const exited = new Promise(resolve => process.once("exit", resolve));
       process.kill();
-      await new Promise(resolve => process.once("exit", resolve));
+      await exited;
     }
   }
 }
