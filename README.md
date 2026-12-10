@@ -1,4 +1,4 @@
-<img src="docs/assets/necrosis-wordmark.jpg" alt="necrosis" width="100%">
+<img src="docs/assets/necrosis-geist.jpg" alt="necrosis" width="100%">
 
 # Necrosis
 
