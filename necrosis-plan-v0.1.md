@@ -6,7 +6,7 @@ Necrosis is a statically typed language for native desktop applications and webs
 
 **Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 is in progress. The shared layout and paint interfaces are ready for the native layout engine and renderer.
 
-Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open. [Phase 3 verification record](docs/superpowers/plans/2026-11-25-necrosis-phase-3-completion.md)
+Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open.
 
 ## Global Constraints
 
@@ -102,7 +102,6 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
 | 9 · Windows x64 | Planned | After Phase 8, bootstrap and ship the self-hosted toolchain and native renderer on Windows x64. |
 
-Earlier implementation records cover [Phase 0](docs/superpowers/plans/2026-11-08-necrosis-phase-0.md), [Phase 1](docs/superpowers/plans/2026-11-23-necrosis-phase-1-release.md), and [Phase 2](docs/superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
 
 ---
 

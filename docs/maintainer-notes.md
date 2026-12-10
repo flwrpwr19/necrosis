@@ -85,8 +85,6 @@ for references in unsupported compound storage and indirect calls whose
 return origin cannot be tracked. Surface layout and runtime affinity
 analysis remain part of Phase 4.
 
-See the [Phase 2 verification record](superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
-
 ## Phase 3 native verification
 
 `./demo/phase3.sh` executes Hello World, Fibonacci, the generic filter,

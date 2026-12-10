@@ -6,3 +6,32 @@ target/
 
 # Insta snapshot failure artifacts
 *.snap.new
+
+# Local coding tools, instructions, and session exports
+.agents/
+.codex/
+.claude/
+.cursor/
+.windsurf/
+.continue/
+.aider*
+.t3/
+.synara/
+.opencode/
+.gemini/
+.kiro/
+.roo/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.cursorrules
+.windsurfrules
+.github/copilot-instructions.md
+.github/instructions/
+.github/prompts/
+.github/agents/
+/docs/superpowers/
+
+# Local scratch files and archives
+/test_parser.rs
+/website/_archive/
