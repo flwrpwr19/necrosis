@@ -2,6 +2,11 @@
 
 mod scene;
 
+#[cfg(feature = "window")]
+mod native;
+#[cfg(feature = "window")]
+pub use native::{Presentation, WindowRenderer};
+
 use necrosis_layout::Paint;
 use scene::{linear_color, Damage, Scene};
 use wgpu::util::DeviceExt;
@@ -169,7 +174,9 @@ impl OffscreenRenderer {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             }),
         };

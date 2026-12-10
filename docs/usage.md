@@ -91,6 +91,14 @@ for supported operations.
 
 ## Develop
 
+Open the Phase 5 renderer example on macOS or a Linux X11 display.
+
+```sh
+cargo run --locked -p necrosis_ui_gpu --features window --example window
+```
+
+Pass `-- --smoke-test` to exit after presenting, reusing, and resizing the retained frame.
+
 ```sh
 ./scripts/ci.sh
 ./demo/phase0.sh

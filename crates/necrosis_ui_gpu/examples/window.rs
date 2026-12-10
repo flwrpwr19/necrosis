@@ -1,0 +1,96 @@
+use std::{error::Error, sync::Arc};
+
+use necrosis_layout::{Paint, Point, Rect, Size};
+use necrosis_ui_gpu::{Presentation, WindowRenderer};
+use winit::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    window::WindowBuilder,
+};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let smoke = std::env::args().any(|arg| arg == "--smoke-test");
+    let events = EventLoop::new()?;
+    events.set_control_flow(ControlFlow::Wait);
+    let window = Arc::new(
+        WindowBuilder::new()
+            .with_title("Necrosis renderer")
+            .with_inner_size(LogicalSize::new(480, 300))
+            .build(&events)?,
+    );
+    let mut renderer = pollster::block_on(WindowRenderer::new(Arc::clone(&window)))?;
+    let paint = [Paint::GradientQuad {
+        bounds: Rect {
+            origin: Point { x: 40.0, y: 40.0 },
+            size: Size {
+                width: 280.0,
+                height: 150.0,
+            },
+        },
+        radius: 20.0,
+        start: Point { x: 40.0, y: 40.0 },
+        end: Point { x: 320.0, y: 190.0 },
+        start_color: [212, 145, 84, 255],
+        end_color: [97, 47, 71, 255],
+    }];
+    let mut first_frame = None;
+    let mut resized = false;
+    let mut smoke_complete = false;
+    let mut failure = None;
+    window.request_redraw();
+    events.run(|event, target| {
+        if let Event::WindowEvent { window_id, event } = event {
+            if window_id != window.id() {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested => target.exit(),
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    window.request_redraw();
+                }
+                WindowEvent::RedrawRequested => match renderer.draw([23, 20, 19, 255], &paint) {
+                    Ok(Presentation::Retry) => window.request_redraw(),
+                    Ok(Presentation::Presented { repainted }) if smoke => {
+                        let size = window.inner_size();
+                        if let Some(initial) = first_frame {
+                            if resized {
+                                if size != initial && repainted {
+                                    println!("Presented, reused, and resized the retained frame");
+                                    smoke_complete = true;
+                                    target.exit();
+                                }
+                            } else if !repainted {
+                                resized = true;
+                                let _ = window.request_inner_size(LogicalSize::new(520, 320));
+                                window.request_redraw();
+                            } else if size == initial {
+                                failure = Some("unchanged redraw repainted the scene".into());
+                                target.exit();
+                            } else {
+                                first_frame = Some(size);
+                                window.request_redraw();
+                            }
+                        } else {
+                            first_frame = Some(size);
+                            window.request_redraw();
+                        }
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        target.exit();
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    })?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if smoke && !smoke_complete {
+        return Err("window closed before the presentation smoke test completed".into());
+    }
+    Ok(())
+}

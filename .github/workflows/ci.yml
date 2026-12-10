@@ -18,11 +18,16 @@ jobs:
           toolchain: "1.75"
           components: rustfmt, clippy
 
-      - name: Install the Mesa Vulkan software driver
-        run: sudo apt-get install -y mesa-vulkan-drivers
+      - name: Install the Mesa Vulkan software driver and virtual display
+        run: sudo apt-get install -y mesa-vulkan-drivers xvfb xauth
 
       - name: Run CI checks
         run: ./scripts/ci.sh
+
+      - name: Test native window presentation
+        run: |
+          cargo build --locked -p necrosis_ui_gpu --features window --example window
+          timeout 30s xvfb-run -a target/debug/examples/window --smoke-test
 
   web-audit:
     name: Web conformance and Lighthouse
