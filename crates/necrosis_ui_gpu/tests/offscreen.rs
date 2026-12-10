@@ -86,6 +86,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
     assert_eq!(renderer.read_rgba().unwrap(), navy.repeat(400));
 
     verify_damage(&mut renderer);
+    verify_gradient(&mut renderer);
 }
 
 fn verify_damage(renderer: &mut OffscreenRenderer) {
@@ -121,4 +122,37 @@ fn verify_damage(renderer: &mut OffscreenRenderer) {
     assert_eq!(pixel(71, 3), green, "the undamaged tile retains its pixels");
     assert_eq!(pixel(134, 3), red, "the moved quad appears in its new tile");
     assert!(!renderer.draw(256, 128, 1.0, clear, &moving).unwrap());
+}
+
+fn verify_gradient(renderer: &mut OffscreenRenderer) {
+    let mut gradient = Paint::GradientQuad {
+        bounds: rect(0.0, 0.0, 33.0, 8.0),
+        radius: 0.0,
+        start: Point { x: 0.5, y: 0.0 },
+        end: Point { x: 32.5, y: 0.0 },
+        start_color: [255, 0, 0, 255],
+        end_color: [0, 0, 255, 255],
+    };
+    assert!(renderer
+        .draw(256, 16, 2.0, [0; 4], std::slice::from_ref(&gradient))
+        .unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    let pixel = |x: usize| &rgba[x * 4..x * 4 + 4];
+    assert_eq!(pixel(0), [255, 0, 0, 255]);
+    assert_eq!(pixel(65), [0, 0, 255, 255]);
+    assert!((184..=192).contains(&pixel(33)[0]));
+    assert!((184..=192).contains(&pixel(33)[2]));
+    assert!(!renderer
+        .draw(256, 16, 2.0, [0; 4], std::slice::from_ref(&gradient))
+        .unwrap());
+    if let Paint::GradientQuad {
+        start_color,
+        end_color,
+        ..
+    } = &mut gradient
+    {
+        std::mem::swap(start_color, end_color);
+    }
+    assert!(renderer.draw(256, 16, 2.0, [0; 4], &[gradient]).unwrap());
+    assert_eq!(&renderer.read_rgba().unwrap()[..4], [0, 0, 255, 255]);
 }

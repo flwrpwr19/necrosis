@@ -1,6 +1,8 @@
 struct Shape {
     rect: vec4<f32>,
     color: vec4<f32>,
+    end_color: vec4<f32>,
+    gradient: vec4<f32>,
     radius: f32,
     parent: u32,
     padding: vec2<u32>,
@@ -51,6 +53,10 @@ fn fragment(vertex: Vertex) -> @location(0) vec4<f32> {
         opacity = min(opacity, coverage(mask, vertex.position.xy));
         clip = mask.parent;
     }
-    let alpha = shape.color.a * opacity;
-    return vec4(shape.color.rgb * alpha, alpha);
+    var color = shape.color;
+    if any(shape.gradient.zw != vec2(0.0)) {
+        let t = clamp(dot(vertex.position.xy - shape.gradient.xy, shape.gradient.zw), 0.0, 1.0);
+        color = mix(color, shape.end_color, t);
+    }
+    return color * opacity;
 }

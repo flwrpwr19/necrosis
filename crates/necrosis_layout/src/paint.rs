@@ -20,6 +20,17 @@ pub enum Paint {
         radius: f32,
         color: [u8; 4],
     },
+    /// Two-stop linear gradient. Endpoints use viewport coordinates. Colors
+    /// clamp outside the segment and interpolate in premultiplied linear light.
+    /// Coincident endpoints use the end color throughout the quad.
+    GradientQuad {
+        bounds: Rect,
+        radius: f32,
+        start: Point,
+        end: Point,
+        start_color: [u8; 4],
+        end_color: [u8; 4],
+    },
     GlyphRun {
         font: FontId,
         font_size: f32,

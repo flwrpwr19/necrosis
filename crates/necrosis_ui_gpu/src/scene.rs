@@ -1,16 +1,19 @@
 use std::collections::BTreeSet;
 
-use necrosis_layout::{Paint, Rect};
+use necrosis_layout::{Paint, Point, Rect};
 
 use crate::RenderError;
 
 const TILE: u32 = 64;
 const NO_CLIP: u32 = u32::MAX;
+const SHAPE_BYTES: usize = 80;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Shape {
     rect: [f32; 4],
     color: [f32; 4],
+    end_color: [f32; 4],
+    gradient: [f32; 4],
     radius: f32,
     parent: u32,
 }
@@ -43,7 +46,9 @@ impl Shape {
         }
         Ok(Self {
             rect,
-            color: linear_color(color),
+            color: premultiplied(color),
+            end_color: [0.0; 4],
+            gradient: [0.0; 4],
             radius,
             parent,
         })
@@ -54,6 +59,8 @@ impl Shape {
             self.rect
                 .into_iter()
                 .chain(self.color)
+                .chain(self.end_color)
+                .chain(self.gradient)
                 .chain([self.radius])
                 .flat_map(f32::to_le_bytes),
         );
@@ -103,6 +110,23 @@ impl Scene {
                     scene
                         .quads
                         .push(Shape::new(*bounds, *radius, *color, *clip, scale)?);
+                }
+                Some(Paint::GradientQuad {
+                    bounds,
+                    radius,
+                    start,
+                    end,
+                    start_color,
+                    end_color,
+                }) => {
+                    let mut shape = Shape::new(*bounds, *radius, *start_color, *clip, scale)?;
+                    if let Some(gradient) = gradient_axis(*start, *end, scale)? {
+                        shape.gradient = gradient;
+                        shape.end_color = premultiplied(*end_color);
+                    } else {
+                        shape.color = premultiplied(*end_color);
+                    }
+                    scene.quads.push(shape);
                 }
                 Some(Paint::Clip {
                     bounds,
@@ -174,7 +198,7 @@ impl Scene {
                 .len()
                 .saturating_add(usize::from(prefix.is_some()))
                 .max(1)
-                .checked_mul(48)
+                .checked_mul(SHAPE_BYTES)
                 .filter(|&n| n <= limit)
                 .ok_or(RenderError::DeviceLimit)?;
             let mut bytes = Vec::with_capacity(size);
@@ -194,7 +218,9 @@ impl Scene {
         let height = u16::try_from(height).map_err(|_| RenderError::DeviceLimit)?;
         let background = clear_quad.then(|| Shape {
             rect: [0.0, 0.0, f32::from(width), f32::from(height)],
-            color: linear_color(self.clear),
+            color: premultiplied(self.clear),
+            end_color: [0.0; 4],
+            gradient: [0.0; 4],
             radius: 0.0,
             parent: NO_CLIP,
         });
@@ -202,6 +228,40 @@ impl Scene {
         let clips = encode(&self.clips, None)?;
         Ok([quads, clips])
     }
+}
+
+// Calculate the projection in f64 so squaring a finite f32 axis cannot overflow.
+#[allow(clippy::cast_possible_truncation)]
+fn gradient_axis(start: Point, end: Point, scale: f32) -> Result<Option<[f32; 4]>, RenderError> {
+    let [x, y, ex, ey] = [start.x, start.y, end.x, end.y].map(|coordinate| coordinate * scale);
+    if [x, y, ex, ey]
+        .iter()
+        .any(|coordinate| !coordinate.is_finite())
+    {
+        return Err(RenderError::InvalidGeometry);
+    }
+    let dx = f64::from(ex) - f64::from(x);
+    let dy = f64::from(ey) - f64::from(y);
+    let length_squared = dx * dx + dy * dy;
+    if length_squared == 0.0 {
+        return Ok(None);
+    }
+    let axis = [
+        x,
+        y,
+        (dx / length_squared) as f32,
+        (dy / length_squared) as f32,
+    ];
+    if axis.iter().all(|coordinate| coordinate.is_finite()) {
+        Ok(Some(axis))
+    } else {
+        Err(RenderError::InvalidGeometry)
+    }
+}
+
+fn premultiplied(color: [u8; 4]) -> [f32; 4] {
+    let [r, g, b, a] = linear_color(color);
+    [r * a, g * a, b * a, a]
 }
 
 // Device-sized pixel coordinates fit exactly in f32. Clamp before converting.
@@ -233,7 +293,7 @@ pub(crate) fn linear_color(color: [u8; 4]) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use necrosis_layout::{Point, Size};
+    use necrosis_layout::Size;
 
     use super::*;
 
