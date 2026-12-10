@@ -7,7 +7,7 @@ on:
 jobs:
   ci:
     name: fmt + clippy + test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -19,7 +19,9 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install the Mesa Vulkan software driver and virtual display
-        run: sudo apt-get install -y mesa-vulkan-drivers xvfb xauth
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers xvfb xauth
 
       - name: Run CI checks
         run: ./scripts/ci.sh

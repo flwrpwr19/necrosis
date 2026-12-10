@@ -12,6 +12,7 @@ wgpu = { version = "=0.19.4", default-features = false, features = ["wgsl", "met
 
 [dev-dependencies]
 pollster = "=0.3.0"
+png = "=0.17.16"
 
 [features]
 window = ["dep:winit"]

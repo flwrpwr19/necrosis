@@ -1,3 +1,6 @@
+#[path = "ui/golden.rs"]
+mod golden;
+
 use necrosis_layout::{Paint, Point, Rect, Size};
 use necrosis_ui_gpu::OffscreenRenderer;
 
@@ -59,6 +62,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
     assert!(renderer.draw(64, 56, 2.0, navy, &scene).unwrap());
     assert!(!renderer.draw(64, 56, 2.0, navy, &scene).unwrap());
     let rgba = renderer.read_rgba().unwrap();
+    golden::check("nested-clips", 64, 56, &rgba);
     let pixel = |x: usize, y: usize| &rgba[(64 * y + x) * 4..(64 * y + x + 1) * 4];
     assert_eq!(
         pixel(2, 2),
@@ -114,6 +118,7 @@ fn verify_damage(renderer: &mut OffscreenRenderer) {
     };
     assert!(renderer.draw(256, 128, 1.0, clear, &moving).unwrap());
     let rgba = renderer.read_rgba().unwrap();
+    golden::check("moved-quad", 256, 128, &rgba);
     let pixel = |x: usize, y: usize| &rgba[(256 * y + x) * 4..(256 * y + x + 1) * 4];
     assert_eq!(
         pixel(4, 3),
@@ -138,6 +143,7 @@ fn verify_gradient(renderer: &mut OffscreenRenderer) {
         .draw(256, 16, 2.0, [0; 4], std::slice::from_ref(&gradient))
         .unwrap());
     let rgba = renderer.read_rgba().unwrap();
+    golden::check("gradient-2x", 256, 16, &rgba);
     let pixel = |x: usize| &rgba[x * 4..x * 4 + 4];
     assert_eq!(pixel(0), [255, 0, 0, 255]);
     assert_eq!(pixel(65), [0, 0, 255, 255]);
@@ -178,6 +184,7 @@ fn verify_blur(renderer: &mut OffscreenRenderer) {
         .draw(256, 64, 1.0, [0; 4], &[blurred(140.0)])
         .unwrap());
     let rgba = renderer.read_rgba().unwrap();
+    golden::check("moved-blur", 256, 64, &rgba);
     assert_eq!(
         pixel_alpha(&rgba, 61),
         0,
