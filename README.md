@@ -12,3 +12,14 @@ cargo build --locked -p necrosis_driver
 ```
 
 **Latest release** `v0.2.0-web` · Native UI is in development.
+
+## Performance
+
+| Status | Workload | Result or target |
+| --- | --- | --- |
+| Measured | Web motion demo on an Apple M5 Pro | 6.9 kB gzipped for the full page, 91–100 presented frames/s in Chromium |
+| Measured | Live stylesheet reload on the same machine | 23.5 ms worst case across eight edits |
+| Target | Native UI on an integrated GPU | 120 fps sustained, under 8 ms p95 input-to-pixels, under 16 ms cold window startup |
+| Stretch target | Self-hosted compiler on the largest reference build | Half the peak RAM of Cargo and `rustc` on the matched workload |
+
+[Benchmark notes](docs/perf/phase4.md) · [Performance gates](necrosis-plan-v0.1.md#global-constraints)
