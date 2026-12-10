@@ -238,3 +238,19 @@ fn timelines_can_combine_springs_and_keyframes() {
             .finished
     );
 }
+
+#[test]
+fn reveal_pairs_opacity_and_clip_tracks_at_the_same_offsets() {
+    use necrosis_motion::Reveal;
+    let reveal = Reveal::new(ms(500)).unwrap();
+    let start = reveal.sample(Duration::ZERO, MotionPreference::Full);
+    near(start.opacity, 0.0);
+    near(start.clip_right, 100.0);
+    let middle = reveal.sample(ms(310), MotionPreference::Full);
+    assert!((middle.opacity - 0.68).abs() < 1e-6);
+    near(middle.clip_right, 12.0);
+    let reduced = reveal.sample(Duration::ZERO, MotionPreference::Reduced);
+    near(reduced.opacity, 1.0);
+    near(reduced.clip_right, 0.0);
+    assert!(reduced.finished);
+}

@@ -1,3 +1,4 @@
+mod reactivity;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -7,6 +8,8 @@ pub(crate) mod check;
 mod manifest;
 pub(crate) mod new;
 mod stdlib;
+pub(crate) mod watch;
+pub(crate) mod web;
 
 pub(crate) fn clean() -> io::Result<()> {
     let path = Path::new("target");

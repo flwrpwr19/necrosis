@@ -182,9 +182,10 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
         "Set" if name == "new" => return Some(Target::Builtin("Set::new")),
         "Queue" if name == "new" => return Some(Target::Builtin("Queue::new")),
         "ui" if name == "spawn" => return Some(Target::Builtin("ui::spawn")),
+        "ui" if name == "show" => return Some(Target::Builtin("ui::show")),
         "ui" => &[
-            "show", "Text", "Button", "Row", "Column", "Grid", "Scroll", "Overlay", "Spacer",
-            "Input",
+            "Text", "Button", "Row", "Column", "Grid", "Scroll", "Overlay", "Spacer", "Input",
+            "List", "Dialog",
         ],
         _ => &[],
     };

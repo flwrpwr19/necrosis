@@ -1,0 +1,13 @@
+[package]
+name = "necrosis_web"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_react = { path = "../necrosis_react" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_syntax = { path = "../necrosis_syntax" }

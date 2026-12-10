@@ -1,9 +1,11 @@
 //! Type inference for resolved core-language declarations and expressions.
 
 mod aliases;
+mod ambient;
 mod bounds;
 mod collections;
 mod copy;
+mod design_tokens;
 mod enums;
 mod format;
 mod grafts;
@@ -14,6 +16,8 @@ mod places;
 mod projections;
 mod reactive;
 mod records;
+mod surfaces;
+mod widgets;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,12 +27,18 @@ use necrosis_syntax::{Block, Expr, IfExpr, Param, RiteDecl, Stmt, TomeItem, Type
 
 use crate::{BindingMode, Scheme, Solver, Ty, TypeError};
 
+pub use design_tokens::TextStyle;
 pub use methods::MethodReceiver;
+pub use reactive::{PulseDependency, PulseProjection};
 
 /// The types inferred so far, alongside diagnostics and unsupported regions.
 #[derive(Debug, Default)]
 pub struct Inferred {
     symbols: BTreeMap<usize, Ty>,
+    text_styles: BTreeMap<usize, TextStyle>,
+    element_styles: BTreeMap<Site, SymbolId>,
+    reactive_reads: BTreeMap<Site, reactive::Reads>,
+    ambient_sources: BTreeMap<Site, BTreeMap<String, Vec<Span>>>,
     copy_rules: copy::Rules,
     copy_parameters: BTreeMap<usize, BTreeSet<String>>,
     records: BTreeMap<usize, records::RecordShape>,
@@ -48,6 +58,54 @@ pub struct Inferred {
 }
 
 impl Inferred {
+    /// Possible nearest providers of a checked ambient read at this source site.
+    #[must_use]
+    pub fn ambient_sources(&self, span: Span, name: &str) -> &[Span] {
+        self.ambient_sources
+            .get(&site(span))
+            .and_then(|reads| reads.get(name))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Direct pulse reads at a surface expression site.
+    #[must_use]
+    pub fn pulse_dependencies(&self, span: Span) -> &[PulseDependency] {
+        self.reactive_reads
+            .get(&site(span))
+            .map_or(&[], |reads| &reads.pulses)
+    }
+
+    /// Derived declarations read at a surface expression site.
+    #[must_use]
+    pub fn derived_dependencies(&self, span: Span) -> &[Span] {
+        self.reactive_reads
+            .get(&site(span))
+            .map_or(&[], |reads| &reads.derived)
+    }
+
+    /// Ambient provider declarations read at a surface expression site.
+    #[must_use]
+    pub fn ambient_dependencies(&self, span: Span) -> &[Span] {
+        self.reactive_reads
+            .get(&site(span))
+            .map_or(&[], |reads| &reads.ambient)
+    }
+
+    /// Whether a render site may have reads the checker could not determine.
+    #[must_use]
+    pub fn has_opaque_reactive_reads(&self, span: Span) -> bool {
+        self.reactive_reads
+            .get(&site(span))
+            .is_some_and(|reads| reads.opaque)
+    }
+
+    /// Expanded, checked properties for an element's style shorthand.
+    #[must_use]
+    pub fn element_style(&self, span: Span) -> Option<&TextStyle> {
+        self.text_styles
+            .get(&self.element_styles.get(&site(span))?.0)
+    }
+
     /// Type of an expression in the AST used for this inference result.
     #[must_use]
     pub fn expression(&self, expression: &Expr) -> Option<&Ty> {
@@ -167,6 +225,7 @@ pub fn infer(resolved: &Resolved) -> Inferred {
             checker.declare_methods(&item.node);
         }
     }
+    checker.prepare_ambient(resolved);
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
             checker.item(&item.node, item.span);
@@ -196,6 +255,9 @@ struct Local {
 struct Checker<'a> {
     solver: Solver,
     globals: BTreeMap<usize, Ty>,
+    text_styles: BTreeMap<usize, TextStyle>,
+    element_styles: BTreeMap<Site, SymbolId>,
+    surface_parameters: BTreeMap<usize, Vec<surfaces::Parameter>>,
     mutable_globals: BTreeSet<usize>,
     generic_names: BTreeMap<usize, Vec<String>>,
     copy_rules: copy::Rules,
@@ -222,6 +284,11 @@ struct Checker<'a> {
     method_type_scopes: BTreeSet<Site>,
     active_self: Option<Ty>,
     reactive_context: reactive::Context,
+    reactive_reads: BTreeMap<Site, reactive::Reads>,
+    active_reactive_reads: Option<reactive::Reads>,
+    surface_aliases: BTreeMap<Site, Span>,
+    derived_sites: BTreeSet<Site>,
+    ambient: ambient::Ambient,
     active_generic_owner: Option<SymbolId>,
     declarations: BTreeMap<(Site, &'a str), SymbolId>,
     references: BTreeMap<Site, BTreeMap<&'a [String], Target>>,
@@ -258,6 +325,9 @@ impl<'a> Checker<'a> {
         Self {
             solver: Solver::default(),
             globals: BTreeMap::new(),
+            text_styles: BTreeMap::new(),
+            element_styles: BTreeMap::new(),
+            surface_parameters: BTreeMap::new(),
             mutable_globals: BTreeSet::new(),
             generic_names: BTreeMap::new(),
             copy_rules: BTreeMap::new(),
@@ -281,6 +351,11 @@ impl<'a> Checker<'a> {
             method_type_scopes: BTreeSet::new(),
             active_self: None,
             reactive_context: reactive::Context::Ordinary,
+            reactive_reads: BTreeMap::new(),
+            active_reactive_reads: None,
+            surface_aliases: BTreeMap::new(),
+            derived_sites: BTreeSet::new(),
+            ambient: ambient::Ambient::default(),
             active_generic_owner: None,
             aliases: BTreeMap::new(),
             alias_schemes: BTreeMap::new(),
@@ -307,6 +382,10 @@ impl<'a> Checker<'a> {
             }
         }
         Inferred {
+            text_styles: self.text_styles,
+            element_styles: self.element_styles,
+            reactive_reads: self.reactive_reads,
+            ambient_sources: self.ambient.reads,
             copy_rules: self.copy_rules,
             copy_parameters,
             method_targets: self.method_targets,
@@ -382,6 +461,7 @@ impl<'a> Checker<'a> {
     }
 
     fn defer<T>(&mut self, span: Span) -> Option<T> {
+        self.record_opaque_read();
         self.deferred.push(span);
         None
     }
@@ -391,6 +471,15 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, item: &TomeItem, span: Span) {
+        if let TomeItem::Token(token) = item {
+            if let Some((id, ty)) = self
+                .declaration(&format!("token.{}", token.path.join(".")), span)
+                .zip(self.annotation(&token.ty, token.span))
+            {
+                self.globals.insert(id.0, ty);
+            }
+            return;
+        }
         let (name, ty) = match item {
             TomeItem::Expose(inner) => {
                 self.declare(&inner.node, span);
@@ -398,6 +487,10 @@ impl<'a> Checker<'a> {
             }
             TomeItem::Rite(rite) | TomeItem::Culture(rite) | TomeItem::ExternC(rite) => {
                 (&rite.name, self.signature(rite, span))
+            }
+            TomeItem::Surface(surface) => {
+                self.declare_surface(surface, span);
+                return;
             }
             TomeItem::Tissue(record) => {
                 self.declare_fields(record, span);
@@ -502,7 +595,7 @@ impl<'a> Checker<'a> {
                 self.rite(rite, span);
             }
             TomeItem::Impl(block) => self.check_methods(block),
-            TomeItem::Surface(surface) => self.check_surface(surface),
+            TomeItem::Surface(surface) => self.check_surface(surface, span),
             TomeItem::Vessel(decl) => {
                 if let Some(init) = &decl.init {
                     let actual = self.expr(init, decl.span, None);
@@ -521,7 +614,7 @@ impl<'a> Checker<'a> {
             | TomeItem::Graft(_)
             | TomeItem::GraftStmt(_)
             | TomeItem::DeriveCopy(_) => {}
-            TomeItem::Token(_) => self.deferred.push(span),
+            TomeItem::Token(decl) => self.check_design_token(decl, span),
         }
     }
 
@@ -673,9 +766,20 @@ impl<'a> Checker<'a> {
                 false,
             );
         }
+        // The callback body runs on invocation, outside the render expression.
+        let reads = self.active_reactive_reads.take();
         let tail = self.block(block, Some(&ret));
+        self.active_reactive_reads = reads;
         self.locals.pop();
-        let tail = tail?;
+        let mut tail = tail?;
+        // Event handlers may end with a pulse assignment without a semicolon.
+        if self.reactive_context == reactive::Context::SurfaceEvent
+            && block.tail.as_ref().is_some_and(|expr| {
+                matches!(expr.node, Expr::Binary(necrosis_syntax::BinOp::Assign, ..))
+            })
+        {
+            tail = Ty::Void;
+        }
         if tail != Ty::Never && !self.check_pair(Some(&ret), Some(&tail), block.span, None) {
             return None;
         }
@@ -889,6 +993,7 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, expr: &Expr, span: Span, ret: Option<&Ty>) -> Option<Ty> {
         let ty = self.expr_inner(expr, span, ret)?;
+        self.record_pulse_place(expr, &ty, span);
         self.expressions.insert(expression_id(expr), ty.clone());
         Some(ty)
     }
@@ -928,6 +1033,7 @@ impl<'a> Checker<'a> {
                 if !self.derived_effect("call a method with unverified effects", span, None) {
                     return None;
                 }
+                self.record_opaque_read();
                 self.method_call(expr, receiver, name, args, span, ret)
             }
             Expr::Unary(op, value) => self.unary(*op, value, span, ret),
@@ -935,7 +1041,13 @@ impl<'a> Checker<'a> {
             Expr::Range(start, end, _) => self.range(start, end, span, ret),
             Expr::Index(base, index) => self.index(base, index, span, ret),
             Expr::Struct(name, fields) => self.construct_record(name, fields, span, ret),
-            Expr::Field(base, name) => self.field(base, name, span, ret),
+            Expr::Field(base, name) => {
+                if let Some(path) = expr.design_token_name() {
+                    self.design_token_type(&path, span)
+                } else {
+                    self.field(base, name, span, ret)
+                }
+            }
             Expr::Block(block) => self.block(block, ret),
             Expr::If(node) => self.if_value(node, span, ret, true),
             Expr::Closure(params, body) => self.ordinary_closure(params, body),
@@ -957,9 +1069,11 @@ impl<'a> Checker<'a> {
             if let Some(local) = self.locals.iter().rev().find_map(|frame| frame.get(name)) {
                 let ty = self.solver.instantiate(local.scheme.as_ref()?);
                 let (mutable, origin) = (local.mutable, local.span);
-                return self
-                    .reactive_read(&ty, mutable, span, origin)
-                    .then_some((ty, Some(origin)));
+                if !self.reactive_read(&ty, mutable, span, origin) {
+                    return None;
+                }
+                self.record_derived_read(origin);
+                return Some((ty, Some(origin)));
             }
         }
         match self.target(path, span) {
@@ -1044,11 +1158,16 @@ impl<'a> Checker<'a> {
                 function(vec![item.clone()], Ty::Pulse(Box::new(item)))
             }
             "ui::spawn" => function(vec![function(Vec::new(), Ty::Void)], Ty::Void),
+            "ui::show" => function(vec![Ty::Surface], Ty::Void),
+            "width" | "height" => Ty::Length,
             _ => return self.defer(span),
         })
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr], span: Span, ret: Option<&Ty>) -> Option<Ty> {
+        if matches!(callee, Expr::Ident(name) if name == "ambient") {
+            return self.read_ambient(args, span);
+        }
         if !self.derived_call_allowed(callee, span) {
             return None;
         }
@@ -1058,11 +1177,23 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         match target {
+            Some(Target::Builtin("ui::show")) => return self.show_surface(args, span, ret),
+            Some(Target::Symbol(id)) if self.surface_parameters.contains_key(&id.0) => {
+                return self.construct_surface(id, args, span, ret);
+            }
             Some(Target::Builtin("format")) => return self.check_format(args, Ty::Str, span, ret),
             Some(Target::Builtin("panic")) if args.len() > 1 => {
                 return self.check_format(args, Ty::Never, span, ret);
             }
             _ => {}
+        }
+        if !matches!(
+            target,
+            Some(
+                Target::Builtin("Some" | "None" | "Ok" | "Err" | "pulse") | Target::Variant { .. }
+            )
+        ) {
+            self.record_opaque_read();
         }
         let callable = match callee {
             Expr::Ident(name) => self.value(std::slice::from_ref(name), span),

@@ -28,3 +28,32 @@ mod source_map;
 pub use lesion::{Lesion, Severity};
 pub use renderer::Renderer;
 pub use source_map::{FileId, SourceMap, Span};
+
+/// Return the nearest candidate within two edits, breaking ties by name.
+#[must_use]
+pub fn nearby_name<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    candidates
+        .filter_map(|candidate| {
+            let distance = edit_distance(name, candidate);
+            (distance <= 2).then_some((distance, candidate))
+        })
+        .min()
+        .map(|(_, candidate)| candidate)
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right: Vec<_> = right.chars().collect();
+    let mut row: Vec<_> = (0..=right.len()).collect();
+    for (i, first) in left.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &second) in right.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (row[j] + 1)
+                .min(above + 1)
+                .min(diagonal + usize::from(first != second));
+            diagonal = above;
+        }
+    }
+    row[right.len()]
+}

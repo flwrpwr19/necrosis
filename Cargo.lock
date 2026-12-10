@@ -479,9 +479,12 @@ dependencies = [
  "necrosis_check",
  "necrosis_codegen",
  "necrosis_diags",
+ "necrosis_infer",
  "necrosis_ir",
+ "necrosis_react",
  "necrosis_resolve",
  "necrosis_syntax",
+ "necrosis_web",
  "tempfile",
  "toml",
 ]
@@ -517,6 +520,17 @@ name = "necrosis_motion"
 version = "0.1.0"
 
 [[package]]
+name = "necrosis_react"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_infer",
+ "necrosis_motion",
+ "necrosis_resolve",
+ "necrosis_syntax",
+]
+
+[[package]]
 name = "necrosis_resolve"
 version = "0.1.0"
 dependencies = [
@@ -532,6 +546,16 @@ dependencies = [
  "necrosis_diags",
  "proptest",
  "unicode-ident",
+]
+
+[[package]]
+name = "necrosis_web"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_react",
+ "necrosis_resolve",
+ "necrosis_syntax",
 ]
 
 [[package]]

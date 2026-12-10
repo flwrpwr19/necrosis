@@ -942,7 +942,11 @@ impl Parser {
                 let variant_start = self.current_span().start;
                 let name = self.expect_ident()?;
                 self.expect(TokenKind::Assign)?;
-                let value = self.parse_expr()?;
+                let value = if self.eat(TokenKind::LBrace) {
+                    Expr::Record(self.parse_record_fields()?)
+                } else {
+                    self.parse_expr()?
+                };
                 self.expect(TokenKind::Semi)?;
                 variants.push(TokenVariant {
                     name,

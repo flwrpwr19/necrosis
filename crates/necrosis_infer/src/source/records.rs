@@ -225,7 +225,11 @@ impl Checker<'_> {
         ret: Option<&Ty>,
     ) -> Option<Ty> {
         let base = self.expr(base, span, ret)?;
-        let normalized = self.solver.normalize(&base);
+        self.field_on_type(&base, name, span)
+    }
+
+    pub(super) fn field_on_type(&mut self, base: &Ty, name: &str, span: Span) -> Option<Ty> {
+        let normalized = self.solver.normalize(base);
         let mut base = &normalized;
         while let Ty::Ref { inner, .. } | Ty::Owned(inner) = base {
             base = inner;

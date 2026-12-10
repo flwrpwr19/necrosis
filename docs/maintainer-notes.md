@@ -39,6 +39,7 @@ Positive `.nc` fixtures live in `crates/necrosis_syntax/tests/cases/positive/` a
 | `W402` | Unreachable match arm |
 | `E403` | Derived expression uses effects or non-reactive mutable storage |
 | `E407` | Pulse write outside a UI event or spawn callback |
+| `E408` | Web entry or static web lowering error |
 | `E901` | CLI or filesystem error |
 | `E903` | Verification required for code generation is incomplete |
 | `E904` | Source construct cannot be lowered to MIR |

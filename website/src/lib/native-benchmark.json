@@ -1,0 +1,23 @@
+{
+  "system": "macOS 27.2.1 ARM64",
+  "rust": "rustc 1.75.0 (82e1608df 2023-12-21)",
+  "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "trials": 31,
+  "results": [
+    {
+      "name": "Necrosis 0.1.0",
+      "bytes": 90120,
+      "milliseconds": 2.15
+    },
+    {
+      "name": "C",
+      "bytes": 33464,
+      "milliseconds": 2.23
+    },
+    {
+      "name": "Rust",
+      "bytes": 373096,
+      "milliseconds": 2.32
+    }
+  ]
+}

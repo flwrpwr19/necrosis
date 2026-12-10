@@ -1,0 +1,53 @@
+<div class="motion" data-study>
+  <div class="motion-stage">
+    <span class="motion-preview">Browser motion study</span>
+    <div class="motion-orbit" aria-hidden="true"><span></span></div>
+  </div>
+  <div class="motion-toolbar" role="group" aria-label="Motion studies">
+    <button type="button" data-mode="suture" aria-pressed="true">Suture</button>
+    <button type="button" data-mode="hemorrhage" aria-pressed="false">Hemorrhage</button>
+    <button type="button" data-mode="bloom" aria-pressed="false">NecroticBloom</button>
+  </div>
+  <p class="motion-desc" aria-live="polite">A spring returns the pulse to rest.</p>
+</div>
+
+<script>
+  const studies = {
+    suture: { text: 'A spring returns the pulse to rest.', frames: [{ transform: 'scale(.72)' }, { transform: 'scale(1.1)', offset: .62 }, { transform: 'scale(1)' }], duration: 650 },
+    hemorrhage: {
+      text: 'A spill reveals the pulse through a moving mask.',
+      frames: [
+        { clipPath: 'ellipse(6% 5% at 34% 23%)', transform: 'scale(.91)' },
+        { clipPath: 'ellipse(54% 28% at 51% 48%)', transform: 'scale(1.16)', offset: .36 },
+        { clipPath: 'ellipse(84% 82% at 61% 64%)', transform: 'scale(1)' },
+      ],
+      duration: 1050,
+    },
+    bloom: {
+      text: 'A distorted outline opens around the pulse.',
+      frames: [
+        { transform: 'rotate(-26deg) scale(.58) skew(-9deg)', opacity: .28 },
+        { transform: 'rotate(19deg) scale(1.24) skew(7deg)', opacity: 1, offset: .65 },
+        { transform: 'rotate(0) scale(1) skew(0deg)', opacity: 1 },
+      ],
+      duration: 1300,
+    },
+  };
+  document.querySelectorAll<HTMLElement>('[data-study]').forEach((study) => {
+    const shape = study.querySelector('.motion-orbit');
+    const description = study.querySelector('.motion-desc');
+    const buttons = study.querySelectorAll<HTMLButtonElement>('[data-mode]');
+    let animation: Animation | undefined;
+    buttons.forEach((button) => button.addEventListener('click', () => {
+      const mode = button.dataset.mode as keyof typeof studies;
+      const selected = studies[mode];
+      if (!selected || !description) return;
+      buttons.forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
+      description.textContent = selected.text;
+      animation?.cancel();
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        animation = shape?.animate(selected.frames, { duration: selected.duration, easing: 'cubic-bezier(.2,.8,.3,1)' });
+      }
+    }));
+  });
+</script>

@@ -27,12 +27,54 @@ pub(crate) enum Command {
         /// Run the parser only.
         #[arg(long)]
         syntax_only: bool,
+        /// Print the typed surface invalidation plan.
+        #[arg(long, conflicts_with = "syntax_only")]
+        reactivity: bool,
     },
 
-    /// Compile a native executable.
+    /// Compile a native executable or a web document.
     Build {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Emit HTML and CSS, with WASM for supported interactive regions.
+        #[arg(long)]
+        web: bool,
+        /// Select a zero-argument surface as the web entry point.
+        #[arg(long, requires = "web")]
+        surface: Option<String>,
+    },
+
+    /// Watch a web surface and patch connected pages after source edits.
+    Watch {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Enable the web target.
+        #[arg(long, required = true)]
+        web: bool,
+        /// Select a zero-argument surface as the web entry point.
+        #[arg(long)]
+        surface: Option<String>,
+        /// Loopback port (zero selects an available port).
+        #[arg(long, default_value_t = 8917)]
+        port: u16,
+    },
+
+    /// Open a live browser preview of a web surface.
+    Preview {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Enable the web target.
+        #[arg(long, required = true)]
+        web: bool,
+        /// Select a zero-argument surface as the web entry point.
+        #[arg(long)]
+        surface: Option<String>,
+        /// Loopback port (zero selects an available port).
+        #[arg(long, default_value_t = 8917)]
+        port: u16,
+        /// Serve the preview without launching a browser.
+        #[arg(long)]
+        no_open: bool,
     },
 
     /// Compile and run a native executable.

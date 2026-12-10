@@ -1,0 +1,131 @@
+use necrosis_diags::Span;
+use necrosis_infer::{PulseDependency, PulseProjection};
+
+use crate::{site, RegionKind, SurfacePlan};
+
+/// Pending invalidations for one surface instance.
+pub struct Frame<'a> {
+    plan: &'a SurfacePlan,
+    pending: Update,
+    work: Vec<usize>,
+}
+
+/// The deduplicated region mask for one frame.
+pub struct Update {
+    mask: Vec<u64>,
+    layout_and_paint: bool,
+}
+
+impl Update {
+    fn empty(count: usize) -> Self {
+        Self {
+            mask: vec![0; count.div_ceil(64)],
+            layout_and_paint: false,
+        }
+    }
+
+    fn insert(&mut self, id: usize) -> bool {
+        let word = &mut self.mask[id / 64];
+        let bit = 1 << (id % 64);
+        let added = *word & bit == 0;
+        *word |= bit;
+        added
+    }
+
+    /// Dirty regions in source order. Derived values and local providers
+    /// precede their readers.
+    pub fn regions(&self) -> impl Iterator<Item = usize> + '_ {
+        self.mask.iter().enumerate().flat_map(|(word, &mask)| {
+            let mut bits = mask;
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                Some(word * 64 + bit)
+            })
+        })
+    }
+
+    /// Request one layout and one paint if the frame affected rendering.
+    #[must_use]
+    pub fn needs_layout_and_paint(&self) -> bool {
+        self.layout_and_paint
+    }
+}
+
+impl<'a> Frame<'a> {
+    pub(crate) fn new(plan: &'a SurfacePlan) -> Self {
+        Self {
+            plan,
+            pending: Update::empty(plan.regions.len()),
+            work: Vec::new(),
+        }
+    }
+
+    fn mark(&mut self, region: usize) {
+        if self.pending.insert(region) {
+            self.work.push(region);
+            self.pending.layout_and_paint |= matches!(
+                self.plan.regions[region].kind,
+                RegionKind::Element | RegionKind::Property | RegionKind::When
+            );
+        }
+    }
+
+    /// Add one pulse write. Writes may arrive repeatedly before a flush.
+    pub fn queue_pulse(&mut self, write: &PulseDependency) {
+        if let Some(inputs) = self.plan.pulse_inputs.get(&site(write.declaration)) {
+            for &(id, index) in inputs {
+                if overlaps(&self.plan.regions[id].pulses[index], write) {
+                    self.mark(id);
+                }
+            }
+        }
+        self.mark_opaque();
+    }
+
+    /// Signal that the inherited value of an ambient provider changed.
+    pub fn queue_ambient(&mut self, provider: Span) {
+        if let Some(readers) = self.plan.ambient_inputs.get(&site(provider)) {
+            for &id in readers {
+                self.mark(id);
+            }
+        }
+        self.mark_opaque();
+    }
+
+    pub(super) fn mark_opaque(&mut self) {
+        for &id in &self.plan.opaque {
+            self.mark(id);
+        }
+    }
+
+    pub(super) fn has_pending(&self) -> bool {
+        !self.work.is_empty()
+    }
+
+    /// Take all pending invalidations and propagate them once.
+    pub fn flush(&mut self) -> Update {
+        while let Some(id) = self.work.pop() {
+            for &reader in &self.plan.readers[id] {
+                self.mark(reader);
+            }
+        }
+        std::mem::replace(&mut self.pending, Update::empty(self.plan.regions.len()))
+    }
+}
+
+fn overlaps(read: &PulseDependency, write: &PulseDependency) -> bool {
+    use PulseProjection::{AnyIndex, Index, Slice};
+    for (read, write) in read.projections.iter().zip(&write.projections) {
+        match (read, write) {
+            (Slice, _) | (_, Slice) => return true,
+            (AnyIndex, Index(_)) | (Index(_), AnyIndex) => {}
+            _ if read == write => {}
+            _ => return false,
+        }
+    }
+    read.projections.len() == write.projections.len()
+}

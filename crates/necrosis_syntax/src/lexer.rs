@@ -152,11 +152,11 @@ fn keyword(text: &str) -> Option<TokenKind> {
         .map(|(_, kind)| *kind)
 }
 
-fn is_ident_start(c: char) -> bool {
+pub(crate) fn is_ident_start(c: char) -> bool {
     c == '_' || is_xid_start(c)
 }
 
-fn is_ident_continue(c: char) -> bool {
+pub(crate) fn is_ident_continue(c: char) -> bool {
     c == '_' || is_xid_continue(c)
 }
 

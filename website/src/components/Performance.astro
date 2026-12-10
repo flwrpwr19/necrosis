@@ -1,0 +1,51 @@
+---
+import benchmark from '../lib/native-benchmark.json';
+import { sitePath } from '../lib/paths';
+
+const charts = [
+  { title: 'Executable size', metric: 'bytes', format: (value: number) => (value / 1000).toFixed(1) + ' kB' },
+  { title: 'Process time', metric: 'milliseconds', format: (value: number) => value.toFixed(2) + ' ms' },
+] as const;
+const targets = [
+  ['120 fps', 'Native animation'],
+  ['< 8 ms', 'Native input to pixels, p95'],
+  ['< 16 ms', 'Native window startup'],
+  ['< 50 kB', 'Web island, gzip'],
+];
+---
+<section class="performance wrap" id="performance" aria-labelledby="performance-title">
+  <div class="performance-heading">
+    <div>
+      <h2 id="performance-title">Performance</h2>
+      <p>Native Hello World · macOS ARM64</p>
+    </div>
+    <a class="text-link" href={sitePath('docs/roadmap.html')}>Roadmap</a>
+  </div>
+  <div class="benchmark-charts">
+    {charts.map(({title, metric, format}) => {
+      const max = Math.max(...benchmark.results.map((result) => result[metric]));
+      return <figure class="benchmark-chart">
+        <figcaption>{title}</figcaption>
+        <dl>
+          {benchmark.results.map((result, index) => <div class:list={['benchmark-row', index === 0 && 'benchmark-primary']}>
+            <dt>{result.name}</dt>
+            <dd>{format(result[metric])}
+              <span class="benchmark-track" aria-hidden="true"><i style={{ width: (result[metric] / max * 100) + '%' }}></i></span>
+            </dd>
+          </div>)}
+        </dl>
+      </figure>;
+    })}
+  </div>
+  <details class="benchmark-method">
+    <summary>Benchmark method</summary>
+    <p>Each program prints the same line. All binaries were stripped with <code>strip -x</code>. C and Rust used optimization level 3. Time is the median of {benchmark.trials} launches per binary, with stdout discarded and the order rotated.</p>
+    <p>One machine, one console program. These results describe startup and file size for that workload.</p>
+    <p>{benchmark.system} · {benchmark.rust} · {benchmark.clang}</p>
+  </details>
+  <div class="performance-targets">
+    <h3>UI targets</h3>
+    <dl>{targets.map(([value, name]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+    <a class="text-link" href={sitePath('docs/specification.html#99-performance-targets')}>Performance specification</a>
+  </div>
+</section>

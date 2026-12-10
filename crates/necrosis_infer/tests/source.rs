@@ -1278,3 +1278,309 @@ fn concrete_graft_dispatch_reports_ambiguous_method_candidates() {
     assert_eq!(typed.lesions[0].code, "E212");
     assert_eq!(typed.lesions[0].reckoning.len(), 2);
 }
+
+#[test]
+fn expands_exported_style_shorthand_with_appearance_variants() {
+    use necrosis_syntax::{Expr, SurfaceItem, TomeItem};
+
+    let mut db = Database::default();
+    let app = FileId(0);
+    let theme = FileId(1);
+    db.set_source(
+        app,
+        r#"graft theme; surface View { Text("Label") style type.body }"#,
+    );
+    db.set_source(
+        theme,
+        r"expose token type.body: text_style = { size: 16px, weight: 400 } {
+        dark = { size: 18px, leading: 1.25 };
+    }",
+    );
+    let resolved = db.resolve(&[Module::new(app, ["app"]), Module::new(theme, ["theme"])]);
+    assert!(resolved.lesions.is_empty(), "{:?}", resolved.lesions);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(surface) = &resolved.tomes[0].1.tome.items[1].node else {
+        panic!("expected surface");
+    };
+    let SurfaceItem::Element(element) = &surface.body.items[0].node else {
+        panic!("expected widget");
+    };
+    let style = typed.element_style(element.span).expect("expanded style");
+    assert_eq!(
+        style.base.get("size"),
+        Some(&Expr::Length(16.0, "px".into()))
+    );
+    assert_eq!(style.base.get("weight"), Some(&Expr::Int(400)));
+    assert_eq!(
+        style.appearances["dark"].get("size"),
+        Some(&Expr::Length(18.0, "px".into()))
+    );
+    assert_eq!(
+        style.appearances["dark"].get("leading"),
+        Some(&Expr::Float(1.25))
+    );
+}
+
+#[test]
+fn records_direct_pulse_dependencies_by_binding_and_field() {
+    use necrosis_infer::PulseProjection;
+    use necrosis_syntax::{SurfaceItem, TomeItem};
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        tissue Counter { count: pulse[int], }
+        tissue Model { counter: Counter, }
+        surface Stats(model: Model, extra: pulse[int]) {
+            derived total: int = model.counter.count + model.counter.count + extra;
+            Text(text: "{{literal}} {model.counter.count} {extra} {total}")
+        }
+        "#,
+    );
+    let resolved = db.resolve(&[Module::new(file, ["app"])]);
+    assert!(resolved.lesions.is_empty(), "{:?}", resolved.lesions);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(surface) = &resolved.tomes[0].1.tome.items[2].node else {
+        panic!("expected Stats surface");
+    };
+    let [derived, text] = surface.body.items.as_slice() else {
+        panic!("expected a derived value and Text element");
+    };
+    assert!(matches!(derived.node, SurfaceItem::Derived(_)));
+    assert!(matches!(text.node, SurfaceItem::Element(_)));
+    for item in [derived, text] {
+        let dependencies = typed.pulse_dependencies(item.span);
+        assert_eq!(dependencies.len(), 2);
+        assert_eq!(dependencies[0].declaration, surface.params[0].span);
+        assert_eq!(
+            dependencies[0].projections,
+            [
+                PulseProjection::Field("counter".into()),
+                PulseProjection::Field("count".into())
+            ],
+        );
+        assert_eq!(dependencies[1].declaration, surface.params[1].span);
+        assert!(dependencies[1].projections.is_empty());
+    }
+}
+
+#[test]
+fn ambient_sources_keep_provider_sites_for_imported_children() {
+    use necrosis_syntax::{SurfaceItem, TomeItem};
+
+    let mut db = Database::default();
+    let app = FileId(0);
+    let components = FileId(1);
+    db.set_source(
+        app,
+        "graft components::Label;
+         surface Root {
+             ambient ink: int = 0 {
+                 ambient ink: color = #FFFFFF { Label() }
+             }
+             ambient ink: color = #111111 { Label() }
+         }",
+    );
+    db.set_source(
+        components,
+        "expose surface Label { derived color_value: color = ambient(ink); }",
+    );
+    let resolved = db.resolve(&[
+        Module::new(app, ["app"]),
+        Module::new(components, ["components"]),
+    ]);
+    assert!(resolved.lesions.is_empty(), "{:?}", resolved.lesions);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(root) = &resolved.tomes[0].1.tome.items[1].node else {
+        panic!("expected Root");
+    };
+    let [outer, second] = root.body.items.as_slice() else {
+        panic!("expected two outer providers");
+    };
+    let SurfaceItem::Ambient(outer) = &outer.node else {
+        panic!("expected an ambient provider");
+    };
+    let TomeItem::Expose(label) = &resolved.tomes[1].1.tome.items[0].node else {
+        panic!("expected an exported surface");
+    };
+    let TomeItem::Surface(label) = &label.node else {
+        panic!("expected Label");
+    };
+    let read = label.body.items[0].span;
+    assert_eq!(
+        typed.ambient_sources(read, "ink"),
+        [outer.body.items[0].span, second.span],
+    );
+}
+
+#[test]
+fn records_reactive_surface_sites_without_observing_callback_bodies() {
+    use necrosis_syntax::{SurfaceItem, TomeItem};
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        surface Label(text: str) { Text(text) }
+        surface View(count: pulse[int], flag: pulse[bool], ink: pulse[color], label: pulse[str]) {
+            derived visible: bool = count > 0;
+            derived enabled: bool = visible && flag;
+            when enabled {
+                Button(label, disabled: flag, on_press: rite() { count = count + 1; })
+                Label(label)
+                ambient shade: color = ink {
+                    Text("{visible}") { color: ambient(shade) }
+                }
+            }
+        }
+        "#,
+    );
+    let resolved = db.resolve(&[Module::new(file, ["app"])]);
+    assert!(resolved.lesions.is_empty(), "{:?}", resolved.lesions);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(surface) = &resolved.tomes[0].1.tome.items[1].node else {
+        panic!("expected View");
+    };
+    let [visible, enabled, guard] = surface.body.items.as_slice() else {
+        panic!("expected two derived values and a when region");
+    };
+    let SurfaceItem::When(region) = &guard.node else {
+        panic!("expected when");
+    };
+    let [button, child, provider] = region.body.items.as_slice() else {
+        panic!("expected a button, child surface, and provider");
+    };
+    let SurfaceItem::Ambient(ambient) = &provider.node else {
+        panic!("expected ambient");
+    };
+    let text = &ambient.body.items[0];
+    let SurfaceItem::Element(element) = &text.node else {
+        panic!("expected Text");
+    };
+    let color = element.body.as_ref().unwrap().items[0].span;
+
+    assert_eq!(typed.derived_dependencies(enabled.span), [visible.span]);
+    assert_eq!(typed.derived_dependencies(guard.span), [enabled.span]);
+    assert_eq!(typed.derived_dependencies(text.span), [visible.span]);
+    assert_eq!(typed.ambient_dependencies(color), [provider.span]);
+    for (site, parameters) in [
+        (visible.span, vec![0]),
+        (enabled.span, vec![1]),
+        (button.span, vec![3, 1]),
+        (child.span, vec![3]),
+        (provider.span, vec![2]),
+    ] {
+        let declarations: Vec<_> = typed
+            .pulse_dependencies(site)
+            .iter()
+            .map(|read| read.declaration)
+            .collect();
+        let expected: Vec<_> = parameters.iter().map(|&i| surface.params[i].span).collect();
+        assert_eq!(declarations, expected);
+    }
+}
+
+#[test]
+fn records_pulse_fields_read_through_ambient_providers() {
+    use necrosis_syntax::TomeItem;
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        "tissue Theme { ink: pulse[color], }
+         surface Label { Text(\"Label\") { color: ambient(theme).ink } }
+         surface Root(theme: Theme) { ambient theme: Theme = theme { Label() } }",
+    );
+    let resolved = db.resolve(&[Module::new(file, ["app"])]);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(label) = &resolved.tomes[0].1.tome.items[1].node else {
+        panic!("expected Label");
+    };
+    let TomeItem::Surface(root) = &resolved.tomes[0].1.tome.items[2].node else {
+        panic!("expected Root");
+    };
+    let necrosis_syntax::SurfaceItem::Element(text) = &label.body.items[0].node else {
+        panic!("expected Text");
+    };
+    let color = text.body.as_ref().unwrap().items[0].span;
+    let provider = root.body.items[0].span;
+    assert_eq!(typed.ambient_dependencies(color), [provider]);
+    assert_eq!(
+        typed.pulse_dependencies(color),
+        [necrosis_infer::PulseDependency {
+            declaration: provider,
+            projections: vec![necrosis_infer::PulseProjection::Field("ink".into())],
+        }],
+    );
+}
+
+#[test]
+fn records_fixed_and_runtime_pulse_indexes_in_path_order() {
+    use necrosis_infer::{PulseDependency, PulseProjection};
+    use necrosis_syntax::TomeItem;
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        "tissue Counter { value: pulse[int], }
+         tissue Model { counters: [Counter; 2], }
+         surface Panel(model: Model, selected: pulse[int]) {
+             derived fixed: int = model.counters[0].value + model.counters[1].value;
+             derived active: int = model.counters[selected].value + model.counters[selected].value;
+             derived sliced: int = model.counters[0..2][0].value;
+         }",
+    );
+    let resolved = db.resolve(&[Module::new(file, ["app"])]);
+    let typed = infer(&resolved);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    let TomeItem::Surface(panel) = &resolved.tomes[0].1.tome.items[2].node else {
+        panic!("expected Panel");
+    };
+    let counter = |index| PulseDependency {
+        declaration: panel.params[0].span,
+        projections: vec![
+            PulseProjection::Field("counters".into()),
+            index,
+            PulseProjection::Field("value".into()),
+        ],
+    };
+    assert_eq!(
+        typed.pulse_dependencies(panel.body.items[0].span),
+        [
+            counter(PulseProjection::Index(0)),
+            counter(PulseProjection::Index(1)),
+        ],
+    );
+    assert_eq!(
+        typed.pulse_dependencies(panel.body.items[1].span),
+        [
+            PulseDependency {
+                declaration: panel.params[1].span,
+                projections: vec![],
+            },
+            counter(PulseProjection::AnyIndex),
+        ],
+    );
+    assert_eq!(
+        typed.pulse_dependencies(panel.body.items[2].span),
+        [PulseDependency {
+            declaration: panel.params[0].span,
+            projections: vec![
+                PulseProjection::Field("counters".into()),
+                PulseProjection::Slice,
+                PulseProjection::Index(0),
+                PulseProjection::Field("value".into()),
+            ],
+        }],
+    );
+}

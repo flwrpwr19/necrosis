@@ -18,14 +18,7 @@ pub(crate) fn load(project: &Path) -> io::Result<Binary> {
     if !project.is_dir() {
         return Ok(Binary::default());
     }
-    let file = project.join("Necrosis.toml");
-    let manifest = match fs::read_to_string(&file) {
-        Ok(text) => text
-            .parse::<Table>()
-            .map_err(|error| invalid(&file, error))?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Binary::default()),
-        Err(error) => return Err(at_path(&file, &error)),
-    };
+    let (file, manifest) = read(project)?;
     let project_settings = settings(manifest.get("project"), "project", &file)?;
     let name = string(
         project_settings.and_then(|table| table.get("name")),
@@ -83,6 +76,32 @@ pub(crate) fn load(project: &Path) -> io::Result<Binary> {
         source,
         c_sources,
     })
+}
+
+pub(super) fn load_web(root: &Path) -> io::Result<necrosis_web::Options> {
+    let (file, manifest) = read(root)?;
+    let web = settings(manifest.get("web"), "web", &file)?;
+    let media_query_fallback = match web.and_then(|table| table.get("media-query-fallback")) {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid(&file, "web.media-query-fallback must be a boolean"))?,
+        None => false,
+    };
+    Ok(necrosis_web::Options {
+        media_query_fallback,
+    })
+}
+
+fn read(root: &Path) -> io::Result<(PathBuf, Table)> {
+    let file = root.join("Necrosis.toml");
+    let table = match fs::read_to_string(&file) {
+        Ok(text) => text
+            .parse::<Table>()
+            .map_err(|error| invalid(&file, error))?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Table::new(),
+        Err(error) => return Err(at_path(&file, &error)),
+    };
+    Ok((file, table))
 }
 
 fn source_path(

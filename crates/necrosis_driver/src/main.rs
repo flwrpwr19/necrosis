@@ -18,21 +18,45 @@ fn main() -> ExitCode {
     let color = !cli.no_color && io::stdout().is_terminal();
     let result = match cli.command {
         Command::New { dir } => cmd::new::scaffold(&dir).map(|()| true),
-        Command::Check { path, syntax_only } => check(
+        Command::Check {
+            path,
+            syntax_only,
+            reactivity,
+        } => check(
             &path,
             color,
             if syntax_only {
                 Mode::Syntax
+            } else if reactivity {
+                Mode::Reactivity
             } else {
                 Mode::Semantic
             },
         )
         .map(|checked| checked.success),
-        Command::Build { path } => cmd::build::compile(
+        Command::Build {
+            path,
+            web: true,
+            surface,
+        } => cmd::web::compile(&path, surface.as_deref(), color),
+        Command::Build { path, .. } => cmd::build::compile(
             &path,
             color,
             std::env::var_os("NECROSIS_DUMP_MIR").is_some_and(|value| value == "1"),
         ),
+        Command::Watch {
+            path,
+            surface,
+            port,
+            ..
+        } => cmd::watch::serve(&path, surface.as_deref(), color, port, false).map(|()| true),
+        Command::Preview {
+            path,
+            surface,
+            port,
+            no_open,
+            ..
+        } => cmd::watch::serve(&path, surface.as_deref(), color, port, !no_open).map(|()| true),
         Command::Run { path } => return finish(cmd::build::run(&path, color)),
         Command::Test { path, lib } => cmd::build::cultures(&path, color, lib),
         Command::Clean => cmd::clean().map(|()| true),

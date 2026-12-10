@@ -1,11 +1,13 @@
 //! Lexical lookup and AST traversal within one tome.
 
+mod design_tokens;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::{FileId, Span};
 use necrosis_syntax::{
-    Block, Expr, FossilDecl, GenericParam, IfExpr, MatchExpr, Param, Pattern, RiteDecl, Stmt,
-    SurfaceBody, SurfaceItem, Tome, TomeItem, Type, VesselDecl,
+    interpolation_paths, Block, Expr, FossilDecl, GenericParam, IfExpr, MatchExpr, Param, Pattern,
+    RiteDecl, Stmt, SurfaceBody, SurfaceItem, Tome, TomeItem, Type, VesselDecl,
 };
 
 use crate::query::SymbolKind;
@@ -77,10 +79,13 @@ impl<'a> Scope<'a> {
         self.lookup_with_fallback(path, span, None);
     }
 
-    fn lookup_with_fallback(&mut self, path: &[String], span: Span, fallback: Option<Target>) {
-        let Some((first, rest)) = path.split_first() else {
-            return;
-        };
+    fn lookup_with_fallback(
+        &mut self,
+        path: &[String],
+        span: Span,
+        fallback: Option<Target>,
+    ) -> Option<Target> {
+        let (first, rest) = path.split_first()?;
         let local = self
             .frames
             .iter()
@@ -100,7 +105,7 @@ impl<'a> Scope<'a> {
                     )
                 {
                     self.early(first, span, definition.span);
-                    return;
+                    return None;
                 }
             }
             binding.target
@@ -112,24 +117,30 @@ impl<'a> Scope<'a> {
                 .copied()
         }) {
             self.early(first, span, declaration);
-            return;
+            return None;
         } else if let Some(builtin) = self.builtin(first).or(fallback) {
             builtin
         } else {
             missing(self.result, path, span, None);
-            return;
+            return None;
         };
 
         let target = rest.iter().try_fold(target, |target, part| {
             member(self.tables, self.result, target, part)
         });
         match target {
-            Ok(target) => self.result.references.push(Reference {
-                path: path.to_vec(),
-                span,
-                target,
-            }),
-            Err(private) => missing(self.result, path, span, private),
+            Ok(target) => {
+                self.result.references.push(Reference {
+                    path: path.to_vec(),
+                    span,
+                    target,
+                });
+                Some(target)
+            }
+            Err(private) => {
+                missing(self.result, path, span, private);
+                None
+            }
         }
     }
 
@@ -463,6 +474,19 @@ impl<'a> Scope<'a> {
     }
 
     fn expr(&mut self, node: &Expr, span: Span) {
+        if let Expr::Call(callee, _) = node {
+            if matches!(callee.as_ref(), Expr::Ident(name) if name == "ambient") {
+                // The argument names a provider, not a lexical vessel.
+                self.expr(callee, span);
+                return;
+            }
+        }
+        if let Expr::Field(..) = node {
+            if let Some(name) = node.design_token_name() {
+                self.design_token(&name, span);
+                return;
+            }
+        }
         match node {
             Expr::Ident(name) => self.name(name, span),
             Expr::Path(path) => self.lookup(path, span),
@@ -524,13 +548,19 @@ impl<'a> Scope<'a> {
                 match &item.node {
                     SurfaceItem::Property(prop) => scope.expr(&prop.value, item.span),
                     SurfaceItem::Element(el) => {
-                        scope.lookup_with_fallback(
+                        let target = scope.lookup_with_fallback(
                             std::slice::from_ref(&el.name),
                             item.span,
                             builtin_member("ui", &el.name),
                         );
                         for arg in &el.args {
                             scope.expr(arg, item.span);
+                        }
+                        if target == Some(Target::Builtin("Text")) {
+                            scope.text_interpolation(&el.args, item.span);
+                        }
+                        if let Some(style) = &el.style {
+                            scope.design_token(&style.join("."), el.span);
                         }
                         if let Some(body) = &el.body {
                             scope.surface(body);
@@ -548,10 +578,7 @@ impl<'a> Scope<'a> {
                     SurfaceItem::Ambient(node) => {
                         scope.ty(&node.ty, item.span);
                         scope.expr(&node.value, item.span);
-                        scope.nested(|scope| {
-                            scope.bind(&node.name, item.span);
-                            scope.surface(&node.body);
-                        });
+                        scope.surface(&node.body);
                     }
                     SurfaceItem::When(node) => {
                         scope.nested_with_builtins(&["width", "height"], |scope| {
@@ -562,6 +589,23 @@ impl<'a> Scope<'a> {
                 }
             }
         });
+    }
+
+    fn text_interpolation(&mut self, args: &[Expr], span: Span) {
+        let text = args.iter().find_map(|arg| match arg {
+            Expr::NamedArgument(name, value) => (name == "text").then_some(value.as_ref()),
+            _ => Some(arg),
+        });
+        if let Some(Expr::Str(template)) = text {
+            if let Ok(paths) = interpolation_paths(template) {
+                let mut resolved = BTreeSet::new();
+                for path in paths {
+                    if resolved.insert(path[0]) {
+                        self.name(path[0], span);
+                    }
+                }
+            }
+        }
     }
 }
 

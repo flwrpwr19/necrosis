@@ -1,0 +1,14 @@
+[package]
+name = "necrosis_react"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_infer = { path = "../necrosis_infer" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_syntax = { path = "../necrosis_syntax" }
+necrosis_motion = { path = "../necrosis_motion" }

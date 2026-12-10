@@ -1,0 +1,17 @@
+import { defineConfig } from 'astro/config';
+import { unified } from '@astrojs/markdown-remark';
+import { fileURLToPath } from 'node:url';
+import necrosis from './src/lib/necrosis-grammar.mjs';
+import { referenceSections } from './src/lib/reference-sections.mjs';
+
+export default defineConfig({
+  output: 'static',
+  base: process.env.NECROSIS_SITE_BASE || '/',
+  build: { format: 'file' },
+  markdown: {
+    processor: unified({ remarkPlugins: [referenceSections] }),
+    shikiConfig: { theme: 'dark-plus', langs: [necrosis] },
+  },
+  vite: { server: { fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] } } },
+  devToolbar: { enabled: false },
+});

@@ -29,30 +29,32 @@ impl Report {
     }
 }
 
-/// One resolved program and its corresponding inference results, verified
-/// through ownership analysis. Keeping the original AST alive preserves the
-/// identity of expressions used in inference lookups.
+/// Checked source with its typed expressions and coverage report.
 #[derive(Debug)]
-pub struct VerifiedProgram {
-    resolved: Arc<Resolved>,
-    inferred: Inferred,
-    report: Report,
+pub struct Analysis {
+    pub resolved: Arc<Resolved>,
+    pub inferred: Inferred,
+    pub report: Report,
 }
+
+/// One analyzed program with complete type and ownership coverage.
+#[derive(Debug)]
+pub struct VerifiedProgram(Analysis);
 
 impl VerifiedProgram {
     #[must_use]
     pub fn resolved(&self) -> &Resolved {
-        &self.resolved
+        &self.0.resolved
     }
 
     #[must_use]
     pub fn inferred(&self) -> &Inferred {
-        &self.inferred
+        &self.0.inferred
     }
 
     #[must_use]
     pub fn report(&self) -> &Report {
-        &self.report
+        &self.0.report
     }
 }
 
@@ -60,7 +62,7 @@ impl VerifiedProgram {
 /// the first stage with errors to avoid diagnosing dependent constructs twice.
 #[must_use]
 pub fn check(db: &mut Database, modules: &[Module]) -> Report {
-    match verify(db, modules) {
+    match analyze(db, modules) {
         Ok(program) => program.report,
         Err(report) => report,
     }
@@ -73,6 +75,20 @@ pub fn check(db: &mut Database, modules: &[Module]) -> Report {
 /// Returns the semantic report if a source is missing or any stage reports
 /// an error or defers work.
 pub fn verify(db: &mut Database, modules: &[Module]) -> Result<VerifiedProgram, Report> {
+    let analysis = analyze(db, modules)?;
+    if !analysis.report.deferred_types.is_empty() || !analysis.report.deferred_ownership.is_empty()
+    {
+        return Err(analysis.report);
+    }
+    Ok(VerifiedProgram(analysis))
+}
+
+/// Check a project and retain its resolved and typed inputs, including partial coverage.
+///
+/// # Errors
+///
+/// Returns the semantic report if a source is missing or a stage reports an error.
+pub fn analyze(db: &mut Database, modules: &[Module]) -> Result<Analysis, Report> {
     let mut syntax = Report::default();
     for module in modules {
         if let Some(parsed) = db.parse(module.file) {
@@ -102,13 +118,10 @@ pub fn verify(db: &mut Database, modules: &[Module]) -> Result<VerifiedProgram, 
     report.deferred_types.clone_from(&inferred.deferred);
     report.deferred_ownership = ownership.deferred;
     sort_lesions(&mut report.lesions);
-    if report.has_errors()
-        || !report.deferred_types.is_empty()
-        || !report.deferred_ownership.is_empty()
-    {
+    if report.has_errors() {
         return Err(report);
     }
-    Ok(VerifiedProgram {
+    Ok(Analysis {
         resolved,
         inferred,
         report,

@@ -31,6 +31,7 @@ pub enum Ty {
     Length,
     Duration,
     TextStyle,
+    Surface,
     Tuple(Vec<Self>),
     Array(Box<Self>, u64),
     Slice(Box<Self>),
@@ -140,6 +141,7 @@ impl std::fmt::Display for Ty {
             Self::Length => f.write_str("length"),
             Self::Duration => f.write_str("duration"),
             Self::TextStyle => f.write_str("text_style"),
+            Self::Surface => f.write_str("surface"),
             Self::Tuple(items) => {
                 f.write_str("(")?;
                 display_types(f, items)?;

@@ -673,7 +673,7 @@ surface Stats(model: Counter) {
 
 - `derived` values re-evaluate only when a pulse they read changes. Their dependencies are computed by the compiler, not declared by hand.
 - A `derived` initializer may read pulses and immutable values. Writes, exclusive borrows, and calls without verified read-only effects are rejected.
-- String interpolation in `Text` counts as a pulse read and is tracked like any other.
+- A string literal passed as the text argument to `Text` can interpolate a binding or dotted field path, such as `{doubled}` or `{model.count}`. Use `{{` and `}}` for literal braces. Pulse reads inside these placeholders are tracked.
 - Pulse writes invalidate dependents immediately; within a frame, writes are coalesced (one layout, one paint).
 - `pulse` is the one interior-mutable tissue. It is UI-affinity: pulses may only be written from the UI thread (or from work explicitly spawned onto it). This keeps the borrow checker unchanged.
 
@@ -686,6 +686,8 @@ analysis belong to the surface backend.
 ### 9.3 Ambient (Scoped Context)
 
 `ambient` is a typed, scoped environment — the mechanism for themes, locales, and injected services. Provide it on a region; read it anywhere below.
+
+A child surface inherits the providers in scope at its use site. A closer provider with the same name shadows the inherited one. Each ambient read must have a provider of the same type on every construction path. A surface constructed independently, such as by `ui::show(Label)`, starts with an empty ambient scope.
 
 ```necrosis
 // Providing — every nested surface can read it
@@ -725,6 +727,7 @@ Rules:
 - Style properties and element arguments may reference any in-scope token via `token.path`. Unresolved token → lesion.
 - Hard-coded raw values where a token exists are autopsy warnings (Section 9.7).
 - Tokens form the design system of a project; `expose token` publishes a reusable theme tome.
+- Import a theme tome with `graft theme;` to make its exported tokens available. A token declared in the current tome takes precedence. If two imported theme tomes expose the same path, the compiler reports both declarations. The bundled `std::theme` supplies defaults for paths with no project declaration.
 
 ### 9.5 Styling
 
@@ -789,7 +792,7 @@ Web strategy: content sites must remain indexable, accessible, and fast on low-e
 | Cold start, hello window | < 16 ms |
 | Web island payload (gzipped) | < 50 KB |
 
-GPUI-class native rendering and Makepad-class iGPU behavior are the reference points; these numbers are release gates, not aspirations.
+The first three metrics gate the Phase 5 native UI release. GPUI-class native rendering and Makepad-class iGPU behavior are the reference points. The island payload budget gates the Phase 4 web release. Browser presentation and latency measurements establish a baseline for the native showcase.
 
 ### 9.10 Transfusion (Hot Reload)
 
@@ -815,6 +818,25 @@ The initial library includes layout, text, input, buttons, lists, dialogs,
 overlays, and scroll containers. The same component contracts cover keyboard
 and pointer input, focus, disabled states, and accessible names.
 
+Use `List { ... }` for an unordered list or `List(ordered: true) { ... }`
+for an ordered list. Each visible child becomes a list item and can contain a
+surface or a layout. `Input(label: "Specimen name")` renders a named text
+field, and `Button("Archive", disabled: true)` renders a disabled button.
+
+```necrosis
+Dialog("Specimen details", trigger: "View specimen", dismiss: "Done") {
+    Input(label: "Inventory identifier")
+}
+```
+
+On the web, `Dialog` renders a titled native modal with an opener and a
+dismiss button. Opening moves focus inside and makes the rest of the page
+inert. Escape or the dismiss button closes the dialog and returns focus to the
+opener. The generated controls use HTML Invoker Commands, supported from
+Chrome and Edge 135, Firefox 144, and Safari 26.2. Browser conformance sends
+keyboard input through Chromium and inspects its accessibility tree for
+list items, named controls, modal state, and the hidden background.
+
 `std::ui::anatomy` bundles the official Grid Rot components, motion presets,
 and examples for a mature audience. Give its public API a dark, graphic
 medical vocabulary. Keep ordinary semantic roles and developer-provided
@@ -833,6 +855,12 @@ Provisional anatomy names for the first showcase:
 | `Incision` | Clipped reveal between views |
 | `Hemorrhage` | Masked spill effect for an accent or transition |
 | `NecroticBloom` | Layered opacity and distortion effect for a reveal |
+
+The bundled web tome includes `Cavity(title, body) { ... }` for themed
+content and nested surfaces, `Field(label, placeholder)` for a themed text
+field, `Clamp(label, disabled, action)` for a themed button with a
+`fn() -> void` callback, and `Membrane(title, body, trigger, dismiss)` for a
+themed text dialog. The `demo/phase4-anatomy.nc` example uses all four.
 
 ### 9.13 Motion
 
@@ -1413,7 +1441,7 @@ Property names inside `surface_item` resolve against the property table of the e
 4. **Async:** Include `async`/`await` in v0.1 or defer? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
 5. **FFI:** C ABI compatibility from day one? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
 6. **Macros:** Hygienic macro system or defer? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
-7. **Cross-compile:** Initial targets: Linux x64, macOS ARM64, Windows x64? — **Resolved (0.3): see necrosis-plan-v0.1.md Resolution Log.**
+7. **Cross-compile:** macOS ARM64 and Linux x64 are the first native targets. WebAssembly follows for the web backend. Windows x64 support starts after the self-hosted Necrosis compiler passes the source bootstrap and Rust retirement gates. See the roadmap resolution log.
 8. **Text input & IME:** Editing-grade text field with IME support on the native GPU backend — Phase 5 scope or deferred?
 9. **Motion syntax:** The launch contract is defined in §9.13. The property and timeline syntax still needs design and prototype validation.
 10. **WebGPU canvas backend:** Timeline for the pixel-identical web target alongside the DOM/CSS emitter?

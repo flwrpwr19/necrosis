@@ -93,6 +93,7 @@ pub fn lower(program: &VerifiedProgram) -> Result<Program, LowerError> {
                 TomeItem::GraftStmt(_)
                 | TomeItem::Graft(_)
                 | TomeItem::TypeAlias(_)
+                | TomeItem::Token(_)
                 | TomeItem::Tissue(_)
                 | TomeItem::Enum(_)
                 | TomeItem::DeriveCopy(_) => {}

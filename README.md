@@ -20,6 +20,57 @@ tomes and resolve imports between them. In a project directory, `src/util/math.n
 is available as `util::math`. The checker reports when some type or ownership
 analysis is deferred. Use `check --syntax-only` to run the parser alone.
 
+Use `check --reactivity` to inspect a surface's pulse reads, derived values,
+ambient providers, and render regions. The counter fixture exercises the plan.
+
+```sh
+./target/debug/necrosis check --reactivity crates/necrosis_syntax/tests/cases/positive/counter.nc
+```
+
+Compile a static surface to HTML and CSS with the web target.
+
+```sh
+./target/debug/necrosis build --web demo/phase4-static.nc
+```
+
+Open `demo/target/web/index.html`. The web target accepts a `main` with one
+`ui::show` call or a zero-argument root selected with `--surface NAME`.
+It renders initial pulse values. Button callbacks that write integer pulses
+can use scalar locals, branches, and loops, and ship as small WASM modules.
+Text bindings support derived integers, Booleans, and live strings composed
+from literals, conditional expressions, and `fmt::format`. Supported Boolean
+expressions can also update `disabled` on buttons and inputs.
+
+Reactive `when` blocks can show or hide child elements in place and toggle
+supported styles on the enclosing element. Hidden inputs retain their values.
+
+Use `necrosis preview --web demo/phase4-anatomy.nc` to open a live preview
+of the bundled anatomy surfaces. Add `--no-open` to serve without launching
+a browser. Use `necrosis watch --web` to serve a loopback preview that updates
+after edits. For a live counter, pass
+`crates/necrosis_syntax/tests/cases/positive/counter.nc` instead. Surface swaps
+preserve identifiable integer pulse state and compatible, unchanged DOM nodes.
+Use `necrosis preview --web demo/motion/showcase.nc` to try the spring,
+staggered keyframes, and layout transitions.
+`node scripts/web-motion.mjs --display` runs the visible Chromium benchmark
+and reports compositor presentation rate and input-to-presentation latency.
+
+To support browsers with CSS media queries and feature queries but without
+container queries, add this to `Necrosis.toml` beside the source or at the
+project root. Viewport-width conditions get a media-query fallback.
+Component-relative conditions use container queries.
+
+```toml
+[web]
+media-query-fallback = true
+```
+
+Run `node scripts/web-audit.mjs` with Node 22.19 or newer and Chrome to audit
+the static, anatomy, and motion demos. CI requires script-free output for the
+static demo and Lighthouse scores of at least 95 for performance and 100 for
+accessibility and best practices on all three. Reports are written to
+`target/web-lighthouse-*.json`.
+
 `build` and `run` require complete semantic checking. On macOS ARM64
 and Linux x64, `build` uses Cranelift and a system C compiler to create
 an executable under `target/debug`. `run` builds it and returns its exit
@@ -51,5 +102,6 @@ cargo bench --locked -p necrosis_check --bench check
 
 - [Language specification](necrosis-spec-v0.3.md)
 - [Roadmap](necrosis-plan-v0.1.md)
+- [Website development](website/README.md)
 - [Maintainer notes](docs/maintainer-notes.md)
 - [Phase 1 check benchmark](docs/perf/phase1.md)

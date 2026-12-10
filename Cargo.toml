@@ -11,6 +11,8 @@ members = [
     "crates/necrosis_ir",
     "crates/necrosis_codegen",
     "crates/necrosis_motion",
+    "crates/necrosis_react",
+    "crates/necrosis_web",
     "crates/necrosis_driver",
 ]
 

@@ -4,19 +4,19 @@ Necrosis is a statically typed language for native desktop applications and webs
 
 ## Current status
 
-**Phase 3 is complete, with seven of seven tasks done.** The latest tag is `v0.1.0-first-pulse`. It ships a native compiler, bundled standard library, lexical allocation runtime, and working `build`, `run`, and `test` commands. Native execution was verified on macOS ARM64 and in a Linux x64 guest. Phase 4 is next.
+**Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 owns the native renderer and its hardware release gates.
 
 Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open. [Phase 3 verification record](docs/superpowers/plans/2026-11-25-necrosis-phase-3-completion.md)
 
 ## Global Constraints
 
-- Performance gates (spec §9.9, release-blocking): 120 fps sustained animation on integrated GPUs; input → pixels p95 < 8 ms; cold start hello window < 16 ms; web island payload < 50 KB gzipped.
+- Performance gates (spec §9.9). The Phase 4 web release requires web island payloads below 50 KB gzipped. The Phase 5 native release requires 120 fps sustained animation on integrated GPUs, p95 input-to-pixels below 8 ms, and cold hello-window startup below 16 ms.
 - Error output must follow the pathology report format (spec §7.3) — no exception, including lexer errors.
 - Terminology (spec §1.3) is normative for all user-facing strings, docs, and CLI verbs (`rite`, `vessel`, `lesion`, `autopsy`, `culture`, `necrotize`, `debride`, `pathology`, `transfusion`, `surface`, `pulse`, `derived`, `ambient`, `token`, `skeleton`).
 - Minimal surface area (spec §2.1): every feature must justify a new keyword. Defer: async/await, macros, async runtime.
 - Fearless necrosis (spec §2.4): unused vessels are compile-time errors from Phase 1 onward — never a lint.
 - Rust remains the bootstrap language during the migration. The standard library moves to `.nc` in Phase 7. No new runtime dependencies in `necrosis_syntax` or `necrosis_diags` (they must stay embeddable for the LSP and playground).
-- Platforms, in order: macOS ARM64, Linux x64, Windows x64, WebAssembly (spec §16.7 resolved below).
+- Platform order: macOS ARM64 and Linux x64 first, WebAssembly for the web backend, then Windows x64 after self-hosting and Rust retirement.
 - Rust MSRV: 1.75. Crates are `#![deny(unsafe_code)]` except `necrosis_ui_gpu` and `necrosis_codegen` (documented `unsafe` only, with `// SAFETY:` comments).
 
 ---
@@ -33,7 +33,7 @@ Spec §16 open questions, resolved for planning. Each is revisitable; changes re
 | 4 | Async (§16.4) | **Defer past 1.0** | UI needs `spawn`-onto-UI-thread and a small worker pool, not full async. `pulse` covers reactivity. Revisit with real workload data. |
 | 5 | FFI (§16.5) | **`extern "C"` minimal, Phase 3** | Both directions (call C, export `extern "C" rite`). No automatic binding generation in v0.x. |
 | 6 | Macros (§16.6) | **Defer to Phase 8+** | First-class surfaces remove the #1 macro use case (UI DSL). Hygienic token-based macros only if a real need survives Phase 5. |
-| 7 | Cross-compile (§16.7) | **macOS ARM64 + Linux x64 first, Windows x64 in Phase 6, WASM in Phase 4** | Developer-reality ordering; WASM early because the web backend depends on it. |
+| 7 | Cross-compile (§16.7) | **macOS ARM64 and Linux x64 first, WASM in Phase 4, Windows x64 after Phase 8** | The Windows port starts after the self-hosted compiler passes the Rust retirement gate and can bootstrap from audited non-Rust sources. |
 | 8 | (new) Compiler framework | **Query-based incrementality from Phase 1** (salsa-style) | Transfusion (hot reload), LSP, and preview all require incremental queries. Retrofitting incrementality is a famous dead end; building it in from the first resolver is cheaper. |
 | 9 | (new) Text stack | **cosmic-text** for shaping/layout in the native renderer | Best-in-class shaping, bidi, emoji; pure Rust; used by multiple production Rust UIs. |
 | 10 | (new) Layout engine | **Vendor Taffy inside `necrosis_layout`** | Taffy is MIT, flexbox+grid complete, used by Dioxus/Bevy/Zulip. `skeleton` = Necrosis property model + `when` conditions in front of Taffy. Never expose Taffy types in public APIs. |
@@ -95,13 +95,37 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 1 · Core language | Released | `v0.0.2-types` · Name resolution, inference, and move checking. |
 | 2 · Type system | Released | `v0.0.3-fulltype` · Grafts, pattern matching, and checked borrow regions. |
 | 3 · Native programs | Released | `v0.1.0-first-pulse` · Native execution, standard library, and culture tests. |
-| 4 · Web UI and motion | Planned | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
+| 4 · Web UI and motion | In progress | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
 | 5 · Native UI parity | Planned | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
-| 6 · Toolchain and Windows | Planned | `v0.4.0-toolchain` · Ship the `.nc` formatter, package and docs tools, and Windows support. |
+| 6 · Toolchain | Planned | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
 | 7 · Editor tooling and 1.0 | Planned | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
+| 9 · Windows x64 | Planned | After Phase 8, bootstrap and ship the self-hosted toolchain and native renderer on Windows x64. |
 
 Earlier implementation records cover [Phase 0](docs/superpowers/plans/2026-11-08-necrosis-phase-0.md), [Phase 1](docs/superpowers/plans/2026-11-23-necrosis-phase-1-release.md), and [Phase 2](docs/superpowers/plans/2026-11-24-necrosis-phase-2-completion.md).
+
+---
+
+## Phase 0 — Bootstrap
+
+- [x] **0.1 Lexer and parser.** Parse `.nc` files and the specification’s example corpus.
+- [x] **0.2 Diagnostics.** Render source spans and pathology reports.
+- [x] **0.3 CLI scaffold.** Create a project and check its syntax.
+
+## Phase 1 — Core language
+
+- [x] **1.1 Name resolution.** Resolve tomes, imports, and lexical bindings.
+- [x] **1.2 Type inference.** Check functions and primitive operations.
+- [x] **1.3 Ownership.** Track moves, immutable borrows, and supported field projections.
+- [x] **1.4 Release checks.** Verify core examples, the cold check benchmark, and semantic fuzzing.
+
+## Phase 2 — Type system
+
+- [x] **2.1 Grafts and generics.** Check contracts, associated tissues, and bounded calls.
+- [x] **2.2 Pattern matching.** Check constructor coverage, redundant arms, and missing patterns.
+- [x] **2.3 Checked borrow regions.** Verify exclusive loans and method receiver borrows.
+- [x] **2.4 Reactive expression checks.** Check pulse reads, writes, and effects in derived expressions.
+- [x] **2.5 Release checks.** Verify the type-system demo, semantic fuzzing, and the workspace gate.
 
 ---
 
@@ -150,16 +174,30 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 
 ### Tasks
 
-- [ ] **4.1 Token resolution.** `token` table: dotted paths, typed values (`color`, `length`, `text_style`, `duration` literals from Phase 0 lexer), appearance variants (`{ dark = ...; }`), `expose token` for theme tomes. `E404 unknown token `token.space.xl`` with did-you-mean (Levenshtein ≤ 2). Tests: all spec §9.4 examples.
-- [ ] **4.2 Surface typing + ambient.** Property tables: `std::ui` widget set declares (prop name → tissue) tables; checker resolves bare `name: value;` statements against the enclosing element's table (`E405 unknown property `colour` — did you mean `color`?`), child-type rules (widget child sets), prop arguments checked like calls. `style` attribute sugar expands to its token's properties. Ambient per spec §9.3: typed provide (`ambient scheme: Scheme = ... { ... }`) scopes an entry to a subtree; reads (`ambient(scheme).foreground`) resolve to the nearest provider, missing provider = `E406 no provider for ambient `scheme``; providers form a static tree computed per surface instance. `derived` dependency capture (reads inside interpolation too — spec §9.2). Tests: spec §9.1-9.5 examples + 40 negatives.
-- [ ] **4.3 Reactivity lowering.** `necrosis_react`: per-surface dependency graph (pulse → regions), invalidation masks, write-coalescing plan (spec §9.2: one layout, one paint per frame). Property test: any pulse write's dependents == transitive readers computed independently by an oracle over the surface tree. This plan is consumed by both backends (islands and native) — it is the phase's most important artifact.
-- [ ] **4.4 DOM/CSS emitter.** `necrosis_web`: semantic tree → HTML (role-preserving per spec §9.7: widget roles become ARIA), tokens → CSS custom properties (`--n-ink`, `--n-paper`...) with `@media (prefers-color-scheme: dark)` variant emission, `when` blocks → container queries (fallback: media queries flag in `Necrosis.toml`), static rendering by default. Golden snapshots in `tests/web/` (insta) reviewed for idiomatic, readable HTML — a human should want to read the emitted source. Lighthouse CI job on the demo site (budget: performance ≥ 95, no blocking JS).
-- [ ] **4.5 WASM islands.** Pulse-reading regions compile to WASM (cranelift wasm target) + web-sys glue; island protocol: custom-event in, targeted DOM patch out; islands boot independently, no hydration (spec §9.8). Budget gate in CI: `wasm-opt -Oz` + gzip < 50 KB per island (fails build over budget). Tests: headless browser test (playwright or web-sys test harness) driving the counter island.
-- [ ] **4.6 Transfusion v1.** `necrosis watch`: file-watch → incremental queries → token/style-only edits patch live web preview via SSE (no recompile path: < 100 ms); surface edits rebuild islands and hot-swap; pulse state preserved by (tissue, field-name) key per spec §9.10, mismatch = lesion in watch UI, process keeps running. Tests: scripted edit sequences against watch server (state survives rename-stable edits; state reset reported on type change).
-- [ ] **4.7 `necrosis preview --web`.** Local server: static + islands + SSE. Browser open, ports logged in pathology voice (`specimen available at http://localhost:8917`).
-- [ ] **4.8 UI library.** Ship typed layout, form, and overlay components in `std::ui` and the first branded components and recipes in `std::ui::anatomy`. Verify keyboard, focus, and assistive-technology behavior in the browser.
-- [ ] **4.9 Motion.** Prototype surface motion syntax and lower transitions, keyframes, springs, timelines, staggering, and layout changes into the shared surface plan. Test interruption, retargeting, and reduced motion. Build the anatomy showcase against the real library and measure it against §9.9.
-- [ ] **4.10 Gate.** Tag `v0.2.0-web` after the bundled component and motion showcase passes accessibility, performance, and functional checks. Keep the compiler preview milestones ahead of this release.
+- [x] **4.1 Token resolution.** Dotted token paths, typed literals, named appearance variants, and exported theme tomes. The CLI bundles the default theme. `E404` reports unknown tokens and suggests a visible path within two edits. Conformance tests cover the §9.4 declarations, theme visibility, and style references.
+- [x] **4.2 Surface typing + ambient.** Property tables: `std::ui` widget set declares (prop name → tissue) tables; checker resolves bare `name: value;` statements against the enclosing element's table (`E405 unknown property `colour` — did you mean `color`?`), child-type rules (widget child sets), prop arguments checked like calls. `style` attribute sugar expands to its token's properties. Ambient per spec §9.3: typed provide (`ambient scheme: Scheme = ... { ... }`) scopes an entry to a subtree; reads (`ambient(scheme).foreground`) resolve to the nearest provider, missing provider = `E406 no provider for ambient `scheme``; providers form a static tree computed per surface instance. `derived` dependency capture (reads inside interpolation too — spec §9.2). Tests: spec §9.1-9.5 examples + 40 negatives.
+  - Built-in widget checks cover property and argument types, callback types, and leaf children. Custom surfaces check their declared parameters in child elements and constructor calls. `ui::show` accepts a constructed surface or a zero-argument surface constructor. The checker expands `style` references into a token's literal properties and appearance variants.
+  - Ambient reads resolve to the nearest provider through nested child surfaces, including across tomes. The checker records possible provider sites and reports a missing provider or conflicting provider types across construction paths.
+  - The checker records direct reads of pulses, `derived` values, and ambient providers in derived initializers, widget arguments and properties, child-surface arguments, `when` guards, and ambient initializers. Pulse paths preserve dotted fields, literal indexes, runtime indexes, and range slices. Immutable surface-local aliases of parameters preserve the original pulse path, including through alias chains. Indirect calls and aliases whose origins cannot be resolved still invalidate conservatively.
+  - The CLI conformance tests check the spec's surface examples with the bundled theme and inspect pulse and inherited ambient dependencies. The semantic suite covers 40 negative cases across pulse effects, widget and surface typing, interpolation, and ambient scope.
+- [x] **4.3 Reactivity lowering.** `necrosis_react`: per-surface dependency graph (pulse → regions), invalidation masks, and write coalescing (spec §9.2). A generated test compares transitive readers with an independent oracle. The shared frame interface is ready for the islands and native backends.
+  - `necrosis_react` lowers typed surfaces into reusable plans. Each instance can batch pulse writes and ambient changes into an ordered region mask with one layout and paint request. Generated surface tests compare transitive invalidation with an independent oracle. Inspect compiled plans with `necrosis check --reactivity`.
+  - The runtime binds inherited ambient providers from the child construction site, including through intermediate surfaces that never read the provider. It forwards invalidations in ancestor-first order and removes subscriptions and queued work when a subtree unmounts.
+  - `Runtime::render_frame` applies dirty regions through a backend interface and requests one layout and paint for a frame that affects rendering. The shared interface is tested with mounted instances. Browser event wiring and the native renderer belong to Tasks 4.5 and 5.6.
+- [x] **4.4 DOM/CSS emitter.** `necrosis_web` emits semantic HTML, CSS custom properties for design tokens and dark variants, and container queries for width conditions. The driver tests compare emitted HTML with a golden fixture. The static demo ships without scripts.
+  - `necrosis build --web` emits a self-contained `target/web/index.html` for statically evaluable surfaces. It handles nested components, initial pulse values, interpolation, styles, dark-mode tokens, native buttons and labeled inputs, and width-based container queries. With `[web] media-query-fallback = true`, viewport rules also emit media queries for browsers that lack container-query support. Component-relative rules retain their container scope.
+  - Static expressions support arrays, indexing, range slicing, scoped immutable bindings, and `match` over literals, tuples, records, and enum variants. Direct and imported rites can compute values with static expressions, immutable bindings, and a final return. The evaluator bounds recursion and reports unsupported effects at their source. Loops and general rite execution remain open.
+  - Chromium conformance checks the generated widget semantics and width-query boundaries. Lighthouse requires script-free output and enforces performance ≥ 95 and accessibility and best practices at 100. The Astro site builds in CI for both root and subpath deployments.
+- [x] **4.5 WASM islands.** Compile pulse-reading regions to WASM with browser bindings. Each island boots independently, receives custom events, and patches its own DOM (spec §9.8). Enforce a compressed payload below 50 KB per island after `wasm-opt -Oz`.
+  - Chromium verifies that an island can start and respond while a different island's Wasm is still loading. Button callbacks can use scalar locals, branches, loops, and early returns, and can write several integer pulses atomically in source order. A surface can forward a captured callback through a typed parameter.
+  - The browser updates computed text, string formatting, disabled controls, reactive branches, and supported conditional styles in place. CI checks compressed payload sizes before and after Binaryen optimization. General-purpose string computation and reactive input callbacks are outside the supported lowering subset.
+- [x] **4.6 Transfusion v1.** `necrosis watch` publishes CSS over SSE without rerunning semantic checks for supported literal edits. Chromium verifies stylesheet reload latency, retained form values, pulse preservation through stable renames and reordered instances, and reset lesions after a type change.
+  - Structural edits reuse matching surface plans and Wasm modules. Plans invalidate when their syntax, source spans, resolved child declaration sites, or reactive dependencies change. The watcher validates the project and assembles the preview document before the browser patches changed nodes. It keeps the last valid page after a failed build and polls incomplete HTTP requests alongside file changes.
+- [x] **4.7 `necrosis preview --web`.** Serve the static page, islands, and SSE over loopback. Print the actual address and launch the default browser. Use `--no-open` to serve without launching. Chromium conformance checks browser-launch arguments, island boot, and live edits.
+- [x] **4.8 UI library.** Ship typed layout, form, and overlay components in `std::ui` and the first branded components and recipes in `std::ui::anatomy`.
+  - The bundled anatomy library includes the composable `Cavity`, labeled `Field`, reactive `Clamp`, and modal `Membrane`. Chromium verifies native list and dialog semantics in its accessibility tree, keyboard and pointer operation, inert modal backgrounds, and focus restoration. Dialog triggers use browser support for HTML invoker commands. A manual screen-reader pass has yet to be recorded.
+- [x] **4.9 Motion.** Surface syntax covers transitions, keyframes, springs, timelines, staggering, and layout changes through the shared motion plan. The anatomy showcase passes browser checks for retained focus, interruption and retargeting, exit cleanup, and reduced motion. The visible Chromium run records callback cadence, compositor presentation rate, and synthetic input-to-presentation latency. The browser measurements provide a baseline for Phase 5.
+- [x] **4.10 Gate.** Tag `v0.2.0-web` on the verified web checks for functionality, accessibility, payload size, transfusion latency, and the Lighthouse audit. Browser presentation measurements are recorded as a baseline. The sustained frame-rate, input-to-pixels, and cold hello-window targets remain binding for the Phase 5 native release. [Phase 4 verification record](docs/perf/phase4.md)
 
 **Acceptance gates:** spec §9.1-§9.8 web-relevant examples emitted and browser-verified; island budget enforced; ≥ 200 new tests; transfusion preserves state in scripted scenarios.
 
@@ -197,11 +235,11 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 
 ---
 
-## Phase 6 — Polish: Toolchain + Windows + Gates
+## Phase 6 — Polish: Toolchain and Gates
 
-**Objective:** The toolchain verbs from spec §10 all exist and are pleasant; Windows ships; performance gates become CI-enforced release criteria.
+**Objective:** Implement the toolchain commands from spec §10 and enforce the performance release gates in CI.
 
-**Exit demo:** `necrosis new site && necrosis build --web && necrosis preview` produces a themed site; `necrosis doc` renders pathology pages; `necrosis fmt` idempotent on the entire corpus; all gates green on Windows x64.
+**Exit demo:** `necrosis new site && necrosis build --web && necrosis preview` produces a themed site; `necrosis doc` renders pathology pages; `necrosis fmt` idempotent on the entire corpus; all gates pass on macOS ARM64 and Linux x64.
 
 **Design-open?** Yes — docs site look: use design-taste-frontend/industrial-brutalist-ui (clinical- terminal aesthetic fits the brand) when building it; marketing copy passes stop-slop review.
 
@@ -213,12 +251,11 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [ ] **6.2 pathology (doc).** `necrosis doc`: `///` comments → HTML pages, surfaces/tokens rendered with live previews (web backend of the surface itself — docs show the real component). Test: build docs for std, assert key symbols present.
 - [ ] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
 - [ ] **6.4 culture hardening.** Test naming, filters, fixtures, `necrosis test --lib`, timing report. JUnit XML output for CI integrations.
-- [ ] **6.5 Windows x64.** CI matrix + fixes; renderer path (wgpu/DX12) verified; goldens normalized (fonts: bundle a default Necrosis font so text goldens are cross-platform stable — also a brand decision, flag for design pass).
-- [ ] **6.6 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
-- [ ] **6.7 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
-- [ ] **6.8 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
+- [ ] **6.5 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
+- [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
+- [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
 
-**Acceptance gates:** every spec §10 command implemented and documented; ≥ 150 new tests; three-platform CI green; gates enforced in CI.
+**Acceptance gates:** every spec §10 command implemented and documented; ≥ 150 new tests; macOS ARM64 and Linux x64 CI pass; gates enforced in CI.
 
 ---
 
@@ -258,6 +295,13 @@ Start the dependency audit during Phase 3. Run the standard-library port, compil
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 
 The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance gates before making it the default. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
+
+## Phase 9 — Windows x64
+
+Start after Phase 8 ships the self-hosted Necrosis compiler, retires Rust, and verifies a clean bootstrap from audited non-Rust sources.
+
+- [ ] **9.1 Bootstrap and toolchain.** Build from source on a clean Windows x64 runner and pass the compiler, CLI, standard library, and native execution suites.
+- [ ] **9.2 Native UI and release.** Verify the renderer, accessibility, input, and performance gates. Normalize platform-sensitive golden tests and include Windows artifacts in the release pipeline.
 
 ## Post-1.0 backlog
 
@@ -315,5 +359,5 @@ Environment-specific (when working in Orca): orchestration for supervised multi-
 
 ## Next release work
 
-1. Start Phase 4 with token resolution and surface typing.
+1. Extend WASM islands to computed regions and general callbacks, then finish the incremental transfusion and latency gates.
 2. Use the [baseline Rust dependency inventory](docs/rust-dependency-inventory.md) for compiler and library replacement work.

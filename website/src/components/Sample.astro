@@ -1,0 +1,42 @@
+---
+const { name, source, output = '' } = Astro.props;
+const code = source.trimEnd();
+const tokens = code.split(/("(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:rite|tissue|vessel|return|graft|mut|for|in|if|else|surface|pulse|int|str|bool|true|false)\b|\b\d+\b)/);
+---
+<figure class="sample">
+  <figcaption>
+    <span>{name}</span>
+    <button class="copy" type="button" data-copy={code}>Copy</button>
+  </figcaption>
+  <pre tabindex="0"><code>{tokens.map((token: string, index: number) => index % 2
+    ? <span class:list={[token.startsWith('"') ? 'string' : token.startsWith('//') ? 'comment' : /^\d/.test(token) ? 'number' : 'keyword']}>{token}</span>
+    : token)}</code></pre>
+  {output && <div class="sample-output"><span>Output</span><samp>{output}</samp></div>}
+  <span class="sr-only" role="status"></span>
+</figure>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+    let reset: number | undefined;
+    button.addEventListener('click', async () => {
+      const status = button.closest('figure')?.querySelector('[role="status"]');
+      try {
+        const content = button.dataset.copy;
+        if (content === undefined) return;
+        await navigator.clipboard.writeText(content);
+        button.textContent = 'Copied';
+        button.dataset.copied = '';
+        if (status) status.textContent = 'Copied to clipboard.';
+      } catch {
+        button.textContent = 'Select code';
+        if (status) status.textContent = 'Clipboard unavailable. Select and copy the code.';
+        button.closest('figure')?.querySelector('pre')?.focus();
+      }
+      window.clearTimeout(reset);
+      reset = window.setTimeout(() => {
+        button.textContent = 'Copy';
+        delete button.dataset.copied;
+      }, 1700);
+    });
+  });
+</script>

@@ -307,7 +307,15 @@ fn resolves_phase_zero_corpus() {
             include_str!("../../necrosis_syntax/tests/cases/positive/result.nc"),
         ),
     ] {
-        let result = resolve(&[(name, src)]);
+        let mut database = Database::default();
+        let source = FileId(0);
+        let theme = FileId(1);
+        database.set_source(source, src);
+        database.set_source(theme, include_str!("../../necrosis_driver/stdlib/theme.nc"));
+        let result = database.resolve(&[
+            Module::new(source, [name]),
+            Module::bundled_std(theme, "theme"),
+        ]);
         assert!(result.lesions.is_empty(), "{name}: {:?}", result.lesions);
     }
 }

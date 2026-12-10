@@ -1,0 +1,53 @@
+---
+import Site from '../../layouts/Site.astro';
+import { currentPhase, phaseTasks, progress, releases, retirement } from '../../lib/roadmap';
+import { sitePath } from '../../lib/paths';
+---
+<Site title="Roadmap · Necrosis" current="roadmap">
+  <div class="wrap roadmap">
+    <header class="page-title">
+      <h1>Roadmap</h1>
+      {currentPhase && <p>Phase {currentPhase} in progress{progress.total > 0 && ` · ${progress.complete} of ${progress.total} tasks complete`}</p>}
+    </header>
+    <ol class="phase-list" start="0" aria-label="Release phases">
+      {releases.map(([phase, status, release]) => {
+        const [number, name] = phase.split(' · ');
+        const tasks = phaseTasks(number);
+        const complete = tasks.filter((task) => task.complete).length;
+        return (
+          <li aria-current={status === 'In progress' ? 'step' : undefined}>
+            <details class="phase">
+              <summary class="phase-line">
+                <span class="phase-id">Phase {number}</span>
+                <span class="phase-name">{name}</span>
+                <span class="phase-status">{status}</span>
+              </summary>
+              <div class="phase-body">
+                <p class="phase-release">{release}</p>
+                {tasks.length > 0 && <>
+                  <p class="phase-count">{complete} of {tasks.length} complete</p>
+                  <ul class="phase-tasks">
+                    {tasks.map((task) => <li>
+                      <span class:list={['task-status', task.complete && 'task-complete']}>{task.complete ? 'Done' : 'Open'}</span>
+                      <div>
+                        <h2>{task.title}</h2>
+                        {task.description && <p>{task.description}</p>}
+                        {task.updates.map((update) => <p>{update}</p>)}
+                      </div>
+                    </li>)}
+                  </ul>
+                </>}
+                {number === '8' && <ul class="phase-tasks retirement-tasks">
+                  {retirement.map(([name, work, gate]) => <li>
+                    <div><h2>{name}</h2><p>{work}</p><p>{gate}</p></div>
+                  </li>)}
+                </ul>}
+              </div>
+            </details>
+          </li>
+        );
+      })}
+    </ol>
+    <a class="text-link" href={sitePath('docs/necrosis-plan-v0.1.md')}>Download the detailed roadmap</a>
+  </div>
+</Site>

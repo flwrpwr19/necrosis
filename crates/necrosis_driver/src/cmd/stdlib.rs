@@ -9,7 +9,11 @@ const TOMES: &[(&str, &str)] = &[
     ("option", include_str!("../../stdlib/option.nc")),
     ("result", include_str!("../../stdlib/result.nc")),
     ("str", include_str!("../../stdlib/str.nc")),
+    ("theme", include_str!("../../stdlib/theme.nc")),
 ];
+
+const ANATOMY_PATH: [&str; 3] = ["std", "ui", "anatomy"];
+const ANATOMY: &str = include_str!("../../stdlib/anatomy.nc");
 
 pub(super) fn add(sources: &mut SourceMap, database: &mut Database, modules: &mut Vec<Module>) {
     if modules.iter().any(|module| module.path == ["std"]) {
@@ -22,5 +26,23 @@ pub(super) fn add(sources: &mut SourceMap, database: &mut Database, modules: &mu
         let file = sources.add_file(&format!("<std>/{name}.nc"), source);
         database.set_source(file, source);
         modules.push(Module::bundled_std(file, name));
+    }
+    if !modules.iter().any(|module| module.path == ANATOMY_PATH) {
+        let graph = database.tome_graph();
+        let imports_anatomy = modules.iter().any(|module| {
+            graph.imports(module.file).iter().any(|import| {
+                import
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .take(3)
+                    .eq(ANATOMY_PATH)
+            })
+        });
+        if imports_anatomy {
+            let file = sources.add_file("<std>/ui/anatomy.nc", ANATOMY);
+            database.set_source(file, ANATOMY);
+            modules.push(Module::new(file, ANATOMY_PATH));
+        }
     }
 }

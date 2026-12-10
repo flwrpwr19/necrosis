@@ -266,7 +266,7 @@ fn executable_path(path: &Path, configured_name: Option<&OsStr>) -> io::Result<P
     Ok(directory.join(name))
 }
 
-fn root_path(path: &Path) -> &Path {
+pub(super) fn root_path(path: &Path) -> &Path {
     if path.is_dir() {
         path
     } else {

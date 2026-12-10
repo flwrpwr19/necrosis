@@ -20,6 +20,26 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
+fn check_resolves_default_ui_tokens_and_allows_local_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("view.nc"),
+        r#"
+        token space.md: length = 20px;
+        surface Card {
+            padding: token.space.md;
+            background: token.paper;
+            Text("Hello") style type.display
+        }
+    "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["check", "view.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!stderr(&output).contains("E404"));
+}
+
+#[test]
 fn new_scaffolds_a_checkable_project_and_refuses_to_overwrite() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -74,6 +94,53 @@ fn check_accepts_the_spec_corpus() {
     let checked = run(&corpus, &["check", "."]);
     assert!(checked.status.success(), "{}", stderr(&checked));
     assert_eq!(stdout(&checked), "0 lesions, 6 tomes\n");
+}
+
+#[test]
+fn check_accepts_the_spec_surface_examples_with_the_bundled_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("spec.nc"),
+        r#"
+        graft std::ui;
+        tissue Counter { count: pulse[int], }
+        surface Stats(model: Counter) {
+            derived doubled: int = model.count * 2;
+            derived parity: str = if model.count % 2 == 0 { "even" } else { "odd" };
+            Text("{model.count} → {doubled} ({parity})") style type.body
+        }
+
+        tissue Scheme { foreground: color, }
+        surface ThemedLabel(text: str) {
+            Text(text) { color: ambient(scheme).foreground }
+        }
+        surface Card(title: str, body_text: str) {
+            padding: token.space.lg;
+            background: token.paper;
+            radius: token.radius.card;
+
+            Column(spacing: token.space.sm) {
+                Text(title) style type.heading
+                Text(body_text) {
+                    font: token.type.body,
+                    color: token.ink,
+                    opacity: 0.7,
+                }
+                ambient scheme: Scheme = (Scheme { foreground: token.ink }) {
+                    ThemedLabel(title)
+                }
+            }
+        }
+        rite main() { ui::show(Card("Necrosis", "Surface semantics")); }
+        "#,
+    )
+    .unwrap();
+    let checked = run(dir.path(), &["check", "--reactivity", "spec.nc"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    let plan = stdout(&checked);
+    assert!(plan.contains("0 lesions, 1 tome"), "{plan}");
+    assert!(plan.contains(".count"), "{plan}");
+    assert!(plan.contains("reads ambient"), "{plan}");
 }
 
 #[test]
@@ -647,4 +714,808 @@ fn cultures_run_independently_and_lib_excludes_integration_tomes() {
     let lib = run(root, &["test", "--lib"]);
     assert!(lib.status.success(), "{}", stderr(&lib));
     assert_eq!(stdout(&lib), "culture: 1 passed, 0 lesions\n");
+}
+
+#[test]
+fn check_reactivity_prints_surface_regions_and_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("counter.nc"),
+        "surface Counter(count: pulse[int]) {
+             derived doubled: int = count * 2;
+             Text(\"{doubled}\")
+         }",
+    )
+    .unwrap();
+    let output = run(dir.path(), &["check", "--reactivity", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(printed.contains("surface Counter"), "{printed}");
+    assert!(printed.contains("#0 derived doubled"), "{printed}");
+    assert!(printed.contains("#1 element Text"), "{printed}");
+    assert!(printed.contains("reads derived #0"), "{printed}");
+
+    fs::write(
+        dir.path().join("counter.nc"),
+        "surface Counter { Text(42) }",
+    )
+    .unwrap();
+    let output = run(dir.path(), &["check", "--reactivity", "counter.nc"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("E201"));
+    assert!(!stdout(&output).contains("surface Counter"));
+}
+
+#[test]
+fn build_web_emits_a_static_surface_with_tokens_and_container_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("page.nc"),
+        r#"
+        graft std::ui;
+        token ink: color = #112233 { dark = #FFFFFF; }
+        surface Label(content: str) {
+            Text("{{note}} {content}") style type.heading { color: token.ink }
+        }
+        surface Page {
+            Column(spacing: 12px) {
+                Label("<em> & \"quoted\"")
+                Button("Read", disabled: true)
+                when width < 600px {
+                    padding: 8px;
+                    Text("Small")
+                }
+            }
+        }
+        rite main() { ui::show(Page); }
+        "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "page.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    for value in [
+        "<!doctype html>",
+        "<main",
+        "{note} &lt;em&gt; &amp; &quot;quoted&quot;",
+        "<button type=\"button\" disabled",
+        "@media (prefers-color-scheme: dark)",
+        "--n-ink",
+        "@container (width < 600px)",
+        "padding: 8px",
+        ">Small</",
+    ] {
+        assert!(html.contains(value), "missing {value}: {html}");
+    }
+    assert!(!html.contains("<script"));
+}
+
+#[test]
+fn unsupported_web_events_preserve_the_previous_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.nc");
+    fs::write(&file, "surface App { Text(\"before\") }").unwrap();
+    assert!(run(dir.path(), &["build", "--web", "app.nc"])
+        .status
+        .success());
+    let artifact = dir.path().join("target/web/index.html");
+    let original = fs::read(&artifact).unwrap();
+    fs::write(&file, "surface App { Button(\"Go\", on_press: rite() {}) }").unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("event handlers"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(fs::read(&artifact).unwrap(), original);
+}
+
+#[test]
+fn web_resolves_imported_components_and_escapes_css_and_attributes() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join("theme.nc"),
+        r#"expose token specimen: text_style = { font: "</style><script>bad</script>", size: 18px };"#,
+    ).unwrap();
+    fs::write(
+        src.join("widget.nc"),
+        r#"expose surface Field(label: str) { Input(label: label, value: "<value>") }"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("app.nc"),
+        r#"
+        graft widget::Field;
+        graft theme;
+        surface Page {
+            vessel width = 1000px;
+            Text("Safe") style specimen
+            when width < 300px { Text("must stay absent") }
+            Field("Entry \"one\"")
+        }
+        surface Other { Text("Different root") }
+        "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "--surface", "Page", "."]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(
+        html.contains("aria-label=\"Entry &quot;one&quot;\""),
+        "{html}"
+    );
+    assert!(html.contains("value=\"&lt;value&gt;\""), "{html}");
+    assert!(html.contains("\\3c /style>"), "{html}");
+    assert!(!html.contains("<script>"));
+    assert!(!html.contains("must stay absent"));
+    assert!(!html.contains("Different root"));
+}
+
+#[test]
+fn web_static_demo_matches_the_html_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("demo.nc"),
+        include_str!("../../../demo/phase4-static.nc"),
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "demo.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let page = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert_eq!(page, include_str!("fixtures/phase4-static.html"));
+}
+
+#[test]
+fn web_preserves_token_appearance_through_nested_expressions_and_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        r#"
+        token ink: color = #112233 { dark = #abcdef; }
+        surface Label(shade: color) { Text("Ready") { color: shade; width: 100px; } }
+        surface Page {
+            derived shade: color = if true { token.ink } else { #ffffff };
+            Label(shade)
+        }
+    "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("color: var(--n-ink"), "{html}");
+    assert!(html.contains("#abcdef"), "{html}");
+}
+
+#[test]
+fn web_queries_use_explicit_component_width_inside_a_wide_page() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        "surface Page {
+             Column(width: 200px) {
+                 when width < 300px { padding: 8px; Text(\"Compact panel\") }
+             }
+         }",
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(
+        html.contains("container-type: inline-size;\n        width: 200px;"),
+        "{html}"
+    );
+    assert!(html.contains("width: 100%"), "{html}");
+}
+
+#[test]
+fn web_queries_preserve_disjunctions_in_container_and_media_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Necrosis.toml"),
+        "[web]\nmedia-query-fallback = true\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        r#"surface Page {
+            Column {
+                when width > 100px {
+                    when width < 300px || width > 600px {
+                        Text("Outside")
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("@container ((width > 100px) and (width < 300px)) or ((width > 100px) and (width > 600px))"), "{html}");
+    let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        html.contains(
+            "@media not all and (max-width: 100px) { @media not all and (min-width: 300px)"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "@media not all and (max-width: 100px) { @media not all and (max-width: 600px)"
+        ),
+        "{html}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn web_artifact_can_be_read_by_a_separate_server_account() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        "surface Page { Text(\"Hello\") }",
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let permissions = fs::metadata(dir.path().join("target/web/index.html"))
+        .unwrap()
+        .permissions();
+    assert_eq!(permissions.mode() & 0o777, 0o644);
+}
+
+#[test]
+fn web_manifest_adds_legacy_media_queries_for_viewport_rules_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("site.nc"),
+        "surface Page {
+            when 400px <= width && width < 700px { Text(\"Viewport\") }
+            Column(width: 200px) {
+                when width < 300px { Text(\"Component\") }
+            }
+        }",
+    )
+    .unwrap();
+    let artifact = root.join("target/web/index.html");
+
+    let output = run(root, &["build", "--web", "site.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let default_output = fs::read_to_string(&artifact).unwrap();
+    assert!(!default_output.contains("@supports not (container-type: inline-size)"));
+
+    let manifest = root.join("Necrosis.toml");
+    fs::write(&manifest, "[web]\nmedia-query-fallback = true\n").unwrap();
+    let output = run(root, &["build", "--web", "site.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let fallback = fs::read_to_string(&artifact).unwrap();
+    assert!(
+        fallback.contains("@container (width < 300px)"),
+        "{fallback}"
+    );
+    let (_, legacy) = fallback
+        .split_once("@supports not (container-type: inline-size)")
+        .expect("fallback feature query");
+    assert!(legacy.contains("@media (min-width: 400px)"), "{legacy}");
+    assert!(
+        legacy.contains("@media not all and (min-width: 700px)"),
+        "{legacy}"
+    );
+    assert!(!legacy.contains("300px"), "{legacy}");
+
+    fs::write(&manifest, "[web]\nmedia-query-fallback = \"true\"\n").unwrap();
+    let output = run(root, &["build", "--web", "site.nc"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("web.media-query-fallback must be a boolean"));
+    assert_eq!(fs::read_to_string(&artifact).unwrap(), fallback);
+}
+
+#[test]
+fn web_evaluates_static_collections_and_lexically_scoped_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        r#"
+        surface Page {
+            vessel index = 0;
+            vessel values = ["first", "second", "third"];
+            derived selected: str = if true {
+                vessel bounds = 1..=2;
+                fossil position: int = 1;
+                vessel index = position;
+                values[bounds][index]
+            } else { "inactive" };
+            Text("{selected}")
+            Text(values[index])
+        }
+        "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("<span>third</span>"), "{html}");
+    assert!(html.contains("<span>first</span>"), "{html}");
+}
+
+#[test]
+fn web_reports_static_index_and_slice_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    for expression in [
+        "values[3]",
+        "values[-1]",
+        "values[1..=9223372036854775807][0]",
+        "values[1..0][0]",
+    ] {
+        fs::write(
+            dir.path().join("app.nc"),
+            format!("surface Page {{ vessel values = [\"a\", \"b\"]; Text({expression}) }}"),
+        )
+        .unwrap();
+        let output = run(dir.path(), &["build", "--web", "app.nc"]);
+        assert!(!output.status.success(), "{expression}");
+        assert!(
+            stderr(&output).contains("out of bounds"),
+            "{expression}: {}",
+            stderr(&output)
+        );
+        assert!(!dir.path().join("target/web/index.html").exists());
+    }
+}
+
+#[test]
+fn web_matches_imported_enums_and_nested_payloads_at_build_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("state.nc"),
+        "expose tissue State { Quiet, Active((str, int)), }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("page.nc"),
+        r#"
+        graft state::State;
+        graft state::State::Quiet as Standby;
+        graft std::ui;
+
+        rite inactive() -> str { return "unexpected"; }
+
+        surface Page(state: State) {
+            vessel name = "outside";
+            Text(match state {
+                Standby => inactive(),
+                State::Active(("other", _)) => inactive(),
+                State::Active((name, _)) => name,
+            })
+            Text(match Standby {
+                Standby => "quiet",
+                State::Active(_) => inactive(),
+            })
+            Text(name)
+        }
+
+        rite main() { ui::show(Page(State::Active(("<active>", 2)))); }
+        "#,
+    )
+    .unwrap();
+    let output = run(root, &["build", "--web", "."]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(root.join("target/web/index.html")).unwrap();
+    assert!(html.contains("<span>&lt;active&gt;</span>"), "{html}");
+    assert!(html.contains("<span>quiet</span>"), "{html}");
+    assert!(html.contains("<span>outside</span>"), "{html}");
+    assert!(!html.contains("unexpected"), "{html}");
+}
+
+#[test]
+fn web_matches_builtin_variants_and_record_patterns() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.nc"),
+        r#"
+        tissue Label { text: str, }
+        surface Page {
+            derived model: Option[Label] = Some(Label { text: "present" });
+            derived text: str = match model {
+                Some(Label { text: label }) => label,
+                None => "absent",
+            };
+            Text("{text}")
+        }
+        "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "app.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("<span>present</span>"), "{html}");
+}
+
+#[test]
+fn web_evaluates_direct_and_imported_rites_for_static_widget_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("labels.nc"),
+        r#"
+        expose rite prefix(text: str) -> str {
+            vessel label = "Observed ";
+            return label ++ text;
+        }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.nc"),
+        r#"
+        graft labels::prefix as annotate;
+        rite status(count: int) -> str {
+            return if count == 0 { "none" } else { "ready" };
+        }
+        rite descend(count: int) -> int {
+            return if count == 0 { 0 } else { 1 + descend(count - 1) };
+        }
+        surface Page(count: int) {
+            Text(annotate(status(descend(count))))
+        }
+        rite unused() { io::println("never"); }
+        surface Root { Page(2) }
+        "#,
+    )
+    .unwrap();
+    let output = run(root, &["build", "--web", "."]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(root.join("target/web/index.html")).unwrap();
+    assert!(html.contains("<span>Observed ready</span>"), "{html}");
+}
+
+#[test]
+fn web_reports_effectful_and_unbounded_static_rite_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (source, expected) in [
+        (
+            r#"rite label() -> str { io::println("effect"); return "label"; }
+               surface Page { Text(label()) }"#,
+            "static blocks require immutable bindings with initializers",
+        ),
+        (
+            r"rite label() -> str { return label(); }
+               surface Page { Text(label()) }",
+            "static rite call depth limit",
+        ),
+        (
+            r"rite nodes(depth: int) -> int {
+                  return if depth == 0 { 1 } else { nodes(depth - 1) + nodes(depth - 1) };
+              }
+              surface Page { Grid(columns: nodes(16)) }",
+            "static rite call budget",
+        ),
+    ] {
+        fs::write(root.join("app.nc"), source).unwrap();
+        let output = run(root, &["build", "--web", "app.nc"]);
+        assert!(!output.status.success(), "{source}");
+        assert!(stderr(&output).contains(expected), "{}", stderr(&output));
+        assert!(!root.join("target/web/index.html").exists());
+    }
+}
+
+#[test]
+fn web_emits_a_counter_wasm_island() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("counter.nc"),
+        include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc"),
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("data-nc-press="), "{html}");
+    assert!(html.contains("data-nc-pulse="), "{html}");
+    assert!(html.contains("WebAssembly.instantiate"), "{html}");
+    assert!(html.contains("Counter.count"), "{html}");
+}
+
+#[test]
+fn web_islands_diagnose_reactive_text_they_cannot_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Text(\"Count: {model.count}\")",
+        "derived half: int = model.count / 2; Text(\"Count: {model.count}; Half: {half}\")",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("cannot update this reactive region"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!dir.path().join("target/web/index.html").exists());
+}
+
+#[test]
+fn web_islands_emit_computed_pulse_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Text(\"Count: {model.count}\")",
+        "derived doubled: int = model.count * 2;
+         derived next: int = doubled + 1;
+         Text(\"Count: {model.count}; Next: {next}\")",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("data-nc-compute="), "{html}");
+    assert!(html.contains(">1</span>"), "{html}");
+}
+
+#[test]
+fn web_islands_do_not_silently_keep_a_reactive_widget_argument_static() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Text(\"Count: {model.count}\")",
+        "derived twice: int = model.count * 2;
+         Text(\"Count: {twice}\", color: if twice == 0 { #112233 } else { #334455 })",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("cannot update this reactive region"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn web_islands_emit_the_spec_parity_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Text(\"Count: {model.count}\")",
+        "derived even: bool = model.count % 2 == 0;
+         derived parity: str = if even { \"even\" } else { \"odd\" };
+         Text(\"Count: {model.count} ({parity})\")",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("data-nc-true=\"even\""), "{html}");
+    assert!(html.contains("data-nc-false=\"odd\""), "{html}");
+    assert!(html.contains(">even</span>"), "{html}");
+}
+
+#[test]
+fn web_islands_emit_reactive_disabled_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Button(\"Increment\", on_press: rite() { model.count = model.count + 1 })",
+        "derived locked: bool = model.count > 0;
+         Input(label: \"Name\", disabled: locked)
+         Button(\"Increment\", disabled: locked, on_press: rite() { model.count = model.count + 1 })
+         Button(\"Reset\", on_press: rite() { model.count = 0 }) { disabled: !locked; }",
+    );
+    let path = dir.path().join("counter.nc");
+    fs::write(&path, &source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert_eq!(html.matches(" data-nc-disabled=\"").count(), 3, "{html}");
+
+    fs::write(
+        &path,
+        source.replace(
+            "label: \"Name\"",
+            "label: if locked { \"Locked\" } else { \"Name\" }",
+        ),
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("cannot update this reactive region"),
+        "{}",
+        stderr(&output)
+    );
+
+    fs::write(
+        &path,
+        source
+            .replace(", on_press: rite() { model.count = model.count + 1 }", "")
+            .replace(", on_press: rite() { model.count = 0 }", ""),
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(
+        html.contains("<button type=\"button\" disabled>Reset</button>"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("data-nc-disabled") && !html.contains("<script"),
+        "{html}"
+    );
+}
+
+#[test]
+fn overridden_disabled_bindings_do_not_count_toward_the_island_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let fields =
+        "Input(label: \"Name\", disabled: model.count > 4) { disabled: false; }\n".repeat(450);
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc")
+        .replace("Text(\"Count: {model.count}\") style type.heading", &fields);
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert_eq!(html.matches("<input ").count(), 450);
+    assert!(!html.contains(" data-nc-disabled="));
+}
+
+#[test]
+fn web_islands_emit_initially_hidden_reactive_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "Text(\"Count: {model.count}\") style type.heading",
+        "derived visible: bool = model.count % 2 != 0;
+         when visible { Input(label: \"Details\") }",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(
+        html.contains(" data-nc-branch hidden style=\"display: none;\" data-nc-when="),
+        "{html}"
+    );
+    assert!(html.contains("aria-label=\"Details\""), "{html}");
+}
+
+#[test]
+fn web_static_render_skips_unselected_reactive_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("guard.nc"),
+        r#"graft std::ui;
+        tissue Model { count: pulse[int], }
+        surface Page(model: Model) {
+            when model.count > 0 {
+                Button("Unreachable", on_press: rite() {})
+            }
+            Text("Static")
+        }
+        rite main() { ui::show(Page(Model { count: pulse(0) })); }"#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "guard.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains(">Static</span>"), "{html}");
+    assert!(
+        !html.contains("Unreachable") && !html.contains("<script"),
+        "{html}"
+    );
+}
+
+#[test]
+fn web_islands_compile_ordered_pulse_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"graft std::ui;
+        tissue Pair { left: pulse[int], right: pulse[int], }
+        surface Page(model: Pair) {
+            Text("{model.left} {model.right}")
+            Button("Change", on_press: rite() {
+                model.left = model.left + 1;
+                model.right = model.left * 2;
+                model.left = model.right + 1;
+            })
+        }
+        rite main() { ui::show(Page(Pair { left: pulse(1), right: pulse(0) })); }"#;
+    fs::write(dir.path().join("pair.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "pair.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("data-nc-writes=\"0,1\""), "{html}");
+    assert!(
+        html.contains("data-nc-fields=\"Pair.left,Pair.right\""),
+        "{html}"
+    );
+}
+
+#[test]
+fn preview_help_documents_the_web_target_and_browser_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run(dir.path(), &["preview", "--help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let help = stdout(&output);
+    assert!(
+        help.contains("--web") && help.contains("--no-open"),
+        "{help}"
+    );
+}
+
+#[test]
+fn web_build_accepts_the_bundled_anatomy_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("anatomy.nc"),
+        r#"graft std::ui::anatomy::Cavity;
+        graft std::ui::anatomy::Field;
+        surface Demo {
+            Cavity("Field notes", "Enter a specimen name.")
+            Field("Specimen name", "Untitled")
+        }"#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "anatomy.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("Field notes"), "{html}");
+    assert!(html.contains("aria-label=\"Specimen name\""), "{html}");
+    assert!(html.contains("placeholder=\"Untitled\""), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn web_build_emits_typed_transitions_with_reduced_motion() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("motion.nc"),
+        r#"token quick: duration = 160ms;
+        surface Motion {
+            Column {
+                transition: token.quick;
+                opacity: 0.5;
+                when width > 600px { opacity: 1.0; }
+                Text("Specimen")
+            }
+        }"#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "motion.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(
+        html.contains("transition-duration: var(--n-quick"),
+        "{html}"
+    );
+    assert!(
+        html.contains("transition-property: opacity, color, background-color"),
+        "{html}"
+    );
+    assert!(
+        html.contains("@media (prefers-reduced-motion: reduce)"),
+        "{html}"
+    );
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn web_islands_compile_local_bindings_and_conditional_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(
+        "model.count = model.count + 1",
+        "vessel original = model.count + 0;
+         model.count = original + 1;
+         if original == 0 && model.count == 1 { model.count = original + 5; }
+         else { model.count = -1; }",
+    );
+    fs::write(dir.path().join("counter.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "counter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    assert!(html.contains("data-nc-press="), "{html}");
 }

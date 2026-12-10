@@ -1,0 +1,39 @@
+---
+import Site from '../layouts/Site.astro';
+import Sample from '../components/Sample.astro';
+import Performance from '../components/Performance.astro';
+import hello from '../examples/hello.nc?raw';
+import { sitePath } from '../lib/paths';
+import { currentPhase } from '../lib/roadmap';
+
+const docs = sitePath('docs/specification.html');
+---
+<Site title="Necrosis">
+  <section class="hero wrap">
+    <h1>Necrosis</h1>
+  </section>
+
+  <section class="example wrap" id="example" aria-labelledby="language-title">
+    <div class="language-section">
+      <div class="language-overview">
+        <div class="example-title"><h2 id="language-title">Language</h2></div>
+        <p class="language-description">A programming language for native desktop apps and websites.</p>
+        <dl class="language-summary">
+          <div><dt>Type system</dt><dd>Static types, ownership, and checked borrows.</dd></div>
+          <div><dt>Native compiler</dt><dd>Build, run, and test <code>.nc</code> on macOS ARM64 and Linux x64.</dd></div>
+          <div><dt>Built-in UI</dt><dd>Declarative surfaces, reactive state, and design tokens. Web rendering is in development.</dd></div>
+        </dl>
+      </div>
+      <div class="language-code">
+        <div class="example-title">
+          <h2>First program</h2>
+          <a class="text-link" href={docs + '#run-your-first-program'}>Quickstart</a>
+        </div>
+        <Sample name="hello.nc" source={hello} output="Hello, Necrosis" />
+        {currentPhase && <div class="example-meta"><a href={sitePath('docs/roadmap.html')}>Phase {currentPhase} in progress</a></div>}
+      </div>
+    </div>
+  </section>
+
+  <Performance />
+</Site>

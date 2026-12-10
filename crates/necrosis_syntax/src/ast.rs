@@ -382,6 +382,24 @@ pub enum Expr {
 
 /* -------------------------------------------------------------------- types */
 
+impl Expr {
+    /// Extract the dotted name from a design token reference.
+    #[must_use]
+    pub fn design_token_name(&self) -> Option<String> {
+        let mut base = self;
+        let mut parts = Vec::new();
+        while let Self::Field(parent, name) = base {
+            parts.push(name.as_str());
+            base = parent;
+        }
+        if parts.is_empty() || !matches!(base, Self::Ident(name) if name == "token") {
+            return None;
+        }
+        parts.reverse();
+        Some(parts.join("."))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenericParam {
     pub name: String,

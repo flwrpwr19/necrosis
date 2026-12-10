@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+mod clip;
 mod keyframes;
 mod spring;
 mod timeline;
@@ -9,6 +10,7 @@ mod timeline;
 use std::fmt;
 use std::time::Duration;
 
+pub use clip::{Reveal, RevealFrame, RevealSample};
 pub use keyframes::{Easing, Keyframe, Keyframes};
 pub use spring::Spring;
 pub use timeline::{Clip, MotionPreference, Timeline};

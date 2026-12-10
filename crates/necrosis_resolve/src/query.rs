@@ -151,7 +151,9 @@ impl Database {
                     TomeItem::Graft(decl) => (decl.name.clone(), SymbolKind::Graft),
                     TomeItem::Fossil(decl) => (decl.name.clone(), SymbolKind::Fossil),
                     TomeItem::Vessel(decl) => (decl.name.clone(), SymbolKind::Vessel),
-                    TomeItem::Token(decl) => (decl.path.join("."), SymbolKind::Token),
+                    TomeItem::Token(decl) => {
+                        (format!("token.{}", decl.path.join(".")), SymbolKind::Token)
+                    }
                     TomeItem::Surface(decl) => (decl.name.clone(), SymbolKind::Surface),
                     _ => return None,
                 };

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FieldNotes</title>
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; container-type: inline-size; }
+      span { display: inline-block; }
+      [data-nc-overlay] > :not([data-nc-branch]), [data-nc-overlay] > [data-nc-branch] > * { grid-area: 1 / 1; }
+      :root {
+        --n-ink-0-16: #15221f;
+        --n-paper-0-63: #edf5ee;
+        --n-space-md-8-186: 16px;
+        --n-type-body-8-304-font-size: 16px;
+        --n-type-body-8-304-font-weight: 400;
+        --n-type-body-8-304-line-height: 1.5;
+        --n-type-heading-8-384-font-size: 28px;
+        --n-type-heading-8-384-font-weight: 600;
+        --n-type-heading-8-384-line-height: 1.2;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --n-ink-0-16: #edf5ee;
+          --n-paper-0-63: #15221f;
+        }
+      }
+      .nc-0 {
+        background-color: var(--n-paper-0-63);
+        color: var(--n-ink-0-16);
+        padding: 24px;
+      }
+      .nc-1 {
+        display: flex;
+        flex-direction: column;
+        gap: var(--n-space-md-8-186);
+      }
+      .nc-2 {
+        font-size: var(--n-type-heading-8-384-font-size);
+        font-weight: var(--n-type-heading-8-384-font-weight);
+        line-height: var(--n-type-heading-8-384-line-height);
+      }
+      .nc-3 {
+        color: var(--n-ink-0-16);
+        font-size: var(--n-type-body-8-304-font-size);
+        font-weight: var(--n-type-body-8-304-font-weight);
+        line-height: var(--n-type-body-8-304-line-height);
+      }
+      .nc-4 {
+        display: none;
+      }
+      @container (width < 600px) {
+        .nc-1 {
+          padding: 8px;
+        }
+      }
+      @container (width < 600px) {
+        .nc-4 {
+          display: contents;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="nc-0">
+      <div class="nc-1">
+        <span class="nc-2">Field notes</span>
+        <div>
+          <span class="nc-3">Static surface preview</span>
+        </div>
+        <span>Observed: 3. Doubled: 6.</span>
+        <input type="text" aria-label="Recording name" placeholder="Untitled">
+        <div data-nc-branch class="nc-4">
+          <span>Compact reading</span>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
