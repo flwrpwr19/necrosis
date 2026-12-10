@@ -4,7 +4,7 @@ Necrosis is a statically typed language for native desktop applications and webs
 
 ## Current status
 
-**Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 owns the native renderer and its hardware release gates.
+**Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 is in progress. The shared layout and paint interfaces are ready for the native layout engine and renderer.
 
 Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open. [Phase 3 verification record](docs/superpowers/plans/2026-11-25-necrosis-phase-3-completion.md)
 
@@ -95,8 +95,8 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 1 · Core language | Released | `v0.0.2-types` · Name resolution, inference, and move checking. |
 | 2 · Type system | Released | `v0.0.3-fulltype` · Grafts, pattern matching, and checked borrow regions. |
 | 3 · Native programs | Released | `v0.1.0-first-pulse` · Native execution, standard library, and culture tests. |
-| 4 · Web UI and motion | In progress | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
-| 5 · Native UI parity | Planned | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
+| 4 · Web UI and motion | Released | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
+| 5 · Native UI parity | In progress | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
 | 6 · Toolchain | Planned | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
 | 7 · Editor tooling and 1.0 | Planned | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
@@ -217,7 +217,7 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 
 ### Tasks
 
-- [ ] **5.1 Interfaces first.** Commit `LayoutTree` (node, style props, measured sizes) and `Paint` (draw list: quads, glyphs, clips) types with doc tests. Both teams code against these. This is the phase's keystone commit.
+- [x] **5.1 Interfaces first.** The `necrosis_layout` crate provides a stable-ID `LayoutTree` with resolved styles and parent-local measurements, and viewport-space `Paint` commands for quads, glyph runs, and nested clips. Rust doc tests exercise both interfaces.
 - [ ] **5.2 skeleton.** `necrosis_layout`: Necrosis property model (Row/Column/Grid/Scroll/Overlay/Spacer, gap/align/justify, `when` conditions evaluated on size change) in front of vendored Taffy; incremental relayout (only dirty subtrees). Golden tests: 40 layout trees → measured boxes; `when` breakpoint transitions.
 - [ ] **5.3 Renderer core.** `necrosis_ui_gpu`: wgpu device/surface lifecycle, tile-based retained renderer with damage tracking (spec §9.8), rounded-rect + blur + gradient shaders, clip stacks, DPI changes. Frame loop driven by winit; render-on-damage, not render-on-clock. Tests: headless render goldens (`tests/ui/`: render scene → PNG readback → pixel-compare with tolerance) on CI SwiftShader/llvmpipe.
 - [ ] **5.4 Text.** cosmic-text integration: fontdb, shaping, bidi, glyph atlas (rasterize on demand, LRU), `type.*` token styles → font/size/leading. Goldens: shaping snapshots per script (Latin, CJK, RTL, emoji).

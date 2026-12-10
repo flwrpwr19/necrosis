@@ -4,7 +4,7 @@ import Sample from '../components/Sample.astro';
 import Performance from '../components/Performance.astro';
 import hello from '../examples/hello.nc?raw';
 import { sitePath } from '../lib/paths';
-import { currentPhase } from '../lib/roadmap';
+import { currentPhase, latestRelease } from '../lib/roadmap';
 
 const docs = sitePath('docs/specification.html');
 ---
@@ -21,7 +21,7 @@ const docs = sitePath('docs/specification.html');
         <dl class="language-summary">
           <div><dt>Type system</dt><dd>Static types, ownership, and checked borrows.</dd></div>
           <div><dt>Native compiler</dt><dd>Build, run, and test <code>.nc</code> on macOS ARM64 and Linux x64.</dd></div>
-          <div><dt>Built-in UI</dt><dd>Declarative surfaces, reactive state, and design tokens. Web rendering is in development.</dd></div>
+          <div><dt>Built-in UI</dt><dd>Compile declarative surfaces to HTML and CSS, with WebAssembly for reactive controls.</dd></div>
         </dl>
       </div>
       <div class="language-code">
@@ -30,7 +30,10 @@ const docs = sitePath('docs/specification.html');
           <a class="text-link" href={docs + '#run-your-first-program'}>Quickstart</a>
         </div>
         <Sample name="hello.nc" source={hello} output="Hello, Necrosis" />
-        {currentPhase && <div class="example-meta"><a href={sitePath('docs/roadmap.html')}>Phase {currentPhase} in progress</a></div>}
+        <div class="example-meta">
+          {latestRelease && <a href={sitePath('docs/roadmap.html')}>Latest release <code>{latestRelease}</code></a>}
+          {currentPhase && <> · <a href={sitePath('docs/roadmap.html')}>Phase {currentPhase} in progress</a></>}
+        </div>
       </div>
     </div>
   </section>

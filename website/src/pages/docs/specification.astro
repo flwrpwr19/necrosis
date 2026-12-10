@@ -8,6 +8,7 @@ import { sitePath } from '../../lib/paths';
 const headings = (await getHeadings()).filter(({ depth }: { depth: number }) => depth === 2);
 const contents = [
   { slug: 'run-your-first-program', text: 'Quickstart' },
+  { slug: 'run-the-web-showcase', text: 'Web showcase' },
   { slug: 'inspect-a-mir-graph', text: 'MIR dump' },
   ...headings,
 ];
@@ -32,6 +33,10 @@ const contents = [
       <Sample name="hello.nc" source={hello} output="Hello, Necrosis" />
       <p>Requires Rust and a C compiler. Supports macOS ARM64 and Linux x64.</p>
       <Sample name="Terminal" source={'cargo build --locked -p necrosis_driver\n./target/debug/necrosis run ./hello.nc'} />
+      <h2 id="run-the-web-showcase">Web showcase</h2>
+      <p>Build the static demo or open a live browser preview of the bundled motion showcase.</p>
+      <Sample name="Terminal" source={'./target/debug/necrosis build --web demo/phase4-static.nc\n./target/debug/necrosis preview --web demo/motion/showcase.nc'} />
+      <p>The static build writes <code>demo/target/web/index.html</code>. Save a source change while preview is running to see it in the browser.</p>
       <h2 id="inspect-a-mir-graph">MIR dump</h2>
       <p>Writes <code>target/mir.dot</code> beside the source file.</p>
       <Sample name="Terminal" source="NECROSIS_DUMP_MIR=1 ./target/debug/necrosis build website/src/examples/hello.nc" />

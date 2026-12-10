@@ -15,6 +15,7 @@ function rows(heading: string, columns: number) {
 }
 
 export const releases = rows('Release milestones', 3);
+export const latestRelease = releases.filter(([, status]) => status === 'Released').at(-1)?.[2].split(' · ')[0];
 export const retirement = rows('Phase 8 — Self-hosting and Rust retirement', 3);
 export const currentPhase = releases.find(([, status]) => status === 'In progress')?.[0].split(' · ')[0];
 
@@ -50,6 +51,13 @@ for (const section of roadmap.split(/^## /m).slice(1)) {
 
 export function phaseTasks(phase: string): readonly PhaseTask[] {
   return checklists.get(phase) ?? [];
+}
+
+for (const [phase, status] of releases) {
+  const tasks = phaseTasks(phase.split(' · ')[0]);
+  if (tasks.length && tasks.every((task) => task.complete) !== (status === 'Released')) {
+    throw new Error(`Release status disagrees with the checklist for Phase ${phase}`);
+  }
 }
 
 const currentTasks = currentPhase ? phaseTasks(currentPhase) : [];

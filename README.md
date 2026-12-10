@@ -74,7 +74,7 @@ accessibility and best practices on all three. Reports are written to
 `build` and `run` require complete semantic checking. On macOS ARM64
 and Linux x64, `build` uses Cranelift and a system C compiler to create
 an executable under `target/debug`. `run` builds it and returns its exit
-status. Native support is still in development.
+status. Native desktop UI is in development in Phase 5.
 
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
