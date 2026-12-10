@@ -1,4 +1,4 @@
-<img src="docs/assets/necrosis-banner.jpg" alt="Necrosis surface syntax beside an illustrated counter interface" width="100%">
+<img src="docs/assets/necrosis-wordmark.jpg" alt="necrosis" width="100%">
 
 # Necrosis
 
