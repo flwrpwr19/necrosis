@@ -240,6 +240,21 @@ async function browser(reduced) {
       socket.addEventListener("message", receive);
       socket.send(JSON.stringify({ id, method, params }));
     });
+    // The target can advertise the final URL before navigation has replaced
+    // its initial execution context. Start the scenario only in the ready page.
+    const pageUrl = JSON.stringify(pathToFileURL(output).href);
+    await until(async () => {
+      try {
+        const reply = await call("Runtime.evaluate", {
+          expression: `location.href === ${pageUrl} && document.readyState === "complete" && !!document.querySelector("[data-nc-ready]")`,
+          returnByValue: true,
+        });
+        return reply.result.value === true;
+      } catch (error) {
+        if (/Execution context was destroyed|Cannot find context/.test(error.message)) return false;
+        throw error;
+      }
+    }, "showcase document");
     const reply = await call("Runtime.evaluate", {
       expression: `(${motionScenario.toString()})(${reduced}, ${display})`,
       awaitPromise: true, returnByValue: true, timeout: 15_000,
