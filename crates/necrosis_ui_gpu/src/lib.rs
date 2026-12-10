@@ -1,6 +1,9 @@
 //! Offscreen native rendering of the layout crate's paint commands.
 
 mod scene;
+mod shaping;
+
+pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
 
 #[cfg(feature = "window")]
 mod native;

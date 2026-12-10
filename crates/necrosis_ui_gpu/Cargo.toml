@@ -7,6 +7,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
+cosmic-text = { version = "=0.12.1", default-features = false, features = ["fontconfig"] }
 necrosis_layout = { path = "../necrosis_layout" }
 wgpu = { version = "=0.19.4", default-features = false, features = ["wgsl", "metal"] }
 
