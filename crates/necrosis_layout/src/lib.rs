@@ -44,9 +44,13 @@
 
 mod hierarchy;
 mod paint;
+mod skeleton;
 
-pub use hierarchy::{Align, LayoutBox, LayoutMode, LayoutNode, LayoutStyle, LayoutTree, NodeId};
+pub use hierarchy::{
+    Align, Justify, LayoutBox, LayoutMode, LayoutNode, LayoutStyle, LayoutTree, NodeId,
+};
 pub use paint::{FontId, Glyph, Paint};
+pub use skeleton::{LayoutEngine, LayoutError, LayoutReport, WidthRule};
 
 /// A position in logical pixels, with positive axes pointing right and down.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]

@@ -4,7 +4,7 @@ use crate::{Rect, Size};
 
 /// A stable node ID scoped to the tree that issued it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NodeId(usize);
+pub struct NodeId(pub(crate) usize);
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode {
@@ -32,6 +32,18 @@ pub enum Align {
     Stretch,
 }
 
+/// Distribution of free space along the main axis.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
 /// Resolved layout inputs. Lengths use logical pixels and `None` asks the
 /// layout engine to determine that dimension from the available space.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -42,6 +54,7 @@ pub struct LayoutStyle {
     pub padding: f32,
     pub gap: f32,
     pub align: Align,
+    pub justify: Justify,
 }
 
 /// The result of measuring and positioning a node.
@@ -60,7 +73,8 @@ pub struct LayoutNode {
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     style: LayoutStyle,
-    layout: Option<LayoutBox>,
+    pub(crate) layout: Option<LayoutBox>,
+    pub(crate) intrinsic: Size,
 }
 
 impl LayoutNode {
@@ -70,6 +84,7 @@ impl LayoutNode {
             children: Vec::new(),
             style,
             layout: None,
+            intrinsic: Size::default(),
         }
     }
 
@@ -99,7 +114,7 @@ impl LayoutNode {
 /// The surface hierarchy and its committed layout measurements.
 #[derive(Debug)]
 pub struct LayoutTree {
-    nodes: Vec<LayoutNode>,
+    pub(crate) nodes: Vec<LayoutNode>,
 }
 
 impl LayoutTree {
@@ -131,6 +146,12 @@ impl LayoutTree {
     /// Change resolved inputs before the next layout pass.
     pub fn style_mut(&mut self, id: NodeId) -> Option<&mut LayoutStyle> {
         self.nodes.get_mut(id.0).map(|node| &mut node.style)
+    }
+
+    /// Set a leaf's intrinsic size, as measured by the content provider.
+    pub fn set_intrinsic_size(&mut self, id: NodeId, size: Size) -> Option<()> {
+        self.nodes.get_mut(id.0)?.intrinsic = size;
+        Some(())
     }
 
     /// Set or clear a node's measurement during layout.

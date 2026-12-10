@@ -5,3 +5,6 @@ edition = "2021"
 
 [lints]
 workspace = true
+
+[dependencies]
+taffy = { path = "../../vendor/taffy", version = "=0.7.7", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
