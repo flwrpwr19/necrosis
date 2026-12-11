@@ -1,8 +1,10 @@
 //! Offscreen native rendering of the layout crate's paint commands.
 
+mod raster;
 mod scene;
 mod shaping;
 
+pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
 
 #[cfg(feature = "window")]

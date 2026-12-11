@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 
-use cosmic_text::{fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{
+    fontdb, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping,
+};
 use necrosis_layout::{FontId, Glyph, Paint, Point, Size};
+
+use crate::raster::{RasterizedGlyph, Rasterizer};
 
 /// A single face preference, size, and line height for a block of text.
 /// Measurements are in logical pixels. Color uses straight-alpha sRGB.
@@ -23,6 +27,8 @@ pub struct ShapedText {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
+    UnknownFont,
+    InvalidGlyph,
     InvalidGeometry,
     NoUsableFont,
 }
@@ -30,7 +36,9 @@ pub enum TextError {
 impl std::fmt::Display for TextError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::InvalidGeometry => "invalid text metrics, origin, or wrap width",
+            Self::InvalidGeometry => "invalid text geometry or device scale",
+            Self::UnknownFont => "unknown font slot",
+            Self::InvalidGlyph => "invalid glyph index",
             Self::NoUsableFont => "no usable face in the text system",
         })
     }
@@ -43,6 +51,8 @@ pub struct TextSystem {
     fonts: FontSystem,
     has_usable_face: bool,
     slots: HashMap<fontdb::ID, FontId>,
+    faces: Vec<fontdb::ID>,
+    rasterizer: Rasterizer,
 }
 
 impl TextSystem {
@@ -77,6 +87,8 @@ impl TextSystem {
             fonts,
             has_usable_face,
             slots: HashMap::new(),
+            faces: Vec::new(),
+            rasterizer: Rasterizer::new(),
         }
     }
 
@@ -159,8 +171,49 @@ impl TextSystem {
         Ok(shaped)
     }
 
+    /// Rasterize a glyph from this text system at the supplied device scale.
+    /// Returns `None` for glyphs without a bitmap, such as spaces.
+    /// Bitmap storage is shared with a bounded least-recently-used cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unknown font slots, indexes outside the glyph ID
+    /// range, or invalid coordinates, sizes, and scales. Scaled font sizes
+    /// above 2048 pixels exceed the rasterizer's resource limit.
+    pub fn rasterize(
+        &mut self,
+        font: FontId,
+        font_size: f32,
+        glyph: Glyph,
+        scale: f32,
+    ) -> Result<Option<RasterizedGlyph>, TextError> {
+        let size = font_size * scale;
+        let x = glyph.baseline.x * scale;
+        let y = glyph.baseline.y * scale;
+        let position_range = -2_147_483_648.0..2_147_483_648.0;
+        let valid_geometry = scale > 0.0
+            && size > 0.0
+            && size <= 2048.0
+            && position_range.contains(&x)
+            && position_range.contains(&y);
+        if !valid_geometry {
+            return Err(TextError::InvalidGeometry);
+        }
+        let id = *self
+            .faces
+            .get(font.0 as usize)
+            .ok_or(TextError::UnknownFont)?;
+        let glyph_id = u16::try_from(glyph.index).map_err(|_| TextError::InvalidGlyph)?;
+        // Match cosmic-text's vertical hinting while keeping horizontal subpixel bins.
+        let (key, x, y) = CacheKey::new(id, glyph_id, size, (x, y.trunc()), CacheKeyFlags::empty());
+        self.rasterizer.rasterize(&mut self.fonts, key, x, y)
+    }
+
     fn font_slot(&mut self, id: fontdb::ID) -> FontId {
-        let next_slot = u32::try_from(self.slots.len()).expect("fontdb face count fits u32");
-        *self.slots.entry(id).or_insert(FontId(next_slot))
+        *self.slots.entry(id).or_insert_with(|| {
+            let slot = u32::try_from(self.faces.len()).expect("fontdb face count fits u32");
+            self.faces.push(id);
+            FontId(slot)
+        })
     }
 }

@@ -90,3 +90,53 @@ fn shapes_and_measures_latin_with_wrapping_and_origin() {
         )
         .is_err());
 }
+
+#[test]
+fn rasterizes_positioned_glyphs_at_device_scale_and_reuses_bitmaps() {
+    use std::sync::Arc;
+
+    let mut fonts = TextSystem::from_fonts("en", [FONT.to_vec()]);
+    let shaped = fonts.shape("A A", STYLE, Point::default(), None).unwrap();
+    let [Paint::GlyphRun {
+        font,
+        font_size,
+        glyphs,
+        ..
+    }] = shaped.paint.as_slice()
+    else {
+        panic!("expected one font run");
+    };
+    let glyph = glyphs[0];
+    let image = fonts
+        .rasterize(*font, *font_size, glyph, 1.0)
+        .unwrap()
+        .unwrap();
+    assert!(image.bitmap.pixels.iter().any(|&pixel| pixel > 0));
+    assert_eq!(
+        image.bitmap.pixels.len(),
+        usize::try_from(image.bitmap.width * image.bitmap.height).unwrap()
+    );
+
+    let mut moved = glyph;
+    moved.baseline.x += 40.0;
+    let translation = fonts
+        .rasterize(*font, *font_size, moved, 1.0)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&image.bitmap, &translation.bitmap));
+    assert_eq!(translation.origin, [image.origin[0] + 40, image.origin[1]]);
+
+    let doubled = fonts
+        .rasterize(*font, *font_size, glyph, 2.0)
+        .unwrap()
+        .unwrap();
+    assert!(doubled.bitmap.height > image.bitmap.height);
+    assert!(fonts
+        .rasterize(*font, *font_size, glyphs[1], 1.0)
+        .unwrap()
+        .is_none());
+    assert!(fonts.rasterize(*font, *font_size, glyph, f32::NAN).is_err());
+    assert!(fonts
+        .rasterize(necrosis_layout::FontId(u32::MAX), *font_size, glyph, 1.0)
+        .is_err());
+}
