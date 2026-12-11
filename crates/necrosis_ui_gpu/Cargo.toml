@@ -26,7 +26,7 @@ pollster = "=0.3.0"
 png = "=0.17.16"
 
 [features]
-window = ["dep:winit", "dep:pollster"]
+window = ["dep:winit", "dep:pollster", "dep:accesskit", "dep:accesskit_winit"]
 
 [dependencies.winit]
 version = "=0.29.15"
@@ -41,3 +41,7 @@ required-features = ["window"]
 [[example]]
 name = "widgets"
 required-features = ["window"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit = { version = "=0.12.2", optional = true }
+accesskit_winit = { version = "=0.18.0", default-features = false, features = ["rwh_06"], optional = true }

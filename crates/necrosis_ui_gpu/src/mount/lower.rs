@@ -125,6 +125,7 @@ impl<'a> Lowering<'a> {
             ..LayoutStyle::default()
         };
         let mut text = None;
+        let mut accessible_label = None;
         let mut disabled = None;
         let mut callback = None;
         for arg in &elt.args {
@@ -139,7 +140,9 @@ impl<'a> Lowering<'a> {
                 ("Text", "text") | ("Button", "label") | ("Input", "value") => {
                     text = Some(TextBinding::compile(expr, scope.env, elt.name == "Text")?);
                 }
-                ("Input", "label") if matches!(expr, Expr::Str(_)) => {}
+                ("Input", "label") => {
+                    accessible_label = Some(TextBinding::compile(expr, scope.env, false)?);
+                }
                 ("Input" | "Button", "disabled") => {
                     disabled = Some(ValueExpr::compile(expr, scope.env, None)?);
                 }
@@ -163,13 +166,14 @@ impl<'a> Lowering<'a> {
                 .ok_or("unresolved native text style")?;
             tree.typography.insert(node, token.clone());
         }
-        if text.is_some() || disabled.is_some() {
+        if text.is_some() || disabled.is_some() || accessible_label.is_some() {
             self.bindings.insert(
                 (scope.instance, index),
                 Binding {
                     node,
                     text,
                     disabled,
+                    accessible_label,
                     input: elt.name == "Input",
                 },
             );

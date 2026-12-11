@@ -1,0 +1,12 @@
+[package]
+name = "necrosis_lint"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_syntax = { path = "../necrosis_syntax" }
+necrosis_resolve = { path = "../necrosis_resolve" }

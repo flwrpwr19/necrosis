@@ -9,6 +9,7 @@ members = [
     "crates/necrosis_match",
     "crates/necrosis_borrow",
     "crates/necrosis_check",
+    "crates/necrosis_lint",
     "crates/necrosis_ir",
     "crates/necrosis_codegen",
     "crates/necrosis_motion",

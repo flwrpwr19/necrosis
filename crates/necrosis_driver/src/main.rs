@@ -34,6 +34,9 @@ fn main() -> ExitCode {
             },
         )
         .map(|checked| checked.success),
+        Command::Autopsy { path, strict } => {
+            check(&path, color, Mode::Autopsy { strict }).map(|checked| checked.success)
+        }
         Command::Build {
             path,
             web: true,

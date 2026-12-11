@@ -224,3 +224,54 @@ fn a_rejected_edit_does_not_move_the_caret() {
         })
     );
 }
+
+#[test]
+fn accessibility_exposes_labels_values_focus_and_disabled_actions() {
+    use necrosis_ui_gpu::{AccessibilityAction, AccessibilityRole};
+
+    let mut tree = WidgetTree::new(LayoutStyle {
+        mode: LayoutMode::Column,
+        ..LayoutStyle::default()
+    });
+    let root = tree.root();
+    let button = tree
+        .append(root, LayoutStyle::default(), Widget::button("Submit"))
+        .unwrap();
+    let input = tree
+        .append(root, LayoutStyle::default(), Widget::input("Ada"))
+        .unwrap();
+    tree.set_input_label(input, "Name").unwrap();
+    tree.frame(VIEWPORT, &mut fonts(), STYLE).unwrap();
+    tree.accessibility_action(input, AccessibilityAction::Focus);
+    let snapshot = tree.accessibility();
+    assert_eq!(snapshot.focus, input);
+    assert_eq!(snapshot.nodes[0].children, [button, input]);
+    let field = snapshot.nodes.iter().find(|node| node.id == input).unwrap();
+    assert_eq!(field.role, AccessibilityRole::TextInput);
+    assert_eq!(field.label.as_deref(), Some("Name"));
+    assert_eq!(field.value.as_deref(), Some("Ada"));
+    assert_eq!(
+        tree.accessibility_action(input, AccessibilityAction::SetValue("Bea")),
+        Some(WidgetAction::Edit {
+            node: input,
+            value: "Bea".into()
+        })
+    );
+    assert_eq!(
+        tree.accessibility_action(button, AccessibilityAction::Press),
+        Some(WidgetAction::Activate(button))
+    );
+    tree.set_enabled(button, false).unwrap();
+    assert_eq!(
+        tree.accessibility_action(button, AccessibilityAction::Press),
+        None
+    );
+    assert!(
+        tree.accessibility()
+            .nodes
+            .iter()
+            .find(|node| node.id == button)
+            .unwrap()
+            .disabled
+    );
+}

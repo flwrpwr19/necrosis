@@ -1,7 +1,10 @@
 use necrosis_diags::FileId;
 use necrosis_layout::Size;
 use necrosis_resolve::{query::Database, Module};
-use necrosis_ui_gpu::{NativeProgram, PulseValue, TextStyle, TextSystem, WidgetEvent, WidgetKey};
+use necrosis_ui_gpu::{
+    AccessibilityAction, AccessibilityRole, NativeProgram, PulseValue, TextStyle, TextSystem,
+    WidgetEvent, WidgetKey,
+};
 
 const VIEWPORT: Size = Size {
     width: 400.0,
@@ -58,6 +61,30 @@ fn checked_counter_batches_updates_and_binds_controlled_input() {
             .unwrap()
             .refreshed_widgets,
         2
+    );
+
+    let accessibility = view.accessibility();
+    let field = accessibility
+        .nodes
+        .iter()
+        .find(|node| node.role == AccessibilityRole::TextInput)
+        .unwrap();
+    assert_eq!(field.label.as_deref(), Some("Name"));
+    assert_eq!(field.value.as_deref(), Some("Ada!"));
+    assert_eq!(accessibility.focus, field.id);
+    view.dispatch_accessibility(field.id, AccessibilityAction::SetValue("Grace"))
+        .unwrap();
+    let increment = accessibility
+        .nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some("Increment"))
+        .unwrap();
+    view.dispatch_accessibility(increment.id, AccessibilityAction::Press)
+        .unwrap();
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(101)));
+    assert_eq!(
+        view.pulse("model.name"),
+        Some(&PulseValue::Text("Grace".into()))
     );
 }
 

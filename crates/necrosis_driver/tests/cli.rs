@@ -20,6 +20,35 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
+fn autopsy_reports_missing_and_blank_widget_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("view.nc"),
+        r#"
+        expose surface View(title: str) {
+            Column {
+                Input(placeholder: "Name")
+                Button("  ")
+                Input(label: title)
+                Button("Save")
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["--no-color", "autopsy", "view.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let findings = stderr(&output);
+    assert_eq!(findings.matches("W8002").count(), 2);
+    assert!(findings.contains("Input requires a nonempty label"));
+    assert!(findings.contains("Button requires a nonempty label"));
+
+    let strict = run(dir.path(), &["--no-color", "lint", "--strict", "view.nc"]);
+    assert!(!strict.status.success());
+    assert_eq!(stderr(&strict).matches("ERROR [lesion:").count(), 2);
+}
+
+#[test]
 fn check_resolves_default_ui_tokens_and_allows_local_overrides() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

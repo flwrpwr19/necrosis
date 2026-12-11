@@ -129,9 +129,11 @@ impl Frame<'_, '_> {
         let mut bounds = measured.bounds;
         bounds.origin.x += parent.x;
         bounds.origin.y += parent.y;
+        let visible = intersection(bounds, clip);
         let widget = &self.tree.widgets[&id];
-        if matches!(widget, Widget::Button { .. } | Widget::Input { .. }) {
-            if let Some(visible) = intersection(bounds, clip) {
+        if let Some(visible) = visible {
+            self.geometry.visible.push((id, visible));
+            if matches!(widget, Widget::Button { .. } | Widget::Input { .. }) {
                 self.geometry.controls.push((id, visible));
             }
         }
@@ -139,7 +141,7 @@ impl Frame<'_, '_> {
             return self.leaf(id, widget, content, bounds, node.style().padding);
         }
         if node.style().mode == LayoutMode::Scroll {
-            let Some(visible) = intersection(bounds, clip) else {
+            let Some(visible) = visible else {
                 return Ok(Vec::new());
             };
             let limit = (measured.content_size.height - bounds.size.height).max(0.0);

@@ -6,6 +6,14 @@ use crate::{Rect, Size};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub(crate) usize);
 
+impl NodeId {
+    /// Numeric identity within the issuing tree.
+    #[must_use]
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutMode {
     #[default]

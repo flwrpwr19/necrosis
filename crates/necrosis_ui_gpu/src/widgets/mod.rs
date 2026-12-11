@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use necrosis_layout::{LayoutEngine, LayoutMode, LayoutStyle, LayoutTree, NodeId, Point, Rect};
 
+mod a11y;
 mod interaction;
+
+pub use a11y::{AccessibilityAction, AccessibilityNode, AccessibilityRole, AccessibilityTree};
 mod paint;
 
 #[derive(Debug)]
@@ -87,6 +90,7 @@ pub struct WidgetTree {
     layout: LayoutTree,
     widgets: HashMap<NodeId, Widget>,
     pub(crate) typography: HashMap<NodeId, necrosis_infer::TextStyle>,
+    input_labels: HashMap<NodeId, String>,
     engine: LayoutEngine,
     focus: Option<NodeId>,
     pressed: Option<NodeId>,
@@ -105,6 +109,7 @@ impl WidgetTree {
             layout,
             widgets,
             typography: HashMap::new(),
+            input_labels: HashMap::new(),
             engine: LayoutEngine::default(),
             focus: None,
             pressed: None,
@@ -144,6 +149,15 @@ impl WidgetTree {
     #[must_use]
     pub fn focused(&self) -> Option<NodeId> {
         self.focus
+    }
+
+    /// Set the accessible name of an input.
+    pub fn set_input_label(&mut self, node: NodeId, label: impl Into<String>) -> Option<()> {
+        if !matches!(self.widgets.get(&node), Some(Widget::Input { .. })) {
+            return None;
+        }
+        self.input_labels.insert(node, label.into());
+        Some(())
     }
 
     /// Update a controlled input after accepting an edit or changing application state.
@@ -198,6 +212,7 @@ impl WidgetTree {
 struct Geometry {
     controls: Vec<(NodeId, Rect)>,
     scrolls: Vec<ScrollRegion>,
+    visible: Vec<(NodeId, Rect)>,
 }
 
 struct ScrollRegion {

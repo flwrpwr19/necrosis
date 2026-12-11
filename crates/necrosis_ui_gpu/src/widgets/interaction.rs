@@ -54,7 +54,7 @@ impl WidgetTree {
         .then_some(WidgetAction::Activate(id))
     }
 
-    fn focus(&mut self, next: Option<NodeId>) {
+    pub(super) fn focus(&mut self, next: Option<NodeId>) {
         if next != self.focus {
             self.caret = match next.and_then(|id| self.widgets.get(&id)) {
                 Some(Widget::Input { value, .. }) => value.len(),

@@ -17,6 +17,7 @@ necrosis_web = { path = "../necrosis_web" }
 necrosis_react = { path = "../necrosis_react" }
 necrosis_infer = { path = "../necrosis_infer" }
 necrosis_check = { path = "../necrosis_check" }
+necrosis_lint = { path = "../necrosis_lint" }
 necrosis_ir = { path = "../necrosis_ir" }
 necrosis_codegen = { path = "../necrosis_codegen" }
 tempfile = "=3.8.1"

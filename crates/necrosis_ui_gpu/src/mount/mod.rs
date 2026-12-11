@@ -12,9 +12,14 @@ use necrosis_react::{InstanceId, PulseId, Runtime, SurfacePlan};
 use necrosis_resolve::Target;
 use necrosis_syntax::{SurfaceDecl, TissueDecl, TomeItem, Type};
 
-use crate::{TextStyle, TextSystem, WidgetAction, WidgetEvent, WidgetTree};
+use crate::{
+    AccessibilityAction, AccessibilityTree, TextStyle, TextSystem, WidgetAction, WidgetEvent,
+    WidgetTree,
+};
 
 mod lower;
+#[cfg(all(feature = "window", target_os = "macos"))]
+mod macos_accessibility;
 mod value;
 #[cfg(feature = "window")]
 mod window;
@@ -369,6 +374,7 @@ struct Binding {
     node: NodeId,
     text: Option<TextBinding>,
     disabled: Option<ValueExpr>,
+    accessible_label: Option<TextBinding>,
     input: bool,
 }
 
@@ -422,6 +428,30 @@ impl NativeSurface {
     /// Returns an error if the callback fails, leaving its pulse values untouched.
     pub fn dispatch(&mut self, event: WidgetEvent<'_>) -> Result<(), Failure> {
         let action = self.tree.handle(event);
+        self.dispatch_action(action)
+    }
+
+    /// Snapshot the checked surface's current accessibility roles and values.
+    #[must_use]
+    pub fn accessibility(&self) -> AccessibilityTree {
+        self.tree.accessibility()
+    }
+
+    /// Handle an assistive action with the same transaction as other input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the source callback fails.
+    pub fn dispatch_accessibility(
+        &mut self,
+        node: NodeId,
+        request: AccessibilityAction<'_>,
+    ) -> Result<(), Failure> {
+        let action = self.tree.accessibility_action(node, request);
+        self.dispatch_action(action)
+    }
+
+    fn dispatch_action(&mut self, action: Option<WidgetAction>) -> Result<(), Failure> {
         self.dirty = true;
         let (node, input) = match action {
             Some(WidgetAction::Activate(node)) => (node, None),
@@ -536,6 +566,9 @@ impl Binding {
             } else {
                 tree.set_label(self.node, value)
             };
+        }
+        if let Some(label) = &self.accessible_label {
+            let _ = tree.set_input_label(self.node, label.evaluate(values)?);
         }
         if let Some(disabled) = &self.disabled {
             let value = disabled.evaluate(values, &BTreeMap::new(), None)?;

@@ -11,7 +11,10 @@ mod widgets;
 pub use mount::{NativeFrame, NativeProgram, NativeSurface, PulseValue};
 pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
-pub use widgets::{Widget, WidgetAction, WidgetEvent, WidgetKey, WidgetTree};
+pub use widgets::{
+    AccessibilityAction, AccessibilityNode, AccessibilityRole, AccessibilityTree, Widget,
+    WidgetAction, WidgetEvent, WidgetKey, WidgetTree,
+};
 
 #[cfg(feature = "window")]
 mod native;

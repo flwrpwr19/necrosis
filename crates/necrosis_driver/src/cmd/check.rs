@@ -13,6 +13,9 @@ pub(crate) enum Mode<'a> {
     Syntax,
     Semantic,
     Reactivity,
+    Autopsy {
+        strict: bool,
+    },
     Web,
     Verify {
         integration: bool,
@@ -89,6 +92,13 @@ pub(super) fn check_with_database(
             }
             lesions = report.lesions;
         }
+        Mode::Autopsy { strict } => match necrosis_check::analyze(database, &modules) {
+            Ok(checked) => {
+                lesions = necrosis_lint::inspect(&checked.resolved, strict);
+                lesions.extend(checked.report.lesions);
+            }
+            Err(report) => lesions = report.lesions,
+        },
         Mode::Web => match necrosis_check::analyze(database, &modules) {
             Ok(checked) => {
                 lesions.clone_from(&checked.report.lesions);

@@ -32,6 +32,16 @@ pub(crate) enum Command {
         reactivity: bool,
     },
 
+    /// Check source for design and accessibility problems.
+    #[command(visible_alias = "lint")]
+    Autopsy {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Treat design and accessibility warnings as errors.
+        #[arg(long)]
+        strict: bool,
+    },
+
     /// Compile a native executable or a web document.
     Build {
         #[arg(default_value = ".")]

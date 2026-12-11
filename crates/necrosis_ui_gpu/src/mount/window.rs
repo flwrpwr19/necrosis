@@ -7,13 +7,18 @@ use necrosis_layout::{Paint, Size};
 use winit::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
 
 use crate::{Presentation, TextStyle, TextSystem, WidgetEvent, WindowInput, WindowRenderer};
 
 use super::{Failure, NativeSurface};
+
+#[cfg(target_os = "macos")]
+use super::macos_accessibility::{Bridge, PlatformEvent};
+#[cfg(not(target_os = "macos"))]
+type PlatformEvent = ();
 
 const BACKGROUND: [u8; 4] = [22, 24, 31, 255];
 const RELOAD_POLL: Duration = Duration::from_millis(100);
@@ -25,6 +30,8 @@ struct Preview<'style> {
     renderer: WindowRenderer,
     paint: Vec<Paint>,
     staged: Option<NativeSurface>,
+    #[cfg(target_os = "macos")]
+    revision: u32,
 }
 
 impl NativeSurface {
@@ -61,22 +68,18 @@ impl NativeSurface {
         style: TextStyle<'_>,
         mut reload: Option<&mut dyn FnMut() -> Option<Self>>,
     ) -> Result<(), Failure> {
-        let events = EventLoop::new()?;
+        let events = EventLoopBuilder::<PlatformEvent>::with_user_event().build()?;
         let window = Arc::new(
             WindowBuilder::new()
                 .with_title(title)
                 .with_inner_size(LogicalSize::new(480, 300))
+                .with_visible(!cfg!(target_os = "macos"))
                 .build(&events)?,
         );
-        let renderer = pollster::block_on(WindowRenderer::new(Arc::clone(&window)))?;
-        let mut preview = Preview {
-            surface: self,
-            fonts,
-            style,
-            renderer,
-            paint: Vec::new(),
-            staged: None,
-        };
+        #[cfg(target_os = "macos")]
+        let bridge = Bridge::new(&window, &events, title, &self);
+        window.set_visible(true);
+        let mut preview = Preview::new(self, fonts, style, &window)?;
         let mut input = WindowInput::default();
         let mut failure = None;
         let mut announce_ready = reload.is_some();
@@ -92,12 +95,19 @@ impl NativeSurface {
                 }
                 return;
             }
+            #[cfg(target_os = "macos")]
+            if let Event::UserEvent(event) = &event {
+                bridge.handle(event, &window, &mut preview.surface);
+                return;
+            }
             let Event::WindowEvent { window_id, event } = event else {
                 return;
             };
             if window_id != window.id() {
                 return;
             }
+            #[cfg(target_os = "macos")]
+            bridge.process(&window, &event);
             let scale = window.scale_factor();
             let result = match event {
                 WindowEvent::CloseRequested => {
@@ -120,6 +130,8 @@ impl NativeSurface {
                             height: size.height,
                         })
                         .map(|status| {
+                            #[cfg(target_os = "macos")]
+                            bridge.update(&preview.surface, preview.revision);
                             if status == Presentation::Retry {
                                 window.request_redraw();
                             } else if announce_ready
@@ -155,7 +167,26 @@ impl NativeSurface {
     }
 }
 
-impl Preview<'_> {
+impl<'style> Preview<'style> {
+    fn new(
+        surface: NativeSurface,
+        fonts: TextSystem,
+        style: TextStyle<'style>,
+        window: &Arc<winit::window::Window>,
+    ) -> Result<Self, Failure> {
+        let renderer = pollster::block_on(WindowRenderer::new(Arc::clone(window)))?;
+        Ok(Self {
+            surface,
+            fonts,
+            style,
+            renderer,
+            paint: Vec::new(),
+            staged: None,
+            #[cfg(target_os = "macos")]
+            revision: 0,
+        })
+    }
+
     fn draw(&mut self, viewport: Size) -> Result<Presentation, Failure> {
         if let Some(next) = self.staged.take() {
             match self.replace(next, viewport) {
@@ -183,6 +214,10 @@ impl Preview<'_> {
             .renderer
             .draw_with_text(BACKGROUND, &frame.paint, &mut self.fonts)?;
         self.surface = next;
+        #[cfg(target_os = "macos")]
+        {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.paint = frame.paint;
         if !reset.is_empty() {
             eprintln!(
