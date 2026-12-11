@@ -1,12 +1,41 @@
 use std::collections::{BTreeMap, HashMap};
 
 use necrosis_react::PulseId;
-use necrosis_syntax::{text_template, BinOp, Expr, Stmt, UnaryOp};
+use necrosis_syntax::{text_template, BinOp, Block, Expr, IfExpr, Stmt, UnaryOp};
 
 use super::{Failure, PulseValue};
 
 type Values = BTreeMap<PulseId, PulseValue>;
-type Paths = HashMap<String, PulseId>;
+pub(super) type Paths = HashMap<String, PulseId>;
+pub(super) type Constants = HashMap<String, PulseValue>;
+
+#[derive(Clone, Copy)]
+pub(super) struct Environment<'a> {
+    pub paths: &'a Paths,
+    pub constants: &'a Constants,
+}
+
+impl Environment<'_> {
+    fn read(self, name: &str) -> Result<ValueExpr, Failure> {
+        if let Some(&cell) = self.paths.get(name) {
+            Ok(ValueExpr::Pulse(cell))
+        } else if let Some(value) = self.constants.get(name) {
+            Ok(ValueExpr::Literal(value.clone()))
+        } else {
+            Err(format!("unbound native value {name}").into())
+        }
+    }
+
+    pub fn constant(self, expr: &Expr) -> Option<PulseValue> {
+        match expr {
+            Expr::Int(value) => Some(PulseValue::Int(*value)),
+            Expr::Bool(value) => Some(PulseValue::Bool(*value)),
+            Expr::Str(value) => Some(PulseValue::Text(value.clone())),
+            Expr::Ident(name) => self.constants.get(name).cloned(),
+            _ => None,
+        }
+    }
+}
 
 pub(super) enum ValueExpr {
     Literal(PulseValue),
@@ -17,20 +46,26 @@ pub(super) enum ValueExpr {
 }
 
 impl ValueExpr {
-    pub fn compile(expr: &Expr, paths: &Paths, argument: Option<&str>) -> Result<Self, Failure> {
+    pub fn compile(
+        expr: &Expr,
+        env: Environment<'_>,
+        argument: Option<&str>,
+    ) -> Result<Self, Failure> {
         Ok(match expr {
             Expr::Int(value) => Self::Literal(PulseValue::Int(*value)),
             Expr::Bool(value) => Self::Literal(PulseValue::Bool(*value)),
             Expr::Str(value) => Self::Literal(PulseValue::Text(value.clone())),
             Expr::Ident(name) if Some(name.as_str()) == argument => Self::Argument,
-            Expr::Ident(_) | Expr::Field(..) => Self::Pulse(cell(expr, paths)?),
+            Expr::Ident(_) | Expr::Field(..) => {
+                env.read(&field_path(expr).ok_or("expected a concrete native value path")?)?
+            }
             Expr::Binary(op, left, right) if *op != BinOp::Assign => Self::Binary(
                 *op,
-                Box::new(Self::compile(left, paths, argument)?),
-                Box::new(Self::compile(right, paths, argument)?),
+                Box::new(Self::compile(left, env, argument)?),
+                Box::new(Self::compile(right, env, argument)?),
             ),
             Expr::Unary(op @ (UnaryOp::Neg | UnaryOp::Not), value) => {
-                Self::Unary(*op, Box::new(Self::compile(value, paths, argument)?))
+                Self::Unary(*op, Box::new(Self::compile(value, env, argument)?))
             }
             _ => return Err(format!("unsupported native value expression {expr:?}").into()),
         })
@@ -98,7 +133,7 @@ fn binary(op: BinOp, left: PulseValue, right: PulseValue) -> Result<PulseValue, 
     }
 }
 
-fn field_path(expr: &Expr) -> Option<String> {
+pub(super) fn field_path(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident(name) => Some(name.clone()),
         Expr::Field(base, name) => Some(format!("{}.{name}", field_path(base)?)),
@@ -116,27 +151,21 @@ fn cell(expr: &Expr, paths: &Paths) -> Result<PulseId, Failure> {
 
 pub(super) enum TextBinding {
     Value(ValueExpr),
-    Template(Vec<String>, Vec<PulseId>),
+    Template(Vec<String>, Vec<ValueExpr>),
 }
 
 impl TextBinding {
-    pub fn compile(expr: &Expr, paths: &Paths, interpolate: bool) -> Result<Self, Failure> {
+    pub fn compile(expr: &Expr, env: Environment<'_>, interpolate: bool) -> Result<Self, Failure> {
         if let (Expr::Str(text), true) = (expr, interpolate) {
             let template = text_template(text)?;
             let bindings = template
                 .paths
                 .iter()
-                .map(|path| {
-                    let name = path.join(".");
-                    paths
-                        .get(&name)
-                        .copied()
-                        .ok_or_else(|| format!("unbound native pulse {name}"))
-                })
+                .map(|path| env.read(&path.join(".")))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Self::Template(template.literals, bindings))
         } else {
-            Ok(Self::Value(ValueExpr::compile(expr, paths, None)?))
+            Ok(Self::Value(ValueExpr::compile(expr, env, None)?))
         }
     }
 
@@ -148,13 +177,14 @@ impl TextBinding {
                 PulseValue::Bool(value) => value.to_string(),
             }
         }
+        let staged = BTreeMap::new();
         match self {
-            Self::Value(value) => Ok(text(&value.evaluate(values, &BTreeMap::new(), None)?)),
+            Self::Value(value) => Ok(text(&value.evaluate(values, &staged, None)?)),
             Self::Template(literals, bindings) => {
                 let mut result = String::new();
-                for (literal, cell) in literals.iter().zip(bindings) {
+                for (literal, binding) in literals.iter().zip(bindings) {
                     result.push_str(literal);
-                    result.push_str(&text(&values[cell]));
+                    result.push_str(&text(&binding.evaluate(values, &staged, None)?));
                 }
                 if let Some(tail) = literals.last() {
                     result.push_str(tail);
@@ -165,31 +195,24 @@ impl TextBinding {
     }
 }
 
-pub(super) struct Callback(Vec<(PulseId, ValueExpr)>);
+pub(super) struct Callback(Vec<Instruction>);
+
+enum Instruction {
+    Write(PulseId, ValueExpr),
+    Branch(ValueExpr, Vec<Self>, Vec<Self>),
+    Return,
+}
 
 impl Callback {
-    pub fn compile(expr: &Expr, paths: &Paths, input: bool) -> Result<Self, Failure> {
+    pub fn compile(expr: &Expr, env: Environment<'_>, input: bool) -> Result<Self, Failure> {
         let Expr::Closure(params, block) = expr else {
             return Err("native callback must be a closure".into());
         };
-        if params.len() != usize::from(input) || block.tail.is_some() {
-            return Err("native callback has unsupported parameters or return value".into());
+        if params.len() != usize::from(input) {
+            return Err("native callback has unsupported parameters".into());
         }
         let argument = params.first().map(|param| param.name.as_str());
-        let assignments = block
-            .stmts
-            .iter()
-            .map(|statement| {
-                let Stmt::Expr(Expr::Binary(BinOp::Assign, left, right)) = &statement.node else {
-                    return Err("native callbacks currently accept pulse assignments".into());
-                };
-                Ok((
-                    cell(left, paths)?,
-                    ValueExpr::compile(right, paths, argument)?,
-                ))
-            })
-            .collect::<Result<_, Failure>>()?;
-        Ok(Self(assignments))
+        Ok(Self(Instruction::block(block, env, argument)?))
     }
 
     pub fn evaluate(
@@ -198,10 +221,84 @@ impl Callback {
         argument: Option<&PulseValue>,
     ) -> Result<Values, Failure> {
         let mut staged = BTreeMap::new();
-        for (id, expr) in &self.0 {
-            let value = expr.evaluate(values, &staged, argument)?;
-            staged.insert(*id, value);
-        }
+        Instruction::run(&self.0, values, &mut staged, argument)?;
         Ok(staged)
+    }
+}
+
+impl Instruction {
+    fn block(
+        block: &Block,
+        env: Environment<'_>,
+        argument: Option<&str>,
+    ) -> Result<Vec<Self>, Failure> {
+        if block.tail.is_some() {
+            return Err("native callback blocks must return void".into());
+        }
+        block
+            .stmts
+            .iter()
+            .map(|statement| match &statement.node {
+                Stmt::Expr(Expr::Binary(BinOp::Assign, left, right)) => Ok(Self::Write(
+                    cell(left, env.paths)?,
+                    ValueExpr::compile(right, env, argument)?,
+                )),
+                Stmt::If(branch) | Stmt::Expr(Expr::If(branch)) => {
+                    Self::branch(branch, env, argument)
+                }
+                Stmt::Return(None) => Ok(Self::Return),
+                _ => Err(
+                    "native callbacks support assignments, conditionals, and early void returns"
+                        .into(),
+                ),
+            })
+            .collect()
+    }
+
+    fn branch(
+        branch: &IfExpr,
+        env: Environment<'_>,
+        argument: Option<&str>,
+    ) -> Result<Self, Failure> {
+        let otherwise = match branch.else_branch.as_deref() {
+            None => Vec::new(),
+            Some(Expr::Block(block)) => Self::block(block, env, argument)?,
+            Some(Expr::If(branch)) => vec![Self::branch(branch, env, argument)?],
+            _ => return Err("unsupported native callback else branch".into()),
+        };
+        Ok(Self::Branch(
+            ValueExpr::compile(&branch.condition, env, argument)?,
+            Self::block(&branch.then_block, env, argument)?,
+            otherwise,
+        ))
+    }
+
+    /// Returns true when an explicit return should exit the entire callback.
+    fn run(
+        code: &[Self],
+        values: &Values,
+        staged: &mut Values,
+        argument: Option<&PulseValue>,
+    ) -> Result<bool, Failure> {
+        for instruction in code {
+            match instruction {
+                Self::Write(id, expr) => {
+                    let value = expr.evaluate(values, staged, argument)?;
+                    staged.insert(*id, value);
+                }
+                Self::Branch(condition, yes, no) => {
+                    let PulseValue::Bool(condition) =
+                        condition.evaluate(values, staged, argument)?
+                    else {
+                        return Err("native callback condition must be boolean".into());
+                    };
+                    if Self::run(if condition { yes } else { no }, values, staged, argument)? {
+                        return Ok(true);
+                    }
+                }
+                Self::Return => return Ok(true),
+            }
+        }
+        Ok(false)
     }
 }

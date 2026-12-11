@@ -109,3 +109,85 @@ fn a_failed_callback_rolls_back_earlier_assignments_and_keeps_mounts_independent
     assert_eq!(second.pulse("model.other"), Some(&PulseValue::Int(0)));
     assert_eq!(second.pulse("model.count"), Some(&PulseValue::Int(10)));
 }
+
+#[test]
+fn repeated_child_surfaces_route_shared_and_independent_pulses() {
+    let mut db = Database::default();
+    let theme = FileId(0);
+    let app = FileId(1);
+    db.set_source(
+        theme,
+        r#"
+        surface Action(handler: fn()) {
+            Button("Increment", on_press: handler)
+        }
+        expose surface Counter(value: pulse[int], title: str) {
+            Text("{title}: {value}")
+            Action(rite() {
+                if value == 0 {
+                    value = 1;
+                    return;
+                }
+                value = value + 2;
+            })
+        }
+    "#,
+    );
+    db.set_source(
+        app,
+        r#"
+        graft controls::Counter;
+        tissue Model { first: pulse[int], second: pulse[int], }
+        surface View(model: Model) {
+            Text("Parent: {model.first}")
+            Counter(model.first, "Left")
+            Counter(title: "Mirror", value: model.first)
+            Counter(model.second, "Right")
+        }
+    "#,
+    );
+    let checked = necrosis_check::analyze(
+        &mut db,
+        &[Module::new(theme, ["controls"]), Module::new(app, ["app"])],
+    )
+    .unwrap();
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount([
+            ("model.first", PulseValue::Int(0)),
+            ("model.second", PulseValue::Int(100)),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    let viewport = Size {
+        width: 400.0,
+        height: 500.0,
+    };
+    view.render(viewport, &mut fonts, STYLE).unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    assert_eq!(view.pulse("model.first"), Some(&PulseValue::Int(1)));
+    assert_eq!(view.pulse("model.second"), Some(&PulseValue::Int(100)));
+    assert_eq!(
+        view.render(viewport, &mut fonts, STYLE)
+            .unwrap()
+            .unwrap()
+            .refreshed_widgets,
+        3
+    );
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: true }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    assert_eq!(view.pulse("model.second"), Some(&PulseValue::Int(102)));
+    assert_eq!(
+        view.render(viewport, &mut fonts, STYLE)
+            .unwrap()
+            .unwrap()
+            .refreshed_widgets,
+        1
+    );
+}

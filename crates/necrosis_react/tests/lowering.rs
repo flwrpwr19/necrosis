@@ -75,6 +75,11 @@ fn matches_literal_writes_against_runtime_indexes_and_slices() {
         projections: vec![PulseProjection::Index(2)],
     });
     assert_eq!(frame.flush().regions().collect::<Vec<_>>(), [1, 2]);
+    frame.queue_pulse(&PulseDependency {
+        declaration: plan.parameters()[0],
+        projections: vec![PulseProjection::AnyIndex],
+    });
+    assert_eq!(frame.flush().regions().collect::<Vec<_>>(), [0, 1, 2]);
 }
 
 #[test]

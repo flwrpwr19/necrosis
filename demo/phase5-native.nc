@@ -6,12 +6,20 @@ tissue Counter {
 token space.md: length = 12px;
 token type.heading: text_style = { font: "Noto Sans Hebrew", size: 22px, weight: 600, leading: 1.4 };
 
+surface CounterHeading(model: Counter, prefix: str) {
+    Text("{prefix}: {model.count}") style type.heading
+}
+
+surface CounterAction(label: str, press: fn()) {
+    Button(label, on_press: press)
+}
+
 surface CounterView(model: Counter) {
     padding: 20px;
     Column(spacing: token.space.md) {
-        Text("Count: {model.count}") style type.heading
+        CounterHeading(model, "Count")
         Row(spacing: 8px) {
-            Button("Increment", on_press: rite() {
+            CounterAction("Increment", press: rite() {
                 model.count = model.count + 1;
             })
             Button("Reset", on_press: rite() {

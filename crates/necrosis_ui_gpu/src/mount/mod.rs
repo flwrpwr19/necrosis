@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     error::Error,
+    sync::Arc,
 };
 
 use necrosis_check::Analysis;
@@ -18,8 +19,8 @@ mod value;
 #[cfg(feature = "window")]
 mod window;
 
-use lower::Lowering;
-use value::{Callback, TextBinding, ValueExpr};
+use lower::{Lowering, Scope};
+use value::{Callback, Environment, TextBinding, ValueExpr};
 
 type Failure = Box<dyn Error>;
 
@@ -34,7 +35,8 @@ pub enum PulseValue {
 pub struct NativeProgram<'a> {
     checked: &'a Analysis,
     source: &'a SurfaceDecl,
-    plan: SurfacePlan,
+    plans: Vec<SurfacePlan>,
+    entry: usize,
 }
 
 impl<'a> NativeProgram<'a> {
@@ -44,40 +46,24 @@ impl<'a> NativeProgram<'a> {
     ///
     /// Returns an error for a missing or ambiguous surface or invalid semantic inputs.
     pub fn lower(checked: &'a Analysis, name: &str) -> Result<Self, Failure> {
-        let mut matches = necrosis_react::lower(&checked.resolved, &checked.inferred)
-            .map_err(|_| "could not build the native surface dependency plan")?
-            .into_iter()
-            .filter(|plan| plan.name == name);
-        let plan = matches
+        let plans = necrosis_react::lower(&checked.resolved, &checked.inferred)
+            .map_err(|_| "could not build the native surface dependency plan")?;
+        let mut matches = plans
+            .iter()
+            .enumerate()
+            .filter(|(_, plan)| plan.name == name);
+        let (entry, plan) = matches
             .next()
             .ok_or_else(|| format!("no surface named {name}"))?;
         if matches.next().is_some() {
             return Err(format!("surface name {name} is ambiguous").into());
         }
-        let source = checked
-            .resolved
-            .tomes
-            .iter()
-            .flat_map(|(_, parsed)| &parsed.tome.items)
-            .find_map(|item| {
-                if item.span != plan.declaration {
-                    return None;
-                }
-                let mut node = &item.node;
-                while let TomeItem::Expose(inner) = node {
-                    node = &inner.node;
-                }
-                if let TomeItem::Surface(surface) = node {
-                    Some(surface)
-                } else {
-                    None
-                }
-            })
-            .ok_or("surface declaration missing")?;
+        let source = surface_at(checked, plan.declaration).ok_or("surface declaration missing")?;
         Ok(Self {
             checked,
             source,
-            plan,
+            plans,
+            entry,
         })
     }
 
@@ -86,12 +72,13 @@ impl<'a> NativeProgram<'a> {
     /// # Errors
     ///
     /// Returns an error for unknown bindings or unsupported native constructs.
-    pub fn mount<'p>(
+    pub fn mount<'p, 'input>(
         &'p self,
-        initial: impl IntoIterator<Item = (&'p str, PulseValue)>,
+        initial: impl IntoIterator<Item = (&'input str, PulseValue)>,
     ) -> Result<NativeSurface<'p>, Failure> {
         let mut runtime = Runtime::default();
-        let instance = runtime.mount(&self.plan, None).map_err(runtime_error)?;
+        let plan = &self.plans[self.entry];
+        let instance = runtime.mount(plan, None).map_err(runtime_error)?;
         let mut paths = HashMap::new();
         let mut values = BTreeMap::new();
         for (path, value) in initial {
@@ -131,33 +118,40 @@ impl<'a> NativeProgram<'a> {
             mode: LayoutMode::Column,
             ..LayoutStyle::default()
         };
-        let mut lowering = Lowering::new(self.checked, &self.plan, &paths);
+        let mut lowering = Lowering::new(self.checked, &self.plans, runtime);
+        let constants = HashMap::new();
+        let handlers = HashMap::new();
+        let scope = Scope {
+            plan,
+            instance,
+            env: Environment {
+                paths: &paths,
+                constants: &constants,
+            },
+            handlers: &handlers,
+        };
         lowering.style_body(&self.source.body, &mut style)?;
         let mut tree = WidgetTree::new(style);
         let root = tree.root();
-        lowering.body(&mut tree, root, &self.source.body)?;
+        lowering.body(&mut tree, root, &self.source.body, &scope)?;
         let Lowering {
             bindings,
             callbacks,
+            runtime,
             ..
         } = lowering;
         let mut controlled = BTreeMap::<_, Vec<_>>::new();
-        for binding in bindings.iter().flatten().filter(|binding| binding.input) {
+        for binding in bindings.values().filter(|binding| binding.input) {
             if let Some(TextBinding::Value(ValueExpr::Pulse(cell))) = &binding.text {
                 controlled.entry(*cell).or_default().push(binding.node);
             }
         }
         Ok(NativeSurface {
             runtime,
-            instance,
             tree,
             values,
             paths,
-            pending: bindings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, binding)| binding.as_ref().map(|_| index))
-                .collect(),
+            pending: bindings.keys().copied().collect(),
             bindings,
             callbacks,
             controlled,
@@ -239,6 +233,31 @@ impl<'a> NativeProgram<'a> {
     }
 }
 
+fn surface_at(checked: &Analysis, declaration: Span) -> Option<&SurfaceDecl> {
+    checked
+        .resolved
+        .tomes
+        .iter()
+        .filter(|(file, _)| *file == declaration.file)
+        .flat_map(|(_, parsed)| &parsed.tome.items)
+        .find_map(|item| {
+            if item.span != declaration {
+                return None;
+            }
+            let mut node = &item.node;
+            while let TomeItem::Expose(inner) = node {
+                node = &inner.node;
+            }
+            if let TomeItem::Surface(surface) = node {
+                Some(surface)
+            } else {
+                None
+            }
+        })
+}
+
+type RegionKey = (InstanceId, usize);
+
 /// The paint list and amount of binding work performed for one display frame.
 pub struct NativeFrame {
     pub paint: Vec<Paint>,
@@ -248,13 +267,12 @@ pub struct NativeFrame {
 /// A mounted native surface. Pulse values and interaction focus belong to this instance.
 pub struct NativeSurface<'a> {
     runtime: Runtime<'a>,
-    instance: InstanceId,
     tree: WidgetTree,
     values: BTreeMap<PulseId, PulseValue>,
     paths: HashMap<String, PulseId>,
-    bindings: Vec<Option<Binding>>,
-    callbacks: HashMap<NodeId, Callback>,
-    pending: BTreeSet<usize>,
+    bindings: BTreeMap<RegionKey, Binding>,
+    callbacks: HashMap<NodeId, Arc<Callback>>,
+    pending: BTreeSet<RegionKey>,
     controlled: BTreeMap<PulseId, Vec<NodeId>>,
     frame_style: Option<(String, f32, f32, [u8; 4])>,
     dirty: bool,
@@ -284,7 +302,8 @@ impl NativeSurface<'_> {
             .paths
             .get(path)
             .ok_or_else(|| format!("unbound pulse {path}"))?;
-        self.commit(BTreeMap::from([(id, value)]))
+        self.validate_write(id, &value)?;
+        self.apply_write(id, value)
     }
 
     /// Dispatch input and commit any source callback writes as one transaction.
@@ -309,22 +328,32 @@ impl NativeSurface<'_> {
 
     fn commit(&mut self, writes: BTreeMap<PulseId, PulseValue>) -> Result<(), Failure> {
         for (id, value) in &writes {
-            let previous = self.values.get(id).ok_or("unbound pulse in callback")?;
-            if std::mem::discriminant(previous) != std::mem::discriminant(value) {
-                return Err("pulse payload type mismatch".into());
-            }
+            self.validate_write(*id, value)?;
         }
         for (id, value) in writes {
-            if self.values[&id] != value {
-                self.runtime.queue_pulse(id).map_err(runtime_error)?;
-                // Keep an accepted input edit available to the next input event.
-                if let (PulseValue::Text(text), Some(nodes)) = (&value, self.controlled.get(&id)) {
-                    for &node in nodes {
-                        let _ = self.tree.set_input(node, text);
-                    }
+            self.apply_write(id, value)?;
+        }
+        Ok(())
+    }
+
+    fn validate_write(&self, id: PulseId, value: &PulseValue) -> Result<(), Failure> {
+        let previous = self.values.get(&id).ok_or("unbound pulse in callback")?;
+        if std::mem::discriminant(previous) != std::mem::discriminant(value) {
+            return Err("pulse payload type mismatch".into());
+        }
+        Ok(())
+    }
+
+    fn apply_write(&mut self, id: PulseId, value: PulseValue) -> Result<(), Failure> {
+        if self.values[&id] != value {
+            self.runtime.queue_pulse(id).map_err(runtime_error)?;
+            // Keep an accepted input edit available to the next input event.
+            if let (PulseValue::Text(text), Some(nodes)) = (&value, self.controlled.get(&id)) {
+                for &node in nodes {
+                    let _ = self.tree.set_input(node, text);
                 }
-                self.values.insert(id, value);
             }
+            self.values.insert(id, value);
         }
         Ok(())
     }
@@ -341,21 +370,20 @@ impl NativeSurface<'_> {
         style: TextStyle<'_>,
     ) -> Result<Option<NativeFrame>, Failure> {
         let batch = self.runtime.flush();
-        for (_, update) in batch.instances().filter(|(id, _)| *id == self.instance) {
+        for (instance, update) in batch.instances() {
             for region in update.regions() {
-                if self.bindings[region].is_some() {
-                    self.pending.insert(region);
+                let key = (instance, region);
+                if self.bindings.contains_key(&key) {
+                    self.pending.insert(key);
                 }
             }
         }
         let mut refreshed_widgets = 0;
-        while let Some(index) = self.pending.first().copied() {
-            if let Some(binding) = &self.bindings[index] {
-                binding.apply(&mut self.tree, &self.values)?;
-                refreshed_widgets += 1;
-                self.dirty = true;
-            }
-            self.pending.remove(&index);
+        while let Some(key) = self.pending.first().copied() {
+            self.bindings[&key].apply(&mut self.tree, &self.values)?;
+            refreshed_widgets += 1;
+            self.dirty = true;
+            self.pending.remove(&key);
         }
         let style_key = (
             style.family,

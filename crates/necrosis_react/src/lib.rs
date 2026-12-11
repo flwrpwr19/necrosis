@@ -5,10 +5,10 @@ mod frame;
 mod incremental;
 mod instances;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use necrosis_diags::{Severity, Span};
-use necrosis_infer::{Inferred, PulseDependency};
+use necrosis_infer::{Inferred, PulseDependency, PulseProjection};
 use necrosis_resolve::{Resolved, Target};
 use necrosis_syntax::{Expr, SurfaceBody, SurfaceDecl, SurfaceItem, TomeItem};
 
@@ -54,9 +54,21 @@ pub struct SurfacePlan {
     regions: Vec<Region>,
     motion: Vec<MotionBinding>,
     readers: Vec<Vec<usize>>,
-    pulse_inputs: BTreeMap<Site, Vec<(usize, usize)>>,
+    pulse_inputs: BTreeMap<Site, PulseReaders>,
     ambient_inputs: BTreeMap<Site, Vec<usize>>,
     opaque: Vec<usize>,
+}
+
+#[derive(Debug, Default)]
+struct PulseReaders {
+    exact: HashMap<Vec<PulseProjection>, Vec<usize>>,
+    broad: Vec<(usize, usize)>,
+}
+
+fn concrete(projections: &[PulseProjection]) -> bool {
+    projections
+        .iter()
+        .all(|step| matches!(step, PulseProjection::Field(_) | PulseProjection::Index(_)))
 }
 
 impl SurfacePlan {
@@ -198,10 +210,19 @@ impl SurfacePlan {
             .collect();
         for (reader, region) in self.regions.iter().enumerate() {
             for (index, pulse) in region.pulses.iter().enumerate() {
-                self.pulse_inputs
+                let readers = self
+                    .pulse_inputs
                     .entry(site(pulse.declaration))
-                    .or_default()
-                    .push((reader, index));
+                    .or_default();
+                if concrete(&pulse.projections) {
+                    readers
+                        .exact
+                        .entry(pulse.projections.clone())
+                        .or_default()
+                        .push(reader);
+                } else {
+                    readers.broad.push((reader, index));
+                }
             }
             for &span in &region.derived {
                 if let Some(&input) = ids.get(&site(span)) {

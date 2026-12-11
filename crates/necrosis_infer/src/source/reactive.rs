@@ -21,7 +21,7 @@ pub struct PulseDependency {
 }
 
 /// One step in a pulse access path.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PulseProjection {
     /// A named or positional field.
     Field(String),

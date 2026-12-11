@@ -1,28 +1,48 @@
-use std::{error::Error, time::Instant};
+use std::{error::Error, fmt::Write, time::Instant};
 
 use necrosis_diags::FileId;
 use necrosis_layout::Size;
 use necrosis_resolve::{query::Database, Module};
-use necrosis_ui_gpu::{NativeProgram, PulseValue, TextStyle, TextSystem};
+use necrosis_ui_gpu::{NativeProgram, OffscreenRenderer, PulseValue, TextStyle, TextSystem};
+
+const CELLS: usize = 10_000;
+const VISIBLE: usize = 64;
+const WIDTH: u16 = 480;
+const HEIGHT: u16 = 300;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let gpu = std::env::args().any(|arg| arg == "--gpu");
+    let mut renderer = gpu.then(offscreen).transpose()?;
     let mut db = Database::default();
     let file = FileId(0);
-    db.set_source(file, include_str!("../../../demo/phase5-native.nc"));
-    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["counter"])])
+    let mut source = String::from("tissue Storm {\n");
+    let paths: Vec<_> = (0..CELLS)
+        .map(|index| format!("model.cell{index}"))
+        .collect();
+    for index in 0..CELLS {
+        writeln!(source, "cell{index}: pulse[int],")?;
+    }
+    source.push_str("}\nsurface View(model: Storm) { Grid(columns: 8, spacing: 4px) {\n");
+    for path in paths.iter().take(VISIBLE) {
+        writeln!(source, "Text(\"{{{path}}}\")")?;
+    }
+    source.push_str("} }");
+    db.set_source(file, &source);
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["storm"])])
         .map_err(|report| format!("{report:?}"))?;
-    let program = NativeProgram::lower(&checked, "CounterView")?;
-    let mut view = program.mount([
-        ("model.count", PulseValue::Int(-1)),
-        ("model.name", PulseValue::Text("Ada".into())),
-    ])?;
+    let program = NativeProgram::lower(&checked, "View")?;
+    let mut view = program.mount(
+        paths
+            .iter()
+            .map(|path| (path.as_str(), PulseValue::Int(-1))),
+    )?;
     let mut fonts = TextSystem::from_fonts(
         "en",
         [include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf").to_vec()],
     );
     let viewport = Size {
-        width: 480.0,
-        height: 300.0,
+        width: f32::from(WIDTH),
+        height: f32::from(HEIGHT),
     };
     let style = TextStyle {
         family: "Noto Sans Hebrew",
@@ -32,27 +52,63 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let _ = view.render(viewport, &mut fonts, style)?;
     let mut samples = Vec::new();
-    for batch in 0..55 {
+    for batch in 100..155 {
         let start = Instant::now();
-        for write in 0..10_000 {
-            view.set_pulse("model.count", PulseValue::Int(batch * 10_000 + write))?;
+        for path in &paths {
+            view.set_pulse(path, PulseValue::Int(batch))?;
         }
         let frame = view
             .render(viewport, &mut fonts, style)?
             .ok_or("missing dirty frame")?;
-        assert_eq!(frame.refreshed_widgets, 1);
-        std::hint::black_box(frame.paint);
-        if batch >= 5 {
+        assert_eq!(frame.refreshed_widgets, VISIBLE);
+        if let Some(renderer) = &mut renderer {
+            assert!(renderer.draw_with_text(
+                (u32::from(WIDTH), u32::from(HEIGHT)),
+                1.0,
+                [0, 0, 0, 255],
+                &frame.paint,
+                &mut fonts
+            )?);
+            std::hint::black_box(renderer.read_rgba()?);
+        } else {
+            std::hint::black_box(frame.paint);
+        }
+        if batch >= 105 {
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
         }
     }
     samples.sort_by(f64::total_cmp);
+    println!("{CELLS} distinct pulse writes per frame, {VISIBLE} visible readers");
     println!(
-        "10,000 writes to one pulse per frame, CPU through layout and paint-list construction"
+        "{}",
+        if gpu {
+            "CPU layout, GPU drawing, and synchronous readback"
+        } else {
+            "CPU through layout and paint-list construction"
+        }
     );
     println!(
         "50 samples after warmup, p50 {:.3} ms, p95 {:.3} ms",
         samples[24], samples[47]
     );
     Ok(())
+}
+
+fn offscreen() -> Result<OffscreenRenderer, Box<dyn Error>> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..wgpu::InstanceDescriptor::default()
+    });
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .ok_or("no headless GPU adapter")?;
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("pulse storm"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+        },
+        None,
+    ))?;
+    Ok(OffscreenRenderer::new(device, queue))
 }

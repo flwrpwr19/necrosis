@@ -1,38 +1,64 @@
-use std::{collections::HashMap, num::NonZeroU32};
+use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, HashMap},
+    num::NonZeroU32,
+};
 
 use necrosis_check::Analysis;
 use necrosis_diags::Span;
+use necrosis_infer::{PulseDependency, PulseProjection};
 use necrosis_layout::{Align, LayoutMode, LayoutStyle, NodeId};
-use necrosis_react::{PulseId, RegionKind, SurfacePlan};
+use necrosis_react::{InstanceId, RegionKind, Runtime, SurfacePlan};
 use necrosis_resolve::Target;
-use necrosis_syntax::{ElementExpr, Expr, SurfaceBody, SurfaceItem, TomeItem};
+use necrosis_syntax::{ElementExpr, Expr, Param, SurfaceBody, SurfaceItem, TomeItem, Type};
 
 use crate::{Widget, WidgetTree};
 
 use super::{
-    value::{Callback, TextBinding, ValueExpr},
-    Binding, Failure,
+    runtime_error, surface_at,
+    value::{field_path, Callback, Constants, Environment, Paths, TextBinding, ValueExpr},
+    Binding, Failure, RegionKey,
 };
+
+pub(super) struct Scope<'p, 'scope> {
+    pub plan: &'p SurfacePlan,
+    pub instance: InstanceId,
+    pub env: Environment<'scope>,
+    pub handlers: &'scope Handlers,
+}
+
+pub(super) type Handlers = HashMap<String, Arc<Callback>>;
+
+impl Scope<'_, '_> {
+    fn callback(&self, expr: &Expr, input: bool) -> Result<Arc<Callback>, Failure> {
+        if let Expr::Ident(name) = expr {
+            self.handlers
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("unbound native callback {name}").into())
+        } else {
+            Ok(Arc::new(Callback::compile(expr, self.env, input)?))
+        }
+    }
+}
 
 pub(super) struct Lowering<'a> {
     checked: &'a Analysis,
-    plan: &'a SurfacePlan,
-    paths: &'a HashMap<String, PulseId>,
-    pub bindings: Vec<Option<Binding>>,
-    pub callbacks: HashMap<NodeId, Callback>,
+    plans: &'a [SurfacePlan],
+    pub runtime: Runtime<'a>,
+    active: Vec<Span>,
+    pub bindings: BTreeMap<RegionKey, Binding>,
+    pub callbacks: HashMap<NodeId, Arc<Callback>>,
 }
 
 impl<'a> Lowering<'a> {
-    pub fn new(
-        checked: &'a Analysis,
-        plan: &'a SurfacePlan,
-        paths: &'a HashMap<String, PulseId>,
-    ) -> Self {
+    pub fn new(checked: &'a Analysis, plans: &'a [SurfacePlan], runtime: Runtime<'a>) -> Self {
         Self {
             checked,
-            plan,
-            paths,
-            bindings: (0..plan.regions().len()).map(|_| None).collect(),
+            plans,
+            runtime,
+            active: Vec::new(),
+            bindings: BTreeMap::new(),
             callbacks: HashMap::new(),
         }
     }
@@ -54,10 +80,13 @@ impl<'a> Lowering<'a> {
         tree: &mut WidgetTree,
         parent: NodeId,
         body: &SurfaceBody,
+        scope: &Scope<'a, '_>,
     ) -> Result<(), Failure> {
         for item in &body.items {
             match &item.node {
-                SurfaceItem::Element(element) => self.element(tree, parent, element, item.span)?,
+                SurfaceItem::Element(element) => {
+                    self.element(tree, parent, element, item.span, scope)?;
+                }
                 SurfaceItem::Property(_) => {}
                 _ => {
                     return Err(
@@ -75,15 +104,16 @@ impl<'a> Lowering<'a> {
         parent: NodeId,
         elt: &ElementExpr,
         span: Span,
+        scope: &Scope<'a, '_>,
     ) -> Result<(), Failure> {
-        let index = self
+        let index = scope
             .plan
             .regions()
             .iter()
             .position(|region| region.span == span && region.kind == RegionKind::Element)
             .ok_or("native element is missing its dependency region")?;
-        if self.plan.regions()[index].child_surface.is_some() {
-            return Err(format!("native child surface {} is unsupported", elt.name).into());
+        if let Some(declaration) = scope.plan.regions()[index].child_surface {
+            return self.child(tree, parent, elt, scope, index, declaration);
         }
         let (layout, widget, primary) = kind(&elt.name)?;
         let mut style = LayoutStyle {
@@ -103,14 +133,14 @@ impl<'a> Lowering<'a> {
             };
             match (elt.name.as_str(), name) {
                 ("Text", "text") | ("Button", "label") | ("Input", "value") => {
-                    text = Some(TextBinding::compile(expr, self.paths, elt.name == "Text")?);
+                    text = Some(TextBinding::compile(expr, scope.env, elt.name == "Text")?);
                 }
                 ("Input", "label") if matches!(expr, Expr::Str(_)) => {}
                 ("Input" | "Button", "disabled") => {
-                    disabled = Some(ValueExpr::compile(expr, self.paths, None)?);
+                    disabled = Some(ValueExpr::compile(expr, scope.env, None)?);
                 }
                 ("Button", "on_press") | ("Input", "on_change") => {
-                    callback = Some(Callback::compile(expr, self.paths, elt.name == "Input")?);
+                    callback = Some(scope.callback(expr, elt.name == "Input")?);
                 }
                 _ => self.property(&mut style, name, expr, span)?,
             }
@@ -130,18 +160,147 @@ impl<'a> Lowering<'a> {
             tree.typography.insert(node, token.clone());
         }
         if text.is_some() || disabled.is_some() {
-            self.bindings[index] = Some(Binding {
-                node,
-                text,
-                disabled,
-                input: elt.name == "Input",
-            });
+            self.bindings.insert(
+                (scope.instance, index),
+                Binding {
+                    node,
+                    text,
+                    disabled,
+                    input: elt.name == "Input",
+                },
+            );
         }
         if let Some(callback) = callback {
             self.callbacks.insert(node, callback);
         }
         if let Some(body) = &elt.body {
-            self.body(tree, node, body)?;
+            self.body(tree, node, body, scope)?;
+        }
+        Ok(())
+    }
+
+    fn child(
+        &mut self,
+        tree: &mut WidgetTree,
+        parent: NodeId,
+        element: &ElementExpr,
+        scope: &Scope<'a, '_>,
+        region: usize,
+        declaration: Span,
+    ) -> Result<(), Failure> {
+        if declaration == scope.plan.declaration || self.active.contains(&declaration) {
+            return Err(format!("recursive native surface constructor {}", element.name).into());
+        }
+        if element.body.is_some() || element.style.is_some() {
+            return Err(
+                "native child constructors take arguments without a body or style shorthand".into(),
+            );
+        }
+        let plan = self
+            .plans
+            .iter()
+            .find(|plan| plan.declaration == declaration)
+            .ok_or("child plan missing")?;
+        let source = surface_at(self.checked, declaration).ok_or("child declaration missing")?;
+        let arguments = child_arguments(&source.params, &element.args)?;
+        let mut layout = LayoutStyle {
+            mode: LayoutMode::Column,
+            ..LayoutStyle::default()
+        };
+        self.style_body(&source.body, &mut layout)?;
+        let node = tree
+            .append(parent, layout, Widget::Container)
+            .ok_or("invalid child parent")?;
+        let instance = self
+            .runtime
+            .mount_child(plan, scope.instance, region)
+            .map_err(runtime_error)?;
+        let mut paths = HashMap::new();
+        let mut constants = Constants::new();
+        let mut handlers = Handlers::new();
+        for (param, expr) in source.params.iter().zip(arguments) {
+            if let Type::Fn { params, .. } = &param.ty {
+                if params.len() > 1 {
+                    return Err("native child callbacks support at most one argument".into());
+                }
+                handlers.insert(param.name.clone(), scope.callback(expr, params.len() == 1)?);
+                continue;
+            }
+            if let Some(value) = scope.env.constant(expr) {
+                constants.insert(param.name.clone(), value);
+                continue;
+            }
+            if matches!(&param.ty, Type::Named { path, args }
+                if args.is_empty() && path.len() == 1
+                    && matches!(path[0].as_str(), "int" | "str" | "bool"))
+            {
+                return Err(format!(
+                    "native scalar argument {} requires a literal or a forwarded scalar constant",
+                    param.name
+                )
+                .into());
+            }
+            self.forward_pulses(instance, param, expr, scope.env.paths, &mut paths)?;
+        }
+        self.active.push(scope.plan.declaration);
+        let result = self.body(
+            tree,
+            node,
+            &source.body,
+            &Scope {
+                plan,
+                instance,
+                env: Environment {
+                    paths: &paths,
+                    constants: &constants,
+                },
+                handlers: &handlers,
+            },
+        );
+        self.active.pop();
+        result
+    }
+
+    fn forward_pulses(
+        &mut self,
+        instance: InstanceId,
+        param: &Param,
+        expr: &Expr,
+        source: &Paths,
+        paths: &mut Paths,
+    ) -> Result<(), Failure> {
+        let prefix =
+            field_path(expr).ok_or("native child arguments currently forward bound pulse paths")?;
+        let mut found = false;
+        for (path, &cell) in source {
+            let Some(tail) = path.strip_prefix(&prefix) else {
+                continue;
+            };
+            let projections = if tail.is_empty() {
+                Vec::new()
+            } else if let Some(fields) = tail.strip_prefix('.') {
+                fields
+                    .split('.')
+                    .map(|field| PulseProjection::Field(field.into()))
+                    .collect()
+            } else {
+                continue;
+            };
+            self.runtime
+                .bind_pulse(
+                    instance,
+                    PulseDependency {
+                        declaration: param.span,
+                        projections,
+                    },
+                    cell,
+                )
+                .map_err(runtime_error)?;
+            paths.insert(format!("{}{tail}", param.name), cell);
+            found = true;
+        }
+        if !found {
+            return Err(format!("unbound native child argument {prefix}").into());
         }
         Ok(())
     }
@@ -233,6 +392,27 @@ impl<'a> Lowering<'a> {
         }
         Err(format!("missing native token declaration {name}").into())
     }
+}
+
+fn child_arguments<'a>(params: &[Param], supplied: &'a [Expr]) -> Result<Vec<&'a Expr>, Failure> {
+    let mut result = vec![None; params.len()];
+    for argument in supplied {
+        let (index, expr) = match argument {
+            Expr::NamedArgument(name, value) => (
+                params.iter().position(|param| param.name == *name),
+                value.as_ref(),
+            ),
+            expr => (result.iter().position(Option::is_none), expr),
+        };
+        let index = index.ok_or("unknown or excess native child argument")?;
+        if result[index].replace(expr).is_some() {
+            return Err("duplicate native child argument".into());
+        }
+    }
+    result
+        .into_iter()
+        .collect::<Option<_>>()
+        .ok_or_else(|| "missing native child argument".into())
 }
 
 fn kind(name: &str) -> Result<(LayoutMode, Widget, Option<&'static str>), Failure> {

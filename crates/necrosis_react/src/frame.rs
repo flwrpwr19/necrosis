@@ -1,7 +1,7 @@
 use necrosis_diags::Span;
 use necrosis_infer::{PulseDependency, PulseProjection};
 
-use crate::{site, RegionKind, SurfacePlan};
+use crate::{concrete, site, RegionKind, SurfacePlan};
 
 /// Pending invalidations for one surface instance.
 pub struct Frame<'a> {
@@ -77,8 +77,26 @@ impl<'a> Frame<'a> {
     /// Add one pulse write. Writes may arrive repeatedly before a flush.
     pub fn queue_pulse(&mut self, write: &PulseDependency) {
         if let Some(inputs) = self.plan.pulse_inputs.get(&site(write.declaration)) {
-            for &(id, index) in inputs {
-                if overlaps(&self.plan.regions[id].pulses[index], write) {
+            if concrete(&write.projections) {
+                if let Some(readers) = inputs.exact.get(write.projections.as_slice()) {
+                    for &region in readers {
+                        self.mark(region);
+                    }
+                }
+            } else {
+                for (path, readers) in &inputs.exact {
+                    if overlaps(path, &write.projections) {
+                        for &region in readers {
+                            self.mark(region);
+                        }
+                    }
+                }
+            }
+            for &(id, index) in &inputs.broad {
+                if overlaps(
+                    &self.plan.regions[id].pulses[index].projections,
+                    &write.projections,
+                ) {
                     self.mark(id);
                 }
             }
@@ -117,9 +135,9 @@ impl<'a> Frame<'a> {
     }
 }
 
-fn overlaps(read: &PulseDependency, write: &PulseDependency) -> bool {
+fn overlaps(read: &[PulseProjection], write: &[PulseProjection]) -> bool {
     use PulseProjection::{AnyIndex, Index, Slice};
-    for (read, write) in read.projections.iter().zip(&write.projections) {
+    for (read, write) in read.iter().zip(write) {
         match (read, write) {
             (Slice, _) | (_, Slice) => return true,
             (AnyIndex, Index(_)) | (Index(_), AnyIndex) => {}
@@ -127,5 +145,5 @@ fn overlaps(read: &PulseDependency, write: &PulseDependency) -> bool {
             _ => return false,
         }
     }
-    read.projections.len() == write.projections.len()
+    read.len() == write.len()
 }

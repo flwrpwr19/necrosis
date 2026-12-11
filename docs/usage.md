@@ -99,7 +99,7 @@ cargo run --locked -p necrosis_driver --features native-preview -- \
   --pulse model.count=0 --pulse model.name=Ada
 ```
 
-Use `--no-open` to validate the mount without a window. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widget trees and pulse-assignment callbacks. Custom child surfaces and live source reload are pending.
+Use `--no-open` to validate the mount without a window. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widgets and child surfaces with scalar literals, forwarded pulses, and callbacks. Native callbacks support pulse assignment, conditionals, and early returns. Live source reload is pending.
 
 ## Develop
 
