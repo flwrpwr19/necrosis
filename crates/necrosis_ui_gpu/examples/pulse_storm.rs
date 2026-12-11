@@ -31,11 +31,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["storm"])])
         .map_err(|report| format!("{report:?}"))?;
     let program = NativeProgram::lower(&checked, "View")?;
+    let mount_start = Instant::now();
     let mut view = program.mount(
         paths
             .iter()
             .map(|path| (path.as_str(), PulseValue::Int(-1))),
     )?;
+    println!(
+        "mount_ms={:.3}",
+        mount_start.elapsed().as_secs_f64() * 1000.0
+    );
     let mut fonts = TextSystem::from_fonts(
         "en",
         [include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf").to_vec()],

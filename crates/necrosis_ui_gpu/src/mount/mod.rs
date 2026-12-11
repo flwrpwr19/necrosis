@@ -11,7 +11,7 @@ use necrosis_infer::{PulseDependency, PulseProjection};
 use necrosis_layout::{LayoutMode, LayoutStyle, NodeId, Paint, Size};
 use necrosis_react::{InstanceId, PulseId, Runtime, SurfacePlan};
 use necrosis_resolve::Target;
-use necrosis_syntax::{SurfaceDecl, TissueDecl, TomeItem, Type};
+use necrosis_syntax::{FieldDecl, SurfaceDecl, TissueDecl, TomeItem, Type};
 
 use crate::{
     AccessibilityAction, AccessibilityTree, MotionPreference, TextStyle, TextSystem, WidgetAction,
@@ -26,7 +26,7 @@ mod value;
 mod window;
 
 use lower::{Lowering, Scope};
-use value::{Callback, Environment, TextBinding, ValueExpr};
+use value::{Callback, Environment, Paths, TextBinding, ValueExpr, Values};
 
 type Failure = Box<dyn Error>;
 
@@ -90,41 +90,7 @@ impl<'a> NativeProgram<'a> {
         let instance = runtime
             .mount_shared(Arc::clone(plan), None)
             .map_err(runtime_error)?;
-        let mut paths = HashMap::new();
-        let mut values = BTreeMap::new();
-        for (path, value) in initial {
-            let mut parts = path.split('.');
-            let name = parts.next().unwrap_or_default();
-            let param = self
-                .source
-                .params
-                .iter()
-                .find(|param| param.name == name)
-                .ok_or_else(|| format!("unknown native pulse root {name}"))?;
-            let parts: Vec<_> = parts.collect();
-            if parts.iter().any(|part| part.is_empty()) || paths.contains_key(path) {
-                return Err(format!("invalid or duplicate native pulse path {path}").into());
-            }
-            if !self.matches_pulse_type(&param.ty, param.span, &parts, &value) {
-                return Err(format!("no native pulse of the supplied type at {path}").into());
-            }
-            let cell = runtime.create_pulse();
-            runtime
-                .bind_pulse(
-                    instance,
-                    PulseDependency {
-                        declaration: param.span,
-                        projections: parts
-                            .into_iter()
-                            .map(|part| PulseProjection::Field(part.into()))
-                            .collect(),
-                    },
-                    cell,
-                )
-                .map_err(runtime_error)?;
-            paths.insert(path.to_owned(), cell);
-            values.insert(cell, value);
-        }
+        let (paths, values) = self.mount_seeds(initial, &mut runtime, instance)?;
         let mut style = LayoutStyle {
             mode: LayoutMode::Column,
             ..LayoutStyle::default()
@@ -226,6 +192,52 @@ impl<'a> NativeProgram<'a> {
         )
     }
 
+    fn mount_seeds<'input>(
+        &self,
+        initial: impl IntoIterator<Item = (&'input str, PulseValue)>,
+        runtime: &mut Runtime<'_>,
+        instance: InstanceId,
+    ) -> Result<(Paths, Values), Failure> {
+        let mut paths = HashMap::new();
+        let mut values = BTreeMap::new();
+        let mut fields_by_type = FieldIndex::new();
+        for (path, value) in initial {
+            let mut parts = path.split('.');
+            let name = parts.next().unwrap_or_default();
+            let param = self
+                .source
+                .params
+                .iter()
+                .find(|param| param.name == name)
+                .ok_or_else(|| format!("unknown native pulse root {name}"))?;
+            let parts: Vec<_> = parts.collect();
+            if parts.iter().any(|part| part.is_empty()) || paths.contains_key(path) {
+                return Err(format!("invalid or duplicate native pulse path {path}").into());
+            }
+            if !self.matches_pulse_type(&param.ty, param.span, &parts, &value, &mut fields_by_type)
+            {
+                return Err(format!("no native pulse of the supplied type at {path}").into());
+            }
+            let cell = runtime.create_pulse();
+            runtime
+                .bind_pulse(
+                    instance,
+                    PulseDependency {
+                        declaration: param.span,
+                        projections: parts
+                            .into_iter()
+                            .map(|part| PulseProjection::Field(part.into()))
+                            .collect(),
+                    },
+                    cell,
+                )
+                .map_err(runtime_error)?;
+            paths.insert(path.to_owned(), cell);
+            values.insert(cell, value);
+        }
+        Ok((paths, values))
+    }
+
     fn collect_defaults(
         &self,
         path: &str,
@@ -260,12 +272,21 @@ impl<'a> NativeProgram<'a> {
         mut span: Span,
         fields: &[&str],
         value: &PulseValue,
+        fields_by_type: &mut FieldIndex<'a>,
     ) -> bool {
         for name in fields {
-            let Some(field) = self
-                .tissue(ty, span)
-                .and_then(|tissue| tissue.fields.iter().find(|field| field.name == *name))
-            else {
+            let indexed = fields_by_type
+                .entry((span.file.0, span.start, span.end))
+                .or_insert_with(|| {
+                    let mut fields = HashMap::new();
+                    if let Some(tissue) = self.tissue(ty, span) {
+                        for field in &tissue.fields {
+                            fields.entry(field.name.as_str()).or_insert(field);
+                        }
+                    }
+                    fields
+                });
+            let Some(field) = indexed.get(name) else {
                 return false;
             };
             ty = &field.ty;
@@ -362,6 +383,7 @@ fn surface_at(checked: &Analysis, declaration: Span) -> Option<&SurfaceDecl> {
 }
 
 type RegionKey = (InstanceId, usize);
+type FieldIndex<'a> = HashMap<(u32, u32, u32), HashMap<&'a str, &'a FieldDecl>>;
 
 /// The paint list and amount of binding work performed for one display frame.
 pub struct NativeFrame {

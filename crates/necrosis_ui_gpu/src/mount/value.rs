@@ -5,7 +5,7 @@ use necrosis_syntax::{text_template, BinOp, Block, Expr, IfExpr, Stmt, UnaryOp};
 
 use super::{Failure, PulseValue};
 
-type Values = BTreeMap<PulseId, PulseValue>;
+pub(super) type Values = BTreeMap<PulseId, PulseValue>;
 pub(super) type Paths = HashMap<String, PulseId>;
 pub(super) type Constants = HashMap<String, PulseValue>;
 

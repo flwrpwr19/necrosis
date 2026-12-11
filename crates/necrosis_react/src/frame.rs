@@ -122,6 +122,21 @@ impl<'a> Frame<'a> {
         self.mark_opaque();
     }
 
+    pub(super) fn reads_concrete_pulse(&self, write: &PulseDependency) -> bool {
+        self.plan
+            .pulse_inputs
+            .get(&site(write.declaration))
+            .is_some_and(|inputs| {
+                inputs.exact.contains_key(write.projections.as_slice())
+                    || inputs.broad.iter().any(|&(region, index)| {
+                        overlaps(
+                            &self.plan.regions[region].pulses[index].projections,
+                            &write.projections,
+                        )
+                    })
+            })
+    }
+
     /// Signal that the inherited value of an ambient provider changed.
     pub fn queue_ambient(&mut self, provider: Span) {
         if let Some(readers) = self.plan.ambient_inputs.get(&site(provider)) {

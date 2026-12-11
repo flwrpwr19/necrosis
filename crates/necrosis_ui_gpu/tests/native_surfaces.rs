@@ -456,3 +456,44 @@ fn releasing_after_a_branch_reopens_does_not_activate_a_stale_press() {
     view.dispatch(WidgetEvent::PointerUp(point)).unwrap();
     assert_eq!(view.pulse("count"), Some(&PulseValue::Int(1)));
 }
+
+#[test]
+fn native_seeds_resolve_same_named_nested_fields_by_tissue() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        tissue Counter { value: pulse[int], }
+        tissue Label { value: pulse[str], }
+        tissue Model { counter: Counter, label: Label, }
+        surface View(model: Model) { Text("{model.counter.value}") }
+        "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["seeds"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount([
+            ("model.counter.value", PulseValue::Int(5)),
+            ("model.label.value", PulseValue::Text("Ada".into())),
+        ])
+        .unwrap();
+    assert!(program
+        .mount([
+            ("model.counter.value", PulseValue::Int(5)),
+            ("model.label.value", PulseValue::Int(6)),
+        ])
+        .is_err());
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    view.set_pulse("model.label.value", PulseValue::Text("Grace".into()))
+        .unwrap();
+    assert!(view.render(VIEWPORT, &mut fonts, STYLE).unwrap().is_none());
+    assert_eq!(
+        view.pulse("model.label.value"),
+        Some(&PulseValue::Text("Grace".into()))
+    );
+}

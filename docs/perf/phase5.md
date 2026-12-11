@@ -61,6 +61,19 @@ samples per build and run. The figures below are ranges across runs.
 The typical frame cost fell. The p95 ranges do not establish a consistent
 tail-latency improvement.
 
+## Large surface mount follow-up
+
+The runtime now stores direct routes only for paths a mounted plan reads.
+Native seed validation also indexes tissue fields for the duration of a
+mount. In five paired release runs on the M5 Pro, the 10,000-pulse surface
+with 64 visible readers mounted in a median of **2.805 ms**, down from
+**316.720 ms**. Timing starts after checking and lowering the source and
+ends before text-system setup or window creation.
+
+Across the five runs, median CPU frame p50 fell from 1.386 to 1.034 ms and
+median CPU frame p95 fell from 1.459 to 1.277 ms. This workload measures
+sparse readers. Surfaces that read every pulse retain their routes.
+
 ## Measurement notes
 
 The cadence benchmark mutates the counter on each redraw and requires the
@@ -84,8 +97,8 @@ frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 The reference hardware, physical input-to-pixels measurement, and cold
 startup gate remain open for the native release.
 
-The workspace registers 1,143 Rust tests with
-`cargo test --locked --workspace -- --list`. That is 92 above the 1,051
+The workspace registers 1,147 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 96 above the 1,051
 recorded for [Phase 4](phase4.md), short of the 250-test gate.
 
 ## Reproduce

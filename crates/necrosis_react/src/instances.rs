@@ -267,6 +267,11 @@ impl<'a> Runtime<'a> {
             .instances
             .get_mut(&id)
             .ok_or(RuntimeError::UnknownInstance(id))?;
+        // The plan is fixed for the instance. Opaque regions are invalidated
+        // independently, so only direct readers need per-cell routes.
+        if !instance.frame.reads_concrete_pulse(&path) {
+            return Ok(());
+        }
         let previous = instance.pulses.iter().find_map(|(&cell, paths)| {
             paths
                 .iter()
@@ -465,4 +470,47 @@ fn subscribers(
     pulse: PulseId,
 ) -> &mut BTreeSet<InstanceId> {
     pulses.get_mut(&pulse).expect("live pulse in routing table")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use necrosis_diags::FileId;
+    use necrosis_resolve::{query::Database, Module};
+
+    #[test]
+    fn unread_pulse_paths_do_not_create_routes() {
+        let mut db = Database::default();
+        let file = FileId(0);
+        db.set_source(
+            file,
+            r#"surface View(read: pulse[int], spare: pulse[int]) { Text("{read}") }"#,
+        );
+        let resolved = db.resolve(&[Module::new(file, ["test"])]);
+        let typed = necrosis_infer::infer(&resolved);
+        let plans = crate::lower(&resolved, &typed).unwrap();
+        let plan = &plans[0];
+        let mut runtime = Runtime::default();
+        let instance = runtime.mount(plan, None).unwrap();
+        let cell = runtime.create_pulse();
+        for &declaration in plan.parameters() {
+            runtime
+                .bind_pulse(
+                    instance,
+                    PulseDependency {
+                        declaration,
+                        projections: vec![],
+                    },
+                    cell,
+                )
+                .unwrap();
+        }
+        assert_eq!(runtime.instances[&instance].pulses[&cell].len(), 1);
+
+        runtime.queue_pulse(cell).unwrap();
+        let batch = runtime.flush();
+        assert!(batch.needs_layout_and_paint());
+        runtime.release_pulse(cell).unwrap();
+        assert!(runtime.instances[&instance].pulses.is_empty());
+    }
 }

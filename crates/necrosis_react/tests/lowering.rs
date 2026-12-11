@@ -736,3 +736,53 @@ fn removed_surface_is_evicted_from_the_plan_cache() {
     assert!(std::sync::Arc::ptr_eq(&first[0], &restored[0]));
     assert!(!std::sync::Arc::ptr_eq(&first[1], &restored[1]));
 }
+
+#[test]
+fn runtime_keeps_dynamic_index_and_slice_routes() {
+    let lowered = plans(
+        "surface View(cells: [pulse[int]; 3], index: int) {
+            Grid(columns: cells[0])
+            Grid(columns: cells[index])
+            Grid(columns: cells[1..3][0])
+        }",
+    );
+    let plan = &lowered[0];
+    let mut runtime = necrosis_react::Runtime::default();
+    let instance = runtime.mount(plan, None).unwrap();
+    let cell = runtime.create_pulse();
+    runtime
+        .bind_pulse(
+            instance,
+            PulseDependency {
+                declaration: plan.parameters()[0],
+                projections: vec![PulseProjection::Index(2)],
+            },
+            cell,
+        )
+        .unwrap();
+    runtime.queue_pulse(cell).unwrap();
+    assert_eq!(
+        runtime
+            .flush()
+            .instances()
+            .next()
+            .unwrap()
+            .1
+            .regions()
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
+fn opaque_regions_receive_writes_without_a_direct_route() {
+    let lowered = plans("surface View() { Text(_) }");
+    let mut runtime = necrosis_react::Runtime::default();
+    let instance = runtime.mount(&lowered[0], None).unwrap();
+    let cell = runtime.create_pulse();
+    runtime.queue_pulse(cell).unwrap();
+    let batch = runtime.flush();
+    let (reader, update) = batch.instances().next().unwrap();
+    assert_eq!(reader, instance);
+    assert_eq!(update.regions().collect::<Vec<_>>(), [0]);
+}
