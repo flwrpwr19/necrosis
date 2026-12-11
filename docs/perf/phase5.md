@@ -31,6 +31,17 @@ A separate five-launch timing trace found 83–115 ms through event-loop
 and window creation and another 3–7 ms for GPU setup. Startup remains above
 the 16 ms gate even in the fastest launch.
 
+## Retained presentation follow-up
+
+The window renderer now submits retained painting and presentation together,
+and reuses the presentation binding until the retained texture changes size.
+Three alternating runs per build used 240 measured counter frames per run.
+The previous build recorded 119.964–119.968 submissions/s and 8.572–8.711 ms
+frame p95. The new build recorded 119.963–119.994 submissions/s and
+8.565–8.648 ms frame p95. Both ran near the 120 Hz display cadence. These
+runs show no clear reduction in frame p95 and do not measure physical
+input-to-pixels latency.
+
 ## Measurement notes
 
 The cadence benchmark mutates the counter on each redraw and requires the

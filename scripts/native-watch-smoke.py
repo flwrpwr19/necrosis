@@ -10,6 +10,13 @@ from http.client import HTTPConnection
 from urllib.parse import urlsplit
 
 
+def save_source(source, text):
+    # Model an editor's atomic save so polling cannot observe a truncated file.
+    staged = source.with_suffix(".tmp")
+    staged.write_text(text)
+    staged.replace(source)
+
+
 def expect(process, log, message):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and process.poll() is None:
@@ -37,11 +44,11 @@ def check(binary):
             )
             try:
                 expect(process, log, "Native preview ready")
-                source.write_text("surface View {")
+                save_source(source, "surface View {")
                 expect(process, log, "E003")
-                source.write_text('surface View(count: pulse[int]) { Text("Recovered: {count}") }')
+                save_source(source, 'surface View(count: pulse[int]) { Text("Recovered: {count}") }')
                 expect(process, log, "Native preview reloaded")
-                source.write_text('surface View(count: pulse[bool]) { Text("New type: {count}") }')
+                save_source(source, 'surface View(count: pulse[bool]) { Text("New type: {count}") }')
                 expect(process, log, "Native preview reset pulses after a type change: count")
             finally:
                 process.terminate()
@@ -117,14 +124,16 @@ def check_combined(binary):
                     with events.getresponse() as response:
                         assert response.status == 200
                         expect_event(response, "specimen")
-                        source.write_text("surface PreviewCounter {")
+                        save_source(source, "surface PreviewCounter {")
                         expect(process, log, "E003")
                         expect_event(response, "lesion")
                         expect_page(url, "Count:")
-                        source.write_text(original.replace("Count:", "Updated count:"))
+                        save_source(source, original.replace("Count:", "Updated count:"))
                         expect(process, log, "Native preview reloaded")
                         expect_event(response, "specimen")
                         expect_page(url, "Updated count:")
+                except (AssertionError, OSError, RuntimeError) as error:
+                    raise RuntimeError(f"Combined preview failed:\n{log.read_text()}") from error
                 finally:
                     events.close()
             finally:

@@ -211,6 +211,23 @@ impl OffscreenRenderer {
         paint: &[Paint],
         text: Option<&mut TextSystem>,
     ) -> Result<bool, RenderError> {
+        let commands = self.prepare_scene(dimensions, scale, clear, paint, text)?;
+        if let Some(commands) = commands {
+            self.queue.submit([commands]);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn prepare_scene(
+        &mut self,
+        dimensions: (u32, u32),
+        scale: f32,
+        clear: [u8; 4],
+        paint: &[Paint],
+        text: Option<&mut TextSystem>,
+    ) -> Result<Option<wgpu::CommandBuffer>, RenderError> {
         let (width, height) = dimensions;
         let limit = self.device.limits().max_texture_dimension_2d;
         if width == 0 || height == 0 {
@@ -228,7 +245,7 @@ impl OffscreenRenderer {
             if let Some(frame) = self.frame.as_mut() {
                 frame.scene = scene;
             }
-            return Ok(false);
+            return Ok(None);
         }
         let partial = matches!(damage, Damage::Tiles(_));
         let count = scene
@@ -255,9 +272,9 @@ impl OffscreenRenderer {
                 view_formats: &[],
             }),
         };
-        self.submit(&texture, clear, bind_group.as_ref(), count, &damage);
+        let commands = self.encode_paint(&texture, clear, bind_group.as_ref(), count, &damage);
         self.frame = Some(Frame { scene, texture });
-        Ok(true)
+        Ok(Some(commands))
     }
 
     fn bind_group(&mut self, scene: &Scene, partial: bool) -> Result<wgpu::BindGroup, RenderError> {
@@ -322,14 +339,14 @@ impl OffscreenRenderer {
         }))
     }
 
-    fn submit(
+    fn encode_paint(
         &self,
         texture: &wgpu::Texture,
         clear: [u8; 4],
         bind_group: Option<&wgpu::BindGroup>,
         count: u32,
         damage: &Damage,
-    ) {
+    ) -> wgpu::CommandBuffer {
         let [r, g, b, a] = linear_color(clear).map(f64::from);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
@@ -375,7 +392,7 @@ impl OffscreenRenderer {
                 }
             }
         }
-        self.queue.submit([encoder.finish()]);
+        encoder.finish()
     }
 
     /// Read tightly packed top-to-bottom RGBA bytes. The RGB channels are

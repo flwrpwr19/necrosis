@@ -21,6 +21,7 @@ pub struct WindowRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     configured: Option<(u32, u32)>,
+    retained: Option<((u32, u32), wgpu::BindGroup)>,
     renderer: OffscreenRenderer,
     pipeline: wgpu::RenderPipeline,
 }
@@ -78,6 +79,7 @@ impl WindowRenderer {
             surface,
             config,
             configured: None,
+            retained: None,
             renderer: OffscreenRenderer::new(device, queue),
             pipeline,
         })
@@ -124,7 +126,7 @@ impl WindowRenderer {
             self.configured = None;
             return Ok(Presentation::Minimized);
         }
-        let repainted = self.renderer.draw_scene(
+        let paint = self.renderer.prepare_scene(
             (size.width, size.height),
             self.window.scale_factor() as f32,
             clear,
@@ -139,30 +141,58 @@ impl WindowRenderer {
         }
         let output = match self.surface.get_current_texture() {
             Ok(output) => output,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.configured = None;
+            Err(error) => {
+                // The renderer has already retained this scene. Commit its
+                // commands even if presentation has to wait for another frame.
+                if let Some(paint) = paint {
+                    self.renderer.queue.submit([paint]);
+                }
+                match error {
+                    wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated => {
+                        self.configured = None;
+                    }
+                    wgpu::SurfaceError::Timeout => {}
+                    wgpu::SurfaceError::OutOfMemory => return Err(error.into()),
+                }
                 return Ok(Presentation::Retry);
             }
-            Err(wgpu::SurfaceError::Timeout) => return Ok(Presentation::Retry),
-            Err(error @ wgpu::SurfaceError::OutOfMemory) => return Err(error.into()),
         };
-        let frame = self
-            .renderer
-            .frame
-            .as_ref()
-            .ok_or(crate::RenderError::NoFrame)?;
-        let retained = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let repainted = paint.is_some();
+        let commands = self.encode_presentation(&output, (size.width, size.height))?;
+        self.renderer
+            .queue
+            .submit(paint.into_iter().chain([commands]));
+        self.window.pre_present_notify();
+        output.present();
+        Ok(Presentation::Presented { repainted })
+    }
+
+    fn encode_presentation(
+        &mut self,
+        output: &wgpu::SurfaceTexture,
+        size: (u32, u32),
+    ) -> Result<wgpu::CommandBuffer, crate::RenderError> {
         let device = &self.renderer.device;
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Necrosis retained frame"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&retained),
-            }],
-        });
+        if self.retained.as_ref().map(|(extent, _)| *extent) != Some(size) {
+            let frame = self
+                .renderer
+                .frame
+                .as_ref()
+                .ok_or(crate::RenderError::NoFrame)?;
+            let retained = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Necrosis retained frame"),
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&retained),
+                }],
+            });
+            self.retained = Some((size, bind_group));
+        }
+        let (_, bind_group) = self.retained.as_ref().ok_or(crate::RenderError::NoFrame)?;
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -183,13 +213,10 @@ impl WindowRenderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.renderer.queue.submit([encoder.finish()]);
-        self.window.pre_present_notify();
-        output.present();
-        Ok(Presentation::Presented { repainted })
+        Ok(encoder.finish())
     }
 }
 
