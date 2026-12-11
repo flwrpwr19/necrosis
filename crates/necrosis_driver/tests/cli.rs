@@ -1550,3 +1550,31 @@ fn native_preview_mounts_the_checked_counter_without_a_window() {
         b"Native surface CounterView mounted successfully\n"
     );
 }
+
+#[cfg(feature = "native-preview")]
+#[test]
+fn combined_preview_reports_a_busy_web_port_before_opening_a_window() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo/phase5-dual.nc");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .arg("preview")
+        .arg(source)
+        .args([
+            "--native",
+            "--web",
+            "--surface",
+            "PreviewCounter",
+            "--port",
+            &port,
+            "--no-open",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostics.contains("could not bind web preview"),
+        "{diagnostics}"
+    );
+}

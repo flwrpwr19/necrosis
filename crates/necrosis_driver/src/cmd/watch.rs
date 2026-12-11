@@ -44,71 +44,134 @@ pub(crate) fn serve(
     port: u16,
     open_browser: bool,
 ) -> io::Result<()> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    WebSession::prepare(path, surface, color, bind(port)?).run(open_browser, || false)
+}
+
+pub(super) fn bind(port: u16) -> io::Result<TcpListener> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("could not bind web preview on 127.0.0.1:{port}: {error}"),
+        )
+    })?;
     listener.set_nonblocking(true)?;
-    let mut database = Database::default();
-    let mut preview = web::Preview::default();
-    let mut files = snapshot(path);
-    let mut page = String::new();
-    let mut clients = Vec::new();
-    let mut pending = Vec::new();
-    let mut heartbeat = Instant::now();
-    let mut publication = recompile(path, surface, color, &mut database, &mut page, &mut preview);
-    let url = format!("http://{}", listener.local_addr()?);
-    println!("specimen available at {url}");
-    io::stdout().flush()?;
-    if open_browser {
-        launch_browser(&url);
+    Ok(listener)
+}
+
+pub(super) struct WebSession<'a> {
+    path: &'a Path,
+    surface: Option<&'a str>,
+    color: bool,
+    listener: TcpListener,
+    database: Database,
+    preview: web::Preview,
+    files: Files,
+    page: String,
+    publication: Publication,
+}
+
+impl<'a> WebSession<'a> {
+    pub(super) fn prepare(
+        path: &'a Path,
+        surface: Option<&'a str>,
+        color: bool,
+        listener: TcpListener,
+    ) -> Self {
+        let mut database = Database::default();
+        let mut preview = web::Preview::default();
+        let files = snapshot(path);
+        let mut page = String::new();
+        let publication = recompile(path, surface, color, &mut database, &mut page, &mut preview);
+        Self {
+            path,
+            surface,
+            color,
+            listener,
+            database,
+            preview,
+            files,
+            page,
+            publication,
+        }
     }
 
-    loop {
-        let current = snapshot(path);
-        if files != current {
-            // File IDs follow the sorted source list. Reset caches when that
-            // list changes so a reused ID cannot carry a different module.
-            let same_paths = files
-                .iter()
-                .map(|(path, _)| path)
-                .eq(current.iter().map(|(path, _)| path));
-            if !same_paths {
-                database = Database::default();
-            }
-            let styles = same_paths
-                .then(|| changed_sources(&files, &current))
-                .flatten()
-                .and_then(|changed| preview.styles(&changed, surface, &mut database))
-                .and_then(|next| stylesheet_update(&page, &next).map(|event| (next, event)));
-            files = current;
-            publication = if let Some((next, event)) = styles {
-                page = next;
-                Publication::Styles(event)
-            } else {
-                recompile(path, surface, color, &mut database, &mut page, &mut preview)
-            };
-            clients.retain_mut(|client: &mut TcpStream| {
-                client.write_all(publication.update().as_bytes()).is_ok()
-            });
+    #[cfg(feature = "native-preview")]
+    pub(super) fn has_page(&self) -> bool {
+        !self.page.is_empty()
+    }
+
+    pub(super) fn run(self, open_browser: bool, stopped: impl Fn() -> bool) -> io::Result<()> {
+        let Self {
+            path,
+            surface,
+            color,
+            listener,
+            mut database,
+            mut preview,
+            mut files,
+            mut page,
+            mut publication,
+        } = self;
+        let mut clients = Vec::new();
+        let mut pending = Vec::new();
+        let mut heartbeat = Instant::now();
+        let url = format!("http://{}", listener.local_addr()?);
+        println!("specimen available at {url}");
+        io::stdout().flush()?;
+        if open_browser {
+            launch_browser(&url);
         }
-        if heartbeat.elapsed() >= Duration::from_secs(10) {
-            clients.retain_mut(|client| client.write_all(b": keepalive\n\n").is_ok());
-            heartbeat = Instant::now();
-        }
-        let idle = match listener.accept() {
-            Ok((client, _)) => {
-                if pending.len() < MAX_CONNECTIONS {
-                    if let Ok(request) = PendingRequest::new(client) {
-                        pending.push(request);
-                    }
+
+        while !stopped() {
+            let current = snapshot(path);
+            if files != current {
+                // File IDs follow the sorted source list. Reset caches when that
+                // list changes so a reused ID cannot carry a different module.
+                let same_paths = files
+                    .iter()
+                    .map(|(path, _)| path)
+                    .eq(current.iter().map(|(path, _)| path));
+                if !same_paths {
+                    database = Database::default();
                 }
-                false
+                let styles = same_paths
+                    .then(|| changed_sources(&files, &current))
+                    .flatten()
+                    .and_then(|changed| preview.styles(&changed, surface, &mut database))
+                    .and_then(|next| stylesheet_update(&page, &next).map(|event| (next, event)));
+                files = current;
+                publication = if let Some((next, event)) = styles {
+                    page = next;
+                    Publication::Styles(event)
+                } else {
+                    recompile(path, surface, color, &mut database, &mut page, &mut preview)
+                };
+                clients.retain_mut(|client: &mut TcpStream| {
+                    client.write_all(publication.update().as_bytes()).is_ok()
+                });
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
-            Err(error) => return Err(error),
-        };
-        poll_requests(&mut pending, &mut clients, &page, publication.initial());
-        if idle {
-            thread::sleep(POLL);
+            if heartbeat.elapsed() >= Duration::from_secs(10) {
+                clients.retain_mut(|client| client.write_all(b": keepalive\n\n").is_ok());
+                heartbeat = Instant::now();
+            }
+            let idle = match listener.accept() {
+                Ok((client, _)) => {
+                    if pending.len() < MAX_CONNECTIONS {
+                        if let Ok(request) = PendingRequest::new(client) {
+                            pending.push(request);
+                        }
+                    }
+                    false
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+                Err(error) => return Err(error),
+            };
+            poll_requests(&mut pending, &mut clients, &page, publication.initial());
+            if idle {
+                thread::sleep(POLL);
+            }
         }
+        Ok(())
     }
 }
 
@@ -381,6 +444,44 @@ fn response(stream: &mut TcpStream, status: &str, mime: &str, content: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::{stylesheet_update, STYLESHEET_URL};
+
+    #[test]
+    fn preview_server_releases_its_listener_when_stopped() {
+        use std::{
+            fs,
+            io::{Read, Write},
+            net::TcpStream,
+            sync::atomic::{AtomicBool, Ordering},
+            thread,
+            time::Duration,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("app.nc");
+        fs::write(&source, r#"surface Page { Text("Preview lifecycle") }"#).unwrap();
+        let stop = AtomicBool::new(false);
+        let listener = super::bind(0).unwrap();
+        let address = listener.local_addr().unwrap();
+        let page = thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                super::WebSession::prepare(&source, Some("Page"), false, listener)
+                    .run(false, || stop.load(Ordering::Acquire))
+            });
+            let page = (|| -> std::io::Result<String> {
+                let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
+                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+                let mut page = String::new();
+                stream.read_to_string(&mut page)?;
+                Ok(page)
+            })();
+            stop.store(true, Ordering::Release);
+            worker.join().unwrap().unwrap();
+            page.unwrap()
+        });
+        assert!(page.contains("Preview lifecycle"));
+        assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
+    }
 
     #[test]
     fn preview_reads_headers_that_arrive_after_accept() {

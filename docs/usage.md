@@ -101,6 +101,17 @@ cargo run --locked -p necrosis_driver --features native-preview -- \
 
 Use `--no-open` to validate the mount without a window. Seeds are optional. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widgets and child surfaces with scalar literals, forwarded pulses, and callbacks. Native callbacks support pulse assignment, conditionals, and early returns. A native window reloads after a successful source edit and keeps the last good surface through errors. Pulse values survive reloads when their paths and types match. New or type-changed pulses start at zero, false, or the empty string unless a compatible seed is supplied. Focus, caret, and scroll positions reset on replacement.
 
+### Preview both targets
+
+```sh
+cargo run --locked -p necrosis_driver --features native-preview -- \
+  preview --native --web demo/phase5-dual.nc --surface PreviewCounter --port 0
+```
+
+This opens a native window and the web preview for the same counter. Both reload from the source file and keep their own pulse values. `--surface` selects the native root. The web preview uses the project's `ui::show` entry or its sole zero-argument surface. Use `--web-surface NAME` to select a different zero-argument web root.
+
+With both targets enabled, `--no-open` prints the browser URL and still opens the native window. Closing the native window stops the loopback server.
+
 ## Develop
 
 Open the Phase 5 renderer example on macOS or a Linux X11 display.

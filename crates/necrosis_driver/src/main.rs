@@ -53,11 +53,20 @@ fn main() -> ExitCode {
         Command::Preview {
             path,
             native: true,
+            web,
             surface,
+            web_surface,
             pulses,
+            port,
             no_open,
-            ..
-        } => cmd::native_preview::open(&path, surface.as_deref(), &pulses, color, no_open),
+        } => cmd::native_preview::open(
+            &path,
+            surface.as_deref(),
+            &pulses,
+            color,
+            no_open,
+            web.then_some((web_surface.as_deref(), port)),
+        ),
         Command::Preview {
             path,
             surface,

@@ -35,6 +35,7 @@ jobs:
       - name: Test checked native preview
         run: |
           cargo test --locked -p necrosis_driver --features native-preview --test cli native_preview_mounts_the_checked_counter_without_a_window
+          cargo test --locked -p necrosis_driver --features native-preview --test cli combined_preview
           cargo test --locked -p necrosis_driver --features native-preview --bin necrosis native_preview::tests
           timeout 45s xvfb-run -a python3 scripts/native-watch-smoke.py target/debug/necrosis
 

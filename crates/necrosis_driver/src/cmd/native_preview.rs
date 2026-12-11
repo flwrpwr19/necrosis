@@ -1,7 +1,14 @@
 use std::{io, path::Path};
 
 #[cfg(not(feature = "native-preview"))]
-pub(crate) fn open(_: &Path, _: Option<&str>, _: &[String], _: bool, _: bool) -> io::Result<bool> {
+pub(crate) fn open(
+    _: &Path,
+    _: Option<&str>,
+    _: &[String],
+    _: bool,
+    _: bool,
+    _: Option<(Option<&str>, u16)>,
+) -> io::Result<bool> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "build the driver with --features native-preview",
@@ -15,6 +22,7 @@ pub(crate) fn open(
     pulses: &[String],
     color: bool,
     no_open: bool,
+    web: Option<(Option<&str>, u16)>,
 ) -> io::Result<bool> {
     use std::{
         sync::{
@@ -41,15 +49,40 @@ pub(crate) fn open(
     let Some(view) = watch.build(true)? else {
         return Ok(false);
     };
-    if no_open {
+    if no_open && web.is_none() {
         println!("Native surface {name} mounted successfully");
         return Ok(true);
     }
 
+    let web = web
+        .map(|(root, port)| super::watch::bind(port).map(|listener| (root, listener)))
+        .transpose()?;
     let stop = AtomicBool::new(false);
     let (sender, receiver) = mpsc::sync_channel(1);
     thread::scope(|scope| {
         let stop_signal = &stop;
+        let browser = if let Some((root, listener)) = web {
+            let (ready, startup) = mpsc::channel();
+            let browser = scope.spawn(move || {
+                let session = super::watch::WebSession::prepare(path, root, color, listener);
+                if !session.has_page() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                        "could not build the initial web preview; select a zero-argument root with --web-surface or supply ui::show in main"));
+                }
+                if ready.send(()).is_err() { return Ok(()); }
+                let result = session.run(!no_open, || stop_signal.load(Ordering::Acquire));
+                if let Err(error) = &result {
+                    eprintln!("Web preview stopped: {error}");
+                }
+                result
+            });
+            if startup.recv().is_err() {
+                return join_browser(browser).map(|()| false);
+            }
+            Some(browser)
+        } else {
+            None
+        };
         let worker = scope.spawn(move || {
             while !stop_signal.load(Ordering::Acquire) {
                 if let Some(next) = watch.poll() {
@@ -74,8 +107,18 @@ pub(crate) fn open(
         stop.store(true, Ordering::Release);
         drop(receiver);
         worker.thread().unpark();
-        result.map(|()| true).map_err(|error| as_io(error.as_ref()))
+        let shutdown = browser.map(join_browser).transpose();
+        result.map_err(|error| as_io(error.as_ref()))?;
+        shutdown?;
+        Ok(true)
     })
+}
+
+#[cfg(feature = "native-preview")]
+fn join_browser(worker: std::thread::ScopedJoinHandle<'_, io::Result<()>>) -> io::Result<()> {
+    worker
+        .join()
+        .map_err(|_| io::Error::other("web preview worker panicked"))?
 }
 
 #[cfg(feature = "native-preview")]
