@@ -44,15 +44,19 @@ impl Scope<'_, '_> {
 
 pub(super) struct Lowering<'a> {
     checked: &'a Analysis,
-    plans: &'a [SurfacePlan],
-    pub runtime: Runtime<'a>,
+    plans: &'a [Arc<SurfacePlan>],
+    pub runtime: Runtime<'static>,
     active: Vec<Span>,
     pub bindings: BTreeMap<RegionKey, Binding>,
     pub callbacks: HashMap<NodeId, Arc<Callback>>,
 }
 
 impl<'a> Lowering<'a> {
-    pub fn new(checked: &'a Analysis, plans: &'a [SurfacePlan], runtime: Runtime<'a>) -> Self {
+    pub fn new(
+        checked: &'a Analysis,
+        plans: &'a [Arc<SurfacePlan>],
+        runtime: Runtime<'static>,
+    ) -> Self {
         Self {
             checked,
             plans,
@@ -213,7 +217,7 @@ impl<'a> Lowering<'a> {
             .ok_or("invalid child parent")?;
         let instance = self
             .runtime
-            .mount_child(plan, scope.instance, region)
+            .mount_child_shared(Arc::clone(plan), scope.instance, region)
             .map_err(runtime_error)?;
         let mut paths = HashMap::new();
         let mut constants = Constants::new();

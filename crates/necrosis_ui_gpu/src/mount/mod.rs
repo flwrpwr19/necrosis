@@ -35,7 +35,7 @@ pub enum PulseValue {
 pub struct NativeProgram<'a> {
     checked: &'a Analysis,
     source: &'a SurfaceDecl,
-    plans: Vec<SurfacePlan>,
+    plans: Vec<Arc<SurfacePlan>>,
     entry: usize,
 }
 
@@ -47,7 +47,10 @@ impl<'a> NativeProgram<'a> {
     /// Returns an error for a missing or ambiguous surface or invalid semantic inputs.
     pub fn lower(checked: &'a Analysis, name: &str) -> Result<Self, Failure> {
         let plans = necrosis_react::lower(&checked.resolved, &checked.inferred)
-            .map_err(|_| "could not build the native surface dependency plan")?;
+            .map_err(|_| "could not build the native surface dependency plan")?
+            .into_iter()
+            .map(Arc::new)
+            .collect::<Vec<_>>();
         let mut matches = plans
             .iter()
             .enumerate()
@@ -72,13 +75,15 @@ impl<'a> NativeProgram<'a> {
     /// # Errors
     ///
     /// Returns an error for unknown bindings or unsupported native constructs.
-    pub fn mount<'p, 'input>(
-        &'p self,
+    pub fn mount<'input>(
+        &self,
         initial: impl IntoIterator<Item = (&'input str, PulseValue)>,
-    ) -> Result<NativeSurface<'p>, Failure> {
+    ) -> Result<NativeSurface, Failure> {
         let mut runtime = Runtime::default();
         let plan = &self.plans[self.entry];
-        let instance = runtime.mount(plan, None).map_err(runtime_error)?;
+        let instance = runtime
+            .mount_shared(Arc::clone(plan), None)
+            .map_err(runtime_error)?;
         let mut paths = HashMap::new();
         let mut values = BTreeMap::new();
         for (path, value) in initial {
@@ -160,6 +165,76 @@ impl<'a> NativeProgram<'a> {
             viewport: None,
         })
     }
+    /// Mount preview pulses with zero, false, and empty-string defaults.
+    /// Explicit seeds override matching declarations. Replacement builds can
+    /// ignore stale seeds after a field is removed or its type changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsupported mount or a mismatched seed in strict mode.
+    pub fn mount_preview<'input>(
+        &self,
+        seeds: impl IntoIterator<Item = (&'input str, PulseValue)>,
+        strict: bool,
+    ) -> Result<NativeSurface, Failure> {
+        let mut initial = BTreeMap::new();
+        for param in &self.source.params {
+            self.collect_defaults(
+                &param.name,
+                &param.ty,
+                param.span,
+                &mut Vec::new(),
+                &mut initial,
+            );
+        }
+        let mut seen = BTreeSet::new();
+        for (name, seed) in seeds {
+            if !seen.insert(name) {
+                return Err(format!("duplicate native pulse seed {name}").into());
+            }
+            match initial.get_mut(name) {
+                Some(value) if same_kind(value, &seed) => *value = seed,
+                _ if strict => {
+                    return Err(format!("no native pulse of the supplied type at {name}").into())
+                }
+                _ => {}
+            }
+        }
+        self.mount(
+            initial
+                .iter()
+                .map(|(path, value)| (path.as_str(), value.clone())),
+        )
+    }
+
+    fn collect_defaults(
+        &self,
+        path: &str,
+        ty: &Type,
+        span: Span,
+        active: &mut Vec<Span>,
+        values: &mut BTreeMap<String, PulseValue>,
+    ) {
+        if let Some(value) = pulse_default(ty) {
+            values.insert(path.into(), value);
+        } else if let Some(tissue) = self.tissue(ty, span) {
+            if active.contains(&tissue.span) {
+                return;
+            }
+            active.push(tissue.span);
+            for field in &tissue.fields {
+                self.collect_defaults(
+                    &format!("{path}.{}", field.name),
+                    &field.ty,
+                    field.span,
+                    active,
+                    values,
+                );
+            }
+            active.pop();
+        }
+    }
+
     fn matches_pulse_type(
         &self,
         mut ty: &'a Type,
@@ -177,22 +252,7 @@ impl<'a> NativeProgram<'a> {
             ty = &field.ty;
             span = field.span;
         }
-        let Type::Named { path, args } = ty else {
-            return false;
-        };
-        let [Type::Named {
-            path: payload,
-            args: inner,
-        }] = args.as_slice()
-        else {
-            return false;
-        };
-        let expected = match value {
-            PulseValue::Int(_) => "int",
-            PulseValue::Bool(_) => "bool",
-            PulseValue::Text(_) => "str",
-        };
-        path.as_slice() == ["pulse"] && inner.is_empty() && payload.as_slice() == [expected]
+        pulse_default(ty).is_some_and(|expected| same_kind(&expected, value))
     }
 
     fn tissue(&self, ty: &Type, span: Span) -> Option<&'a TissueDecl> {
@@ -233,6 +293,32 @@ impl<'a> NativeProgram<'a> {
     }
 }
 
+fn same_kind(left: &PulseValue, right: &PulseValue) -> bool {
+    std::mem::discriminant(left) == std::mem::discriminant(right)
+}
+
+fn pulse_default(ty: &Type) -> Option<PulseValue> {
+    let Type::Named { path, args } = ty else {
+        return None;
+    };
+    let [Type::Named {
+        path: payload,
+        args: inner,
+    }] = args.as_slice()
+    else {
+        return None;
+    };
+    if path.as_slice() != ["pulse"] || !inner.is_empty() {
+        return None;
+    }
+    match payload.as_slice() {
+        [kind] if kind == "int" => Some(PulseValue::Int(0)),
+        [kind] if kind == "bool" => Some(PulseValue::Bool(false)),
+        [kind] if kind == "str" => Some(PulseValue::Text(String::new())),
+        _ => None,
+    }
+}
+
 fn surface_at(checked: &Analysis, declaration: Span) -> Option<&SurfaceDecl> {
     checked
         .resolved
@@ -265,8 +351,8 @@ pub struct NativeFrame {
 }
 
 /// A mounted native surface. Pulse values and interaction focus belong to this instance.
-pub struct NativeSurface<'a> {
-    runtime: Runtime<'a>,
+pub struct NativeSurface {
+    runtime: Runtime<'static>,
     tree: WidgetTree,
     values: BTreeMap<PulseId, PulseValue>,
     paths: HashMap<String, PulseId>,
@@ -286,10 +372,33 @@ struct Binding {
     input: bool,
 }
 
-impl NativeSurface<'_> {
+impl NativeSurface {
     #[must_use]
     pub fn pulse(&self, path: &str) -> Option<&PulseValue> {
         self.values.get(self.paths.get(path)?)
+    }
+
+    /// Copy live values by concrete path and payload type into a replacement.
+    /// Returns the paths whose old payload type no longer matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an otherwise compatible binding cannot be updated.
+    pub fn restore_pulses_from(&mut self, previous: &Self) -> Result<Vec<String>, Failure> {
+        let mut changed = Vec::new();
+        let mut writes = BTreeMap::new();
+        for (path, &cell) in &self.paths {
+            if let Some(old) = previous.pulse(path) {
+                if same_kind(old, &self.values[&cell]) {
+                    writes.insert(cell, old.clone());
+                } else {
+                    changed.push(path.clone());
+                }
+            }
+        }
+        self.commit(writes)?;
+        changed.sort_unstable();
+        Ok(changed)
     }
 
     /// Set a bound pulse and enqueue its readers for the next render.
@@ -338,7 +447,7 @@ impl NativeSurface<'_> {
 
     fn validate_write(&self, id: PulseId, value: &PulseValue) -> Result<(), Failure> {
         let previous = self.values.get(&id).ok_or("unbound pulse in callback")?;
-        if std::mem::discriminant(previous) != std::mem::discriminant(value) {
+        if !same_kind(previous, value) {
             return Err("pulse payload type mismatch".into());
         }
         Ok(())

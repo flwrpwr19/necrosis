@@ -21,9 +21,9 @@ const SCRIPT: &str = include_str!("watch.js");
 const SPECIMEN: &str = "event: specimen\ndata: updated\n\n";
 const STYLESHEET_URL: &str = "event: stylesheet-url\ndata: /__necrosis/style\n\n";
 
-type Files = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
+pub(super) type Files = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
 
-fn snapshot(path: &Path) -> Files {
+pub(super) fn snapshot(path: &Path) -> Files {
     let mut files = source_files(path, Mode::Web).unwrap_or_else(|_| vec![path.to_owned()]);
     files.push(root_path(path).join("Necrosis.toml"));
     files

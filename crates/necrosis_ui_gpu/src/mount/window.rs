@@ -1,10 +1,13 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use necrosis_layout::Size;
+use necrosis_layout::{Paint, Size};
 use winit::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::EventLoop,
+    event_loop::{ControlFlow, EventLoop},
     window::WindowBuilder,
 };
 
@@ -12,17 +15,51 @@ use crate::{Presentation, TextStyle, TextSystem, WidgetEvent, WindowInput, Windo
 
 use super::{Failure, NativeSurface};
 
-impl NativeSurface<'_> {
+const BACKGROUND: [u8; 4] = [22, 24, 31, 255];
+const RELOAD_POLL: Duration = Duration::from_millis(100);
+
+struct Preview<'style> {
+    surface: NativeSurface,
+    fonts: TextSystem,
+    style: TextStyle<'style>,
+    renderer: WindowRenderer,
+    paint: Vec<Paint>,
+    staged: Option<NativeSurface>,
+}
+
+impl NativeSurface {
     /// Present this checked surface in a native window until it closes.
     ///
     /// # Errors
     ///
-    /// Returns an error when window initialization, rendering, or a source callback fails.
-    pub fn show(
-        mut self,
+    /// Returns an error when window initialization, rendering, or a callback fails.
+    pub fn show(self, title: &str, fonts: TextSystem, style: TextStyle<'_>) -> Result<(), Failure> {
+        self.open_window(title, fonts, style, None)
+    }
+
+    /// Present a surface and replace it as a source watcher produces checked mounts.
+    /// The callback is polled on the window thread and should return promptly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the initial surface or the live window cannot render.
+    /// Failed replacements leave the active surface available.
+    pub fn show_live(
+        self,
         title: &str,
-        mut fonts: TextSystem,
+        fonts: TextSystem,
         style: TextStyle<'_>,
+        mut reload: impl FnMut() -> Option<Self>,
+    ) -> Result<(), Failure> {
+        self.open_window(title, fonts, style, Some(&mut reload))
+    }
+
+    fn open_window(
+        self,
+        title: &str,
+        fonts: TextSystem,
+        style: TextStyle<'_>,
+        mut reload: Option<&mut dyn FnMut() -> Option<Self>>,
     ) -> Result<(), Failure> {
         let events = EventLoop::new()?;
         let window = Arc::new(
@@ -31,12 +68,30 @@ impl NativeSurface<'_> {
                 .with_inner_size(LogicalSize::new(480, 300))
                 .build(&events)?,
         );
-        let mut renderer = pollster::block_on(WindowRenderer::new(Arc::clone(&window)))?;
+        let renderer = pollster::block_on(WindowRenderer::new(Arc::clone(&window)))?;
+        let mut preview = Preview {
+            surface: self,
+            fonts,
+            style,
+            renderer,
+            paint: Vec::new(),
+            staged: None,
+        };
         let mut input = WindowInput::default();
-        let mut paint = Vec::new();
         let mut failure = None;
+        let mut announce_ready = reload.is_some();
         window.request_redraw();
         events.run(|event, target| {
+            if let Event::AboutToWait = event {
+                if let Some(reload) = reload.as_mut() {
+                    if let Some(next) = reload() {
+                        preview.staged = Some(next);
+                        window.request_redraw();
+                    }
+                    target.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RELOAD_POLL));
+                }
+                return;
+            }
             let Event::WindowEvent { window_id, event } = event else {
                 return;
             };
@@ -52,39 +107,43 @@ impl NativeSurface<'_> {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     input.reset_pointer();
                     window.request_redraw();
-                    self.dispatch(WidgetEvent::PointerCancel)
+                    preview.surface.dispatch(WidgetEvent::PointerCancel)
                 }
                 WindowEvent::RedrawRequested => {
                     let size = window.inner_size().to_logical::<f32>(scale);
                     if size.width == 0.0 || size.height == 0.0 {
                         return;
                     }
-                    self.render(
-                        Size {
+                    preview
+                        .draw(Size {
                             width: size.width,
                             height: size.height,
-                        },
-                        &mut fonts,
-                        style,
-                    )
-                    .and_then(|frame| {
-                        if let Some(frame) = frame {
-                            paint = frame.paint;
-                        }
-                        if renderer.draw_with_text([22, 24, 31, 255], &paint, &mut fonts)?
-                            == Presentation::Retry
-                        {
-                            window.request_redraw();
-                        }
-                        Ok(())
-                    })
+                        })
+                        .map(|status| {
+                            if status == Presentation::Retry {
+                                window.request_redraw();
+                            } else if announce_ready
+                                && matches!(status, Presentation::Presented { .. })
+                            {
+                                eprintln!("Native preview ready");
+                                announce_ready = false;
+                            }
+                        })
                 }
                 _ => {
                     let Some(event) = input.event(&event, scale) else {
                         return;
                     };
                     window.request_redraw();
-                    self.dispatch(event)
+                    let result = preview.surface.dispatch(event);
+                    if reload.is_some() {
+                        if let Err(error) = result {
+                            eprintln!("Native preview callback failed: {error}");
+                        }
+                        Ok(())
+                    } else {
+                        result
+                    }
                 }
             };
             if let Err(error) = result {
@@ -93,5 +152,45 @@ impl NativeSurface<'_> {
             }
         })?;
         failure.map_or(Ok(()), Err)
+    }
+}
+
+impl Preview<'_> {
+    fn draw(&mut self, viewport: Size) -> Result<Presentation, Failure> {
+        if let Some(next) = self.staged.take() {
+            match self.replace(next, viewport) {
+                Ok(status) => return Ok(status),
+                Err(error) => eprintln!("Native preview kept the previous surface: {error}"),
+            }
+        }
+        if let Some(frame) = self.surface.render(viewport, &mut self.fonts, self.style)? {
+            self.paint = frame.paint;
+        }
+        self.renderer
+            .draw_with_text(BACKGROUND, &self.paint, &mut self.fonts)
+    }
+
+    fn replace(
+        &mut self,
+        mut next: NativeSurface,
+        viewport: Size,
+    ) -> Result<Presentation, Failure> {
+        let reset = next.restore_pulses_from(&self.surface)?;
+        let frame = next
+            .render(viewport, &mut self.fonts, self.style)?
+            .ok_or("replacement did not produce a frame")?;
+        let status = self
+            .renderer
+            .draw_with_text(BACKGROUND, &frame.paint, &mut self.fonts)?;
+        self.surface = next;
+        self.paint = frame.paint;
+        if !reset.is_empty() {
+            eprintln!(
+                "Native preview reset pulses after a type change: {}",
+                reset.join(", ")
+            );
+        }
+        eprintln!("Native preview reloaded");
+        Ok(status)
     }
 }

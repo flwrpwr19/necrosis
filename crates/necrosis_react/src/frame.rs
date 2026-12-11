@@ -1,3 +1,5 @@
+use std::{ops::Deref, sync::Arc};
+
 use necrosis_diags::Span;
 use necrosis_infer::{PulseDependency, PulseProjection};
 
@@ -5,9 +7,25 @@ use crate::{concrete, site, RegionKind, SurfacePlan};
 
 /// Pending invalidations for one surface instance.
 pub struct Frame<'a> {
-    plan: &'a SurfacePlan,
+    pub(super) plan: PlanRef<'a>,
     pending: Update,
     work: Vec<usize>,
+}
+
+pub(super) enum PlanRef<'a> {
+    Borrowed(&'a SurfacePlan),
+    Shared(Arc<SurfacePlan>),
+}
+
+impl Deref for PlanRef<'_> {
+    type Target = SurfacePlan;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(plan) => plan,
+            Self::Shared(plan) => plan,
+        }
+    }
 }
 
 /// The deduplicated region mask for one frame.
@@ -56,19 +74,19 @@ impl Update {
 }
 
 impl<'a> Frame<'a> {
-    pub(crate) fn new(plan: &'a SurfacePlan) -> Self {
+    pub(super) fn new(plan: PlanRef<'a>) -> Self {
         Self {
-            plan,
             pending: Update::empty(plan.regions.len()),
+            plan,
             work: Vec::new(),
         }
     }
 
-    fn mark(&mut self, region: usize) {
-        if self.pending.insert(region) {
-            self.work.push(region);
-            self.pending.layout_and_paint |= matches!(
-                self.plan.regions[region].kind,
+    fn mark(pending: &mut Update, work: &mut Vec<usize>, plan: &SurfacePlan, region: usize) {
+        if pending.insert(region) {
+            work.push(region);
+            pending.layout_and_paint |= matches!(
+                plan.regions[region].kind,
                 RegionKind::Element | RegionKind::Property | RegionKind::When
             );
         }
@@ -80,14 +98,14 @@ impl<'a> Frame<'a> {
             if concrete(&write.projections) {
                 if let Some(readers) = inputs.exact.get(write.projections.as_slice()) {
                     for &region in readers {
-                        self.mark(region);
+                        Self::mark(&mut self.pending, &mut self.work, &self.plan, region);
                     }
                 }
             } else {
                 for (path, readers) in &inputs.exact {
                     if overlaps(path, &write.projections) {
                         for &region in readers {
-                            self.mark(region);
+                            Self::mark(&mut self.pending, &mut self.work, &self.plan, region);
                         }
                     }
                 }
@@ -97,7 +115,7 @@ impl<'a> Frame<'a> {
                     &self.plan.regions[id].pulses[index].projections,
                     &write.projections,
                 ) {
-                    self.mark(id);
+                    Self::mark(&mut self.pending, &mut self.work, &self.plan, id);
                 }
             }
         }
@@ -108,7 +126,7 @@ impl<'a> Frame<'a> {
     pub fn queue_ambient(&mut self, provider: Span) {
         if let Some(readers) = self.plan.ambient_inputs.get(&site(provider)) {
             for &id in readers {
-                self.mark(id);
+                Self::mark(&mut self.pending, &mut self.work, &self.plan, id);
             }
         }
         self.mark_opaque();
@@ -116,7 +134,7 @@ impl<'a> Frame<'a> {
 
     pub(super) fn mark_opaque(&mut self) {
         for &id in &self.plan.opaque {
-            self.mark(id);
+            Self::mark(&mut self.pending, &mut self.work, &self.plan, id);
         }
     }
 
@@ -128,7 +146,7 @@ impl<'a> Frame<'a> {
     pub fn flush(&mut self) -> Update {
         while let Some(id) = self.work.pop() {
             for &reader in &self.plan.readers[id] {
-                self.mark(reader);
+                Self::mark(&mut self.pending, &mut self.work, &self.plan, reader);
             }
         }
         std::mem::replace(&mut self.pending, Update::empty(self.plan.regions.len()))

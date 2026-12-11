@@ -99,7 +99,7 @@ cargo run --locked -p necrosis_driver --features native-preview -- \
   --pulse model.count=0 --pulse model.name=Ada
 ```
 
-Use `--no-open` to validate the mount without a window. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widgets and child surfaces with scalar literals, forwarded pulses, and callbacks. Native callbacks support pulse assignment, conditionals, and early returns. Live source reload is pending.
+Use `--no-open` to validate the mount without a window. Seeds are optional. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widgets and child surfaces with scalar literals, forwarded pulses, and callbacks. Native callbacks support pulse assignment, conditionals, and early returns. A native window reloads after a successful source edit and keeps the last good surface through errors. Pulse values survive reloads when their paths and types match. New or type-changed pulses start at zero, false, or the empty string unless a compatible seed is supplied. Focus, caret, and scroll positions reset on replacement.
 
 ## Develop
 

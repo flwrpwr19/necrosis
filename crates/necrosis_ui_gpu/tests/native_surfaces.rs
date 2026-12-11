@@ -191,3 +191,54 @@ fn repeated_child_surfaces_route_shared_and_independent_pulses() {
         1
     );
 }
+
+#[test]
+fn replacement_preview_preserves_compatible_pulses_and_defaults_new_types() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    let modules = [Module::new(file, ["app"])];
+    db.set_source(
+        file,
+        "surface View(count: pulse[int], name: pulse[str]) { Text(\"{count} {name}\") }",
+    );
+    let first = necrosis_check::analyze(&mut db, &modules).unwrap();
+    let mut running = NativeProgram::lower(&first, "View")
+        .unwrap()
+        .mount_preview(
+            [
+                ("count", PulseValue::Int(4)),
+                ("name", PulseValue::Text("Ada".into())),
+            ],
+            true,
+        )
+        .unwrap();
+    running.set_pulse("count", PulseValue::Int(9)).unwrap();
+    running
+        .set_pulse("name", PulseValue::Text("Edited".into()))
+        .unwrap();
+
+    db.set_source(file, "surface View(count: pulse[int], name: pulse[bool], extra: pulse[str]) { Text(\"{count} {name} {extra}\") }");
+    let next = necrosis_check::analyze(&mut db, &modules).unwrap();
+    let mut staged = NativeProgram::lower(&next, "View")
+        .unwrap()
+        .mount_preview(
+            [
+                ("count", PulseValue::Int(4)),
+                ("name", PulseValue::Text("Ada".into())),
+            ],
+            false,
+        )
+        .unwrap();
+    let reset = staged.restore_pulses_from(&running).unwrap();
+    assert_eq!(reset, ["name"]);
+    assert_eq!(staged.pulse("count"), Some(&PulseValue::Int(9)));
+    assert_eq!(staged.pulse("name"), Some(&PulseValue::Bool(false)));
+    assert_eq!(
+        staged.pulse("extra"),
+        Some(&PulseValue::Text(String::new()))
+    );
+    assert_eq!(
+        running.pulse("name"),
+        Some(&PulseValue::Text("Edited".into()))
+    );
+}

@@ -88,7 +88,7 @@ impl SurfacePlan {
 
     #[must_use]
     pub fn frame(&self) -> Frame<'_> {
-        Frame::new(self)
+        Frame::new(frame::PlanRef::Borrowed(self))
     }
 }
 

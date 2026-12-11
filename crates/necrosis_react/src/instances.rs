@@ -1,8 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use necrosis_infer::{PulseDependency, PulseProjection};
 
-use crate::{site, Frame, RegionKind, Site, SurfacePlan, Update};
+use crate::{frame::PlanRef, site, Frame, RegionKind, Site, SurfacePlan, Update};
 
 /// A mounted surface, distinct from the source declaration it instantiates.
 /// Use this ID with the runtime that mounted the surface.
@@ -26,7 +29,6 @@ pub enum RuntimeError {
 }
 
 struct Instance<'a> {
-    plan: &'a SurfacePlan,
     frame: Frame<'a>,
     parent: Option<InstanceId>,
     children: BTreeSet<InstanceId>,
@@ -94,6 +96,28 @@ impl<'a> Runtime<'a> {
         plan: &'a SurfacePlan,
         parent: Option<InstanceId>,
     ) -> Result<InstanceId, RuntimeError> {
+        self.mount_plan(PlanRef::Borrowed(plan), parent)
+    }
+
+    /// Mount an owned plan that can outlive the compilation which created it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the requested parent is no longer mounted.
+    pub fn mount_shared(
+        &mut self,
+        plan: Arc<SurfacePlan>,
+        parent: Option<InstanceId>,
+    ) -> Result<InstanceId, RuntimeError> {
+        self.mount_plan(PlanRef::Shared(plan), parent)
+    }
+
+    fn mount_plan(
+        &mut self,
+        plan: PlanRef<'a>,
+        parent: Option<InstanceId>,
+    ) -> Result<InstanceId, RuntimeError> {
+        let opaque = !plan.opaque.is_empty();
         let id = InstanceId(self.next_instance);
         if let Some(parent) = parent {
             self.instances
@@ -106,8 +130,7 @@ impl<'a> Runtime<'a> {
         self.instances.insert(
             id,
             Instance {
-                plan,
-                frame: plan.frame(),
+                frame: Frame::new(plan),
                 parent,
                 children: BTreeSet::new(),
                 pulses: BTreeMap::new(),
@@ -115,7 +138,7 @@ impl<'a> Runtime<'a> {
                 ambient_scope: BTreeMap::new(),
             },
         );
-        if !plan.opaque.is_empty() {
+        if opaque {
             self.opaque.insert(id);
         }
         Ok(id)
@@ -134,11 +157,34 @@ impl<'a> Runtime<'a> {
         parent: InstanceId,
         region: usize,
     ) -> Result<InstanceId, RuntimeError> {
+        self.mount_child_plan(PlanRef::Borrowed(plan), parent, region)
+    }
+
+    /// Mount an owned child plan at a checked construction site.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale parent or an incompatible construction site.
+    pub fn mount_child_shared(
+        &mut self,
+        plan: Arc<SurfacePlan>,
+        parent: InstanceId,
+        region: usize,
+    ) -> Result<InstanceId, RuntimeError> {
+        self.mount_child_plan(PlanRef::Shared(plan), parent, region)
+    }
+
+    fn mount_child_plan(
+        &mut self,
+        plan: PlanRef<'a>,
+        parent: InstanceId,
+        region: usize,
+    ) -> Result<InstanceId, RuntimeError> {
         let owner = self
             .instances
             .get(&parent)
             .ok_or(RuntimeError::UnknownInstance(parent))?;
-        let regions = owner.plan.regions();
+        let regions = owner.frame.plan.regions();
         let constructor = regions
             .get(region)
             .filter(|node| node.child_surface == Some(plan.declaration))
@@ -157,13 +203,13 @@ impl<'a> Runtime<'a> {
         let bindings: Vec<_> = scope
             .values()
             .filter_map(|&(owner, region)| {
-                let span = self.instances[&owner].plan.regions()[region].span;
+                let span = self.instances[&owner].frame.plan.regions()[region].span;
                 plan.ambient_inputs
                     .contains_key(&site(span))
                     .then_some((site(span), (owner, region)))
             })
             .collect();
-        let id = self.mount(plan, Some(parent))?;
+        let id = self.mount_plan(plan, Some(parent))?;
         let instance = mounted(&mut self.instances, id);
         instance.ambient_scope = scope;
         for (span, provider) in bindings {
@@ -262,6 +308,7 @@ impl<'a> Runtime<'a> {
             .get(&ancestor)
             .ok_or(RuntimeError::UnknownInstance(ancestor))?;
         let span = source
+            .frame
             .plan
             .regions
             .get(region)
@@ -273,7 +320,7 @@ impl<'a> Runtime<'a> {
             .get(&consumer)
             .ok_or(RuntimeError::UnknownInstance(consumer))?;
         let ancestors = std::iter::successors(instance.parent, |id| self.instances[id].parent);
-        if !instance.plan.ambient_inputs.contains_key(&site(span))
+        if !instance.frame.plan.ambient_inputs.contains_key(&site(span))
             || !ancestors.into_iter().any(|id| id == ancestor)
         {
             return Err(RuntimeError::InvalidProvider);
@@ -326,13 +373,13 @@ impl<'a> Runtime<'a> {
         while let Some(id) = self.pending.pop_first() {
             let instance = mounted(&mut self.instances, id);
             let update = instance.frame.flush();
-            let plan = instance.plan;
             for region in update.regions() {
                 if let Some(children) = self.ambient_readers.get(&(id, region)) {
+                    let span = self.instances[&id].frame.plan.regions[region].span;
                     for child in children {
                         mounted(&mut self.instances, *child)
                             .frame
-                            .queue_ambient(plan.regions[region].span);
+                            .queue_ambient(span);
                         self.pending.insert(*child);
                     }
                 }
