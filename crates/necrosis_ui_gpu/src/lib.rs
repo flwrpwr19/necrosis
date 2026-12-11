@@ -54,7 +54,7 @@ pub struct OffscreenRenderer {
     pipeline: wgpu::RenderPipeline,
     clear_pipeline: wgpu::RenderPipeline,
     frame: Option<Frame>,
-    empty_atlas: wgpu::TextureView,
+    atlas: Atlas,
 }
 
 struct Frame {
@@ -140,14 +140,14 @@ impl OffscreenRenderer {
         };
         let clear_pipeline = pipeline(None);
         let pipeline = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-        let empty_atlas = Atlas::empty().upload(&device, &queue);
+        let atlas = Atlas::new(&device);
         Self {
             device,
             queue,
             pipeline,
             clear_pipeline,
             frame: None,
-            empty_atlas,
+            atlas,
         }
     }
 
@@ -243,17 +243,18 @@ impl OffscreenRenderer {
         Ok(true)
     }
 
-    fn bind_group(&self, scene: &Scene, partial: bool) -> Result<wgpu::BindGroup, RenderError> {
+    fn bind_group(&mut self, scene: &Scene, partial: bool) -> Result<wgpu::BindGroup, RenderError> {
         let (width, height) = scene.extent;
         let width = u16::try_from(width).map_err(|_| RenderError::DeviceLimit)?;
         let height = u16::try_from(height).map_err(|_| RenderError::DeviceLimit)?;
         let limits = self.device.limits();
         let limit = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
-        let atlas = Atlas::pack(scene.bitmaps(), limits.max_texture_dimension_2d)?;
+        let bitmaps: Vec<_> = scene.bitmaps().collect();
+        let atlas_slots = self.atlas.prepare(&self.device, &self.queue, &bitmaps)?;
         let [quads, clips] = scene.buffers(
             usize::try_from(limit).map_err(|_| RenderError::DeviceLimit)?,
             partial,
-            &atlas.slots,
+            &atlas_slots,
         )?;
         let viewport: Vec<_> = [f32::from(width), f32::from(height), 0.0, 0.0]
             .into_iter()
@@ -272,7 +273,6 @@ impl OffscreenRenderer {
                     usage,
                 })
         });
-        let atlas_view = (!atlas.is_empty()).then(|| atlas.upload(&self.device, &self.queue));
         Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Necrosis scene"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -291,9 +291,7 @@ impl OffscreenRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(
-                        atlas_view.as_ref().unwrap_or(&self.empty_atlas),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(self.atlas.view()),
                 },
             ],
         }))

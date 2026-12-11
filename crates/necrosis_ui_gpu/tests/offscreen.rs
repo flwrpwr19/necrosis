@@ -236,4 +236,27 @@ fn verify_text(renderer: &mut OffscreenRenderer) {
     assert!(!lit(&after, 0, 134));
     assert!(lit(&after, 134, 154));
     assert!(!lit(&after, 154, 256));
+
+    let large = fonts
+        .shape(
+            "H",
+            TextStyle {
+                font_size: 512.0,
+                line_height: 540.0,
+                ..style
+            },
+            Point::default(),
+            None,
+        )
+        .unwrap();
+    assert!(renderer
+        .draw_with_text((512, 540), 1.0, clear, &large.paint, &mut fonts)
+        .unwrap());
+    assert!(renderer
+        .read_rgba()
+        .unwrap()
+        .chunks_exact(4)
+        .any(|rgba| rgba[0] > 0));
+    assert!(draw(renderer, &mut fonts, 67.0));
+    assert_eq!(renderer.read_rgba().unwrap(), after);
 }

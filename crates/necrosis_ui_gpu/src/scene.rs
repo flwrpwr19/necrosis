@@ -274,8 +274,8 @@ impl Scene {
         u32::try_from(self.quads.len()).map_err(|_| RenderError::DeviceLimit)
     }
 
-    pub fn bitmaps(&self) -> impl Iterator<Item = Option<&Arc<GlyphBitmap>>> {
-        self.quads.iter().map(|shape| shape.bitmap.as_ref())
+    pub fn bitmaps(&self) -> impl Iterator<Item = &Arc<GlyphBitmap>> {
+        self.quads.iter().filter_map(|shape| shape.bitmap.as_ref())
     }
 
     pub fn buffers(
@@ -296,8 +296,14 @@ impl Scene {
             if let Some(shape) = prefix {
                 shape.encode(&mut bytes, u32::MAX);
             }
-            for (index, shape) in shapes.iter().enumerate() {
-                shape.encode(&mut bytes, slots.get(index).copied().unwrap_or(u32::MAX));
+            let mut slots = slots.iter().copied();
+            for shape in shapes {
+                let atlas_slot = if shape.bitmap.is_some() {
+                    slots.next().ok_or(RenderError::DeviceLimit)?
+                } else {
+                    u32::MAX
+                };
+                shape.encode(&mut bytes, atlas_slot);
             }
             if bytes.is_empty() {
                 bytes.resize(size, 0);
