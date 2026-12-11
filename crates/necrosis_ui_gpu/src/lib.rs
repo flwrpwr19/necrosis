@@ -1,5 +1,6 @@
 //! Offscreen native rendering of the layout crate's paint commands.
 
+mod atlas;
 mod raster;
 mod scene;
 mod shaping;
@@ -12,6 +13,7 @@ mod native;
 #[cfg(feature = "window")]
 pub use native::{Presentation, WindowRenderer};
 
+use atlas::Atlas;
 use necrosis_layout::Paint;
 use scene::{linear_color, Damage, Scene};
 use wgpu::util::DeviceExt;
@@ -23,6 +25,8 @@ pub enum RenderError {
     InvalidGeometry,
     DeviceLimit,
     GlyphsUnavailable,
+    UnsupportedGlyphFormat,
+    Text(TextError),
     NoFrame,
     ReadbackFailed,
 }
@@ -32,7 +36,9 @@ impl std::fmt::Display for RenderError {
         f.write_str(match self {
             Self::InvalidGeometry => "invalid render dimensions or paint geometry",
             Self::DeviceLimit => "frame exceeds a GPU device limit",
-            Self::GlyphsUnavailable => "this renderer does not yet support glyph runs",
+            Self::GlyphsUnavailable => "glyph runs require the originating text system",
+            Self::UnsupportedGlyphFormat => "the GPU atlas supports grayscale glyph masks",
+            Self::Text(error) => return error.fmt(f),
             Self::NoFrame => "no frame has been submitted",
             Self::ReadbackFailed => "GPU readback failed",
         })
@@ -48,6 +54,7 @@ pub struct OffscreenRenderer {
     pipeline: wgpu::RenderPipeline,
     clear_pipeline: wgpu::RenderPipeline,
     frame: Option<Frame>,
+    empty_atlas: wgpu::TextureView,
 }
 
 struct Frame {
@@ -74,18 +81,33 @@ impl OffscreenRenderer {
             ),
             (wgpu::ShaderStages::VERTEX, wgpu::BufferBindingType::Uniform),
         ];
-        let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Necrosis scene bindings"),
-            entries: &std::array::from_fn::<_, 3, _>(|index| wgpu::BindGroupLayoutEntry {
-                binding: [0, 1, 2][index],
-                visibility: entries[index].0,
+        let mut entries: Vec<_> = entries
+            .into_iter()
+            .zip(0_u32..)
+            .map(|((visibility, ty), binding)| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
                 ty: wgpu::BindingType::Buffer {
-                    ty: entries[index].1,
+                    ty,
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
                 count: None,
-            }),
+            })
+            .collect();
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 3,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        });
+        let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Necrosis scene bindings"),
+            entries: &entries,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Necrosis paint layout"),
@@ -118,12 +140,14 @@ impl OffscreenRenderer {
         };
         let clear_pipeline = pipeline(None);
         let pipeline = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let empty_atlas = Atlas::empty().upload(&device, &queue);
         Self {
             device,
             queue,
             pipeline,
             clear_pipeline,
             frame: None,
+            empty_atlas,
         }
     }
 
@@ -142,6 +166,35 @@ impl OffscreenRenderer {
         clear: [u8; 4],
         paint: &[Paint],
     ) -> Result<bool, RenderError> {
+        self.draw_scene((width, height), scale, clear, paint, None)
+    }
+
+    /// Draw shapes and glyph runs using the text system that shaped the runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid geometry, unsupported glyph formats, or
+    /// exceeded GPU limits. The last successful frame remains available.
+    pub fn draw_with_text(
+        &mut self,
+        extent: (u32, u32),
+        scale: f32,
+        clear: [u8; 4],
+        paint: &[Paint],
+        text: &mut TextSystem,
+    ) -> Result<bool, RenderError> {
+        self.draw_scene(extent, scale, clear, paint, Some(text))
+    }
+
+    fn draw_scene(
+        &mut self,
+        dimensions: (u32, u32),
+        scale: f32,
+        clear: [u8; 4],
+        paint: &[Paint],
+        text: Option<&mut TextSystem>,
+    ) -> Result<bool, RenderError> {
+        let (width, height) = dimensions;
         let limit = self.device.limits().max_texture_dimension_2d;
         if width == 0 || height == 0 {
             return Err(RenderError::InvalidGeometry);
@@ -149,7 +202,7 @@ impl OffscreenRenderer {
         if width > limit || height > limit {
             return Err(RenderError::DeviceLimit);
         }
-        let scene = Scene::new((width, height), scale, clear, paint)?;
+        let scene = Scene::new(dimensions, scale, clear, paint, text)?;
         let damage = self
             .frame
             .as_ref()
@@ -196,9 +249,11 @@ impl OffscreenRenderer {
         let height = u16::try_from(height).map_err(|_| RenderError::DeviceLimit)?;
         let limits = self.device.limits();
         let limit = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+        let atlas = Atlas::pack(scene.bitmaps(), limits.max_texture_dimension_2d)?;
         let [quads, clips] = scene.buffers(
             usize::try_from(limit).map_err(|_| RenderError::DeviceLimit)?,
             partial,
+            &atlas.slots,
         )?;
         let viewport: Vec<_> = [f32::from(width), f32::from(height), 0.0, 0.0]
             .into_iter()
@@ -217,6 +272,7 @@ impl OffscreenRenderer {
                     usage,
                 })
         });
+        let atlas_view = (!atlas.is_empty()).then(|| atlas.upload(&self.device, &self.queue));
         Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Necrosis scene"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -232,6 +288,12 @@ impl OffscreenRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: buffers[2].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        atlas_view.as_ref().unwrap_or(&self.empty_atlas),
+                    ),
                 },
             ],
         }))

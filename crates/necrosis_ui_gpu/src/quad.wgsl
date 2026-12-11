@@ -6,12 +6,13 @@ struct Shape {
     radius: f32,
     parent: u32,
     blur: f32,
-    padding: u32,
+    atlas: u32,
 }
 
 @group(0) @binding(0) var<storage, read> quads: array<Shape>;
 @group(0) @binding(1) var<storage, read> clips: array<Shape>;
 @group(0) @binding(2) var<uniform> viewport: vec4<f32>;
+@group(0) @binding(3) var glyph_atlas: texture_2d<f32>;
 
 struct Vertex {
     @builtin(position) position: vec4<f32>,
@@ -49,7 +50,8 @@ fn coverage(shape: Shape, point: vec2<f32>) -> f32 {
 @fragment
 fn fragment(vertex: Vertex) -> @location(0) vec4<f32> {
     let shape = quads[vertex.quad];
-    var opacity = coverage(shape, vertex.position.xy);
+    let glyph = shape.atlas != 0xffffffffu;
+    var opacity = select(coverage(shape, vertex.position.xy), 1.0, glyph);
     var clip = shape.parent;
     loop {
         if clip == 0xffffffffu || opacity == 0.0 {
@@ -63,6 +65,11 @@ fn fragment(vertex: Vertex) -> @location(0) vec4<f32> {
     if any(shape.gradient.zw != vec2(0.0)) {
         let t = clamp(dot(vertex.position.xy - shape.gradient.xy, shape.gradient.zw), 0.0, 1.0);
         color = mix(color, shape.end_color, t);
+    }
+    if glyph && opacity > 0.0 {
+        let atlas_origin = vec2<i32>(i32(shape.atlas & 0xffffu), i32(shape.atlas >> 16u));
+        let pixel = vec2<i32>(floor(vertex.position.xy - shape.rect.xy));
+        opacity *= textureLoad(glyph_atlas, atlas_origin + pixel, 0).r;
     }
     return color * opacity;
 }

@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use necrosis_layout::{Paint, Point, Rect};
 
-use crate::RenderError;
+use crate::{GlyphBitmap, GlyphFormat, RasterizedGlyph, RenderError, TextSystem};
 
 const TILE: u32 = 64;
 const NO_CLIP: u32 = u32::MAX;
@@ -17,6 +17,7 @@ struct Shape {
     radius: f32,
     parent: u32,
     blur: f32,
+    bitmap: Option<Arc<GlyphBitmap>>,
 }
 
 impl Shape {
@@ -53,6 +54,7 @@ impl Shape {
             radius,
             parent,
             blur: 0.0,
+            bitmap: None,
         })
     }
 
@@ -84,7 +86,28 @@ impl Shape {
         [x - blur, y - blur, width + 2.0 * blur, height + 2.0 * blur]
     }
 
-    fn encode(&self, bytes: &mut Vec<u8>) {
+    // Rasterized positions and dimensions are physical pixels.
+    #[allow(clippy::cast_precision_loss)]
+    fn glyph(image: RasterizedGlyph, color: [u8; 4], parent: u32) -> Self {
+        let [x, y] = image.origin;
+        Self {
+            rect: [
+                x as f32,
+                y as f32,
+                image.bitmap.width as f32,
+                image.bitmap.height as f32,
+            ],
+            color: premultiplied(color),
+            end_color: [0.0; 4],
+            gradient: [0.0; 4],
+            radius: 0.0,
+            parent,
+            blur: 0.0,
+            bitmap: Some(image.bitmap),
+        }
+    }
+
+    fn encode(&self, bytes: &mut Vec<u8>, atlas: u32) {
         bytes.extend(
             self.rect
                 .into_iter()
@@ -96,7 +119,7 @@ impl Shape {
         );
         bytes.extend(self.parent.to_le_bytes());
         bytes.extend(self.blur.to_le_bytes());
-        bytes.extend([0; 4]);
+        bytes.extend(atlas.to_le_bytes());
     }
 }
 
@@ -120,6 +143,7 @@ impl Scene {
         scale: f32,
         clear: [u8; 4],
         paint: &[Paint],
+        mut text: Option<&mut TextSystem>,
     ) -> Result<Self, RenderError> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(RenderError::InvalidGeometry);
@@ -180,7 +204,25 @@ impl Scene {
                         .push(Shape::new(*bounds, *radius, [0; 4], *clip, scale)?);
                     stack.push((index, children.iter()));
                 }
-                Some(Paint::GlyphRun { .. }) => return Err(RenderError::GlyphsUnavailable),
+                Some(Paint::GlyphRun {
+                    font,
+                    font_size,
+                    color,
+                    glyphs,
+                }) => {
+                    let text = text.as_deref_mut().ok_or(RenderError::GlyphsUnavailable)?;
+                    for glyph in glyphs {
+                        if let Some(image) = text
+                            .rasterize(*font, *font_size, *glyph, scale)
+                            .map_err(RenderError::Text)?
+                        {
+                            if image.bitmap.format != GlyphFormat::Mask {
+                                return Err(RenderError::UnsupportedGlyphFormat);
+                            }
+                            scene.quads.push(Shape::glyph(image, *color, *clip));
+                        }
+                    }
+                }
                 None => {
                     stack.pop();
                 }
@@ -232,8 +274,17 @@ impl Scene {
         u32::try_from(self.quads.len()).map_err(|_| RenderError::DeviceLimit)
     }
 
-    pub fn buffers(&self, limit: usize, clear_quad: bool) -> Result<[Vec<u8>; 2], RenderError> {
-        let encode = |shapes: &[Shape], prefix: Option<Shape>| {
+    pub fn bitmaps(&self) -> impl Iterator<Item = Option<&Arc<GlyphBitmap>>> {
+        self.quads.iter().map(|shape| shape.bitmap.as_ref())
+    }
+
+    pub fn buffers(
+        &self,
+        limit: usize,
+        clear_quad: bool,
+        atlas_slots: &[u32],
+    ) -> Result<[Vec<u8>; 2], RenderError> {
+        let encode = |shapes: &[Shape], prefix: Option<Shape>, slots: &[u32]| {
             let size = shapes
                 .len()
                 .saturating_add(usize::from(prefix.is_some()))
@@ -243,10 +294,10 @@ impl Scene {
                 .ok_or(RenderError::DeviceLimit)?;
             let mut bytes = Vec::with_capacity(size);
             if let Some(shape) = prefix {
-                shape.encode(&mut bytes);
+                shape.encode(&mut bytes, u32::MAX);
             }
-            for shape in shapes {
-                shape.encode(&mut bytes);
+            for (index, shape) in shapes.iter().enumerate() {
+                shape.encode(&mut bytes, slots.get(index).copied().unwrap_or(u32::MAX));
             }
             if bytes.is_empty() {
                 bytes.resize(size, 0);
@@ -264,9 +315,10 @@ impl Scene {
             radius: 0.0,
             parent: NO_CLIP,
             blur: 0.0,
+            bitmap: None,
         });
-        let quads = encode(&self.quads, background)?;
-        let clips = encode(&self.clips, None)?;
+        let quads = encode(&self.quads, background, atlas_slots)?;
+        let clips = encode(&self.clips, None, &[])?;
         Ok([quads, clips])
     }
 }
@@ -354,6 +406,7 @@ mod tests {
                 radius: 0.0,
                 color: [255; 4],
             }],
+            None,
         )
         .unwrap()
     }

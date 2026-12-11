@@ -5,7 +5,7 @@ use std::{error::Error, sync::Arc};
 use necrosis_layout::Paint;
 use winit::window::Window;
 
-use crate::OffscreenRenderer;
+use crate::{OffscreenRenderer, TextSystem};
 
 /// Whether a redraw event produced a frame or should be retried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,23 +89,47 @@ impl WindowRenderer {
     /// # Errors
     ///
     /// Returns an error for invalid paint, exceeded GPU limits, or GPU exhaustion.
-    #[allow(clippy::cast_possible_truncation)]
     pub fn draw(
         &mut self,
         clear: [u8; 4],
         paint: &[Paint],
+    ) -> Result<Presentation, Box<dyn Error>> {
+        self.draw_scene(clear, paint, None)
+    }
+
+    /// Present shapes and glyph runs using the text system that shaped the runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid paint, unsupported glyph formats, exceeded
+    /// GPU limits, or GPU exhaustion.
+    pub fn draw_with_text(
+        &mut self,
+        clear: [u8; 4],
+        paint: &[Paint],
+        text: &mut TextSystem,
+    ) -> Result<Presentation, Box<dyn Error>> {
+        self.draw_scene(clear, paint, Some(text))
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn draw_scene(
+        &mut self,
+        clear: [u8; 4],
+        paint: &[Paint],
+        text: Option<&mut TextSystem>,
     ) -> Result<Presentation, Box<dyn Error>> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             self.configured = None;
             return Ok(Presentation::Minimized);
         }
-        let repainted = self.renderer.draw(
-            size.width,
-            size.height,
+        let repainted = self.renderer.draw_scene(
+            (size.width, size.height),
             self.window.scale_factor() as f32,
             clear,
             paint,
+            text,
         )?;
         if self.configured != Some((size.width, size.height)) {
             self.config.width = size.width;

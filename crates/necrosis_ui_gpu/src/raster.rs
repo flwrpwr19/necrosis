@@ -18,7 +18,7 @@ pub enum GlyphFormat {
     Color,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct GlyphBitmap {
     pub width: u32,
     pub height: u32,

@@ -92,6 +92,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
     verify_damage(&mut renderer);
     verify_gradient(&mut renderer);
     verify_blur(&mut renderer);
+    verify_text(&mut renderer);
 }
 
 fn verify_damage(renderer: &mut OffscreenRenderer) {
@@ -192,4 +193,47 @@ fn verify_blur(renderer: &mut OffscreenRenderer) {
     );
     assert!((1..128).contains(&pixel_alpha(&rgba, 135)));
     assert_eq!(pixel_alpha(&rgba, 152), 255);
+}
+
+fn verify_text(renderer: &mut OffscreenRenderer) {
+    use necrosis_ui_gpu::{TextStyle, TextSystem};
+
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    let clear = [0, 0, 0, 255];
+    let style = TextStyle {
+        family: "Noto Sans Hebrew",
+        font_size: 18.0,
+        line_height: 24.0,
+        color: [255, 255, 255, 255],
+    };
+    let draw = |renderer: &mut OffscreenRenderer, fonts: &mut TextSystem, x| {
+        let shaped = fonts.shape("HH", style, Point { x, y: 3.0 }, None).unwrap();
+        let paint = [Paint::Clip {
+            bounds: rect(0.0, 0.0, 77.0, 32.0),
+            radius: 0.0,
+            children: shaped.paint,
+        }];
+        renderer
+            .draw_with_text((256, 64), 2.0, clear, &paint, fonts)
+            .unwrap()
+    };
+    assert!(draw(renderer, &mut fonts, 3.0));
+    assert!(!draw(renderer, &mut fonts, 3.0));
+    let before = renderer.read_rgba().unwrap();
+    let lit = |rgba: &[u8], from, to| {
+        rgba.chunks_exact(4)
+            .enumerate()
+            .any(|(i, rgba)| (from..to).contains(&(i % 256)) && rgba[0] > 0)
+    };
+    assert!(lit(&before, 6, 26));
+    assert!(lit(&before, 26, 54));
+    assert!(!lit(&before, 54, 256));
+    assert!(draw(renderer, &mut fonts, 67.0));
+    let after = renderer.read_rgba().unwrap();
+    assert!(!lit(&after, 0, 134));
+    assert!(lit(&after, 134, 154));
+    assert!(!lit(&after, 154, 256));
 }
