@@ -74,6 +74,23 @@ Across the five runs, median CPU frame p50 fell from 1.386 to 1.034 ms and
 median CPU frame p95 fell from 1.459 to 1.277 ms. This workload measures
 sparse readers. Surfaces that read every pulse retain their routes.
 
+## Dense surface mount follow-up
+
+The runtime indexes concrete paths for binding and rebinding. The index
+shares each path with its pulse's write route. Native mounting also builds
+a temporary index of element and condition regions instead of scanning
+the entire dependency plan for each node.
+
+Five paired M5 Pro release runs mounted a checked surface with 10,000
+pulse paths and 10,000 text readers. Median mount time fell from
+**332.291 ms to 13.116 ms**. The new times ranged from 12.076 to 31.086 ms.
+Median process peak memory footprint rose from 62.3 to 63.8 MiB.
+Timing covers mounting after source checking and lowering, before the
+first layout or window creation. Memory covers the entire process.
+
+Run `target/release/examples/pulse_storm --dense-mount` after building the
+example to reproduce the workload.
+
 ## Measurement notes
 
 The cadence benchmark mutates the counter on each redraw and requires the
@@ -97,8 +114,8 @@ frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 The reference hardware, physical input-to-pixels measurement, and cold
 startup gate remain open for the native release.
 
-The workspace registers 1,147 Rust tests with
-`cargo test --locked --workspace -- --list`. That is 96 above the 1,051
+The workspace registers 1,148 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 97 above the 1,051
 recorded for [Phase 4](phase4.md), short of the 250-test gate.
 
 ## Reproduce

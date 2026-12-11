@@ -30,6 +30,12 @@ pub(super) struct Scope<'p, 'scope> {
 }
 
 pub(super) type Handlers = HashMap<String, Arc<Callback>>;
+type SpanKey = (u32, u32, u32);
+type RegionIndex = HashMap<(SpanKey, RegionKind), usize>;
+
+fn span_key(span: Span) -> SpanKey {
+    (span.file.0, span.start, span.end)
+}
 
 impl Scope<'_, '_> {
     fn callback(&self, expr: &Expr, input: bool) -> Result<Arc<Callback>, Failure> {
@@ -49,6 +55,7 @@ pub(super) struct Lowering<'a> {
     plans: &'a [Arc<SurfacePlan>],
     pub runtime: Runtime<'static>,
     active: Vec<Span>,
+    regions_by_plan: HashMap<SpanKey, RegionIndex>,
     pub bindings: BTreeMap<RegionKey, Binding>,
     pub callbacks: HashMap<NodeId, Arc<Callback>>,
     pub effects: BTreeMap<RegionKey, Vec<EffectBinding>>,
@@ -65,10 +72,28 @@ impl<'a> Lowering<'a> {
             plans,
             runtime,
             active: Vec::new(),
+            regions_by_plan: HashMap::new(),
             bindings: BTreeMap::new(),
             callbacks: HashMap::new(),
             effects: BTreeMap::new(),
         }
+    }
+
+    fn native_region(&mut self, plan: &SurfacePlan, span: Span, kind: RegionKind) -> Option<usize> {
+        let regions = self
+            .regions_by_plan
+            .entry(span_key(plan.declaration))
+            .or_insert_with(|| {
+                let mut regions = RegionIndex::new();
+                for (index, region) in plan.regions().iter().enumerate() {
+                    if matches!(region.kind, RegionKind::Element | RegionKind::When) {
+                        let key = (span_key(region.span), region.kind);
+                        regions.entry(key).or_insert(index);
+                    }
+                }
+                regions
+            });
+        regions.get(&(span_key(span), kind)).copied()
     }
 
     pub fn style_body(&self, body: &SurfaceBody, style: &mut LayoutStyle) -> Result<(), Failure> {
@@ -118,13 +143,8 @@ impl<'a> Lowering<'a> {
                             Widget::Container,
                         )
                         .ok_or("invalid conditional parent")?;
-                    let region = scope
-                        .plan
-                        .regions()
-                        .iter()
-                        .position(|region| {
-                            region.span == item.span && region.kind == RegionKind::When
-                        })
+                    let region = self
+                        .native_region(scope.plan, item.span, RegionKind::When)
                         .ok_or("native condition is missing its dependency region")?;
                     let predicate = ValueExpr::compile(&when.condition, scope.env, None)?;
                     self.effects
@@ -151,11 +171,8 @@ impl<'a> Lowering<'a> {
         span: Span,
         scope: &Scope<'a, '_>,
     ) -> Result<(), Failure> {
-        let index = scope
-            .plan
-            .regions()
-            .iter()
-            .position(|region| region.span == span && region.kind == RegionKind::Element)
+        let index = self
+            .native_region(scope.plan, span, RegionKind::Element)
             .ok_or("native element is missing its dependency region")?;
         if let Some(declaration) = scope.plan.regions()[index].child_surface {
             return self.child(tree, parent, elt, scope, index, declaration);

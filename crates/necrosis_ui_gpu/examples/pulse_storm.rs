@@ -12,6 +12,11 @@ const HEIGHT: u16 = 300;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let gpu = std::env::args().any(|arg| arg == "--gpu");
+    let dense_mount = std::env::args().any(|arg| arg == "--dense-mount");
+    if gpu && dense_mount {
+        return Err("--gpu and --dense-mount are separate workloads".into());
+    }
+    let readers = if dense_mount { CELLS } else { VISIBLE };
     let mut renderer = gpu.then(offscreen).transpose()?;
     let mut db = Database::default();
     let file = FileId(0);
@@ -23,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         writeln!(source, "cell{index}: pulse[int],")?;
     }
     source.push_str("}\nsurface View(model: Storm) { Grid(columns: 8, spacing: 4px) {\n");
-    for path in paths.iter().take(VISIBLE) {
+    for path in paths.iter().take(readers) {
         writeln!(source, "Text(\"{{{path}}}\")")?;
     }
     source.push_str("} }");
@@ -41,6 +46,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         "mount_ms={:.3}",
         mount_start.elapsed().as_secs_f64() * 1000.0
     );
+    if dense_mount {
+        println!("Mounted {CELLS} pulse paths with {readers} readers");
+        return Ok(());
+    }
     let mut fonts = TextSystem::from_fonts(
         "en",
         [include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf").to_vec()],

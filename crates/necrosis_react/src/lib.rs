@@ -18,7 +18,7 @@ pub use incremental::PlanCache;
 pub use instances::{Batch, FrameBackend, InstanceId, PulseId, Runtime, RuntimeError};
 
 /// The work associated with an invalidated region.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RegionKind {
     Derived,
     Ambient,

@@ -1,5 +1,6 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
@@ -32,9 +33,37 @@ struct Instance<'a> {
     frame: Frame<'a>,
     parent: Option<InstanceId>,
     children: BTreeSet<InstanceId>,
-    pulses: BTreeMap<PulseId, Vec<PulseDependency>>,
+    pulses: BTreeMap<PulseId, Vec<Arc<RoutePath>>>,
+    pulse_paths: HashMap<Arc<RoutePath>, PulseId>,
     ambient: BTreeMap<Site, Provider>,
     ambient_scope: BTreeMap<String, Provider>,
+}
+
+impl Instance<'_> {
+    fn remove_pulse_route(&mut self, pulse: PulseId, key: &Arc<RoutePath>) -> bool {
+        let paths = self.pulses.get_mut(&pulse).expect("bound pulse path");
+        let index = paths
+            .iter()
+            .position(|path| Arc::ptr_eq(path, key))
+            .expect("indexed pulse path");
+        paths.swap_remove(index);
+        if paths.is_empty() {
+            self.pulses.remove(&pulse);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct RoutePath(PulseDependency);
+
+impl Hash for RoutePath {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        site(self.0.declaration).hash(state);
+        self.0.projections.hash(state);
+    }
 }
 
 /// Routing and frame coalescing shared by surface backends.
@@ -134,6 +163,7 @@ impl<'a> Runtime<'a> {
                 parent,
                 children: BTreeSet::new(),
                 pulses: BTreeMap::new(),
+                pulse_paths: HashMap::new(),
                 ambient: BTreeMap::new(),
                 ambient_scope: BTreeMap::new(),
             },
@@ -237,7 +267,12 @@ impl<'a> Runtime<'a> {
             .remove(&pulse)
             .ok_or(RuntimeError::UnknownPulse(pulse))?;
         for id in subscribers {
-            mounted(&mut self.instances, id).pulses.remove(&pulse);
+            let instance = mounted(&mut self.instances, id);
+            if let Some(paths) = instance.pulses.remove(&pulse) {
+                for path in paths {
+                    instance.pulse_paths.remove(&path);
+                }
+            }
         }
         Ok(())
     }
@@ -272,24 +307,25 @@ impl<'a> Runtime<'a> {
         if !instance.frame.reads_concrete_pulse(&path) {
             return Ok(());
         }
-        let previous = instance.pulses.iter().find_map(|(&cell, paths)| {
-            paths
-                .iter()
-                .position(|existing| *existing == path)
-                .map(|index| (cell, index))
-        });
-        if let Some((old, index)) = previous {
-            if old == pulse {
-                return Ok(());
+        let path = match instance.pulse_paths.entry(Arc::new(RoutePath(path))) {
+            Entry::Vacant(entry) => {
+                let key = Arc::clone(entry.key());
+                entry.insert(pulse);
+                key
             }
-            if let Some(paths) = instance.pulses.get_mut(&old) {
-                paths.swap_remove(index);
-                if paths.is_empty() {
-                    instance.pulses.remove(&old);
+            Entry::Occupied(mut entry) => {
+                let old = *entry.get();
+                if old == pulse {
+                    return Ok(());
+                }
+                let key = Arc::clone(entry.key());
+                entry.insert(pulse);
+                if instance.remove_pulse_route(old, &key) {
                     subscribers(&mut self.pulses, old).remove(&id);
                 }
+                key
             }
-        }
+        };
         instance.pulses.entry(pulse).or_default().push(path);
         subscribers(&mut self.pulses, pulse).insert(id);
         Ok(())
@@ -357,7 +393,7 @@ impl<'a> Runtime<'a> {
             let instance = mounted(&mut self.instances, *id);
             if let Some(paths) = instance.pulses.get(&pulse) {
                 for path in paths {
-                    instance.frame.queue_pulse(path);
+                    instance.frame.queue_pulse(&path.0);
                 }
             }
             if instance.frame.has_pending() {
@@ -506,11 +542,13 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(runtime.instances[&instance].pulses[&cell].len(), 1);
+        assert_eq!(runtime.instances[&instance].pulse_paths.len(), 1);
 
         runtime.queue_pulse(cell).unwrap();
         let batch = runtime.flush();
         assert!(batch.needs_layout_and_paint());
         runtime.release_pulse(cell).unwrap();
         assert!(runtime.instances[&instance].pulses.is_empty());
+        assert!(runtime.instances[&instance].pulse_paths.is_empty());
     }
 }

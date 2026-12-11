@@ -786,3 +786,72 @@ fn opaque_regions_receive_writes_without_a_direct_route() {
     assert_eq!(reader, instance);
     assert_eq!(update.regions().collect::<Vec<_>>(), [0]);
 }
+
+#[test]
+fn indexed_paths_can_rebind_after_release_without_losing_queued_work() {
+    let lowered = plans(
+        r#"surface View(a: pulse[int], b: pulse[int]) {
+            Text("{a}")
+            Text("{b}")
+        }"#,
+    );
+    let plan = &lowered[0];
+    let mut runtime = necrosis_react::Runtime::default();
+    let instance = runtime.mount(plan, None).unwrap();
+    let shared = runtime.create_pulse();
+    let replacement = runtime.create_pulse();
+    let path = |index: usize| PulseDependency {
+        declaration: plan.parameters()[index],
+        projections: vec![],
+    };
+    runtime.bind_pulse(instance, path(0), shared).unwrap();
+    runtime.bind_pulse(instance, path(1), shared).unwrap();
+    runtime.bind_pulse(instance, path(1), shared).unwrap();
+
+    runtime.queue_pulse(shared).unwrap();
+    runtime.bind_pulse(instance, path(1), replacement).unwrap();
+    runtime.release_pulse(shared).unwrap();
+    let queued = runtime.flush();
+    assert_eq!(
+        queued
+            .instances()
+            .next()
+            .unwrap()
+            .1
+            .regions()
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+
+    let fresh = runtime.create_pulse();
+    runtime.bind_pulse(instance, path(0), fresh).unwrap();
+    runtime.queue_pulse(replacement).unwrap();
+    let rebound = runtime.flush();
+    assert_eq!(
+        rebound
+            .instances()
+            .next()
+            .unwrap()
+            .1
+            .regions()
+            .collect::<Vec<_>>(),
+        [1]
+    );
+
+    runtime.queue_pulse(fresh).unwrap();
+    let restored = runtime.flush();
+    assert_eq!(
+        restored
+            .instances()
+            .next()
+            .unwrap()
+            .1
+            .regions()
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    runtime.unmount(instance).unwrap();
+    runtime.queue_pulse(fresh).unwrap();
+    runtime.queue_pulse(replacement).unwrap();
+    assert_eq!(runtime.flush().instances().count(), 0);
+}
