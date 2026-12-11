@@ -5,9 +5,11 @@ mod raster;
 mod scene;
 mod shaping;
 mod typography;
+mod widgets;
 
 pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
+pub use widgets::{Widget, WidgetAction, WidgetEvent, WidgetKey, WidgetTree};
 
 #[cfg(feature = "window")]
 mod native;

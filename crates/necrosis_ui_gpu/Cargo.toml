@@ -13,6 +13,8 @@ necrosis_infer = { path = "../necrosis_infer" }
 necrosis_layout = { path = "../necrosis_layout" }
 necrosis_syntax = { path = "../necrosis_syntax" }
 swash = { version = "=0.1.19", default-features = false }
+unicode-segmentation = "=1.12.0"
+
 wgpu = { version = "=0.19.4", default-features = false, features = ["wgsl", "metal"] }
 
 [dev-dependencies]
@@ -33,4 +35,8 @@ optional = true
 
 [[example]]
 name = "window"
+required-features = ["window"]
+
+[[example]]
+name = "widgets"
 required-features = ["window"]

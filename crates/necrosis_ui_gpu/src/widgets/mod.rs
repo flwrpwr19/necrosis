@@ -1,0 +1,217 @@
+use std::collections::HashMap;
+
+use necrosis_layout::{LayoutEngine, LayoutMode, LayoutStyle, LayoutTree, NodeId, Point, Rect};
+
+mod interaction;
+mod paint;
+
+#[derive(Debug)]
+pub enum Widget {
+    Container,
+    Text(String),
+    Button { label: String, enabled: bool },
+    Input { value: String, enabled: bool },
+}
+
+impl Widget {
+    #[must_use]
+    pub fn button(label: impl Into<String>) -> Self {
+        Self::Button {
+            label: label.into(),
+            enabled: true,
+        }
+    }
+
+    #[must_use]
+    pub fn input(value: impl Into<String>) -> Self {
+        Self::Input {
+            value: single_line(&value.into()),
+            enabled: true,
+        }
+    }
+
+    fn content(&self) -> Option<&str> {
+        match self {
+            Self::Container => None,
+            Self::Text(text)
+            | Self::Button { label: text, .. }
+            | Self::Input { value: text, .. } => Some(text),
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        matches!(
+            self,
+            Self::Button { enabled: true, .. } | Self::Input { enabled: true, .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetKey {
+    Tab { reverse: bool },
+    Enter,
+    Space,
+    Left,
+    Right,
+    Home,
+    End,
+    Backspace,
+    Delete,
+    Escape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WidgetEvent<'a> {
+    PointerDown(Point),
+    PointerUp(Point),
+    PointerCancel,
+    Scroll { position: Point, delta_y: f32 },
+    Key(WidgetKey),
+    Text(&'a str),
+    FocusLost,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WidgetAction {
+    Activate(NodeId),
+    /// Commit the proposed value with `set_input` after application state accepts it.
+    Edit {
+        node: NodeId,
+        value: String,
+    },
+}
+
+/// Native widgets with stable layout IDs and controlled input values.
+pub struct WidgetTree {
+    layout: LayoutTree,
+    widgets: HashMap<NodeId, Widget>,
+    engine: LayoutEngine,
+    focus: Option<NodeId>,
+    pressed: Option<NodeId>,
+    caret: usize,
+    proposed_caret: Option<usize>,
+    offsets: HashMap<NodeId, f32>,
+    geometry: Geometry,
+}
+
+impl WidgetTree {
+    #[must_use]
+    pub fn new(root: LayoutStyle) -> Self {
+        let layout = LayoutTree::new(root);
+        let widgets = HashMap::from([(layout.root(), Widget::Container)]);
+        Self {
+            layout,
+            widgets,
+            engine: LayoutEngine::default(),
+            focus: None,
+            pressed: None,
+            caret: 0,
+            proposed_caret: None,
+            offsets: HashMap::new(),
+            geometry: Geometry::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn root(&self) -> NodeId {
+        self.layout.root()
+    }
+
+    /// Add a child in document order. Containers take their kind from the layout mode.
+    pub fn append(
+        &mut self,
+        parent: NodeId,
+        mut style: LayoutStyle,
+        mut widget: Widget,
+    ) -> Option<NodeId> {
+        if !matches!(self.widgets.get(&parent), Some(Widget::Container)) {
+            return None;
+        }
+        if !matches!(&widget, Widget::Container) {
+            style.mode = LayoutMode::Leaf;
+        }
+        if let Widget::Input { value, .. } = &mut widget {
+            *value = single_line(value);
+        }
+        let id = self.layout.append(parent, style)?;
+        self.widgets.insert(id, widget);
+        Some(id)
+    }
+
+    #[must_use]
+    pub fn focused(&self) -> Option<NodeId> {
+        self.focus
+    }
+
+    /// Update a controlled input after accepting an edit or changing application state.
+    /// Commit an accepted edit before dispatching the next input event to keep its caret.
+    pub fn set_input(&mut self, node: NodeId, value: impl AsRef<str>) -> Option<()> {
+        let Widget::Input { value: current, .. } = self.widgets.get_mut(&node)? else {
+            return None;
+        };
+        *current = single_line(value.as_ref());
+        if self.focus == Some(node) {
+            let caret = self.proposed_caret.take().unwrap_or(self.caret);
+            self.caret = interaction::caret_boundary(current, caret);
+        }
+        Some(())
+    }
+
+    /// Update the string displayed by a text or button widget.
+    pub fn set_label(&mut self, node: NodeId, label: impl Into<String>) -> Option<()> {
+        match self.widgets.get_mut(&node)? {
+            Widget::Text(text) | Widget::Button { label: text, .. } => *text = label.into(),
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub fn set_enabled(&mut self, node: NodeId, enabled: bool) -> Option<()> {
+        match self.widgets.get_mut(&node)? {
+            Widget::Button {
+                enabled: current, ..
+            }
+            | Widget::Input {
+                enabled: current, ..
+            } => {
+                *current = enabled;
+            }
+            _ => return None,
+        }
+        if !enabled {
+            if self.focus == Some(node) {
+                self.focus = None;
+                self.proposed_caret = None;
+            }
+            if self.pressed == Some(node) {
+                self.pressed = None;
+            }
+        }
+        Some(())
+    }
+}
+
+#[derive(Default)]
+struct Geometry {
+    controls: Vec<(NodeId, Rect)>,
+    scrolls: Vec<ScrollRegion>,
+}
+
+struct ScrollRegion {
+    node: NodeId,
+    visible: Rect,
+    offset: f32,
+    limit: f32,
+}
+
+fn single_line(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}'))
+        .collect()
+}
+
+fn contains(rect: Rect, point: Point) -> bool {
+    let Point { x, y } = rect.origin;
+    point.x >= x && point.x < x + rect.size.width && point.y >= y && point.y < y + rect.size.height
+}

@@ -52,16 +52,22 @@ pub struct LayoutReport {
     pub measured_leaves: usize,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Intrinsic {
+    size: Size,
+    min_width: Option<f32>,
+}
+
 struct Entry {
     id: tf::NodeId,
-    intrinsic: Size,
+    intrinsic: Intrinsic,
     parent: Option<NodeId>,
 }
 
 /// Retained solver for a layout tree. Unchanged styles, children, and
 /// intrinsic sizes keep their Taffy caches between passes.
 pub struct LayoutEngine {
-    solver: tf::TaffyTree<Size>,
+    solver: tf::TaffyTree<Intrinsic>,
     entries: Vec<Entry>,
     styles: Vec<LayoutStyle>,
     last_rules: Vec<WidthRule>,
@@ -156,20 +162,23 @@ impl LayoutEngine {
         for (index, node) in tree.nodes.iter().enumerate() {
             let parent = node.parent().map(|id| styles[id.0].mode);
             let style = backend_style(&styles[index], parent, (index == 0).then_some(viewport));
+            let intrinsic = Intrinsic {
+                size: node.intrinsic,
+                min_width: node.intrinsic_min_width,
+            };
             if let Some(entry) = self.entries.get_mut(index) {
                 if self.solver.style(entry.id)? != &style {
                     self.solver.set_style(entry.id, style)?;
                 }
-                if entry.intrinsic != node.intrinsic {
-                    self.solver
-                        .set_node_context(entry.id, Some(node.intrinsic))?;
-                    entry.intrinsic = node.intrinsic;
+                if entry.intrinsic != intrinsic {
+                    self.solver.set_node_context(entry.id, Some(intrinsic))?;
+                    entry.intrinsic = intrinsic;
                 }
             } else {
-                let id = self.solver.new_leaf_with_context(style, node.intrinsic)?;
+                let id = self.solver.new_leaf_with_context(style, intrinsic)?;
                 self.entries.push(Entry {
                     id,
-                    intrinsic: node.intrinsic,
+                    intrinsic,
                     parent: node.parent(),
                 });
             }
@@ -195,12 +204,18 @@ impl LayoutEngine {
                 width: tf::AvailableSpace::Definite(viewport.width),
                 height: tf::AvailableSpace::Definite(viewport.height),
             },
-            |known, _, _, intrinsic, _| {
+            |known, available, _, intrinsic, _| {
                 report.measured_leaves += 1;
-                let size = intrinsic.copied().unwrap_or_default();
+                let intrinsic = intrinsic.copied().unwrap_or_default();
+                let width = match available.width {
+                    tf::AvailableSpace::MinContent => {
+                        intrinsic.min_width.unwrap_or(intrinsic.size.width)
+                    }
+                    _ => intrinsic.size.width,
+                };
                 geo::Size {
-                    width: known.width.unwrap_or(size.width),
-                    height: known.height.unwrap_or(size.height),
+                    width: known.width.unwrap_or(width),
+                    height: known.height.unwrap_or(intrinsic.size.height),
                 }
             },
         )?;
@@ -255,10 +270,11 @@ fn validate(tree: &LayoutTree, viewport: Size, rules: &[WidthRule]) -> Result<()
             }
     };
     if size(viewport)
-        && tree
-            .nodes
-            .iter()
-            .all(|node| style(node.style()) && size(node.intrinsic))
+        && tree.nodes.iter().all(|node| {
+            style(node.style())
+                && size(node.intrinsic)
+                && node.intrinsic_min_width.map_or(true, length)
+        })
         && rules.iter().all(|rule| {
             tree.node(rule.node).is_some()
                 && [rule.min_width, rule.max_width]

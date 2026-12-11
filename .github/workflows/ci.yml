@@ -28,8 +28,9 @@ jobs:
 
       - name: Test native window presentation
         run: |
-          cargo build --locked -p necrosis_ui_gpu --features window --example window
+          cargo build --locked -p necrosis_ui_gpu --features window --example window --example widgets
           timeout 30s xvfb-run -a target/debug/examples/window --smoke-test
+          timeout 30s xvfb-run -a target/debug/examples/widgets --smoke-test
 
   web-audit:
     name: Web conformance and Lighthouse

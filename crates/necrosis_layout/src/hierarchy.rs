@@ -75,6 +75,7 @@ pub struct LayoutNode {
     style: LayoutStyle,
     pub(crate) layout: Option<LayoutBox>,
     pub(crate) intrinsic: Size,
+    pub(crate) intrinsic_min_width: Option<f32>,
 }
 
 impl LayoutNode {
@@ -85,6 +86,7 @@ impl LayoutNode {
             style,
             layout: None,
             intrinsic: Size::default(),
+            intrinsic_min_width: None,
         }
     }
 
@@ -151,6 +153,13 @@ impl LayoutTree {
     /// Set a leaf's intrinsic size, as measured by the content provider.
     pub fn set_intrinsic_size(&mut self, id: NodeId, size: Size) -> Option<()> {
         self.nodes.get_mut(id.0)?.intrinsic = size;
+        Some(())
+    }
+
+    /// Supply a separate minimum content width for a wrappable leaf.
+    /// With `None`, the solver uses its intrinsic width for both measurements.
+    pub fn set_intrinsic_min_width(&mut self, id: NodeId, width: Option<f32>) -> Option<()> {
+        self.nodes.get_mut(id.0)?.intrinsic_min_width = width;
         Some(())
     }
 
