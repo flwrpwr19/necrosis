@@ -85,7 +85,6 @@ impl NativeSurface {
         let mut input = WindowInput::default();
         let mut failure = None;
         let mut announce_ready = reload.is_some();
-        window.request_redraw();
         events.run(|event, target| {
             if let Event::AboutToWait = event {
                 if let Some(reload) = reload.as_mut() {
@@ -102,12 +101,11 @@ impl NativeSurface {
                 bridge.handle(event, &window, &mut preview.surface);
                 return;
             }
-            let Event::WindowEvent { window_id, event } = event else {
-                return;
+            let event = match event {
+                Event::Resumed => WindowEvent::RedrawRequested,
+                Event::WindowEvent { window_id, event } if window_id == window.id() => event,
+                _ => return,
             };
-            if window_id != window.id() {
-                return;
-            }
             #[cfg(target_os = "macos")]
             bridge.process(&window, &event);
             let scale = window.scale_factor();

@@ -308,3 +308,82 @@ fn cyclic_parent_width_rule_leaves_previous_layout_intact() {
     engine.layout(&mut tree, viewport, &[]).unwrap();
     assert_eq!(bounds(&tree, child), old);
 }
+
+fn check_retained_subtree_visibility(mode: LayoutMode) {
+    let container = LayoutStyle {
+        mode,
+        gap: 5.0,
+        padding: 3.0,
+        ..LayoutStyle::default()
+    };
+    let mut tree = LayoutTree::new(container);
+    let root = tree.root();
+    let branch = tree
+        .append(
+            root,
+            LayoutStyle {
+                mode: LayoutMode::Column,
+                ..fixed(48.0, 52.0)
+            },
+        )
+        .unwrap();
+    let leaf = tree.append(branch, fixed(20.0, 16.0)).unwrap();
+    let sibling = tree.append(root, fixed(24.0, 44.0)).unwrap();
+    let viewport = size(96.0, 66.0);
+    let mut engine = LayoutEngine::default();
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    let shown = [branch, leaf, sibling].map(|node| bounds(&tree, node));
+
+    let mut without_branch = LayoutTree::new(container);
+    let expected = without_branch
+        .append(without_branch.root(), fixed(24.0, 44.0))
+        .unwrap();
+    LayoutEngine::default()
+        .layout(&mut without_branch, viewport, &[])
+        .unwrap();
+
+    tree.set_hidden(branch, true);
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    assert_eq!(bounds(&tree, branch), rect(0.0, 0.0, 0.0, 0.0));
+    assert_eq!(bounds(&tree, leaf), rect(0.0, 0.0, 0.0, 0.0));
+    assert_eq!(bounds(&tree, sibling), bounds(&without_branch, expected));
+    assert_eq!(
+        tree.node(root).unwrap().layout(),
+        without_branch.node(without_branch.root()).unwrap().layout()
+    );
+    assert_eq!(tree.node(branch).unwrap().children(), &[leaf]);
+    assert_eq!(tree.node(leaf).unwrap().parent(), Some(branch));
+
+    tree.set_hidden(branch, false);
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    assert_eq!(
+        [branch, leaf, sibling].map(|node| bounds(&tree, node)),
+        shown
+    );
+    assert_eq!(
+        engine
+            .layout(&mut tree, viewport, &[])
+            .unwrap()
+            .measured_leaves,
+        0
+    );
+}
+
+macro_rules! visibility_cases {
+    ($($name:ident => $mode:expr),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                check_retained_subtree_visibility($mode);
+            }
+        )+
+    };
+}
+
+visibility_cases!(
+    hidden_subtree_does_not_occupy_row_space => LayoutMode::Row,
+    hidden_subtree_does_not_occupy_column_space => LayoutMode::Column,
+    hidden_subtree_does_not_occupy_grid_cell => LayoutMode::Grid { columns: NonZeroU32::new(2), rows: None },
+    hidden_subtree_does_not_affect_overlay_extent => LayoutMode::Overlay,
+    hidden_subtree_does_not_affect_scroll_extent => LayoutMode::Scroll,
+);

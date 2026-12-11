@@ -40,57 +40,59 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut smoke_complete = false;
     let mut startup_complete = false;
     let mut failure = None;
-    window.request_redraw();
     events.run(|event, target| {
-        if let Event::WindowEvent { window_id, event } = event {
-            if window_id != window.id() {
-                return;
+        if startup_complete {
+            return;
+        }
+        let event = match event {
+            Event::Resumed => WindowEvent::RedrawRequested,
+            Event::WindowEvent { window_id, event } if window_id == window.id() => event,
+            _ => return,
+        };
+        match event {
+            WindowEvent::CloseRequested => target.exit(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                window.request_redraw();
             }
-            match event {
-                WindowEvent::CloseRequested => target.exit(),
-                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    window.request_redraw();
+            WindowEvent::RedrawRequested => match renderer.draw([23, 20, 19, 255], &paint) {
+                Ok(Presentation::Retry) => window.request_redraw(),
+                Ok(Presentation::Presented { .. }) if startup => {
+                    eprintln!("Hello window ready");
+                    startup_complete = true;
+                    target.exit();
                 }
-                WindowEvent::RedrawRequested => match renderer.draw([23, 20, 19, 255], &paint) {
-                    Ok(Presentation::Retry) => window.request_redraw(),
-                    Ok(Presentation::Presented { .. }) if startup => {
-                        eprintln!("Hello window ready");
-                        startup_complete = true;
-                        target.exit();
-                    }
-                    Ok(Presentation::Presented { repainted }) if smoke => {
-                        let size = window.inner_size();
-                        if let Some(initial) = first_frame {
-                            if resized {
-                                if size != initial && repainted {
-                                    println!("Presented, reused, and resized the retained frame");
-                                    smoke_complete = true;
-                                    target.exit();
-                                }
-                            } else if !repainted {
-                                resized = true;
-                                let _ = window.request_inner_size(LogicalSize::new(520, 320));
-                                window.request_redraw();
-                            } else if size == initial {
-                                failure = Some("unchanged redraw repainted the scene".into());
+                Ok(Presentation::Presented { repainted }) if smoke => {
+                    let size = window.inner_size();
+                    if let Some(initial) = first_frame {
+                        if resized {
+                            if size != initial && repainted {
+                                println!("Presented, reused, and resized the retained frame");
+                                smoke_complete = true;
                                 target.exit();
-                            } else {
-                                first_frame = Some(size);
-                                window.request_redraw();
                             }
+                        } else if !repainted {
+                            resized = true;
+                            let _ = window.request_inner_size(LogicalSize::new(520, 320));
+                            window.request_redraw();
+                        } else if size == initial {
+                            failure = Some("unchanged redraw repainted the scene".into());
+                            target.exit();
                         } else {
                             first_frame = Some(size);
                             window.request_redraw();
                         }
+                    } else {
+                        first_frame = Some(size);
+                        window.request_redraw();
                     }
-                    Err(error) => {
-                        failure = Some(error);
-                        target.exit();
-                    }
-                    _ => {}
-                },
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    target.exit();
+                }
                 _ => {}
-            }
+            },
+            _ => {}
         }
     })?;
     if let Some(error) = failure {

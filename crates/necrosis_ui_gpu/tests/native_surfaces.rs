@@ -339,3 +339,120 @@ fn checked_motion_uses_pulse_changes_to_retarget_and_reflow() {
     assert!(!view.motion_active());
     assert_eq!(bounds(&view, "Tail"), Some(original_tail));
 }
+
+#[test]
+fn closing_a_widget_branch_clears_focus_and_keeps_controlled_values() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        surface View(open: pulse[bool], name: pulse[str]) {
+            Button("Open", on_press: rite() { open = true })
+            when open {
+                Input(label: "Name", value: name, on_change: rite(value: str) { name = value })
+            }
+        }
+        "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["branch"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount([
+            ("open", PulseValue::Bool(true)),
+            ("name", PulseValue::Text("Ada".into())),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    let field_id = view
+        .accessibility()
+        .nodes
+        .iter()
+        .find(|node| node.role == AccessibilityRole::TextInput)
+        .unwrap()
+        .id;
+    view.dispatch_accessibility(field_id, AccessibilityAction::Focus)
+        .unwrap();
+    assert_eq!(view.accessibility().focus, field_id);
+
+    view.set_pulse("open", PulseValue::Bool(false)).unwrap();
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    let hidden = view.accessibility();
+    assert_eq!(hidden.focus, hidden.root);
+    assert!(hidden.nodes.iter().all(|node| node.id != field_id));
+    view.dispatch_accessibility(field_id, AccessibilityAction::SetValue("Hidden"))
+        .unwrap();
+    view.dispatch(WidgetEvent::Text("Hidden")).unwrap();
+    assert_eq!(view.pulse("name"), Some(&PulseValue::Text("Ada".into())));
+
+    view.set_pulse("name", PulseValue::Text("Grace".into()))
+        .unwrap();
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    let restored = view.accessibility();
+    let field = restored
+        .nodes
+        .iter()
+        .find(|node| node.id == field_id)
+        .unwrap();
+    assert_eq!(field.value.as_deref(), Some("Grace"));
+    assert_ne!(restored.focus, field_id);
+}
+
+#[test]
+fn releasing_after_a_branch_reopens_does_not_activate_a_stale_press() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        surface View(open: pulse[bool], count: pulse[int]) {
+            when open {
+                Button("Increment", on_press: rite() { count = count + 1 })
+            }
+        }
+    "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["branch"])]).unwrap();
+    let mut view = NativeProgram::lower(&checked, "View")
+        .unwrap()
+        .mount([
+            ("open", PulseValue::Bool(true)),
+            ("count", PulseValue::Int(0)),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    let button = view
+        .accessibility()
+        .nodes
+        .into_iter()
+        .find(|node| node.role == AccessibilityRole::Button)
+        .unwrap()
+        .bounds
+        .unwrap();
+    let point = necrosis_layout::Point {
+        x: button.origin.x + 1.0,
+        y: button.origin.y + 1.0,
+    };
+    view.dispatch(WidgetEvent::PointerDown(point)).unwrap();
+    for open in [false, true] {
+        view.set_pulse("open", PulseValue::Bool(open)).unwrap();
+        view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    }
+    view.dispatch(WidgetEvent::PointerUp(point)).unwrap();
+    assert_eq!(view.pulse("count"), Some(&PulseValue::Int(0)));
+    view.dispatch(WidgetEvent::PointerDown(point)).unwrap();
+    view.dispatch(WidgetEvent::PointerUp(point)).unwrap();
+    assert_eq!(view.pulse("count"), Some(&PulseValue::Int(1)));
+}

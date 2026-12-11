@@ -14,6 +14,25 @@ The benchmark window was on the built-in display, which winit reported at
 | Hello window launch to first frame submission | 10 fresh processes | 162.019 ms min, 167.780 ms p50, 460.152 ms p95 |
 | Checked counter preview launch to first frame submission | 10 fresh processes | 186.960 ms min, 195.391 ms p50, 605.295 ms p95 |
 
+## Startup follow-up
+
+Submitting the first frame on winit's resume event avoids waiting for the
+first queued redraw. In a comparison on the same Mac, 16 fresh processes
+per path and workload alternated between the previous binary and the
+resume-event binary. The checked preview used default pulse seeds in
+both builds.
+
+| Workload | Previous min / p50 / p95 | Resume event min / p50 / p95 |
+| --- | --- | --- |
+| Hello window to first submission | 120.633 / 160.321 / 1196.082 ms | 101.897 / 110.207 / 548.651 ms |
+| Checked preview to first submission | 188.680 / 209.172 / 791.099 ms | 146.862 / 159.209 / 562.712 ms |
+
+A separate five-launch timing trace found 83–115 ms through event-loop
+and window creation and another 3–7 ms for GPU setup. Startup remains above
+the 16 ms gate even in the fastest launch.
+
+## Measurement notes
+
 The cadence benchmark mutates the counter on each redraw and requires the
 retained renderer to repaint. Frame work includes the pulse update, layout,
 paint, surface acquisition, and submission. The FIFO path can spend part of
@@ -35,9 +54,9 @@ frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 The reference hardware, physical input-to-pixels measurement, and cold
 startup gate remain open for the native release.
 
-A development test inventory registered 1,133 Rust tests with
-`cargo test --locked --workspace -- --list`. That is 82 above the 1,051
-recorded for [Phase 4](phase4.md), short of the 250-test gate at that point.
+The workspace registers 1,140 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 89 above the 1,051
+recorded for [Phase 4](phase4.md), short of the 250-test gate.
 
 ## Reproduce
 

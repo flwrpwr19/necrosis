@@ -127,16 +127,21 @@ impl WidgetTree {
     pub(crate) fn set_hidden(&mut self, node: NodeId, hidden: bool) {
         self.layout.set_hidden(node, hidden);
         if hidden {
-            let mut focus = self.focus;
-            while let Some(id) = focus {
-                if id == node {
-                    self.focus(None);
-                    break;
-                }
-                focus = self
-                    .layout
-                    .node(id)
-                    .and_then(necrosis_layout::LayoutNode::parent);
+            let within_branch = |target| {
+                std::iter::successors(target, |&id| {
+                    self.layout
+                        .node(id)
+                        .and_then(necrosis_layout::LayoutNode::parent)
+                })
+                .any(|id| id == node)
+            };
+            let clear_focus = within_branch(self.focus);
+            if within_branch(self.pressed) {
+                self.pressed = None;
+            }
+            if clear_focus {
+                self.focus(None);
+                self.proposed_caret = None;
             }
         }
     }
