@@ -14,6 +14,7 @@ pub struct TextStyle<'a> {
     pub family: &'a str,
     pub font_size: f32,
     pub line_height: f32,
+    /// Tint for grayscale glyphs. Color glyphs use only its alpha channel.
     pub color: [u8; 4],
 }
 

@@ -1379,6 +1379,7 @@ dependencies = [
  "necrosis_layout",
  "png",
  "pollster",
+ "swash",
  "wgpu",
  "winit",
 ]

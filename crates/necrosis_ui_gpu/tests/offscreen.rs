@@ -93,6 +93,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
     verify_gradient(&mut renderer);
     verify_blur(&mut renderer);
     verify_text(&mut renderer);
+    verify_color_text(&mut renderer);
 }
 
 fn verify_damage(renderer: &mut OffscreenRenderer) {
@@ -259,4 +260,44 @@ fn verify_text(renderer: &mut OffscreenRenderer) {
         .any(|rgba| rgba[0] > 0));
     assert!(draw(renderer, &mut fonts, 67.0));
     assert_eq!(renderer.read_rgba().unwrap(), after);
+}
+
+fn verify_color_text(renderer: &mut OffscreenRenderer) {
+    use necrosis_ui_gpu::{TextStyle, TextSystem};
+
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/necrosis-color-fixture.ttf").to_vec()],
+    );
+    let style = TextStyle {
+        family: "Necrosis Color Fixture",
+        font_size: 40.0,
+        line_height: 48.0,
+        color: [0, 0, 255, 128],
+    };
+    let shaped = fonts.shape("ABC", style, Point::default(), None).unwrap();
+    let clear = [0, 0, 0, 255];
+    assert!(renderer
+        .draw_with_text((100, 48), 1.0, clear, &shaped.paint, &mut fonts)
+        .unwrap());
+    let rgba = renderer.read_rgba().unwrap();
+    let pixel = |x: usize, y: usize| {
+        let offset = (y * 100 + x) * 4;
+        &rgba[offset..offset + 4]
+    };
+    let mono = pixel(10, 20);
+    assert_eq!([mono[0], mono[1], mono[3]], [0, 0, 255]);
+    assert!((186..=190).contains(&mono[2]));
+    let red = pixel(37, 20);
+    assert_eq!([red[1], red[2], red[3]], [0, 0, 255]);
+    assert!((133..=140).contains(&red[0]));
+    let green = pixel(48, 20);
+    assert_eq!([green[0], green[2], green[3]], [0, 0, 255]);
+    assert!((184..=190).contains(&green[1]));
+    assert!((0..48)
+        .map(|y| pixel(66, y))
+        .any(|p| { (133..=140).contains(&p[0]) && p[1] == 0 && p[0] == p[2] && p[3] == 255 }));
+    assert!(!renderer
+        .draw_with_text((100, 48), 1.0, clear, &shaped.paint, &mut fonts)
+        .unwrap());
 }

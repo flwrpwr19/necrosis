@@ -14,7 +14,7 @@ pub enum GlyphFormat {
     Mask,
     /// Four subpixel coverage bytes per pixel.
     SubpixelMask,
-    /// Four color bytes per pixel in RGBA order.
+    /// Four straight-alpha sRGB bytes per pixel in RGBA order.
     Color,
 }
 
@@ -106,10 +106,23 @@ fn bitmap_bytes(image: Option<&CachedGlyph>) -> usize {
     image.map_or(0, |glyph| glyph.bitmap.pixels.len())
 }
 
-fn make_bitmap(image: SwashImage) -> Option<CachedGlyph> {
+fn make_bitmap(mut image: SwashImage) -> Option<CachedGlyph> {
     let placement = image.placement;
     if placement.width == 0 || placement.height == 0 {
         return None;
+    }
+    // Swash composites COLR layers into premultiplied sRGB bytes. Embedded
+    // PNG strikes already supply straight RGBA. Normalize before GPU decoding.
+    if matches!(image.source, swash::scale::Source::ColorOutline(_)) {
+        for pixel in image.data.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            if alpha != 0 {
+                for channel in &mut pixel[..3] {
+                    let straight = (u16::from(*channel) * 255 + alpha / 2) / alpha;
+                    *channel = u8::try_from(straight).unwrap_or(255);
+                }
+            }
+        }
     }
     Some(CachedGlyph {
         left: placement.left,

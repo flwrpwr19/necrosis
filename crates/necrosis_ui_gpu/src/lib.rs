@@ -37,7 +37,7 @@ impl std::fmt::Display for RenderError {
             Self::InvalidGeometry => "invalid render dimensions or paint geometry",
             Self::DeviceLimit => "frame exceeds a GPU device limit",
             Self::GlyphsUnavailable => "glyph runs require the originating text system",
-            Self::UnsupportedGlyphFormat => "the GPU atlas supports grayscale glyph masks",
+            Self::UnsupportedGlyphFormat => "the GPU atlas does not support subpixel glyph masks",
             Self::Text(error) => return error.fmt(f),
             Self::NoFrame => "no frame has been submitted",
             Self::ReadbackFailed => "GPU readback failed",
@@ -54,7 +54,8 @@ pub struct OffscreenRenderer {
     pipeline: wgpu::RenderPipeline,
     clear_pipeline: wgpu::RenderPipeline,
     frame: Option<Frame>,
-    atlas: Atlas,
+    mask_atlas: Atlas,
+    color_atlas: Atlas,
 }
 
 struct Frame {
@@ -95,8 +96,8 @@ impl OffscreenRenderer {
                 count: None,
             })
             .collect();
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 3,
+        entries.extend([3, 4].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: false },
@@ -104,7 +105,7 @@ impl OffscreenRenderer {
                 multisampled: false,
             },
             count: None,
-        });
+        }));
         let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Necrosis scene bindings"),
             entries: &entries,
@@ -140,14 +141,16 @@ impl OffscreenRenderer {
         };
         let clear_pipeline = pipeline(None);
         let pipeline = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-        let atlas = Atlas::new(&device);
+        let mask_atlas = Atlas::new(&device, wgpu::TextureFormat::R8Unorm);
+        let color_atlas = Atlas::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
         Self {
             device,
             queue,
             pipeline,
             clear_pipeline,
             frame: None,
-            atlas,
+            mask_atlas,
+            color_atlas,
         }
     }
 
@@ -249,12 +252,16 @@ impl OffscreenRenderer {
         let height = u16::try_from(height).map_err(|_| RenderError::DeviceLimit)?;
         let limits = self.device.limits();
         let limit = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
-        let bitmaps: Vec<_> = scene.bitmaps().collect();
-        let atlas_slots = self.atlas.prepare(&self.device, &self.queue, &bitmaps)?;
+        let masks: Vec<_> = scene.bitmaps(GlyphFormat::Mask).collect();
+        let colors: Vec<_> = scene.bitmaps(GlyphFormat::Color).collect();
+        let mask_slots = self.mask_atlas.prepare(&self.device, &self.queue, &masks)?;
+        let color_slots = self
+            .color_atlas
+            .prepare(&self.device, &self.queue, &colors)?;
         let [quads, clips] = scene.buffers(
             usize::try_from(limit).map_err(|_| RenderError::DeviceLimit)?,
             partial,
-            &atlas_slots,
+            [&mask_slots, &color_slots],
         )?;
         let viewport: Vec<_> = [f32::from(width), f32::from(height), 0.0, 0.0]
             .into_iter()
@@ -291,7 +298,11 @@ impl OffscreenRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(self.atlas.view()),
+                    resource: wgpu::BindingResource::TextureView(self.mask_atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(self.color_atlas.view()),
                 },
             ],
         }))

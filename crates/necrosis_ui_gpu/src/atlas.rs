@@ -5,7 +5,7 @@ use std::{
 
 use lru::LruCache;
 
-use crate::{GlyphBitmap, RenderError};
+use crate::{GlyphBitmap, GlyphFormat, RenderError};
 
 const INITIAL_SIDE: u32 = 256;
 const MAX_SIDE: u32 = 4096;
@@ -13,17 +13,19 @@ const MAX_RESIDENT_ENTRIES: usize = 16_384;
 
 pub(crate) struct Atlas {
     residency: Residency,
+    format: wgpu::TextureFormat,
     // Glyph-free scenes bind a shared one-pixel texture until the first upload.
     texture: wgpu::Texture,
     view: wgpu::TextureView,
 }
 
 impl Atlas {
-    pub fn new(device: &wgpu::Device) -> Self {
-        let texture = texture(device, 1);
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let texture = texture(device, format, 1);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             residency: Residency::new(device.limits().max_texture_dimension_2d),
+            format,
             texture,
             view,
         }
@@ -37,12 +39,17 @@ impl Atlas {
     ) -> Result<Vec<u32>, RenderError> {
         let update = self.residency.prepare(bitmaps)?;
         if !update.uploads.is_empty() && self.texture.width() != self.residency.side {
-            self.texture = texture(device, self.residency.side);
+            self.texture = texture(device, self.format, self.residency.side);
             self.view = self
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
         }
         for (bitmap, slot) in &update.uploads {
+            let bytes_per_pixel = if bitmap.format == GlyphFormat::Color {
+                4
+            } else {
+                1
+            };
             queue.write_texture(
                 wgpu::ImageCopyTexture {
                     texture: &self.texture,
@@ -57,7 +64,7 @@ impl Atlas {
                 &bitmap.pixels,
                 wgpu::ImageDataLayout {
                     offset: 0,
-                    bytes_per_row: Some(bitmap.width),
+                    bytes_per_row: Some(bitmap.width * bytes_per_pixel),
                     rows_per_image: None,
                 },
                 crate::extent(bitmap.width, bitmap.height),
@@ -71,14 +78,14 @@ impl Atlas {
     }
 }
 
-fn texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
+fn texture(device: &wgpu::Device, format: wgpu::TextureFormat, side: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Necrosis glyph mask atlas"),
+        label: Some("Necrosis glyph atlas"),
         size: crate::extent(side, side),
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
@@ -234,7 +241,6 @@ fn identity(bitmap: &Arc<GlyphBitmap>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::GlyphFormat;
 
     #[test]
     fn reuses_resident_masks_and_evicts_the_least_recently_used() {

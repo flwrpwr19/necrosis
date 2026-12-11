@@ -7,6 +7,7 @@ use crate::{GlyphBitmap, GlyphFormat, RasterizedGlyph, RenderError, TextSystem};
 const TILE: u32 = 64;
 const NO_CLIP: u32 = u32::MAX;
 const SHAPE_BYTES: usize = 80;
+const COLOR_GLYPH: u32 = 1 << 31;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Shape {
@@ -216,7 +217,7 @@ impl Scene {
                             .rasterize(*font, *font_size, *glyph, scale)
                             .map_err(RenderError::Text)?
                         {
-                            if image.bitmap.format != GlyphFormat::Mask {
+                            if image.bitmap.format == GlyphFormat::SubpixelMask {
                                 return Err(RenderError::UnsupportedGlyphFormat);
                             }
                             scene.quads.push(Shape::glyph(image, *color, *clip));
@@ -274,17 +275,20 @@ impl Scene {
         u32::try_from(self.quads.len()).map_err(|_| RenderError::DeviceLimit)
     }
 
-    pub fn bitmaps(&self) -> impl Iterator<Item = &Arc<GlyphBitmap>> {
-        self.quads.iter().filter_map(|shape| shape.bitmap.as_ref())
+    pub fn bitmaps(&self, format: GlyphFormat) -> impl Iterator<Item = &Arc<GlyphBitmap>> {
+        self.quads
+            .iter()
+            .filter_map(|shape| shape.bitmap.as_ref())
+            .filter(move |bitmap| bitmap.format == format)
     }
 
     pub fn buffers(
         &self,
         limit: usize,
         clear_quad: bool,
-        atlas_slots: &[u32],
+        atlas_slots: [&[u32]; 2],
     ) -> Result<[Vec<u8>; 2], RenderError> {
-        let encode = |shapes: &[Shape], prefix: Option<Shape>, slots: &[u32]| {
+        let encode = |shapes: &[Shape], prefix: Option<Shape>, slots: [&[u32]; 2]| {
             let size = shapes
                 .len()
                 .saturating_add(usize::from(prefix.is_some()))
@@ -296,12 +300,17 @@ impl Scene {
             if let Some(shape) = prefix {
                 shape.encode(&mut bytes, u32::MAX);
             }
-            let mut slots = slots.iter().copied();
+            let [mut masks, mut colors] = slots.map(|slots| slots.iter().copied());
             for shape in shapes {
-                let atlas_slot = if shape.bitmap.is_some() {
-                    slots.next().ok_or(RenderError::DeviceLimit)?
-                } else {
-                    u32::MAX
+                let atlas_slot = match shape.bitmap.as_ref().map(|bitmap| bitmap.format) {
+                    Some(GlyphFormat::Mask) => masks.next().ok_or(RenderError::DeviceLimit)?,
+                    Some(GlyphFormat::Color) => {
+                        colors.next().ok_or(RenderError::DeviceLimit)? | COLOR_GLYPH
+                    }
+                    Some(GlyphFormat::SubpixelMask) => {
+                        return Err(RenderError::UnsupportedGlyphFormat)
+                    }
+                    None => u32::MAX,
                 };
                 shape.encode(&mut bytes, atlas_slot);
             }
@@ -324,7 +333,7 @@ impl Scene {
             bitmap: None,
         });
         let quads = encode(&self.quads, background, atlas_slots)?;
-        let clips = encode(&self.clips, None, &[])?;
+        let clips = encode(&self.clips, None, [&[], &[]])?;
         Ok([quads, clips])
     }
 }

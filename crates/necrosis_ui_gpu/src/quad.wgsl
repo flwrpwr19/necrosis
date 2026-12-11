@@ -13,6 +13,7 @@ struct Shape {
 @group(0) @binding(1) var<storage, read> clips: array<Shape>;
 @group(0) @binding(2) var<uniform> viewport: vec4<f32>;
 @group(0) @binding(3) var glyph_atlas: texture_2d<f32>;
+@group(0) @binding(4) var color_atlas: texture_2d<f32>;
 
 struct Vertex {
     @builtin(position) position: vec4<f32>,
@@ -67,9 +68,15 @@ fn fragment(vertex: Vertex) -> @location(0) vec4<f32> {
         color = mix(color, shape.end_color, t);
     }
     if glyph && opacity > 0.0 {
-        let atlas_origin = vec2<i32>(i32(shape.atlas & 0xffffu), i32(shape.atlas >> 16u));
+        let atlas_origin = vec2<i32>(i32(shape.atlas & 0xffffu), i32((shape.atlas >> 16u) & 0x7fffu));
         let pixel = vec2<i32>(floor(vertex.position.xy - shape.rect.xy));
-        opacity *= textureLoad(glyph_atlas, atlas_origin + pixel, 0).r;
+        let texel = atlas_origin + pixel;
+        if (shape.atlas & 0x80000000u) != 0u {
+            let embedded = textureLoad(color_atlas, texel, 0);
+            let alpha = embedded.a * shape.color.a * opacity;
+            return vec4(embedded.rgb * alpha, alpha);
+        }
+        opacity *= textureLoad(glyph_atlas, texel, 0).r;
     }
     return color * opacity;
 }
