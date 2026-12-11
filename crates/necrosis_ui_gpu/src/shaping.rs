@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use cosmic_text::{
-    fontdb, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping,
+    fontdb, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight,
 };
 use necrosis_layout::{FontId, Glyph, Paint, Point, Size};
 
@@ -30,6 +30,7 @@ pub struct ShapedText {
 pub enum TextError {
     UnknownFont,
     InvalidGlyph,
+    InvalidTokenField(&'static str),
     InvalidGeometry,
     NoUsableFont,
 }
@@ -40,6 +41,9 @@ impl std::fmt::Display for TextError {
             Self::InvalidGeometry => "invalid text geometry or device scale",
             Self::UnknownFont => "unknown font slot",
             Self::InvalidGlyph => "invalid glyph index",
+            Self::InvalidTokenField(field) => {
+                return write!(f, "invalid text style token field `{field}`")
+            }
             Self::NoUsableFont => "no usable face in the text system",
         })
     }
@@ -106,6 +110,17 @@ impl TextSystem {
         origin: Point,
         wrap_width: Option<f32>,
     ) -> Result<ShapedText, TextError> {
+        self.shape_weighted(text, style, Weight::NORMAL, origin, wrap_width)
+    }
+
+    pub(crate) fn shape_weighted(
+        &mut self,
+        text: &str,
+        style: TextStyle<'_>,
+        weight: Weight,
+        origin: Point,
+        wrap_width: Option<f32>,
+    ) -> Result<ShapedText, TextError> {
         if !style.font_size.is_finite()
             || style.font_size <= 0.0
             || !style.line_height.is_finite()
@@ -132,7 +147,9 @@ impl TextSystem {
         }
 
         let metrics = Metrics::new(style.font_size, style.line_height);
-        let attrs = Attrs::new().family(Family::Name(style.family));
+        let attrs = Attrs::new()
+            .family(Family::Name(style.family))
+            .weight(weight);
         let mut buffer = Buffer::new_empty(metrics);
         buffer.set_size(&mut self.fonts, wrap_width, None);
         buffer.set_text(&mut self.fonts, text, attrs, Shaping::Advanced);

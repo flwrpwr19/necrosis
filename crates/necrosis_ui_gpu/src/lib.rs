@@ -4,6 +4,7 @@ mod atlas;
 mod raster;
 mod scene;
 mod shaping;
+mod typography;
 
 pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};

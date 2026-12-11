@@ -1376,7 +1376,12 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "lru",
+ "necrosis_check",
+ "necrosis_diags",
+ "necrosis_infer",
  "necrosis_layout",
+ "necrosis_resolve",
+ "necrosis_syntax",
  "png",
  "pollster",
  "swash",

@@ -140,3 +140,63 @@ fn rasterizes_positioned_glyphs_at_device_scale_and_reuses_bitmaps() {
         .rasterize(necrosis_layout::FontId(u32::MAX), *font_size, glyph, 1.0)
         .is_err());
 }
+
+#[test]
+fn shapes_a_checked_typography_token_with_appearance_overrides() {
+    use necrosis_diags::FileId;
+    use necrosis_resolve::{query::Database, Module};
+    use necrosis_syntax::{SurfaceItem, TomeItem};
+
+    let mut db = Database::default();
+    let app = FileId(0);
+    let theme = FileId(1);
+    db.set_source(
+        app,
+        r#"graft theme; surface View { Text("AB") style type.body }"#,
+    );
+    db.set_source(
+        theme,
+        r#"expose token type.body: text_style = {
+            font: "Necrosis Color Fixture", size: 20px, weight: 400, leading: 1.5
+        } { dark = { size: 30px, leading: 2 }; }"#,
+    );
+    let program = necrosis_check::analyze(
+        &mut db,
+        &[Module::new(app, ["app"]), Module::new(theme, ["theme"])],
+    )
+    .unwrap();
+    let TomeItem::Surface(surface) = &program.resolved.tomes[0].1.tome.items[1].node else {
+        panic!("expected a surface");
+    };
+    let SurfaceItem::Element(element) = &surface.body.items[0].node else {
+        panic!("expected a widget");
+    };
+    let token = program.inferred.element_style(element.span).unwrap();
+    let color_font = include_bytes!("fonts/necrosis-color-fixture.ttf");
+    let mut fonts = TextSystem::from_fonts("en", [FONT.to_vec(), color_font.to_vec()]);
+    let light = fonts
+        .shape_with_token("AB", token, None, STYLE, Point::default(), None)
+        .unwrap();
+    let dark = fonts
+        .shape_with_token("AB", token, Some("dark"), STYLE, Point::default(), None)
+        .unwrap();
+    assert!((light.size.height - 30.0).abs() < 0.001);
+    assert!((dark.size.height - 60.0).abs() < 0.001);
+    assert!(dark.size.width > light.size.width);
+    let [Paint::GlyphRun {
+        font,
+        font_size,
+        glyphs,
+        color,
+    }] = dark.paint.as_slice()
+    else {
+        panic!("expected a single glyph run");
+    };
+    assert_eq!(*color, STYLE.color);
+    assert!((*font_size - 30.0).abs() < 0.001);
+    let image = fonts
+        .rasterize(*font, *font_size, glyphs[1], 1.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(image.bitmap.format, necrosis_ui_gpu::GlyphFormat::Color);
+}

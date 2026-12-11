@@ -9,11 +9,16 @@ workspace = true
 [dependencies]
 cosmic-text = { version = "=0.12.1", default-features = false, features = ["fontconfig", "swash"] }
 lru = { version = "=0.12.5", default-features = false }
+necrosis_infer = { path = "../necrosis_infer" }
 necrosis_layout = { path = "../necrosis_layout" }
+necrosis_syntax = { path = "../necrosis_syntax" }
 swash = { version = "=0.1.19", default-features = false }
 wgpu = { version = "=0.19.4", default-features = false, features = ["wgsl", "metal"] }
 
 [dev-dependencies]
+necrosis_check = { path = "../necrosis_check" }
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_resolve = { path = "../necrosis_resolve" }
 pollster = "=0.3.0"
 png = "=0.17.16"
 
