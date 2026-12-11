@@ -42,6 +42,25 @@ frame p95. The new build recorded 119.963–119.994 submissions/s and
 runs show no clear reduction in frame p95 and do not measure physical
 input-to-pixels latency.
 
+## Text layout follow-up
+
+Each text system now retains up to 128 short shaping layouts. Widget
+measurement reads the layout without building paint commands, and paint
+reuses the layout with the current position and color.
+
+Three paired runs of the 10,000-pulse workload on the M5 Pro used 50
+samples per build and run. The figures below are ranges across runs.
+
+| Measurement | Previous build | Cached layout and measurement-only path |
+| --- | --- | --- |
+| CPU p50 | 1.647–1.668 ms | 1.437–1.516 ms |
+| CPU p95 | 1.710–1.743 ms | 1.520–2.255 ms |
+| GPU draw and synchronous readback p50, including CPU work | 3.357–3.450 ms | 3.121–3.307 ms |
+| Same workload p95 | 3.531–4.724 ms | 4.359–4.511 ms |
+
+The typical frame cost fell. The p95 ranges do not establish a consistent
+tail-latency improvement.
+
 ## Measurement notes
 
 The cadence benchmark mutates the counter on each redraw and requires the
@@ -65,8 +84,8 @@ frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 The reference hardware, physical input-to-pixels measurement, and cold
 startup gate remain open for the native release.
 
-The workspace registers 1,140 Rust tests with
-`cargo test --locked --workspace -- --list`. That is 89 above the 1,051
+The workspace registers 1,143 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 92 above the 1,051
 recorded for [Phase 4](phase4.md), short of the 250-test gate.
 
 ## Reproduce

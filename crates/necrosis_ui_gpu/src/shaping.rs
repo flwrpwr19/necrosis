@@ -1,11 +1,47 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, num::NonZeroUsize};
 
 use cosmic_text::{
     fontdb, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight,
 };
+use lru::LruCache;
 use necrosis_layout::{FontId, Glyph, Paint, Point, Size};
 
 use crate::raster::{RasterizedGlyph, Rasterizer};
+
+const LAYOUT_CACHE_CAPACITY: usize = 128;
+const MAX_CACHED_TEXT_BYTES: usize = 256;
+const MAX_CACHED_FAMILY_BYTES: usize = 128;
+
+#[derive(PartialEq, Eq, Hash)]
+struct LayoutKey {
+    text: Box<str>,
+    family: Box<str>,
+    font_size: u32,
+    line_height: u32,
+    weight: u16,
+    wrap_width: Option<u32>,
+}
+
+impl LayoutKey {
+    fn new(
+        text: &str,
+        style: TextStyle<'_>,
+        weight: Weight,
+        wrap_width: Option<f32>,
+    ) -> Option<Self> {
+        if text.len() > MAX_CACHED_TEXT_BYTES || style.family.len() > MAX_CACHED_FAMILY_BYTES {
+            return None;
+        }
+        Some(Self {
+            text: text.into(),
+            family: style.family.into(),
+            font_size: style.font_size.to_bits(),
+            line_height: style.line_height.to_bits(),
+            weight: weight.0,
+            wrap_width: wrap_width.map(f32::to_bits),
+        })
+    }
+}
 
 /// A single face preference, size, and line height for a block of text.
 /// Measurements are in logical pixels. Color uses straight-alpha sRGB.
@@ -58,6 +94,7 @@ pub struct TextSystem {
     slots: HashMap<fontdb::ID, FontId>,
     faces: Vec<fontdb::ID>,
     rasterizer: Rasterizer,
+    layouts: LruCache<LayoutKey, Buffer>,
 }
 
 impl TextSystem {
@@ -94,6 +131,9 @@ impl TextSystem {
             slots: HashMap::new(),
             faces: Vec::new(),
             rasterizer: Rasterizer::new(),
+            layouts: LruCache::new(
+                NonZeroUsize::new(LAYOUT_CACHE_CAPACITY).expect("nonzero cache capacity"),
+            ),
         }
     }
 
@@ -121,14 +161,8 @@ impl TextSystem {
         origin: Point,
         wrap_width: Option<f32>,
     ) -> Result<ShapedText, TextError> {
-        if !style.font_size.is_finite()
-            || style.font_size <= 0.0
-            || !style.line_height.is_finite()
-            || style.line_height <= 0.0
-            || !origin.x.is_finite()
-            || !origin.y.is_finite()
-            || wrap_width.is_some_and(|width| !width.is_finite() || width < 0.0)
-        {
+        validate_layout(style, wrap_width)?;
+        if !origin.x.is_finite() || !origin.y.is_finite() {
             return Err(TextError::InvalidGeometry);
         }
 
@@ -146,36 +180,46 @@ impl TextSystem {
             return Err(TextError::NoUsableFont);
         }
 
-        let buffer = self.buffer(text, style, weight, wrap_width);
-        for run in buffer.layout_runs() {
-            shaped.size.width = shaped.size.width.max(run.line_w);
-            shaped.size.height = run.line_top + run.line_height;
-            for glyph in run.glyphs {
-                let font = self.font_slot(glyph.font_id);
-                let positioned = Glyph {
-                    index: u32::from(glyph.glyph_id),
-                    baseline: Point {
-                        x: origin.x + glyph.x + glyph.font_size * glyph.x_offset,
-                        y: origin.y + run.line_y + glyph.y - glyph.font_size * glyph.y_offset,
-                    },
-                };
-                match shaped.paint.last_mut() {
-                    Some(Paint::GlyphRun {
-                        font: prior,
-                        glyphs,
-                        ..
-                    }) if *prior == font => {
-                        glyphs.push(positioned);
+        with_buffer(
+            &mut self.fonts,
+            &mut self.layouts,
+            text,
+            style,
+            weight,
+            wrap_width,
+            |buffer| {
+                for run in buffer.layout_runs() {
+                    shaped.size.width = shaped.size.width.max(run.line_w);
+                    shaped.size.height = run.line_top + run.line_height;
+                    for glyph in run.glyphs {
+                        let font = font_slot(&mut self.slots, &mut self.faces, glyph.font_id);
+                        let positioned = Glyph {
+                            index: u32::from(glyph.glyph_id),
+                            baseline: Point {
+                                x: origin.x + glyph.x + glyph.font_size * glyph.x_offset,
+                                y: origin.y + run.line_y + glyph.y
+                                    - glyph.font_size * glyph.y_offset,
+                            },
+                        };
+                        match shaped.paint.last_mut() {
+                            Some(Paint::GlyphRun {
+                                font: prior,
+                                glyphs,
+                                ..
+                            }) if *prior == font => {
+                                glyphs.push(positioned);
+                            }
+                            _ => shaped.paint.push(Paint::GlyphRun {
+                                font,
+                                font_size: style.font_size,
+                                color: style.color,
+                                glyphs: vec![positioned],
+                            }),
+                        }
                     }
-                    _ => shaped.paint.push(Paint::GlyphRun {
-                        font,
-                        font_size: style.font_size,
-                        color: style.color,
-                        glyphs: vec![positioned],
-                    }),
                 }
-            }
-        }
+            },
+        );
         // cosmic-text's line iterator stops at the final line terminator.
         if text.ends_with(['\r', '\n']) {
             shaped.size.height += style.line_height;
@@ -183,24 +227,44 @@ impl TextSystem {
         Ok(shaped)
     }
 
-    fn buffer(
+    pub(crate) fn measure_weighted(
         &mut self,
         text: &str,
         style: TextStyle<'_>,
         weight: Weight,
         wrap_width: Option<f32>,
-    ) -> Buffer {
-        let metrics = Metrics::new(style.font_size, style.line_height);
-        let attrs = Attrs::new()
-            .family(Family::Name(style.family))
-            .weight(weight);
-        let mut buffer = Buffer::new_empty(metrics);
-        buffer.set_size(&mut self.fonts, wrap_width, None);
-        buffer.set_text(&mut self.fonts, text, attrs, Shaping::Advanced);
-        buffer
+    ) -> Result<Size, TextError> {
+        validate_layout(style, wrap_width)?;
+        let mut size = Size {
+            width: 0.0,
+            height: style.line_height,
+        };
+        if text.is_empty() {
+            return Ok(size);
+        }
+        if !self.has_usable_face {
+            return Err(TextError::NoUsableFont);
+        }
+        with_buffer(
+            &mut self.fonts,
+            &mut self.layouts,
+            text,
+            style,
+            weight,
+            wrap_width,
+            |buffer| {
+                for run in buffer.layout_runs() {
+                    size.width = size.width.max(run.line_w);
+                    size.height = run.line_top + run.line_height;
+                }
+            },
+        );
+        if text.ends_with(['\r', '\n']) {
+            size.height += style.line_height;
+        }
+        Ok(size)
     }
 
-    #[allow(clippy::cast_precision_loss)]
     pub(crate) fn single_line_caret(
         &mut self,
         text: &str,
@@ -208,39 +272,15 @@ impl TextSystem {
         weight: Weight,
         index: usize,
     ) -> f32 {
-        use unicode_segmentation::UnicodeSegmentation;
-
-        let buffer = self.buffer(text, style, weight, None);
-        let Some(run) = buffer.layout_runs().next() else {
-            return 0.0;
-        };
-        let mut matching = run
-            .glyphs
-            .iter()
-            .filter(|glyph| {
-                if index == text.len() {
-                    glyph.end == index
-                } else {
-                    glyph.start <= index && index < glyph.end
-                }
-            })
-            .peekable();
-        let Some(glyph) = matching.peek() else {
-            return 0.0;
-        };
-        let start = glyph.start;
-        let end = glyph.end;
-        let rtl = glyph.level.is_rtl();
-        let (min, max) = matching.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), glyph| {
-            (min.min(glyph.x), max.max(glyph.x + glyph.w))
-        });
-        let count = text[start..end].graphemes(true).count().max(1);
-        let offset = text[start..index].graphemes(true).count() as f32 / count as f32;
-        if rtl {
-            max - (max - min) * offset
-        } else {
-            min + (max - min) * offset
-        }
+        with_buffer(
+            &mut self.fonts,
+            &mut self.layouts,
+            text,
+            style,
+            weight,
+            None,
+            |buffer| caret_offset(buffer, text, index),
+        )
     }
 
     /// Rasterize a glyph from this text system at the supplied device scale.
@@ -280,19 +320,171 @@ impl TextSystem {
         let (key, x, y) = CacheKey::new(id, glyph_id, size, (x, y.trunc()), CacheKeyFlags::empty());
         self.rasterizer.rasterize(&mut self.fonts, key, x, y)
     }
+}
 
-    fn font_slot(&mut self, id: fontdb::ID) -> FontId {
-        *self.slots.entry(id).or_insert_with(|| {
-            let slot = u32::try_from(self.faces.len()).expect("fontdb face count fits u32");
-            self.faces.push(id);
-            FontId(slot)
+fn validate_layout(style: TextStyle<'_>, wrap_width: Option<f32>) -> Result<(), TextError> {
+    if !style.font_size.is_finite()
+        || style.font_size <= 0.0
+        || !style.line_height.is_finite()
+        || style.line_height <= 0.0
+        || wrap_width.is_some_and(|width| !width.is_finite() || width < 0.0)
+    {
+        return Err(TextError::InvalidGeometry);
+    }
+    Ok(())
+}
+
+fn font_slot(
+    slots: &mut HashMap<fontdb::ID, FontId>,
+    faces: &mut Vec<fontdb::ID>,
+    id: fontdb::ID,
+) -> FontId {
+    *slots.entry(id).or_insert_with(|| {
+        let slot = u32::try_from(faces.len()).expect("fontdb face count fits u32");
+        faces.push(id);
+        FontId(slot)
+    })
+}
+
+fn with_buffer<T>(
+    fonts: &mut FontSystem,
+    layouts: &mut LruCache<LayoutKey, Buffer>,
+    text: &str,
+    style: TextStyle<'_>,
+    weight: Weight,
+    wrap_width: Option<f32>,
+    consume: impl FnOnce(&Buffer) -> T,
+) -> T {
+    let mut create = || {
+        let metrics = Metrics::new(style.font_size, style.line_height);
+        let attrs = Attrs::new()
+            .family(Family::Name(style.family))
+            .weight(weight);
+        let mut buffer = Buffer::new_empty(metrics);
+        buffer.set_size(fonts, wrap_width, None);
+        buffer.set_text(fonts, text, attrs, Shaping::Advanced);
+        buffer
+    };
+    if let Some(key) = LayoutKey::new(text, style, weight, wrap_width) {
+        consume(layouts.get_or_insert(key, create))
+    } else {
+        consume(&create())
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn caret_offset(buffer: &Buffer, text: &str, index: usize) -> f32 {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let Some(run) = buffer.layout_runs().next() else {
+        return 0.0;
+    };
+    let mut matching = run
+        .glyphs
+        .iter()
+        .filter(|glyph| {
+            if index == text.len() {
+                glyph.end == index
+            } else {
+                glyph.start <= index && index < glyph.end
+            }
         })
+        .peekable();
+    let Some(glyph) = matching.peek() else {
+        return 0.0;
+    };
+    let start = glyph.start;
+    let end = glyph.end;
+    let rtl = glyph.level.is_rtl();
+    let (min, max) = matching.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), glyph| {
+        (min.min(glyph.x), max.max(glyph.x + glyph.w))
+    });
+    let count = text[start..end].graphemes(true).count().max(1);
+    let offset = text[start..index].graphemes(true).count() as f32 / count as f32;
+    if rtl {
+        max - (max - min) * offset
+    } else {
+        min + (max - min) * offset
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shaping_reuses_layout_across_origins_and_colors() {
+        let font = include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf");
+        let mut fonts = TextSystem::from_fonts("en", [font.to_vec()]);
+        let mut style = TextStyle {
+            family: "Noto Sans Hebrew",
+            font_size: 16.0,
+            line_height: 24.0,
+            color: [255; 4],
+        };
+        let first = fonts.shape("Text", style, Point::default(), None).unwrap();
+        style.color = [32, 64, 128, 255];
+        let origin = Point { x: 32.0, y: 24.0 };
+        let second = fonts.shape("Text", style, origin, None).unwrap();
+        assert_eq!(first.size, second.size);
+        assert_ne!(first.paint, second.paint);
+        assert_eq!(fonts.layouts.len(), 1);
+        let mut fresh = TextSystem::from_fonts("en", [font.to_vec()]);
+        assert_eq!(second, fresh.shape("Text", style, origin, None).unwrap());
+        fonts.shape("Text", style, origin, Some(23.0)).unwrap();
+        fonts
+            .shape_weighted("Text", style, Weight::BOLD, origin, None)
+            .unwrap();
+        assert_eq!(fonts.layouts.len(), 3);
+    }
+
+    #[test]
+    fn shaping_limits_entries_and_bypasses_long_text() {
+        let font = include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf");
+        let mut fonts = TextSystem::from_fonts("en", [font.to_vec()]);
+        let style = TextStyle {
+            family: "Noto Sans Hebrew",
+            font_size: 16.0,
+            line_height: 24.0,
+            color: [255; 4],
+        };
+        fonts
+            .shape(
+                &"A".repeat(MAX_CACHED_TEXT_BYTES + 1),
+                style,
+                Point::default(),
+                None,
+            )
+            .unwrap();
+        assert!(fonts.layouts.is_empty());
+        for text in 0..=LAYOUT_CACHE_CAPACITY {
+            fonts
+                .shape(&text.to_string(), style, Point::default(), None)
+                .unwrap();
+        }
+        assert_eq!(fonts.layouts.len(), LAYOUT_CACHE_CAPACITY);
+    }
+
+    #[test]
+    fn measurement_agrees_with_paint_for_empty_wrapped_and_trailing_lines() {
+        let font = include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf");
+        let mut fonts = TextSystem::from_fonts("en", [font.to_vec()]);
+        let style = TextStyle {
+            family: "Noto Sans Hebrew",
+            font_size: 16.0,
+            line_height: 24.0,
+            color: [255; 4],
+        };
+        for text in ["", "Two words", "Two words\n", "שלום 123"] {
+            for width in [None, Some(0.0), Some(36.0)] {
+                let measured = fonts
+                    .measure_weighted(text, style, Weight::NORMAL, width)
+                    .unwrap();
+                let shaped = fonts.shape(text, style, Point::default(), width).unwrap();
+                assert_eq!(measured, shaped.size);
+            }
+        }
+    }
 
     #[test]
     fn rtl_caret_uses_visual_edges_of_the_shaped_line() {

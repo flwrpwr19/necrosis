@@ -34,16 +34,13 @@ impl WidgetTree {
             let (style, weight) = resolve_style(&self.typography, id, style)?;
             let width = matches!(widget, Widget::Text(_))
                 .then(|| (layout.width.unwrap_or(viewport.width) - layout.padding * 2.0).max(0.0));
-            let mut size = fonts
-                .shape_weighted(content, style, weight, Point::default(), width)?
-                .size;
+            let mut size = fonts.measure_weighted(content, style, weight, width)?;
             if let Some(width) = width {
                 if layout.height.is_none() {
                     labels.push((id, content, width, size, style, weight));
                 }
                 let narrow = fonts
-                    .shape_weighted(content, style, weight, Point::default(), Some(0.0))?
-                    .size
+                    .measure_weighted(content, style, weight, Some(0.0))?
                     .width;
                 let _ = self.layout.set_intrinsic_min_width(id, Some(narrow));
             }
@@ -70,8 +67,7 @@ impl WidgetTree {
             let width = (boxed.bounds.size.width - 2.0 * node.style().padding).max(0.0);
             if width + f32::EPSILON < assumed {
                 let height = fonts
-                    .shape_weighted(content, style, weight, Point::default(), Some(width))?
-                    .size
+                    .measure_weighted(content, style, weight, Some(width))?
                     .height;
                 if (size.height - height).abs() > f32::EPSILON {
                     size.height = height;
