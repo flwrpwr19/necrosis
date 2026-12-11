@@ -86,6 +86,7 @@ pub enum WidgetAction {
 pub struct WidgetTree {
     layout: LayoutTree,
     widgets: HashMap<NodeId, Widget>,
+    pub(crate) typography: HashMap<NodeId, necrosis_infer::TextStyle>,
     engine: LayoutEngine,
     focus: Option<NodeId>,
     pressed: Option<NodeId>,
@@ -103,6 +104,7 @@ impl WidgetTree {
         Self {
             layout,
             widgets,
+            typography: HashMap::new(),
             engine: LayoutEngine::default(),
             focus: None,
             pressed: None,

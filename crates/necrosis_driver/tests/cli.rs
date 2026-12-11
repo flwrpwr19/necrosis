@@ -1519,3 +1519,34 @@ fn web_islands_compile_local_bindings_and_conditional_callbacks() {
     let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
     assert!(html.contains("data-nc-press="), "{html}");
 }
+
+#[cfg(feature = "native-preview")]
+#[test]
+fn native_preview_mounts_the_checked_counter_without_a_window() {
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo/phase5-native.nc");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .arg("preview")
+        .arg(&source)
+        .args([
+            "--native",
+            "--surface",
+            "CounterView",
+            "--pulse",
+            "model.count=0",
+            "--pulse",
+            "model.name=Ada",
+            "--no-open",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        b"Native surface CounterView mounted successfully\n"
+    );
+}

@@ -1,0 +1,416 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    error::Error,
+};
+
+use necrosis_check::Analysis;
+use necrosis_diags::Span;
+use necrosis_infer::{PulseDependency, PulseProjection};
+use necrosis_layout::{LayoutMode, LayoutStyle, NodeId, Paint, Size};
+use necrosis_react::{InstanceId, PulseId, Runtime, SurfacePlan};
+use necrosis_resolve::Target;
+use necrosis_syntax::{SurfaceDecl, TissueDecl, TomeItem, Type};
+
+use crate::{TextStyle, TextSystem, WidgetAction, WidgetEvent, WidgetTree};
+
+mod lower;
+mod value;
+#[cfg(feature = "window")]
+mod window;
+
+use lower::Lowering;
+use value::{Callback, TextBinding, ValueExpr};
+
+type Failure = Box<dyn Error>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PulseValue {
+    Int(i64),
+    Bool(bool),
+    Text(String),
+}
+
+/// A checked surface ready to mount with caller-provided initial pulse values.
+pub struct NativeProgram<'a> {
+    checked: &'a Analysis,
+    source: &'a SurfaceDecl,
+    plan: SurfacePlan,
+}
+
+impl<'a> NativeProgram<'a> {
+    /// Select a checked, uniquely named surface.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing or ambiguous surface or invalid semantic inputs.
+    pub fn lower(checked: &'a Analysis, name: &str) -> Result<Self, Failure> {
+        let mut matches = necrosis_react::lower(&checked.resolved, &checked.inferred)
+            .map_err(|_| "could not build the native surface dependency plan")?
+            .into_iter()
+            .filter(|plan| plan.name == name);
+        let plan = matches
+            .next()
+            .ok_or_else(|| format!("no surface named {name}"))?;
+        if matches.next().is_some() {
+            return Err(format!("surface name {name} is ambiguous").into());
+        }
+        let source = checked
+            .resolved
+            .tomes
+            .iter()
+            .flat_map(|(_, parsed)| &parsed.tome.items)
+            .find_map(|item| {
+                if item.span != plan.declaration {
+                    return None;
+                }
+                let mut node = &item.node;
+                while let TomeItem::Expose(inner) = node {
+                    node = &inner.node;
+                }
+                if let TomeItem::Surface(surface) = node {
+                    Some(surface)
+                } else {
+                    None
+                }
+            })
+            .ok_or("surface declaration missing")?;
+        Ok(Self {
+            checked,
+            source,
+            plan,
+        })
+    }
+
+    /// Build an independent retained tree and bind concrete parameter paths to pulses.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unknown bindings or unsupported native constructs.
+    pub fn mount<'p>(
+        &'p self,
+        initial: impl IntoIterator<Item = (&'p str, PulseValue)>,
+    ) -> Result<NativeSurface<'p>, Failure> {
+        let mut runtime = Runtime::default();
+        let instance = runtime.mount(&self.plan, None).map_err(runtime_error)?;
+        let mut paths = HashMap::new();
+        let mut values = BTreeMap::new();
+        for (path, value) in initial {
+            let mut parts = path.split('.');
+            let name = parts.next().unwrap_or_default();
+            let param = self
+                .source
+                .params
+                .iter()
+                .find(|param| param.name == name)
+                .ok_or_else(|| format!("unknown native pulse root {name}"))?;
+            let parts: Vec<_> = parts.collect();
+            if parts.iter().any(|part| part.is_empty()) || paths.contains_key(path) {
+                return Err(format!("invalid or duplicate native pulse path {path}").into());
+            }
+            if !self.matches_pulse_type(&param.ty, param.span, &parts, &value) {
+                return Err(format!("no native pulse of the supplied type at {path}").into());
+            }
+            let cell = runtime.create_pulse();
+            runtime
+                .bind_pulse(
+                    instance,
+                    PulseDependency {
+                        declaration: param.span,
+                        projections: parts
+                            .into_iter()
+                            .map(|part| PulseProjection::Field(part.into()))
+                            .collect(),
+                    },
+                    cell,
+                )
+                .map_err(runtime_error)?;
+            paths.insert(path.to_owned(), cell);
+            values.insert(cell, value);
+        }
+        let mut style = LayoutStyle {
+            mode: LayoutMode::Column,
+            ..LayoutStyle::default()
+        };
+        let mut lowering = Lowering::new(self.checked, &self.plan, &paths);
+        lowering.style_body(&self.source.body, &mut style)?;
+        let mut tree = WidgetTree::new(style);
+        let root = tree.root();
+        lowering.body(&mut tree, root, &self.source.body)?;
+        let Lowering {
+            bindings,
+            callbacks,
+            ..
+        } = lowering;
+        let mut controlled = BTreeMap::<_, Vec<_>>::new();
+        for binding in bindings.iter().flatten().filter(|binding| binding.input) {
+            if let Some(TextBinding::Value(ValueExpr::Pulse(cell))) = &binding.text {
+                controlled.entry(*cell).or_default().push(binding.node);
+            }
+        }
+        Ok(NativeSurface {
+            runtime,
+            instance,
+            tree,
+            values,
+            paths,
+            pending: bindings
+                .iter()
+                .enumerate()
+                .filter_map(|(index, binding)| binding.as_ref().map(|_| index))
+                .collect(),
+            bindings,
+            callbacks,
+            controlled,
+            frame_style: None,
+            dirty: true,
+            viewport: None,
+        })
+    }
+    fn matches_pulse_type(
+        &self,
+        mut ty: &'a Type,
+        mut span: Span,
+        fields: &[&str],
+        value: &PulseValue,
+    ) -> bool {
+        for name in fields {
+            let Some(field) = self
+                .tissue(ty, span)
+                .and_then(|tissue| tissue.fields.iter().find(|field| field.name == *name))
+            else {
+                return false;
+            };
+            ty = &field.ty;
+            span = field.span;
+        }
+        let Type::Named { path, args } = ty else {
+            return false;
+        };
+        let [Type::Named {
+            path: payload,
+            args: inner,
+        }] = args.as_slice()
+        else {
+            return false;
+        };
+        let expected = match value {
+            PulseValue::Int(_) => "int",
+            PulseValue::Bool(_) => "bool",
+            PulseValue::Text(_) => "str",
+        };
+        path.as_slice() == ["pulse"] && inner.is_empty() && payload.as_slice() == [expected]
+    }
+
+    fn tissue(&self, ty: &Type, span: Span) -> Option<&'a TissueDecl> {
+        let Type::Named { path, args } = ty else {
+            return None;
+        };
+        if !args.is_empty() {
+            return None;
+        }
+        let resolved = &self.checked.resolved;
+        let declaration =
+            resolved
+                .references
+                .iter()
+                .find_map(|reference| match reference.target {
+                    Target::Symbol(id) if reference.span == span && reference.path == *path => {
+                        Some(resolved.definitions[id.0].span)
+                    }
+                    _ => None,
+                })?;
+        resolved
+            .tomes
+            .iter()
+            .filter(|(file, _)| *file == declaration.file)
+            .flat_map(|(_, parsed)| &parsed.tome.items)
+            .find_map(|item| {
+                let mut node = &item.node;
+                while let TomeItem::Expose(inner) = node {
+                    node = &inner.node;
+                }
+                if let TomeItem::Tissue(tissue) = node {
+                    if tissue.span == declaration || item.span == declaration {
+                        return Some(tissue);
+                    }
+                }
+                None
+            })
+    }
+}
+
+/// The paint list and amount of binding work performed for one display frame.
+pub struct NativeFrame {
+    pub paint: Vec<Paint>,
+    pub refreshed_widgets: usize,
+}
+
+/// A mounted native surface. Pulse values and interaction focus belong to this instance.
+pub struct NativeSurface<'a> {
+    runtime: Runtime<'a>,
+    instance: InstanceId,
+    tree: WidgetTree,
+    values: BTreeMap<PulseId, PulseValue>,
+    paths: HashMap<String, PulseId>,
+    bindings: Vec<Option<Binding>>,
+    callbacks: HashMap<NodeId, Callback>,
+    pending: BTreeSet<usize>,
+    controlled: BTreeMap<PulseId, Vec<NodeId>>,
+    frame_style: Option<(String, f32, f32, [u8; 4])>,
+    dirty: bool,
+    viewport: Option<Size>,
+}
+
+struct Binding {
+    node: NodeId,
+    text: Option<TextBinding>,
+    disabled: Option<ValueExpr>,
+    input: bool,
+}
+
+impl NativeSurface<'_> {
+    #[must_use]
+    pub fn pulse(&self, path: &str) -> Option<&PulseValue> {
+        self.values.get(self.paths.get(path)?)
+    }
+
+    /// Set a bound pulse and enqueue its readers for the next render.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for missing paths, mismatched payload types, or invalid runtime bindings.
+    pub fn set_pulse(&mut self, path: &str, value: PulseValue) -> Result<(), Failure> {
+        let id = *self
+            .paths
+            .get(path)
+            .ok_or_else(|| format!("unbound pulse {path}"))?;
+        self.commit(BTreeMap::from([(id, value)]))
+    }
+
+    /// Dispatch input and commit any source callback writes as one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the callback fails, leaving its pulse values untouched.
+    pub fn dispatch(&mut self, event: WidgetEvent<'_>) -> Result<(), Failure> {
+        let action = self.tree.handle(event);
+        self.dirty = true;
+        let (node, input) = match action {
+            Some(WidgetAction::Activate(node)) => (node, None),
+            Some(WidgetAction::Edit { node, value }) => (node, Some(PulseValue::Text(value))),
+            None => return Ok(()),
+        };
+        if let Some(callback) = self.callbacks.get(&node) {
+            let writes = callback.evaluate(&self.values, input.as_ref())?;
+            self.commit(writes)?;
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, writes: BTreeMap<PulseId, PulseValue>) -> Result<(), Failure> {
+        for (id, value) in &writes {
+            let previous = self.values.get(id).ok_or("unbound pulse in callback")?;
+            if std::mem::discriminant(previous) != std::mem::discriminant(value) {
+                return Err("pulse payload type mismatch".into());
+            }
+        }
+        for (id, value) in writes {
+            if self.values[&id] != value {
+                self.runtime.queue_pulse(id).map_err(runtime_error)?;
+                // Keep an accepted input edit available to the next input event.
+                if let (PulseValue::Text(text), Some(nodes)) = (&value, self.controlled.get(&id)) {
+                    for &node in nodes {
+                        let _ = self.tree.set_input(node, text);
+                    }
+                }
+                self.values.insert(id, value);
+            }
+        }
+        Ok(())
+    }
+
+    /// Refresh dirty widget bindings and produce at most one layout and paint.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid expressions, geometry, or font data.
+    pub fn render(
+        &mut self,
+        viewport: Size,
+        fonts: &mut TextSystem,
+        style: TextStyle<'_>,
+    ) -> Result<Option<NativeFrame>, Failure> {
+        let batch = self.runtime.flush();
+        for (_, update) in batch.instances().filter(|(id, _)| *id == self.instance) {
+            for region in update.regions() {
+                if self.bindings[region].is_some() {
+                    self.pending.insert(region);
+                }
+            }
+        }
+        let mut refreshed_widgets = 0;
+        while let Some(index) = self.pending.first().copied() {
+            if let Some(binding) = &self.bindings[index] {
+                binding.apply(&mut self.tree, &self.values)?;
+                refreshed_widgets += 1;
+                self.dirty = true;
+            }
+            self.pending.remove(&index);
+        }
+        let style_key = (
+            style.family,
+            style.font_size,
+            style.line_height,
+            style.color,
+        );
+        let previous_style = self
+            .frame_style
+            .as_ref()
+            .map(|(family, size, height, color)| (family.as_str(), *size, *height, *color));
+        if !self.dirty && self.viewport == Some(viewport) && previous_style == Some(style_key) {
+            return Ok(None);
+        }
+        let paint = self.tree.frame(viewport, fonts, style)?;
+        self.dirty = false;
+        self.viewport = Some(viewport);
+        self.frame_style = Some((
+            style.family.into(),
+            style.font_size,
+            style.line_height,
+            style.color,
+        ));
+        Ok(Some(NativeFrame {
+            paint,
+            refreshed_widgets,
+        }))
+    }
+}
+
+impl Binding {
+    fn apply(
+        &self,
+        tree: &mut WidgetTree,
+        values: &BTreeMap<PulseId, PulseValue>,
+    ) -> Result<(), Failure> {
+        if let Some(text) = &self.text {
+            let value = text.evaluate(values)?;
+            let _ = if self.input {
+                tree.set_input(self.node, value)
+            } else {
+                tree.set_label(self.node, value)
+            };
+        }
+        if let Some(disabled) = &self.disabled {
+            let value = disabled.evaluate(values, &BTreeMap::new(), None)?;
+            let PulseValue::Bool(disabled) = value else {
+                return Err("disabled expects bool".into());
+            };
+            let _ = tree.set_enabled(self.node, !disabled);
+        }
+        Ok(())
+    }
+}
+
+fn runtime_error(error: necrosis_react::RuntimeError) -> Failure {
+    format!("native pulse binding: {error:?}").into()
+}

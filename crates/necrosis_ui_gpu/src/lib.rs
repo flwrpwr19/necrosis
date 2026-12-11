@@ -1,12 +1,14 @@
 //! Offscreen native rendering of the layout crate's paint commands.
 
 mod atlas;
+mod mount;
 mod raster;
 mod scene;
 mod shaping;
 mod typography;
 mod widgets;
 
+pub use mount::{NativeFrame, NativeProgram, NativeSurface, PulseValue};
 pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
 pub use widgets::{Widget, WidgetAction, WidgetEvent, WidgetKey, WidgetTree};
@@ -14,7 +16,11 @@ pub use widgets::{Widget, WidgetAction, WidgetEvent, WidgetKey, WidgetTree};
 #[cfg(feature = "window")]
 mod native;
 #[cfg(feature = "window")]
+mod window_input;
+#[cfg(feature = "window")]
 pub use native::{Presentation, WindowRenderer};
+#[cfg(feature = "window")]
+pub use window_input::WindowInput;
 
 use atlas::Atlas;
 use necrosis_layout::Paint;

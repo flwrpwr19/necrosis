@@ -7,7 +7,7 @@ use necrosis_syntax::{Expr, TokenDecl};
 use super::{site, Checker, Ty};
 
 /// Literal properties from a checked text style token.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TextStyle {
     pub base: BTreeMap<String, Expr>,
     pub appearances: BTreeMap<String, BTreeMap<String, Expr>>,

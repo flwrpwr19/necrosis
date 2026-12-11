@@ -30,7 +30,7 @@ struct Instance<'a> {
     frame: Frame<'a>,
     parent: Option<InstanceId>,
     children: BTreeSet<InstanceId>,
-    pulses: Vec<(PulseDependency, PulseId)>,
+    pulses: BTreeMap<PulseId, Vec<PulseDependency>>,
     ambient: BTreeMap<Site, Provider>,
     ambient_scope: BTreeMap<String, Provider>,
 }
@@ -110,7 +110,7 @@ impl<'a> Runtime<'a> {
                 frame: plan.frame(),
                 parent,
                 children: BTreeSet::new(),
-                pulses: Vec::new(),
+                pulses: BTreeMap::new(),
                 ambient: BTreeMap::new(),
                 ambient_scope: BTreeMap::new(),
             },
@@ -191,9 +191,7 @@ impl<'a> Runtime<'a> {
             .remove(&pulse)
             .ok_or(RuntimeError::UnknownPulse(pulse))?;
         for id in subscribers {
-            mounted(&mut self.instances, id)
-                .pulses
-                .retain(|(_, cell)| *cell != pulse);
+            mounted(&mut self.instances, id).pulses.remove(&pulse);
         }
         Ok(())
     }
@@ -223,18 +221,25 @@ impl<'a> Runtime<'a> {
             .instances
             .get_mut(&id)
             .ok_or(RuntimeError::UnknownInstance(id))?;
-        if let Some((_, bound)) = instance
-            .pulses
-            .iter_mut()
-            .find(|(existing, _)| *existing == path)
-        {
-            let old = std::mem::replace(bound, pulse);
-            if !instance.pulses.iter().any(|(_, cell)| *cell == old) {
-                subscribers(&mut self.pulses, old).remove(&id);
+        let previous = instance.pulses.iter().find_map(|(&cell, paths)| {
+            paths
+                .iter()
+                .position(|existing| *existing == path)
+                .map(|index| (cell, index))
+        });
+        if let Some((old, index)) = previous {
+            if old == pulse {
+                return Ok(());
             }
-        } else {
-            instance.pulses.push((path, pulse));
+            if let Some(paths) = instance.pulses.get_mut(&old) {
+                paths.swap_remove(index);
+                if paths.is_empty() {
+                    instance.pulses.remove(&old);
+                    subscribers(&mut self.pulses, old).remove(&id);
+                }
+            }
         }
+        instance.pulses.entry(pulse).or_default().push(path);
         subscribers(&mut self.pulses, pulse).insert(id);
         Ok(())
     }
@@ -298,8 +303,10 @@ impl<'a> Runtime<'a> {
             .ok_or(RuntimeError::UnknownPulse(pulse))?;
         for id in subscribers {
             let instance = mounted(&mut self.instances, *id);
-            for (path, _) in instance.pulses.iter().filter(|(_, cell)| *cell == pulse) {
-                instance.frame.queue_pulse(path);
+            if let Some(paths) = instance.pulses.get(&pulse) {
+                for path in paths {
+                    instance.frame.queue_pulse(path);
+                }
             }
             if instance.frame.has_pending() {
                 self.pending.insert(*id);
@@ -373,7 +380,7 @@ impl<'a> Runtime<'a> {
         while let Some(removed) = stack.pop() {
             let instance = self.instances.remove(&removed).expect("mounted descendant");
             stack.extend(instance.children);
-            for (_, cell) in instance.pulses {
+            for cell in instance.pulses.into_keys() {
                 self.pulses
                     .get_mut(&cell)
                     .expect("bound pulse")

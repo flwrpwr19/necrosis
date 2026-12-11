@@ -94,6 +94,7 @@ fn offscreen_rounding_clips_composition_and_retention() {
     verify_blur(&mut renderer);
     verify_text(&mut renderer);
     verify_color_text(&mut renderer);
+    verify_checked_counter(&mut renderer);
 }
 
 fn verify_damage(renderer: &mut OffscreenRenderer) {
@@ -300,4 +301,58 @@ fn verify_color_text(renderer: &mut OffscreenRenderer) {
     assert!(!renderer
         .draw_with_text((100, 48), 1.0, clear, &shaped.paint, &mut fonts)
         .unwrap());
+}
+
+fn verify_checked_counter(renderer: &mut OffscreenRenderer) {
+    use necrosis_diags::FileId;
+    use necrosis_resolve::{query::Database, Module};
+    use necrosis_ui_gpu::{
+        NativeProgram, PulseValue, TextStyle, TextSystem, WidgetEvent, WidgetKey,
+    };
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(file, include_str!("../../../demo/phase5-native.nc"));
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["counter"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "CounterView").unwrap();
+    let mut view = program
+        .mount([
+            ("model.count", PulseValue::Int(0)),
+            ("model.name", PulseValue::Text("Ada".into())),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    let style = TextStyle {
+        family: "Noto Sans Hebrew",
+        font_size: 16.0,
+        line_height: 24.0,
+        color: [255; 4],
+    };
+    let viewport = Size {
+        width: 300.0,
+        height: 240.0,
+    };
+    let clear = [0, 0, 0, 255];
+    let initial = view.render(viewport, &mut fonts, style).unwrap().unwrap();
+    assert!(renderer
+        .draw_with_text((300, 240), 1.0, clear, &initial.paint, &mut fonts)
+        .unwrap());
+    let first_pixels = renderer.read_rgba().unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    let updated = view.render(viewport, &mut fonts, style).unwrap().unwrap();
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(1)));
+    assert_eq!(updated.refreshed_widgets, 1);
+    assert!(renderer
+        .draw_with_text((300, 240), 1.0, clear, &updated.paint, &mut fonts)
+        .unwrap());
+    let pixels = renderer.read_rgba().unwrap();
+    // The input focus ring is below this band. Here only the source counter label changes.
+    let heading_end = 300 * 49 * 4;
+    assert_ne!(first_pixels[..heading_end], pixels[..heading_end]);
+    assert!(view.render(viewport, &mut fonts, style).unwrap().is_none());
 }

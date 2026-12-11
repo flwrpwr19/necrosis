@@ -32,6 +32,9 @@ jobs:
           timeout 30s xvfb-run -a target/debug/examples/window --smoke-test
           timeout 30s xvfb-run -a target/debug/examples/widgets --smoke-test
 
+      - name: Test checked native preview
+        run: cargo test --locked -p necrosis_driver --features native-preview --test cli native_preview_mounts_the_checked_counter_without_a_window
+
   web-audit:
     name: Web conformance and Lighthouse
     runs-on: ubuntu-24.04

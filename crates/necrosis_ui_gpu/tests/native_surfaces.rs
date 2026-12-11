@@ -1,0 +1,111 @@
+use necrosis_diags::FileId;
+use necrosis_layout::Size;
+use necrosis_resolve::{query::Database, Module};
+use necrosis_ui_gpu::{NativeProgram, PulseValue, TextStyle, TextSystem, WidgetEvent, WidgetKey};
+
+const VIEWPORT: Size = Size {
+    width: 400.0,
+    height: 300.0,
+};
+const STYLE: TextStyle<'_> = TextStyle {
+    family: "Noto Sans Hebrew",
+    font_size: 16.0,
+    line_height: 24.0,
+    color: [255; 4],
+};
+
+#[test]
+fn checked_counter_batches_updates_and_binds_controlled_input() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(file, include_str!("../../../demo/phase5-native.nc"));
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["counter"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "CounterView").unwrap();
+    let mut view = program
+        .mount([
+            ("model.count", PulseValue::Int(0)),
+            ("model.name", PulseValue::Text("Ada".into())),
+        ])
+        .unwrap();
+    let font = include_bytes!("fonts/noto-sans-hebrew-subset.ttf");
+    let mut fonts = TextSystem::from_fonts("en", [font.to_vec()]);
+    let first = view.render(VIEWPORT, &mut fonts, STYLE).unwrap().unwrap();
+    assert!(view.render(VIEWPORT, &mut fonts, STYLE).unwrap().is_none());
+
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    for _ in 0..100 {
+        view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    }
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(100)));
+    let updated = view.render(VIEWPORT, &mut fonts, STYLE).unwrap().unwrap();
+    assert_eq!(updated.refreshed_widgets, 1);
+    assert_ne!(first.paint, updated.paint);
+    assert!(view.render(VIEWPORT, &mut fonts, STYLE).unwrap().is_none());
+
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Text("!")).unwrap();
+    assert_eq!(
+        view.pulse("model.name"),
+        Some(&PulseValue::Text("Ada!".into()))
+    );
+    assert_eq!(
+        view.render(VIEWPORT, &mut fonts, STYLE)
+            .unwrap()
+            .unwrap()
+            .refreshed_widgets,
+        2
+    );
+}
+
+#[test]
+fn a_failed_callback_rolls_back_earlier_assignments_and_keeps_mounts_independent() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        tissue Model { count: pulse[int], other: pulse[int], }
+        surface View(model: Model) {
+            Text("{model.count} {model.other}")
+            Button("Commit", on_press: rite() {
+                model.other = 42;
+                model.count = model.count + 1;
+            })
+        }
+    "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["test"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut first = program
+        .mount([
+            ("model.count", PulseValue::Int(i64::MAX)),
+            ("model.other", PulseValue::Int(0)),
+        ])
+        .unwrap();
+    let second = program
+        .mount([
+            ("model.count", PulseValue::Int(10)),
+            ("model.other", PulseValue::Int(0)),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    first.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    first
+        .dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    assert!(first.dispatch(WidgetEvent::Key(WidgetKey::Enter)).is_err());
+    assert_eq!(first.pulse("model.other"), Some(&PulseValue::Int(0)));
+    first.set_pulse("model.count", PulseValue::Int(1)).unwrap();
+    first.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    assert_eq!(first.pulse("model.other"), Some(&PulseValue::Int(42)));
+    assert_eq!(first.pulse("model.count"), Some(&PulseValue::Int(2)));
+    assert_eq!(second.pulse("model.other"), Some(&PulseValue::Int(0)));
+    assert_eq!(second.pulse("model.count"), Some(&PulseValue::Int(10)));
+}

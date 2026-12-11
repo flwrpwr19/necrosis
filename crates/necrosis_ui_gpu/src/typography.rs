@@ -30,7 +30,7 @@ impl TextSystem {
     }
 }
 
-fn resolve<'a>(
+pub(crate) fn resolve<'a>(
     token: &'a CheckedTextStyle,
     appearance: Option<&str>,
     fallback: TextStyle<'a>,

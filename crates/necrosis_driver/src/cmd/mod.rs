@@ -6,6 +6,7 @@ use std::path::Path;
 pub(crate) mod build;
 pub(crate) mod check;
 mod manifest;
+pub(crate) mod native_preview;
 pub(crate) mod new;
 mod stdlib;
 pub(crate) mod watch;

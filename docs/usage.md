@@ -89,6 +89,18 @@ collections, strings, `Option`, `Result`, and `Iterator`. See the
 [standard library reference](../necrosis-spec-v0.3.md#8-standard-library-std)
 for supported operations.
 
+## Preview a native surface
+
+Run the checked native counter from the workspace root.
+
+```sh
+cargo run --locked -p necrosis_driver --features native-preview -- \
+  preview --native demo/phase5-native.nc --surface CounterView \
+  --pulse model.count=0 --pulse model.name=Ada
+```
+
+Use `--no-open` to validate the mount without a window. Pulse values accept integers, booleans, and strings. Prefix a value with `str:` to preserve numeric-looking or boolean-looking text. The native preview supports built-in widget trees and pulse-assignment callbacks. Custom child surfaces and live source reload are pending.
+
 ## Develop
 
 Open the Phase 5 renderer example on macOS or a Linux X11 display.

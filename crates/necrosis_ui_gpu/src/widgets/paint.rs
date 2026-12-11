@@ -1,5 +1,6 @@
 use std::error::Error;
 
+use cosmic_text::Weight;
 use necrosis_layout::{LayoutMode, NodeId, Paint, Point, Rect, Size};
 
 use crate::{TextStyle, TextSystem};
@@ -30,15 +31,18 @@ impl WidgetTree {
                 continue;
             };
             let layout = node.style();
+            let (style, weight) = resolve_style(&self.typography, id, style)?;
             let width = matches!(widget, Widget::Text(_))
                 .then(|| (layout.width.unwrap_or(viewport.width) - layout.padding * 2.0).max(0.0));
-            let mut size = fonts.shape(content, style, Point::default(), width)?.size;
+            let mut size = fonts
+                .shape_weighted(content, style, weight, Point::default(), width)?
+                .size;
             if let Some(width) = width {
                 if layout.height.is_none() {
-                    labels.push((id, content, width, size));
+                    labels.push((id, content, width, size, style, weight));
                 }
                 let narrow = fonts
-                    .shape(content, style, Point::default(), Some(0.0))?
+                    .shape_weighted(content, style, weight, Point::default(), Some(0.0))?
                     .size
                     .width;
                 let _ = self.layout.set_intrinsic_min_width(id, Some(narrow));
@@ -58,7 +62,7 @@ impl WidgetTree {
         }
         self.engine.layout(&mut self.layout, viewport, &[])?;
         let mut reflow = false;
-        for (id, content, assumed, mut size) in labels {
+        for (id, content, assumed, mut size, style, weight) in labels {
             let Some(node) = self.layout.node(id) else {
                 continue;
             };
@@ -66,7 +70,7 @@ impl WidgetTree {
             let width = (boxed.bounds.size.width - 2.0 * node.style().padding).max(0.0);
             if width + f32::EPSILON < assumed {
                 let height = fonts
-                    .shape(content, style, Point::default(), Some(width))?
+                    .shape_weighted(content, style, weight, Point::default(), Some(width))?
                     .size
                     .height;
                 if (size.height - height).abs() > f32::EPSILON {
@@ -186,23 +190,30 @@ impl Frame<'_, '_> {
         let focused = self.tree.focus == Some(id);
         let active = self.tree.pressed == Some(id);
         let inner = inset(bounds, padding + if control { INSET } else { 0.0 });
-        let mut style = self.style;
+        let (mut style, weight) = resolve_style(&self.tree.typography, id, self.style)?;
         if control && !widget.enabled() {
             style.color[3] /= 2;
         }
         let mut origin = inner.origin;
         let caret = if focused && input {
             let index = caret_boundary(content, self.tree.caret);
-            let prefix = self
-                .fonts
-                .shape(&content[..index], style, Point::default(), None)?;
+            let prefix = self.fonts.shape_weighted(
+                &content[..index],
+                style,
+                weight,
+                Point::default(),
+                None,
+            )?;
             origin.x -= (prefix.size.width - (inner.size.width - 1.0).max(0.0)).max(0.0);
             Some(origin.x + prefix.size.width)
         } else {
             None
         };
         let wrap = matches!(widget, Widget::Text(_)).then_some(inner.size.width);
-        let mut children = self.fonts.shape(content, style, origin, wrap)?.paint;
+        let mut children = self
+            .fonts
+            .shape_weighted(content, style, weight, origin, wrap)?
+            .paint;
         if let Some(x) = caret {
             children.push(Paint::Quad {
                 bounds: Rect {
@@ -262,4 +273,16 @@ fn inset(bounds: Rect, padding: f32) -> Rect {
             height: (bounds.size.height - 2.0 * padding).max(0.0),
         },
     }
+}
+
+fn resolve_style<'a>(
+    tokens: &'a std::collections::HashMap<NodeId, necrosis_infer::TextStyle>,
+    id: NodeId,
+    fallback: TextStyle<'a>,
+) -> Result<(TextStyle<'a>, Weight), crate::TextError> {
+    tokens
+        .get(&id)
+        .map_or(Ok((fallback, Weight::NORMAL)), |token| {
+            crate::typography::resolve(token, None, fallback)
+        })
 }

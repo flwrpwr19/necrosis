@@ -1,15 +1,14 @@
 use std::{error::Error, num::NonZeroU32, sync::Arc};
 
-use necrosis_layout::{Align, LayoutMode, LayoutStyle, NodeId, Point, Size};
+use necrosis_layout::{Align, LayoutMode, LayoutStyle, NodeId, Size};
 use necrosis_ui_gpu::{
     Presentation, TextStyle, TextSystem, Widget, WidgetAction, WidgetEvent, WidgetKey, WidgetTree,
-    WindowRenderer,
+    WindowInput, WindowRenderer,
 };
 use winit::{
     dpi::LogicalSize,
-    event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{Event, WindowEvent},
     event_loop::EventLoop,
-    keyboard::{Key, ModifiersState, NamedKey},
     window::WindowBuilder,
 };
 
@@ -114,86 +113,6 @@ impl Demo {
     }
 }
 
-fn keyboard(event: &KeyEvent, modifiers: ModifiersState) -> Option<WidgetEvent<'_>> {
-    if event.state != ElementState::Pressed || modifiers.control_key() || modifiers.super_key() {
-        return None;
-    }
-    let key = match event.logical_key.as_ref() {
-        Key::Named(NamedKey::Tab) => WidgetKey::Tab {
-            reverse: modifiers.shift_key(),
-        },
-        Key::Named(NamedKey::Enter) => WidgetKey::Enter,
-        Key::Named(NamedKey::Space) | Key::Character(" ") => WidgetKey::Space,
-        Key::Named(NamedKey::ArrowLeft) => WidgetKey::Left,
-        Key::Named(NamedKey::ArrowRight) => WidgetKey::Right,
-        Key::Named(NamedKey::Home) => WidgetKey::Home,
-        Key::Named(NamedKey::End) => WidgetKey::End,
-        Key::Named(NamedKey::Backspace) => WidgetKey::Backspace,
-        Key::Named(NamedKey::Delete) => WidgetKey::Delete,
-        Key::Named(NamedKey::Escape) => WidgetKey::Escape,
-        _ => return event.text.as_deref().map(WidgetEvent::Text),
-    };
-    Some(WidgetEvent::Key(key))
-}
-
-#[derive(Default)]
-struct Input {
-    cursor: Option<Point>,
-    modifiers: ModifiersState,
-}
-
-impl Input {
-    fn event<'a>(&mut self, event: &'a WindowEvent, scale: f64) -> Option<WidgetEvent<'a>> {
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let point = position.to_logical::<f32>(scale);
-                self.cursor = Some(Point {
-                    x: point.x,
-                    y: point.y,
-                });
-                None
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.cursor = None;
-                Some(WidgetEvent::PointerCancel)
-            }
-            WindowEvent::Focused(false) => Some(WidgetEvent::FocusLost),
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => self.cursor.map(|point| {
-                if *state == ElementState::Pressed {
-                    WidgetEvent::PointerDown(point)
-                } else {
-                    WidgetEvent::PointerUp(point)
-                }
-            }),
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.cursor.map(|position| WidgetEvent::Scroll {
-                    position,
-                    delta_y: -match delta {
-                        MouseScrollDelta::LineDelta(_, lines) => *lines * STYLE.line_height,
-                        MouseScrollDelta::PixelDelta(position) => {
-                            position.to_logical::<f32>(scale).y
-                        }
-                    },
-                })
-            }
-            WindowEvent::ModifiersChanged(changed) => {
-                self.modifiers = changed.state();
-                None
-            }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } => keyboard(event, self.modifiers),
-            _ => None,
-        }
-    }
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
     let events = EventLoop::new()?;
@@ -209,7 +128,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         [include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf").to_vec()],
     );
     let mut demo = Demo::new();
-    let mut input = Input::default();
+    let mut input = WindowInput::default();
     let mut failure = None;
     let mut smoke_complete = false;
     window.request_redraw();
@@ -227,7 +146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                input.cursor = None;
+                input.reset_pointer();
                 demo.event(WidgetEvent::PointerCancel);
                 window.request_redraw();
                 return;

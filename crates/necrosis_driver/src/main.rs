@@ -52,6 +52,14 @@ fn main() -> ExitCode {
         } => cmd::watch::serve(&path, surface.as_deref(), color, port, false).map(|()| true),
         Command::Preview {
             path,
+            native: true,
+            surface,
+            pulses,
+            no_open,
+            ..
+        } => cmd::native_preview::open(&path, surface.as_deref(), &pulses, color, no_open),
+        Command::Preview {
+            path,
             surface,
             port,
             no_open,

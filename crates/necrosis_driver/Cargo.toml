@@ -12,6 +12,7 @@ clap = { version = "=4.5.4", default-features = false, features = ["std", "help"
 necrosis_diags = { path = "../necrosis_diags" }
 necrosis_syntax = { path = "../necrosis_syntax" }
 necrosis_resolve = { path = "../necrosis_resolve" }
+necrosis_ui_gpu = { path = "../necrosis_ui_gpu", features = ["window"], optional = true }
 necrosis_web = { path = "../necrosis_web" }
 necrosis_react = { path = "../necrosis_react" }
 necrosis_infer = { path = "../necrosis_infer" }
@@ -21,6 +22,9 @@ necrosis_codegen = { path = "../necrosis_codegen" }
 tempfile = "=3.8.1"
 toml = { version = "=0.8.23", default-features = false, features = ["parse"] }
 
+
+[features]
+native-preview = ["dep:necrosis_ui_gpu"]
 
 [lints]
 workspace = true

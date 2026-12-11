@@ -59,20 +59,26 @@ pub(crate) enum Command {
         port: u16,
     },
 
-    /// Open a live browser preview of a web surface.
+    /// Preview a checked surface in a browser or native window.
     Preview {
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Enable the web target.
-        #[arg(long, required = true)]
+        /// Enable the browser target.
+        #[arg(long, required_unless_present = "native", conflicts_with = "native")]
         web: bool,
-        /// Select a zero-argument surface as the web entry point.
+        /// Enable the native target in a build with native-preview.
+        #[arg(long, requires = "surface")]
+        native: bool,
+        /// Select the entry surface.
         #[arg(long)]
         surface: Option<String>,
-        /// Loopback port (zero selects an available port).
-        #[arg(long, default_value_t = 8917)]
+        /// Initialize a native pulse with PATH=VALUE. Use str: to force a string.
+        #[arg(long = "pulse", value_name = "PATH=VALUE", requires = "native")]
+        pulses: Vec<String>,
+        /// Loopback port for the browser target (zero selects an available port).
+        #[arg(long, default_value_t = 8917, conflicts_with = "native")]
         port: u16,
-        /// Serve the preview without launching a browser.
+        /// Suppress browser launch or validate the native surface without a window.
         #[arg(long)]
         no_open: bool,
     },
