@@ -146,13 +146,7 @@ impl TextSystem {
             return Err(TextError::NoUsableFont);
         }
 
-        let metrics = Metrics::new(style.font_size, style.line_height);
-        let attrs = Attrs::new()
-            .family(Family::Name(style.family))
-            .weight(weight);
-        let mut buffer = Buffer::new_empty(metrics);
-        buffer.set_size(&mut self.fonts, wrap_width, None);
-        buffer.set_text(&mut self.fonts, text, attrs, Shaping::Advanced);
+        let buffer = self.buffer(text, style, weight, wrap_width);
         for run in buffer.layout_runs() {
             shaped.size.width = shaped.size.width.max(run.line_w);
             shaped.size.height = run.line_top + run.line_height;
@@ -187,6 +181,66 @@ impl TextSystem {
             shaped.size.height += style.line_height;
         }
         Ok(shaped)
+    }
+
+    fn buffer(
+        &mut self,
+        text: &str,
+        style: TextStyle<'_>,
+        weight: Weight,
+        wrap_width: Option<f32>,
+    ) -> Buffer {
+        let metrics = Metrics::new(style.font_size, style.line_height);
+        let attrs = Attrs::new()
+            .family(Family::Name(style.family))
+            .weight(weight);
+        let mut buffer = Buffer::new_empty(metrics);
+        buffer.set_size(&mut self.fonts, wrap_width, None);
+        buffer.set_text(&mut self.fonts, text, attrs, Shaping::Advanced);
+        buffer
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn single_line_caret(
+        &mut self,
+        text: &str,
+        style: TextStyle<'_>,
+        weight: Weight,
+        index: usize,
+    ) -> f32 {
+        use unicode_segmentation::UnicodeSegmentation;
+
+        let buffer = self.buffer(text, style, weight, None);
+        let Some(run) = buffer.layout_runs().next() else {
+            return 0.0;
+        };
+        let mut matching = run
+            .glyphs
+            .iter()
+            .filter(|glyph| {
+                if index == text.len() {
+                    glyph.end == index
+                } else {
+                    glyph.start <= index && index < glyph.end
+                }
+            })
+            .peekable();
+        let Some(glyph) = matching.peek() else {
+            return 0.0;
+        };
+        let start = glyph.start;
+        let end = glyph.end;
+        let rtl = glyph.level.is_rtl();
+        let (min, max) = matching.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), glyph| {
+            (min.min(glyph.x), max.max(glyph.x + glyph.w))
+        });
+        let count = text[start..end].graphemes(true).count().max(1);
+        let offset = text[start..index].graphemes(true).count() as f32 / count as f32;
+        if rtl {
+            max - (max - min) * offset
+        } else {
+            min + (max - min) * offset
+        }
     }
 
     /// Rasterize a glyph from this text system at the supplied device scale.
@@ -233,5 +287,27 @@ impl TextSystem {
             self.faces.push(id);
             FontId(slot)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rtl_caret_uses_visual_edges_of_the_shaped_line() {
+        let font = include_bytes!("../tests/fonts/noto-sans-hebrew-subset.ttf");
+        let mut fonts = TextSystem::from_fonts("he", [font.to_vec()]);
+        let style = TextStyle {
+            family: "Noto Sans Hebrew",
+            font_size: 16.0,
+            line_height: 24.0,
+            color: [255; 4],
+        };
+        let text = "שלום";
+        let start = fonts.single_line_caret(text, style, Weight::NORMAL, 0);
+        let middle = fonts.single_line_caret(text, style, Weight::NORMAL, "של".len());
+        let end = fonts.single_line_caret(text, style, Weight::NORMAL, text.len());
+        assert!(start > middle && middle > end);
     }
 }

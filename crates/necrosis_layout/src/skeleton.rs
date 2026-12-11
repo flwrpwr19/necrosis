@@ -161,7 +161,10 @@ impl LayoutEngine {
     ) -> Result<(), LayoutError> {
         for (index, node) in tree.nodes.iter().enumerate() {
             let parent = node.parent().map(|id| styles[id.0].mode);
-            let style = backend_style(&styles[index], parent, (index == 0).then_some(viewport));
+            let mut style = backend_style(&styles[index], parent, (index == 0).then_some(viewport));
+            if node.is_hidden() {
+                style.display = tf::Display::None;
+            }
             let intrinsic = Intrinsic {
                 size: node.intrinsic,
                 min_width: node.intrinsic_min_width,

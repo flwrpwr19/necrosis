@@ -81,6 +81,7 @@ pub struct LayoutNode {
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     style: LayoutStyle,
+    hidden: bool,
     pub(crate) layout: Option<LayoutBox>,
     pub(crate) intrinsic: Size,
     pub(crate) intrinsic_min_width: Option<f32>,
@@ -92,6 +93,7 @@ impl LayoutNode {
             parent,
             children: Vec::new(),
             style,
+            hidden: false,
             layout: None,
             intrinsic: Size::default(),
             intrinsic_min_width: None,
@@ -112,6 +114,11 @@ impl LayoutNode {
     #[must_use]
     pub fn style(&self) -> &LayoutStyle {
         &self.style
+    }
+
+    #[must_use]
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
     }
 
     /// The last measurement produced by a layout pass, if any.
@@ -156,6 +163,13 @@ impl LayoutTree {
     /// Change resolved inputs before the next layout pass.
     pub fn style_mut(&mut self, id: NodeId) -> Option<&mut LayoutStyle> {
         self.nodes.get_mut(id.0).map(|node| &mut node.style)
+    }
+
+    /// Remove a node and its descendants from layout while preserving their IDs.
+    pub fn set_hidden(&mut self, id: NodeId, hidden: bool) {
+        if let Some(node) = self.nodes.get_mut(id.0) {
+            node.hidden = hidden;
+        }
     }
 
     /// Set a leaf's intrinsic size, as measured by the content provider.

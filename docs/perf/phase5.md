@@ -1,0 +1,52 @@
+# Phase 5 native performance
+
+Release builds used Rust 1.75.0 on a MacBook Pro (Mac17,9), with an Apple M5
+Pro, a 16-core integrated GPU, 24 GB of memory, and macOS 27.2.1 (26B131).
+The benchmark window was on the built-in display, which winit reported at
+120 Hz. The Phase 5 reference MacBook Air still needs a run.
+
+| Workload | Samples | Observed |
+| --- | ---: | --- |
+| Checked counter, FIFO window | 240 after 30 warmup | 119.958 submissions/s, 8.751 ms p95 between submissions |
+| Counter update through FIFO submission | 240 after 30 warmup | 8.623 ms p95 |
+| 10,000 distinct pulse writes and 64 readers, through CPU paint list | 50 after 5 warmup | 1.762 ms p50, 1.873 ms p95 |
+| Same pulse storm through offscreen GPU drawing and synchronous readback | 50 after 5 warmup | 3.617 ms p50, 6.119 ms p95 |
+| Hello window launch to first frame submission | 10 fresh processes | 162.019 ms min, 167.780 ms p50, 460.152 ms p95 |
+| Checked counter preview launch to first frame submission | 10 fresh processes | 186.960 ms min, 195.391 ms p50, 605.295 ms p95 |
+
+The cadence benchmark mutates the counter on each redraw and requires the
+retained renderer to repaint. Frame work includes the pulse update, layout,
+paint, surface acquisition, and submission. The FIFO path can spend part of
+that time waiting on the display. The output measures submission times.
+Input-to-pixels latency and scanout cadence need a separate measurement.
+A repeat run during development averaged 79.968 submissions/s while
+its p95 interval was 8.681 ms. Sustained cadence was variable.
+
+Each startup sample launches a new process without clearing OS caches. The
+hello window opens a winit window, creates the Metal device and surface,
+and draws a gradient. The preview also checks the Necrosis source, mounts
+the counter, and loads fonts. Timing stops when the process reports its
+first successful submission.
+
+The pulse storm met the 8 ms budget on this machine. The counter ran at
+approximately the display refresh rate in the recorded run, with measured
+frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
+16 ms gate.
+The reference hardware, physical input-to-pixels measurement, and cold
+startup gate remain open for the native release.
+
+A development test inventory registered 1,133 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 82 above the 1,051
+recorded for [Phase 4](phase4.md), short of the 250-test gate at that point.
+
+## Reproduce
+
+Run from the workspace root in a graphical session with the target display
+active.
+
+```sh
+cargo build --locked --release -p necrosis_ui_gpu --features window \
+  --example window --example native_cadence --example pulse_storm
+cargo build --locked --release -p necrosis_driver --features native-preview
+python3 scripts/phase5-perf.py
+```

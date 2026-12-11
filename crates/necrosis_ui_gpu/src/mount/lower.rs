@@ -2,22 +2,24 @@ use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap},
     num::NonZeroU32,
+    time::Duration,
 };
 
 use necrosis_check::Analysis;
 use necrosis_diags::Span;
 use necrosis_infer::{PulseDependency, PulseProjection};
 use necrosis_layout::{Align, LayoutMode, LayoutStyle, NodeId};
-use necrosis_react::{InstanceId, RegionKind, Runtime, SurfacePlan};
+use necrosis_motion::Reveal;
+use necrosis_react::{InstanceId, MotionProperty, RegionKind, Runtime, SurfacePlan};
 use necrosis_resolve::Target;
 use necrosis_syntax::{ElementExpr, Expr, Param, SurfaceBody, SurfaceItem, TomeItem, Type};
 
-use crate::{Widget, WidgetTree};
+use crate::{widgets::Appearance, Widget, WidgetTree};
 
 use super::{
     runtime_error, surface_at,
     value::{field_path, Callback, Constants, Environment, Paths, TextBinding, ValueExpr},
-    Binding, Failure, RegionKey,
+    Binding, EffectBinding, Failure, RegionKey,
 };
 
 pub(super) struct Scope<'p, 'scope> {
@@ -49,6 +51,7 @@ pub(super) struct Lowering<'a> {
     active: Vec<Span>,
     pub bindings: BTreeMap<RegionKey, Binding>,
     pub callbacks: HashMap<NodeId, Arc<Callback>>,
+    pub effects: BTreeMap<RegionKey, Vec<EffectBinding>>,
 }
 
 impl<'a> Lowering<'a> {
@@ -64,6 +67,7 @@ impl<'a> Lowering<'a> {
             active: Vec::new(),
             bindings: BTreeMap::new(),
             callbacks: HashMap::new(),
+            effects: BTreeMap::new(),
         }
     }
 
@@ -92,6 +96,43 @@ impl<'a> Lowering<'a> {
                     self.element(tree, parent, element, item.span, scope)?;
                 }
                 SurfaceItem::Property(_) => {}
+                SurfaceItem::When(when) => {
+                    if when
+                        .body
+                        .items
+                        .iter()
+                        .any(|item| matches!(item.node, SurfaceItem::Property(_)))
+                    {
+                        return Err(
+                            "native conditional widget branches cannot override parent properties"
+                                .into(),
+                        );
+                    }
+                    let node = tree
+                        .append(
+                            parent,
+                            LayoutStyle {
+                                mode: LayoutMode::Column,
+                                ..LayoutStyle::default()
+                            },
+                            Widget::Container,
+                        )
+                        .ok_or("invalid conditional parent")?;
+                    let region = scope
+                        .plan
+                        .regions()
+                        .iter()
+                        .position(|region| {
+                            region.span == item.span && region.kind == RegionKind::When
+                        })
+                        .ok_or("native condition is missing its dependency region")?;
+                    let predicate = ValueExpr::compile(&when.condition, scope.env, None)?;
+                    self.effects
+                        .entry((scope.instance, region))
+                        .or_default()
+                        .push(EffectBinding::Visible(node, predicate));
+                    self.body(tree, node, &when.body, scope)?;
+                }
                 _ => {
                     return Err(
                         format!("unsupported native surface item at {:?}", item.span).into(),
@@ -158,6 +199,7 @@ impl<'a> Lowering<'a> {
         let node = tree
             .append(parent, style, widget)
             .ok_or("widget cannot contain children")?;
+        self.motion(tree, node, scope, Some(index))?;
         if elt.style.is_some() {
             let token = self
                 .checked
@@ -166,6 +208,7 @@ impl<'a> Lowering<'a> {
                 .ok_or("unresolved native text style")?;
             tree.typography.insert(node, token.clone());
         }
+        self.appearance(tree, node, elt.body.as_ref(), &elt.args, scope, span)?;
         if text.is_some() || disabled.is_some() || accessible_label.is_some() {
             self.bindings.insert(
                 (scope.instance, index),
@@ -251,20 +294,25 @@ impl<'a> Lowering<'a> {
             self.forward_pulses(instance, param, expr, scope.env.paths, &mut paths)?;
         }
         self.active.push(scope.plan.declaration);
-        let result = self.body(
+        let child_scope = Scope {
+            plan,
+            instance,
+            env: Environment {
+                paths: &paths,
+                constants: &constants,
+            },
+            handlers: &handlers,
+        };
+        self.motion(tree, node, &child_scope, None)?;
+        self.appearance(
             tree,
             node,
-            &source.body,
-            &Scope {
-                plan,
-                instance,
-                env: Environment {
-                    paths: &paths,
-                    constants: &constants,
-                },
-                handlers: &handlers,
-            },
-        );
+            Some(&source.body),
+            &[],
+            &child_scope,
+            source.span,
+        )?;
+        let result = self.body(tree, node, &source.body, &child_scope);
         self.active.pop();
         result
     }
@@ -313,6 +361,121 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
+    pub fn appearance(
+        &self,
+        tree: &mut WidgetTree,
+        node: NodeId,
+        body: Option<&SurfaceBody>,
+        args: &[Expr],
+        scope: &Scope<'a, '_>,
+        span: Span,
+    ) -> Result<(), Failure> {
+        let named = args.iter().filter_map(|expr| match expr {
+            Expr::NamedArgument(name, expr) => Some((name.as_str(), expr.as_ref(), span)),
+            _ => None,
+        });
+        let properties =
+            body.into_iter()
+                .flat_map(|body| &body.items)
+                .filter_map(|item| match &item.node {
+                    SurfaceItem::Property(property) => {
+                        let [name] = property.path.as_slice() else {
+                            return None;
+                        };
+                        Some((name.as_str(), &property.value, item.span))
+                    }
+                    _ => None,
+                });
+        let mut appearance = Appearance::default();
+        let mut customized = false;
+        for (name, expr, span) in named
+            .chain(properties)
+            .filter(|(name, _, _)| is_appearance(name))
+        {
+            let value = self.token(expr, span)?;
+            match (name, value) {
+                ("color" | "background", Expr::Color(rgb)) => {
+                    let [_, r, g, b] = rgb.to_be_bytes();
+                    if name == "color" {
+                        appearance.color = Some([r, g, b, 255]);
+                    } else {
+                        appearance.background = Some([r, g, b, 255]);
+                    }
+                }
+                ("radius", Expr::Length(value, unit)) if unit == "px" => {
+                    appearance.radius = Some(pixels(*value)?);
+                }
+                ("font", Expr::Record(fields)) => {
+                    tree.typography.insert(
+                        node,
+                        necrosis_infer::TextStyle {
+                            base: fields.iter().cloned().collect(),
+                            appearances: BTreeMap::new(),
+                        },
+                    );
+                }
+                ("placeholder", value) => {
+                    let Some(super::PulseValue::Text(text)) = scope.env.constant(value) else {
+                        return Err("native placeholder expects a string constant".into());
+                    };
+                    appearance.placeholder = Some(text);
+                }
+                _ => return Err(format!("unsupported native appearance property {name}").into()),
+            }
+            customized = true;
+        }
+        if customized {
+            tree.appearance.insert(node, appearance);
+        }
+        Ok(())
+    }
+
+    pub fn motion(
+        &mut self,
+        tree: &mut WidgetTree,
+        node: NodeId,
+        scope: &Scope<'a, '_>,
+        owner: Option<usize>,
+    ) -> Result<(), Failure> {
+        let mut properties = BTreeMap::new();
+        for binding in scope.plan.motion().filter(|binding| binding.owner == owner) {
+            properties.insert(binding.property, binding);
+        }
+        for (kind, binding) in properties {
+            if kind == MotionProperty::Target {
+                let expr = ValueExpr::compile(&binding.value, scope.env, None)?;
+                self.effects
+                    .entry((scope.instance, binding.region))
+                    .or_default()
+                    .push(EffectBinding::Target(node, expr));
+                continue;
+            }
+            let value = self.token(&binding.value, binding.span)?;
+            let actor = tree.motion.nodes.entry(node).or_default();
+            match (kind, value) {
+                (MotionProperty::Spring, value) => actor.spring = duration(value)?,
+                (MotionProperty::Keyframes, value) => {
+                    let duration = duration(value)?;
+                    actor.reveal = Some((duration, Reveal::new(duration)?));
+                }
+                (MotionProperty::Stagger, value) => actor.stagger = duration(value)?,
+                (MotionProperty::Layout, value) => actor.layout = duration(value)?,
+                (MotionProperty::Sequence, Expr::Bool(value)) => actor.sequence = *value,
+                (MotionProperty::Distance, Expr::Length(value, unit)) if unit == "px" => {
+                    actor.distance = finite(*value)?;
+                }
+                (MotionProperty::Frequency, Expr::Float(value)) if (0.1..=30.0).contains(value) => {
+                    actor.frequency = finite(*value)?;
+                }
+                (MotionProperty::Damping, Expr::Float(value)) if (0.0..=10.0).contains(value) => {
+                    actor.damping = finite(*value)?;
+                }
+                _ => return Err(format!("unsupported native motion property {kind:?}").into()),
+            }
+        }
+        Ok(())
+    }
+
     fn property(
         &self,
         style: &mut LayoutStyle,
@@ -320,6 +483,9 @@ impl<'a> Lowering<'a> {
         expr: &Expr,
         span: Span,
     ) -> Result<(), Failure> {
+        if is_appearance(name) || MotionProperty::from_name(name).is_some() {
+            return Ok(());
+        }
         let value = self.token(expr, span)?;
         match (name, value) {
             ("width" | "height" | "padding" | "spacing", Expr::Length(value, unit))
@@ -399,6 +565,35 @@ impl<'a> Lowering<'a> {
             }
         }
         Err(format!("missing native token declaration {name}").into())
+    }
+}
+
+fn is_appearance(name: &str) -> bool {
+    matches!(
+        name,
+        "color" | "background" | "radius" | "font" | "placeholder"
+    )
+}
+
+fn duration(value: &Expr) -> Result<Duration, Failure> {
+    let Expr::Duration(value, unit) = value else {
+        return Err("expected a motion duration".into());
+    };
+    let seconds = match unit.as_str() {
+        "ms" => value / 1_000.0,
+        "s" => *value,
+        _ => return Err("unsupported motion duration unit".into()),
+    };
+    Ok(Duration::try_from_secs_f64(seconds)?)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn finite(value: f64) -> Result<f32, Failure> {
+    let value = value as f32;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err("native motion value is out of range".into())
     }
 }
 

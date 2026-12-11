@@ -269,3 +269,73 @@ fn replacement_preview_preserves_compatible_pulses_and_defaults_new_types() {
         Some(&PulseValue::Text("Edited".into()))
     );
 }
+
+#[test]
+fn checked_motion_uses_pulse_changes_to_retarget_and_reflow() {
+    use std::time::Duration;
+
+    use necrosis_ui_gpu::MotionPreference;
+
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        surface View(open: pulse[bool]) {
+            Column {
+                motion_layout: 240ms;
+                Button("Toggle", on_press: rite() { open = !open })
+                Text("Spring") {
+                    motion_spring: 560ms;
+                    motion_target: open;
+                }
+                when open {
+                    Text("Revealed") { motion_keyframes: 300ms; }
+                }
+                Text("Tail")
+            }
+        }
+        "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["motion"])]).unwrap();
+    let mut view = NativeProgram::lower(&checked, "View")
+        .unwrap()
+        .mount([("open", PulseValue::Bool(false))])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    let bounds = |view: &necrosis_ui_gpu::NativeSurface, label: &str| {
+        view.accessibility()
+            .nodes
+            .into_iter()
+            .find(|node| node.label.as_deref() == Some(label))
+            .and_then(|node| node.bounds)
+    };
+    view.render_at(VIEWPORT, &mut fonts, STYLE, Duration::ZERO)
+        .unwrap();
+    let original_tail = bounds(&view, "Tail").unwrap();
+    assert!(bounds(&view, "Revealed").is_none());
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    view.render_at(VIEWPORT, &mut fonts, STYLE, Duration::from_millis(10))
+        .unwrap();
+    assert_eq!(bounds(&view, "Tail"), Some(original_tail));
+    assert!(view.motion_active());
+    view.render_at(VIEWPORT, &mut fonts, STYLE, Duration::from_millis(90))
+        .unwrap();
+    let moving = bounds(&view, "Spring").unwrap();
+    assert!(moving.origin.x > 0.0);
+    view.dispatch(WidgetEvent::Key(WidgetKey::Enter)).unwrap();
+    view.render_at(VIEWPORT, &mut fonts, STYLE, Duration::from_millis(90))
+        .unwrap();
+    assert_eq!(bounds(&view, "Spring"), Some(moving));
+    assert!(bounds(&view, "Revealed").is_none());
+    view.set_motion_preference(MotionPreference::Reduced);
+    view.render_at(VIEWPORT, &mut fonts, STYLE, Duration::from_millis(90))
+        .unwrap();
+    assert!(!view.motion_active());
+    assert_eq!(bounds(&view, "Tail"), Some(original_tail));
+}

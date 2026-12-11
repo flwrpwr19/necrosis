@@ -11,7 +11,9 @@ use winit::{
     window::WindowBuilder,
 };
 
-use crate::{Presentation, TextStyle, TextSystem, WidgetEvent, WindowInput, WindowRenderer};
+use crate::{
+    MotionPreference, Presentation, TextStyle, TextSystem, WidgetEvent, WindowInput, WindowRenderer,
+};
 
 use super::{Failure, NativeSurface};
 
@@ -72,7 +74,7 @@ impl NativeSurface {
         let window = Arc::new(
             WindowBuilder::new()
                 .with_title(title)
-                .with_inner_size(LogicalSize::new(480, 300))
+                .with_inner_size(LogicalSize::new(640, 540))
                 .with_visible(!cfg!(target_os = "macos"))
                 .build(&events)?,
         );
@@ -132,11 +134,10 @@ impl NativeSurface {
                         .map(|status| {
                             #[cfg(target_os = "macos")]
                             bridge.update(&preview.surface, preview.revision);
-                            if status == Presentation::Retry {
+                            if status == Presentation::Retry || preview.surface.motion_active() {
                                 window.request_redraw();
-                            } else if announce_ready
-                                && matches!(status, Presentation::Presented { .. })
-                            {
+                            }
+                            if announce_ready && matches!(status, Presentation::Presented { .. }) {
                                 eprintln!("Native preview ready");
                                 announce_ready = false;
                             }
@@ -169,12 +170,13 @@ impl NativeSurface {
 
 impl<'style> Preview<'style> {
     fn new(
-        surface: NativeSurface,
+        mut surface: NativeSurface,
         fonts: TextSystem,
         style: TextStyle<'style>,
         window: &Arc<winit::window::Window>,
     ) -> Result<Self, Failure> {
         let renderer = pollster::block_on(WindowRenderer::new(Arc::clone(window)))?;
+        surface.set_motion_preference(motion_preference());
         Ok(Self {
             surface,
             fonts,
@@ -207,6 +209,7 @@ impl<'style> Preview<'style> {
         viewport: Size,
     ) -> Result<Presentation, Failure> {
         let reset = next.restore_pulses_from(&self.surface)?;
+        next.set_motion_preference(self.surface.preference);
         let frame = next
             .render(viewport, &mut self.fonts, self.style)?
             .ok_or("replacement did not produce a frame")?;
@@ -228,4 +231,23 @@ impl<'style> Preview<'style> {
         eprintln!("Native preview reloaded");
         Ok(status)
     }
+}
+
+fn motion_preference() -> MotionPreference {
+    if let Some(value) = std::env::var_os("NECROSIS_REDUCED_MOTION") {
+        return if value == "1" {
+            MotionPreference::Reduced
+        } else {
+            MotionPreference::Full
+        };
+    }
+    #[cfg(target_os = "macos")]
+    if std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .output()
+        .is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"1"))
+    {
+        return MotionPreference::Reduced;
+    }
+    MotionPreference::Full
 }

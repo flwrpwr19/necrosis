@@ -1607,3 +1607,23 @@ fn combined_preview_reports_a_busy_web_port_before_opening_a_window() {
         "{diagnostics}"
     );
 }
+
+#[cfg(feature = "native-preview")]
+#[test]
+fn native_preview_mounts_the_shared_motion_showcase() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = run(
+        &root,
+        &[
+            "preview",
+            "--native",
+            "demo/motion/showcase.nc",
+            "--surface",
+            "Showcase",
+            "--pulse",
+            "state.stage=1",
+            "--no-open",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+}

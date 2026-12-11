@@ -90,6 +90,8 @@ pub struct WidgetTree {
     layout: LayoutTree,
     widgets: HashMap<NodeId, Widget>,
     pub(crate) typography: HashMap<NodeId, necrosis_infer::TextStyle>,
+    pub(crate) appearance: HashMap<NodeId, Appearance>,
+    pub(crate) motion: crate::native_motion::Motion,
     input_labels: HashMap<NodeId, String>,
     engine: LayoutEngine,
     focus: Option<NodeId>,
@@ -109,6 +111,8 @@ impl WidgetTree {
             layout,
             widgets,
             typography: HashMap::new(),
+            appearance: HashMap::new(),
+            motion: crate::native_motion::Motion::default(),
             input_labels: HashMap::new(),
             engine: LayoutEngine::default(),
             focus: None,
@@ -117,6 +121,23 @@ impl WidgetTree {
             proposed_caret: None,
             offsets: HashMap::new(),
             geometry: Geometry::default(),
+        }
+    }
+
+    pub(crate) fn set_hidden(&mut self, node: NodeId, hidden: bool) {
+        self.layout.set_hidden(node, hidden);
+        if hidden {
+            let mut focus = self.focus;
+            while let Some(id) = focus {
+                if id == node {
+                    self.focus(None);
+                    break;
+                }
+                focus = self
+                    .layout
+                    .node(id)
+                    .and_then(necrosis_layout::LayoutNode::parent);
+            }
         }
     }
 
@@ -231,4 +252,12 @@ fn single_line(text: &str) -> String {
 fn contains(rect: Rect, point: Point) -> bool {
     let Point { x, y } = rect.origin;
     point.x >= x && point.x < x + rect.size.width && point.y >= y && point.y < y + rect.size.height
+}
+
+#[derive(Default)]
+pub(crate) struct Appearance {
+    pub(crate) color: Option<[u8; 4]>,
+    pub(crate) background: Option<[u8; 4]>,
+    pub(crate) radius: Option<f32>,
+    pub(crate) placeholder: Option<String>,
 }

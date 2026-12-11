@@ -1468,6 +1468,7 @@ dependencies = [
  "necrosis_diags",
  "necrosis_infer",
  "necrosis_layout",
+ "necrosis_motion",
  "necrosis_react",
  "necrosis_resolve",
  "necrosis_syntax",

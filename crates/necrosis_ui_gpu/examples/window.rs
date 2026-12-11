@@ -11,6 +11,7 @@ use winit::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
+    let startup = std::env::args().any(|arg| arg == "--startup");
     let events = EventLoop::new()?;
     events.set_control_flow(ControlFlow::Wait);
     let window = Arc::new(
@@ -37,6 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut first_frame = None;
     let mut resized = false;
     let mut smoke_complete = false;
+    let mut startup_complete = false;
     let mut failure = None;
     window.request_redraw();
     events.run(|event, target| {
@@ -51,6 +53,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 WindowEvent::RedrawRequested => match renderer.draw([23, 20, 19, 255], &paint) {
                     Ok(Presentation::Retry) => window.request_redraw(),
+                    Ok(Presentation::Presented { .. }) if startup => {
+                        eprintln!("Hello window ready");
+                        startup_complete = true;
+                        target.exit();
+                    }
                     Ok(Presentation::Presented { repainted }) if smoke => {
                         let size = window.inner_size();
                         if let Some(initial) = first_frame {
@@ -91,6 +98,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if smoke && !smoke_complete {
         return Err("window closed before the presentation smoke test completed".into());
+    }
+    if startup && !startup_complete {
+        return Err("window closed before its first submission".into());
     }
     Ok(())
 }

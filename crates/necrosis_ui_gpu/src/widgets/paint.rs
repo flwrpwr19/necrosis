@@ -83,31 +83,39 @@ impl WidgetTree {
         if reflow {
             self.engine.layout(&mut self.layout, viewport, &[])?;
         }
+        let mut motion = std::mem::take(&mut self.motion);
+        motion.begin_frame();
         let mut frame = Frame {
             tree: self,
+            motion: &mut motion,
             fonts,
             style,
             geometry: Geometry::default(),
         };
         let origin = Point::default();
-        let paint = frame.visit(
+        let mut paint = frame.visit(
             self.root(),
             origin,
             Rect {
                 origin,
                 size: viewport,
             },
-        )?;
-        self.geometry = frame.geometry;
+        );
+        if let Ok(paint) = &mut paint {
+            frame.motion.finish_frame(paint);
+            self.geometry = frame.geometry;
+        }
+        self.motion = motion;
         for region in &self.geometry.scrolls {
             self.offsets.insert(region.node, region.offset);
         }
-        Ok(paint)
+        paint
     }
 }
 
 struct Frame<'tree, 'style> {
     tree: &'tree WidgetTree,
+    motion: &'tree mut crate::native_motion::Motion,
     fonts: &'tree mut TextSystem,
     style: TextStyle<'style>,
     geometry: Geometry,
@@ -123,12 +131,19 @@ impl Frame<'_, '_> {
         let Some(node) = self.tree.layout.node(id) else {
             return Ok(Vec::new());
         };
+        if node.is_hidden() {
+            return Ok(Vec::new());
+        }
         let Some(measured) = node.layout() else {
             return Ok(Vec::new());
         };
         let mut bounds = measured.bounds;
         bounds.origin.x += parent.x;
         bounds.origin.y += parent.y;
+        let effect = self
+            .motion
+            .sample(id, node.parent(), bounds, measured.bounds.origin);
+        let bounds = effect.bounds;
         let visible = intersection(bounds, clip);
         let widget = &self.tree.widgets[&id];
         if let Some(visible) = visible {
@@ -138,7 +153,21 @@ impl Frame<'_, '_> {
             }
         }
         if let Some(content) = widget.content() {
-            return self.leaf(id, widget, content, bounds, node.style().padding);
+            let paint = self.leaf(id, widget, content, bounds, node.style().padding)?;
+            let paint = effect.paint(paint);
+            self.motion.capture(id, node.parent(), &paint);
+            return Ok(paint);
+        }
+        let appearance = self.tree.appearance.get(&id);
+        let mut paint = Vec::new();
+        if let Some(color) = appearance.and_then(|style| style.background) {
+            paint.push(Paint::Quad {
+                bounds,
+                color,
+                radius: appearance
+                    .and_then(|style| style.radius)
+                    .unwrap_or_default(),
+            });
         }
         if node.style().mode == LayoutMode::Scroll {
             let Some(visible) = visible else {
@@ -166,16 +195,20 @@ impl Frame<'_, '_> {
             for &child in node.children() {
                 children.extend(self.visit(child, origin, visible)?);
             }
-            return Ok(vec![Paint::Clip {
+            paint.push(Paint::Clip {
                 bounds,
                 radius: 0.0,
                 children,
-            }]);
+            });
+            let paint = effect.paint(paint);
+            self.motion.capture(id, node.parent(), &paint);
+            return Ok(paint);
         }
-        let mut paint = Vec::new();
         for &child in node.children() {
             paint.extend(self.visit(child, bounds.origin, clip)?);
         }
+        let paint = effect.paint(paint);
+        self.motion.capture(id, node.parent(), &paint);
         Ok(paint)
     }
 
@@ -193,28 +226,47 @@ impl Frame<'_, '_> {
         let active = self.tree.pressed == Some(id);
         let inner = inset(bounds, padding + if control { INSET } else { 0.0 });
         let (mut style, weight) = resolve_style(&self.tree.typography, id, self.style)?;
+        let appearance = self.tree.appearance.get(&id);
+        let mut parent = Some(id);
+        while let Some(node) = parent {
+            if let Some(color) = self
+                .tree
+                .appearance
+                .get(&node)
+                .and_then(|style| style.color)
+            {
+                style.color = color;
+                break;
+            }
+            parent = self
+                .tree
+                .layout
+                .node(node)
+                .and_then(necrosis_layout::LayoutNode::parent);
+        }
         if control && !widget.enabled() {
             style.color[3] /= 2;
         }
         let mut origin = inner.origin;
         let caret = if focused && input {
             let index = caret_boundary(content, self.tree.caret);
-            let prefix = self.fonts.shape_weighted(
-                &content[..index],
-                style,
-                weight,
-                Point::default(),
-                None,
-            )?;
-            origin.x -= (prefix.size.width - (inner.size.width - 1.0).max(0.0)).max(0.0);
-            Some(origin.x + prefix.size.width)
+            let x = self.fonts.single_line_caret(content, style, weight, index);
+            origin.x -= (x - (inner.size.width - 1.0).max(0.0)).max(0.0);
+            Some(origin.x + x)
         } else {
             None
         };
+        let shown = appearance
+            .and_then(|style| style.placeholder.as_deref())
+            .filter(|_| input && content.is_empty());
+        let mut text_style = style;
+        if shown.is_some() {
+            text_style.color[3] /= 2;
+        }
         let wrap = matches!(widget, Widget::Text(_)).then_some(inner.size.width);
         let mut children = self
             .fonts
-            .shape_weighted(content, style, weight, origin, wrap)?
+            .shape_weighted(shown.unwrap_or(content), text_style, weight, origin, wrap)?
             .paint;
         if let Some(x) = caret {
             children.push(Paint::Quad {
@@ -231,16 +283,29 @@ impl Frame<'_, '_> {
         }
 
         let mut paint = Vec::new();
-        if control {
+        let background = appearance.and_then(|style| style.background);
+        let radius = appearance
+            .and_then(|style| style.radius)
+            .unwrap_or(if control { 6.0 } else { 0.0 });
+        let mut fill = bounds;
+        if control && focused && background.is_some() {
+            paint.push(Paint::Quad {
+                bounds,
+                radius,
+                color: style.color,
+            });
+            fill = inset(bounds, if active { 3.0 } else { 2.0 });
+        }
+        if control || background.is_some() {
             let color = if focused {
                 [46, 71, 115, 255]
             } else {
                 [43, 47, 58, 255]
             };
-            let color = if active { [30, 45, 74, 255] } else { color };
+            let color = background.unwrap_or(if active { [30, 45, 74, 255] } else { color });
             paint.push(Paint::Quad {
-                bounds,
-                radius: 6.0,
+                bounds: fill,
+                radius,
                 color,
             });
         }

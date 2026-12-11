@@ -2,6 +2,7 @@
 
 mod atlas;
 mod mount;
+mod native_motion;
 mod raster;
 mod scene;
 mod shaping;
@@ -9,6 +10,7 @@ mod typography;
 mod widgets;
 
 pub use mount::{NativeFrame, NativeProgram, NativeSurface, PulseValue};
+pub use necrosis_motion::MotionPreference;
 pub use raster::{GlyphBitmap, GlyphFormat, RasterizedGlyph};
 pub use shaping::{ShapedText, TextError, TextStyle, TextSystem};
 pub use widgets::{

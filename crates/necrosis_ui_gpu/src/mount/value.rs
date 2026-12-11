@@ -232,10 +232,7 @@ impl Instruction {
         env: Environment<'_>,
         argument: Option<&str>,
     ) -> Result<Vec<Self>, Failure> {
-        if block.tail.is_some() {
-            return Err("native callback blocks must return void".into());
-        }
-        block
+        let mut instructions = block
             .stmts
             .iter()
             .map(|statement| match &statement.node {
@@ -252,7 +249,17 @@ impl Instruction {
                         .into(),
                 ),
             })
-            .collect()
+            .collect::<Result<Vec<_>, Failure>>()?;
+        match block.tail.as_deref().map(|tail| &tail.node) {
+            Some(Expr::Binary(BinOp::Assign, left, right)) => instructions.push(Self::Write(
+                cell(left, env.paths)?,
+                ValueExpr::compile(right, env, argument)?,
+            )),
+            Some(Expr::If(branch)) => instructions.push(Self::branch(branch, env, argument)?),
+            Some(_) => return Err("native callback blocks must return void".into()),
+            None => {}
+        }
+        Ok(instructions)
     }
 
     fn branch(

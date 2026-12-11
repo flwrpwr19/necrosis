@@ -105,6 +105,16 @@ On macOS, the preview exposes visible controls to VoiceOver. Add `label:` to eac
 input and run `necrosis autopsy --strict` to catch missing or blank labels.
 See the [VoiceOver smoke checklist](a11y.md).
 
+Run the motion showcase against both backends with the same source.
+
+```sh
+cargo run --locked -p necrosis_driver --features native-preview -- \
+  preview --native --web demo/motion/showcase.nc --surface Showcase
+```
+
+Native preview reads the macOS reduced-motion preference when it opens.
+Set `NECROSIS_REDUCED_MOTION=1` to exercise reduced motion in the native view.
+
 ### Preview both targets
 
 ```sh

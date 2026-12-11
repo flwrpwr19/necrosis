@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     error::Error,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use necrosis_check::Analysis;
@@ -13,8 +14,8 @@ use necrosis_resolve::Target;
 use necrosis_syntax::{SurfaceDecl, TissueDecl, TomeItem, Type};
 
 use crate::{
-    AccessibilityAction, AccessibilityTree, TextStyle, TextSystem, WidgetAction, WidgetEvent,
-    WidgetTree,
+    AccessibilityAction, AccessibilityTree, MotionPreference, TextStyle, TextSystem, WidgetAction,
+    WidgetEvent, WidgetTree,
 };
 
 mod lower;
@@ -143,10 +144,20 @@ impl<'a> NativeProgram<'a> {
         lowering.style_body(&self.source.body, &mut style)?;
         let mut tree = WidgetTree::new(style);
         let root = tree.root();
+        lowering.appearance(
+            &mut tree,
+            root,
+            Some(&self.source.body),
+            &[],
+            &scope,
+            self.source.span,
+        )?;
+        lowering.motion(&mut tree, root, &scope, None)?;
         lowering.body(&mut tree, root, &self.source.body, &scope)?;
         let Lowering {
             bindings,
             callbacks,
+            effects,
             runtime,
             ..
         } = lowering;
@@ -161,13 +172,16 @@ impl<'a> NativeProgram<'a> {
             tree,
             values,
             paths,
-            pending: bindings.keys().copied().collect(),
+            pending: bindings.keys().chain(effects.keys()).copied().collect(),
             bindings,
+            effects,
             callbacks,
             controlled,
             frame_style: None,
             dirty: true,
             viewport: None,
+            clock: Instant::now(),
+            preference: MotionPreference::Full,
         })
     }
     /// Mount preview pulses with zero, false, and empty-string defaults.
@@ -362,12 +376,20 @@ pub struct NativeSurface {
     values: BTreeMap<PulseId, PulseValue>,
     paths: HashMap<String, PulseId>,
     bindings: BTreeMap<RegionKey, Binding>,
+    effects: BTreeMap<RegionKey, Vec<EffectBinding>>,
     callbacks: HashMap<NodeId, Arc<Callback>>,
     pending: BTreeSet<RegionKey>,
     controlled: BTreeMap<PulseId, Vec<NodeId>>,
     frame_style: Option<(String, f32, f32, [u8; 4])>,
     dirty: bool,
     viewport: Option<Size>,
+    clock: Instant,
+    preference: MotionPreference,
+}
+
+enum EffectBinding {
+    Visible(NodeId, ValueExpr),
+    Target(NodeId, ValueExpr),
 }
 
 struct Binding {
@@ -508,19 +530,55 @@ impl NativeSurface {
         fonts: &mut TextSystem,
         style: TextStyle<'_>,
     ) -> Result<Option<NativeFrame>, Failure> {
+        self.render_at(viewport, fonts, style, self.clock.elapsed())
+    }
+
+    /// Set the animation preference for the next frame.
+    pub fn set_motion_preference(&mut self, preference: MotionPreference) {
+        if self.preference != preference {
+            self.preference = preference;
+            self.dirty = true;
+        }
+    }
+
+    #[must_use]
+    pub fn motion_active(&self) -> bool {
+        self.tree.motion.active
+    }
+
+    /// Refresh a frame at a supplied elapsed time for deterministic sampling.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors from widget bindings, layout, or text shaping.
+    pub fn render_at(
+        &mut self,
+        viewport: Size,
+        fonts: &mut TextSystem,
+        style: TextStyle<'_>,
+        elapsed: Duration,
+    ) -> Result<Option<NativeFrame>, Failure> {
+        self.tree.motion.time(elapsed, self.preference);
         let batch = self.runtime.flush();
         for (instance, update) in batch.instances() {
             for region in update.regions() {
                 let key = (instance, region);
-                if self.bindings.contains_key(&key) {
+                if self.bindings.contains_key(&key) || self.effects.contains_key(&key) {
                     self.pending.insert(key);
                 }
             }
         }
         let mut refreshed_widgets = 0;
         while let Some(key) = self.pending.first().copied() {
-            self.bindings[&key].apply(&mut self.tree, &self.values)?;
-            refreshed_widgets += 1;
+            if let Some(binding) = self.bindings.get(&key) {
+                binding.apply(&mut self.tree, &self.values)?;
+                refreshed_widgets += 1;
+            }
+            if let Some(effects) = self.effects.get(&key) {
+                for effect in effects {
+                    effect.apply(&mut self.tree, &self.values)?;
+                }
+            }
             self.dirty = true;
             self.pending.remove(&key);
         }
@@ -534,7 +592,11 @@ impl NativeSurface {
             .frame_style
             .as_ref()
             .map(|(family, size, height, color)| (family.as_str(), *size, *height, *color));
-        if !self.dirty && self.viewport == Some(viewport) && previous_style == Some(style_key) {
+        if !self.dirty
+            && !self.motion_active()
+            && self.viewport == Some(viewport)
+            && previous_style == Some(style_key)
+        {
             return Ok(None);
         }
         let paint = self.tree.frame(viewport, fonts, style)?;
@@ -550,6 +612,24 @@ impl NativeSurface {
             paint,
             refreshed_widgets,
         }))
+    }
+}
+
+impl EffectBinding {
+    fn apply(
+        &self,
+        tree: &mut WidgetTree,
+        values: &BTreeMap<PulseId, PulseValue>,
+    ) -> Result<(), Failure> {
+        let (Self::Visible(node, expr) | Self::Target(node, expr)) = self;
+        let PulseValue::Bool(value) = expr.evaluate(values, &BTreeMap::new(), None)? else {
+            return Err("native condition or motion target expects bool".into());
+        };
+        match self {
+            Self::Visible(..) => tree.set_hidden(*node, !value),
+            Self::Target(..) => tree.motion.target(*node, value)?,
+        }
+        Ok(())
     }
 }
 
