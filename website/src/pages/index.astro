@@ -2,22 +2,38 @@
 import Site from '../layouts/Site.astro';
 import Sample from '../components/Sample.astro';
 import Performance from '../components/Performance.astro';
+import vault from '../../assets/containment-vault.webp';
+import specimen from '../../assets/necrosis-specimen.png';
 import hello from '../examples/hello.nc?raw';
 import { sitePath } from '../lib/paths';
 import { currentPhase, latestRelease } from '../lib/roadmap';
 
 const docs = sitePath('docs/specification.html');
+const roadmap = sitePath('docs/roadmap.html');
 ---
 <Site title="Necrosis">
-  <section class="hero wrap">
-    <h1>Necrosis</h1>
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Necrosis</h1>
+      <p class="hero-description">A systems language for native desktop apps and websites.</p>
+      <p class="hero-detail">Checked ownership and reactive UI in one language.</p>
+      <div class="hero-actions">
+        <a class="pixel-button" href={docs + '#run-your-first-program'}>Get started <span aria-hidden="true">↗</span></a>
+        <a class="hero-example" href="#example">See an example <span aria-hidden="true">↓</span></a>
+      </div>
+      {latestRelease && <a class="hero-release" href={roadmap}><i aria-hidden="true"></i><span>Latest release <code>{latestRelease}</code></span></a>}
+    </div>
+    <figure class="hero-stage" data-specimen-stage>
+      <img class="vault-art" src={vault.src} width={vault.width} height={vault.height} fetchpriority="high" alt="" />
+      <img class="specimen-sprite" src={specimen.src} width={specimen.width} height={specimen.height} alt="A single-eyed pixel creature floating in a containment chamber" />
+      <button class="sprite-control" type="button" data-sprite-control hidden>Pause animation</button>
+    </figure>
   </section>
 
   <section class="example wrap" id="example" aria-labelledby="language-title">
     <div class="language-section">
       <div class="language-overview">
         <div class="example-title"><h2 id="language-title">Language</h2></div>
-        <p class="language-description">A programming language for native desktop apps and websites.</p>
         <dl class="language-summary">
           <div><dt>Type system</dt><dd>Static types, ownership, and checked borrows.</dd></div>
           <div><dt>Native compiler</dt><dd>Build, run, and test <code>.nc</code> on macOS ARM64 and Linux x64.</dd></div>
@@ -40,3 +56,15 @@ const docs = sitePath('docs/specification.html');
 
   <Performance />
 </Site>
+
+<script>
+  const stage = document.querySelector<HTMLElement>('[data-specimen-stage]');
+  const control = stage?.querySelector<HTMLButtonElement>('[data-sprite-control]');
+  if (stage && control) {
+    control.hidden = false;
+    control.addEventListener('click', () => {
+      const paused = stage.toggleAttribute('data-paused');
+      control.textContent = paused ? 'Play animation' : 'Pause animation';
+    });
+  }
+</script>

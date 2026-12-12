@@ -1,6 +1,6 @@
 ---
 import '../styles/site.css';
-import logo from '../../assets/biopsy-icon.png';
+import logo from '../../assets/necrosis-specimen.png';
 import { sitePath } from '../lib/paths';
 
 const { title, current = '' } = Astro.props;
@@ -10,7 +10,7 @@ const { title, current = '' } = Astro.props;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#151412" />
+    <meta name="theme-color" content="#100e16" />
     <meta name="description" content="Necrosis is a statically typed programming language for desktop apps and websites." />
     <title>{title}</title>
     <link rel="icon" href={logo.src} type="image/png" />
@@ -20,11 +20,12 @@ const { title, current = '' } = Astro.props;
     <header class="masthead">
       <div class="wrap bar">
         <a class="brand" href={sitePath()} aria-label="Necrosis home">
-          Necrosis
+          <img src={logo.src} width="32" height="32" alt="" /> Necrosis
         </a>
         <nav aria-label="Main navigation">
           <a href={sitePath('docs/specification.html')} aria-current={current === 'docs' ? 'page' : undefined}>Docs</a>
           <a href={sitePath('docs/roadmap.html')} aria-current={current === 'roadmap' ? 'page' : undefined}>Roadmap</a>
+          <a href="https://github.com/flwrpwr19/necrosis">GitHub</a>
         </nav>
       </div>
     </header>

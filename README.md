@@ -1,4 +1,4 @@
-<img src="docs/assets/necrosis-geist.jpg" alt="necrosis" width="100%">
+<img src="docs/assets/necrosis-pixel-banner.png" alt="Necrosis in pixel lettering alongside a single-eyed specimen" width="100%">
 
 # Necrosis
 

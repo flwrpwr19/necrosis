@@ -27,4 +27,13 @@ The command prints JSON in the format used by `src/lib/native-benchmark.json`. I
 
 ## Image sources
 
+The homepage, favicon, and repository banner use the Necrosis specimen mark. Its
+transparent sprite is in `assets/necrosis-specimen.png`, and the containment
+chamber is in `assets/containment-vault.webp`. The website uses stepped motion
+for the sprite and follows the system's reduced-motion preference.
+
+Pixelify Sans is the display face. Geist Mono is used for reading and code.
+Their licenses are in `assets/pixelify-license.txt` and
+`assets/geist-license.txt`.
+
 The local asset archive contains resized copies of [TheadoreTwombly's photograph of the former Georgian SSR Ministry of Highway Construction](https://commons.wikimedia.org/wiki/File:Bank-of-georgia-headquarter.jpg) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and [Wellcome Collection's hand radiograph](https://commons.wikimedia.org/wiki/File:X-ray_photograph_of_the_hand._Wellcome_M0019298.jpg) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
