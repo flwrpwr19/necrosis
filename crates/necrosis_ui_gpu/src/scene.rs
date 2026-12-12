@@ -405,25 +405,27 @@ mod tests {
 
     use super::*;
 
+    fn bounds(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect {
+            origin: Point { x, y },
+            size: Size { width, height },
+        }
+    }
+
+    fn quad(bounds: Rect, color: [u8; 4]) -> Paint {
+        Paint::Quad {
+            bounds,
+            radius: 0.0,
+            color,
+        }
+    }
+
+    fn render_list(paint: &[Paint]) -> Scene {
+        Scene::new((256, 128), 1.0, [0; 4], paint, None).unwrap()
+    }
+
     fn scene(x: f32) -> Scene {
-        Scene::new(
-            (256, 128),
-            1.0,
-            [0; 4],
-            &[Paint::Quad {
-                bounds: Rect {
-                    origin: Point { x, y: 2.0 },
-                    size: Size {
-                        width: 8.0,
-                        height: 8.0,
-                    },
-                },
-                radius: 0.0,
-                color: [255; 4],
-            }],
-            None,
-        )
-        .unwrap()
+        render_list(&[quad(bounds(x, 2.0, 8.0, 8.0), [255; 4])])
     }
 
     #[test]
@@ -432,5 +434,155 @@ mod tests {
             scene(130.0).damage_from(&scene(2.0)),
             Damage::Tiles(vec![[0, 0, 64, 64], [128, 0, 64, 64],])
         );
+    }
+
+    #[test]
+    fn identical_paint_keeps_all_tiles_clean() {
+        assert_eq!(scene(2.0).damage_from(&scene(2.0)), Damage::Tiles(vec![]));
+    }
+
+    #[test]
+    fn color_change_dirties_only_the_quad_tile() {
+        let changed = render_list(&[quad(bounds(2.0, 2.0, 8.0, 8.0), [255, 0, 0, 255])]);
+        assert_eq!(
+            changed.damage_from(&scene(2.0)),
+            Damage::Tiles(vec![[0, 0, 64, 64]])
+        );
+    }
+
+    #[test]
+    fn removing_the_last_quad_invalidates_its_old_pixels() {
+        let paint = [quad(bounds(2.0, 66.0, 8.0, 8.0), [255; 4])];
+        assert_eq!(
+            render_list(&[]).damage_from(&render_list(&paint)),
+            Damage::Tiles(vec![[0, 64, 64, 64]])
+        );
+    }
+
+    #[test]
+    fn moving_a_quad_between_offscreen_positions_keeps_the_target_clean() {
+        assert_eq!(
+            scene(256.0).damage_from(&scene(-8.0)),
+            Damage::Tiles(vec![])
+        );
+    }
+
+    #[test]
+    fn crossing_the_left_edge_invalidates_only_visible_tiles() {
+        assert_eq!(
+            scene(-4.0).damage_from(&scene(-8.0)),
+            Damage::Tiles(vec![[0, 0, 64, 64]])
+        );
+    }
+
+    #[test]
+    fn a_zero_width_quad_has_no_blur_damage() {
+        let empty = render_list(&[Paint::BlurredQuad {
+            bounds: bounds(64.0, 64.0, 0.0, 8.0),
+            radius: 0.0,
+            blur: 8.0,
+            color: [255; 4],
+        }]);
+        assert_eq!(empty.damage_from(&render_list(&[])), Damage::Tiles(vec![]));
+    }
+
+    #[test]
+    fn blur_at_a_tile_corner_dirties_all_four_neighbors() {
+        let blurred = render_list(&[Paint::BlurredQuad {
+            bounds: bounds(66.0, 66.0, 8.0, 8.0),
+            radius: 2.0,
+            blur: 4.0,
+            color: [255; 4],
+        }]);
+        assert_eq!(
+            blurred.damage_from(&render_list(&[])),
+            Damage::Tiles(vec![
+                [0, 0, 64, 64],
+                [0, 64, 64, 64],
+                [64, 0, 64, 64],
+                [64, 64, 64, 64],
+            ])
+        );
+    }
+
+    #[test]
+    fn edge_tile_scissor_ends_at_the_actual_target_extent() {
+        let extent = (131, 65);
+        let old = Scene::new(extent, 1.0, [0; 4], &[], None).unwrap();
+        let paint = [quad(bounds(129.0, 64.0, 12.0, 12.0), [255; 4])];
+        let new = Scene::new(extent, 1.0, [0; 4], &paint, None).unwrap();
+        assert_eq!(new.damage_from(&old), Damage::Tiles(vec![[128, 64, 3, 1]]));
+    }
+
+    #[test]
+    fn a_change_touching_every_tile_uses_a_full_repaint() {
+        let paint = [quad(bounds(0.0, 0.0, 256.0, 128.0), [255; 4])];
+        assert_eq!(
+            render_list(&paint).damage_from(&render_list(&[])),
+            Damage::Full
+        );
+    }
+
+    #[test]
+    fn target_resize_invalidates_even_an_empty_scene() {
+        let resized = Scene::new((256, 129), 1.0, [0; 4], &[], None).unwrap();
+        assert_eq!(resized.damage_from(&render_list(&[])), Damage::Full);
+    }
+
+    #[test]
+    fn clear_color_change_invalidates_the_entire_target() {
+        let changed = Scene::new((256, 128), 1.0, [0, 0, 0, 255], &[], None).unwrap();
+        assert_eq!(changed.damage_from(&render_list(&[])), Damage::Full);
+    }
+
+    #[test]
+    fn moving_an_ancestor_clip_invalidates_unchanged_children() {
+        let clipped = |width| {
+            render_list(&[Paint::Clip {
+                bounds: bounds(0.0, 0.0, width, 100.0),
+                radius: 0.0,
+                children: vec![Paint::Clip {
+                    bounds: bounds(8.0, 8.0, 100.0, 100.0),
+                    radius: 0.0,
+                    children: vec![quad(bounds(8.0, 8.0, 80.0, 80.0), [255; 4])],
+                }],
+            }])
+        };
+        assert_eq!(clipped(32.0).damage_from(&clipped(64.0)), Damage::Full);
+    }
+
+    #[test]
+    fn a_dpi_change_uses_old_and_new_physical_coverage() {
+        let paint = [quad(bounds(40.0, 2.0, 8.0, 8.0), [255; 4])];
+        let hidpi = Scene::new((256, 128), 2.0, [0; 4], &paint, None).unwrap();
+        assert_eq!(
+            hidpi.damage_from(&render_list(&paint)),
+            Damage::Tiles(vec![[0, 0, 64, 64], [64, 0, 64, 64]])
+        );
+    }
+
+    #[test]
+    fn scaled_geometry_must_remain_finite() {
+        let paint = [quad(bounds(f32::MAX, 2.0, 8.0, 8.0), [255; 4])];
+        assert_eq!(
+            Scene::new((256, 128), 2.0, [0; 4], &paint, None),
+            Err(RenderError::InvalidGeometry)
+        );
+    }
+
+    #[test]
+    fn a_degenerate_gradient_has_the_same_coverage_and_color_as_its_end_stop() {
+        let bounds = bounds(2.0, 2.0, 8.0, 8.0);
+        let point = Point { x: 2.0, y: 2.0 };
+        let end_color = [0, 0, 255, 128];
+        let gradient = render_list(&[Paint::GradientQuad {
+            bounds,
+            radius: 0.0,
+            start: point,
+            end: point,
+            start_color: [255, 0, 0, 255],
+            end_color,
+        }]);
+        assert_eq!(gradient, render_list(&[quad(bounds, end_color)]));
     }
 }

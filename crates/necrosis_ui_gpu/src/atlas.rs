@@ -242,17 +242,18 @@ fn identity(bitmap: &Arc<GlyphBitmap>) -> usize {
 mod tests {
     use super::*;
 
+    fn mask(width: u32, height: u32) -> Arc<GlyphBitmap> {
+        Arc::new(GlyphBitmap {
+            width,
+            height,
+            format: GlyphFormat::Mask,
+            pixels: vec![255; usize::try_from(width * height).unwrap()],
+        })
+    }
+
     #[test]
     fn reuses_resident_masks_and_evicts_the_least_recently_used() {
-        let square = || {
-            Arc::new(GlyphBitmap {
-                width: 2,
-                height: 2,
-                format: GlyphFormat::Mask,
-                pixels: vec![255; 4],
-            })
-        };
-        let glyphs: [_; 5] = std::array::from_fn(|_| square());
+        let glyphs: [_; 5] = std::array::from_fn(|_| mask(2, 2));
         let mut cache = Residency::new(4);
         let first = cache
             .prepare(&[&glyphs[0], &glyphs[1], &glyphs[2], &glyphs[3]])
@@ -279,18 +280,11 @@ mod tests {
             .uploads
             .is_empty());
     }
+
     #[test]
     fn grows_atlas_and_reuploads_resident_glyphs() {
-        let bitmap = |width| {
-            Arc::new(GlyphBitmap {
-                width,
-                height: 1,
-                format: GlyphFormat::Mask,
-                pixels: vec![255; usize::try_from(width).unwrap()],
-            })
-        };
-        let narrow = bitmap(4);
-        let wide = bitmap(INITIAL_SIDE + 1);
+        let narrow = mask(4, 1);
+        let wide = mask(INITIAL_SIDE + 1, 1);
         let mut cache = Residency::new(INITIAL_SIDE * 2);
         cache.prepare(&[&narrow]).unwrap();
 
@@ -301,5 +295,130 @@ mod tests {
         let reused = cache.prepare(&[&wide, &narrow]).unwrap();
         assert_eq!(reused.slots, [0, INITIAL_SIDE + 1]);
         assert!(reused.uploads.is_empty());
+    }
+
+    #[test]
+    fn cold_atlas_uploads_a_repeated_bitmap_once() {
+        let glyph = mask(4, 4);
+        let mut cache = Residency::new(4);
+        let update = cache.prepare(&[&glyph, &glyph, &glyph]).unwrap();
+        assert_eq!(update.slots, [0, 0, 0]);
+        assert_eq!(update.uploads.len(), 1);
+        assert!(Arc::ptr_eq(&update.uploads[0].0, &glyph));
+    }
+
+    #[test]
+    fn scene_order_changes_slot_order_without_reuploading() {
+        let a = mask(2, 1);
+        let b = mask(3, 1);
+        let mut cache = Residency::new(8);
+        let old = cache.prepare(&[&a, &b]).unwrap();
+        let new = cache.prepare(&[&b, &a, &b]).unwrap();
+        assert_eq!(new.slots, [old.slots[1], old.slots[0], old.slots[1]]);
+        assert!(new.uploads.is_empty());
+    }
+
+    #[test]
+    fn a_resident_and_new_glyph_can_share_a_single_update() {
+        let resident = mask(1, 1);
+        let fresh = mask(1, 1);
+        let mut cache = Residency::new(4);
+        let old = cache.prepare(&[&resident]).unwrap();
+        let new = cache.prepare(&[&fresh, &resident, &fresh]).unwrap();
+        assert_eq!(new.uploads.len(), 1);
+        assert!(Arc::ptr_eq(&new.uploads[0].0, &fresh));
+        assert_ne!(new.slots[0], old.slots[0]);
+        assert_eq!(new.slots, [new.slots[0], old.slots[0], new.slots[0]]);
+    }
+
+    #[test]
+    fn an_empty_frame_keeps_live_bitmap_residency() {
+        let glyph = mask(4, 4);
+        let mut cache = Residency::new(4);
+        let old = cache.prepare(&[&glyph]).unwrap();
+        let empty = cache.prepare(&[]).unwrap();
+        assert!(empty.slots.is_empty());
+        assert!(empty.uploads.is_empty());
+        let new = cache.prepare(&[&glyph]).unwrap();
+        assert_eq!(new.slots, old.slots);
+        assert!(new.uploads.is_empty());
+    }
+
+    #[test]
+    fn shelf_wraps_below_the_tallest_bitmap_in_the_previous_row() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.place(&mask(3, 4), 8), Some(0));
+        assert_eq!(shelf.place(&mask(5, 2), 8), Some(3));
+        assert_eq!(shelf.place(&mask(8, 4), 8), Some(4 << 16));
+        assert_eq!(shelf.place(&mask(1, 1), 8), None);
+    }
+
+    #[test]
+    fn a_failed_wrap_leaves_space_for_the_next_bitmap() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.place(&mask(3, 4), 4), Some(0));
+        assert_eq!(shelf.place(&mask(2, 1), 4), None);
+        assert_eq!(shelf.place(&mask(1, 4), 4), Some(3));
+    }
+
+    #[test]
+    fn an_atlas_caps_growth_at_the_device_limit() {
+        let limit = INITIAL_SIDE + 1;
+        let mut cache = Residency::new(limit);
+        let glyph = mask(limit, 1);
+        assert_eq!(cache.prepare(&[&glyph]).unwrap().slots, [0]);
+        assert_eq!(cache.side, limit);
+        assert!(matches!(
+            cache.prepare(&[&mask(limit + 1, 1)]),
+            Err(RenderError::DeviceLimit)
+        ));
+        assert!(cache.prepare(&[&glyph]).unwrap().uploads.is_empty());
+    }
+
+    #[test]
+    fn repacking_discards_bitmaps_whose_pixels_are_no_longer_owned() {
+        let mut cache = Residency::new(4);
+        let old = mask(4, 4);
+        let retired = Arc::downgrade(&old);
+        cache.prepare(&[&old]).unwrap();
+        drop(old);
+        assert!(retired.upgrade().is_none());
+
+        let fresh = mask(2, 2);
+        let update = cache.prepare(&[&fresh]).unwrap();
+        assert_eq!(update.slots, [0]);
+        assert_eq!(update.uploads.len(), 1);
+        assert!(Arc::ptr_eq(&update.uploads[0].0, &fresh));
+        assert_eq!(cache.entries.len(), 1);
+    }
+
+    #[test]
+    fn repacking_reserves_room_for_active_glyphs_before_recent_glyphs() {
+        let mut cache = Residency::new(4);
+        let large = mask(4, 3);
+        let small = mask(4, 1);
+        cache.prepare(&[&large, &small]).unwrap();
+        cache.prepare(&[&large]).unwrap();
+
+        let fresh = mask(4, 2);
+        let update = cache.prepare(&[&small, &fresh]).unwrap();
+        assert_eq!(update.slots, [0, 1 << 16]);
+        assert_eq!(update.uploads.len(), 2);
+        assert!(!cache.entries.contains(&identity(&large)));
+    }
+
+    #[test]
+    fn the_residency_cap_keeps_the_last_used_entries() {
+        let glyphs = (0..=MAX_RESIDENT_ENTRIES)
+            .map(|_| mask(1, 1))
+            .collect::<Vec<_>>();
+        let mut cache = Residency::new(INITIAL_SIDE);
+        let requested = glyphs.iter().collect::<Vec<_>>();
+        let update = cache.prepare(&requested).unwrap();
+        assert_eq!(update.slots.len(), glyphs.len());
+        assert_eq!(update.uploads.len(), glyphs.len());
+        assert_eq!(cache.entries.len(), MAX_RESIDENT_ENTRIES);
+        assert!(!cache.entries.contains(&identity(&glyphs[0])));
+        assert!(cache.entries.contains(&identity(glyphs.last().unwrap())));
     }
 }
