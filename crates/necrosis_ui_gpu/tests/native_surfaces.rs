@@ -497,3 +497,198 @@ fn native_seeds_resolve_same_named_nested_fields_by_tissue() {
         Some(&PulseValue::Text("Grace".into()))
     );
 }
+
+const SEED_SURFACE: &str = r#"
+    tissue Model { count: pulse[int], ready: pulse[bool], label: pulse[str], fixed: int, }
+    surface View(model: Model, extra: pulse[int]) { Text("{model.count}") }
+"#;
+
+fn check_surface(source: &str) -> necrosis_check::Analysis {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(file, source);
+    necrosis_check::analyze(&mut db, &[Module::new(file, ["regression"])]).unwrap()
+}
+
+#[test]
+fn preview_supplies_defaults_for_all_supported_pulse_kinds() {
+    let checked = check_surface(SEED_SURFACE);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let view = program.mount_preview([], true).unwrap();
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(0)));
+    assert_eq!(view.pulse("model.ready"), Some(&PulseValue::Bool(false)));
+    assert_eq!(
+        view.pulse("model.label"),
+        Some(&PulseValue::Text(String::new()))
+    );
+}
+
+#[test]
+fn explicit_preview_seeds_override_defaults_independently() {
+    let checked = check_surface(SEED_SURFACE);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let view = program
+        .mount_preview(
+            [
+                ("model.ready", PulseValue::Bool(true)),
+                ("model.label", PulseValue::Text("seed".into())),
+            ],
+            true,
+        )
+        .unwrap();
+    assert_eq!(view.pulse("model.ready"), Some(&PulseValue::Bool(true)));
+    assert_eq!(
+        view.pulse("model.label"),
+        Some(&PulseValue::Text("seed".into()))
+    );
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(0)));
+}
+
+macro_rules! invalid_seeds {
+    ($($name:ident => $mount:ident($($arg:expr),+), $message:literal;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let checked = check_surface(SEED_SURFACE);
+                let program = NativeProgram::lower(&checked, "View").unwrap();
+                let error = program.$mount($($arg),+).err().expect("seed should be rejected");
+                assert!(error.to_string().contains($message), "{error}");
+            }
+        )*
+    };
+}
+
+invalid_seeds! {
+    strict_preview_rejects_removed_field => mount_preview([("model.old", PulseValue::Int(1))], true), "model.old";
+    strict_preview_rejects_changed_payload_kind => mount_preview([("model.ready", PulseValue::Int(1))], true), "model.ready";
+    lenient_preview_rejects_duplicate_explicit_seed => mount_preview([("model.old", PulseValue::Int(1)), ("model.old", PulseValue::Int(2))], false), "duplicate native pulse seed";
+    explicit_mount_rejects_duplicate_valid_path => mount([("model.count", PulseValue::Int(1)), ("model.count", PulseValue::Int(2))]), "duplicate native pulse path";
+    explicit_mount_rejects_unknown_root => mount([("unknown.count", PulseValue::Int(1))]), "unknown native pulse root";
+    explicit_mount_rejects_an_empty_path_component => mount([("model..count", PulseValue::Int(1))]), "invalid or duplicate native pulse path";
+    explicit_mount_rejects_a_nonpulse_tissue_field => mount([("model.fixed", PulseValue::Int(1))]), "no native pulse";
+}
+
+#[test]
+fn lenient_preview_ignores_removed_field_and_keeps_valid_seed() {
+    let checked = check_surface(SEED_SURFACE);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let view = program
+        .mount_preview(
+            [
+                ("model.old", PulseValue::Int(9)),
+                ("model.count", PulseValue::Int(4)),
+            ],
+            false,
+        )
+        .unwrap();
+    assert_eq!(view.pulse("model.old"), None);
+    assert_eq!(view.pulse("model.count"), Some(&PulseValue::Int(4)));
+}
+
+#[test]
+fn lenient_preview_falls_back_to_default_after_a_type_change() {
+    let checked = check_surface(SEED_SURFACE);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let view = program
+        .mount_preview([("model.ready", PulseValue::Int(9))], false)
+        .unwrap();
+    assert_eq!(view.pulse("model.ready"), Some(&PulseValue::Bool(false)));
+}
+
+#[test]
+fn top_level_pulse_rejects_wrong_kind_without_losing_its_value() {
+    let checked = check_surface(SEED_SURFACE);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount_preview([("extra", PulseValue::Int(8))], true)
+        .unwrap();
+    assert!(view.set_pulse("extra", PulseValue::Bool(true)).is_err());
+    assert_eq!(view.pulse("extra"), Some(&PulseValue::Int(8)));
+    view.set_pulse("extra", PulseValue::Int(9)).unwrap();
+    assert_eq!(view.pulse("extra"), Some(&PulseValue::Int(9)));
+}
+
+fn run_callback(body: &str, left: i64, right: i64) -> (necrosis_ui_gpu::NativeSurface, bool) {
+    let source = format!(
+        r#"
+        surface View(left: pulse[int], right: pulse[int], result: pulse[int], marker: pulse[int]) {{
+            Button("Run", on_press: rite() {{ {body} }})
+        }}
+    "#
+    );
+    let checked = check_surface(&source);
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount_preview(
+            [
+                ("left", PulseValue::Int(left)),
+                ("right", PulseValue::Int(right)),
+            ],
+            true,
+        )
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap();
+    view.dispatch(WidgetEvent::Key(WidgetKey::Tab { reverse: false }))
+        .unwrap();
+    let outcome = view.dispatch(WidgetEvent::Key(WidgetKey::Enter));
+    if let Err(error) = &outcome {
+        assert!(
+            error.to_string().contains("native integer arithmetic"),
+            "{error}"
+        );
+    }
+    (view, outcome.is_ok())
+}
+
+macro_rules! callback_arithmetic_failures {
+    ($($name:ident => $expr:literal, $left:expr, $right:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let body = concat!("marker = 1; result = ", $expr, ";");
+                let (view, success) = run_callback(body, $left, $right);
+                assert!(!success);
+                assert_eq!(view.pulse("marker"), Some(&PulseValue::Int(0)));
+                assert_eq!(view.pulse("result"), Some(&PulseValue::Int(0)));
+            }
+        )*
+    };
+}
+
+callback_arithmetic_failures! {
+    division_by_zero_rolls_back_callback => "left / right", 7, 0;
+    remainder_by_zero_rolls_back_callback => "left % right", 7, 0;
+    minimum_integer_negation_rolls_back_callback => "-left", i64::MIN, 0;
+    multiplication_overflow_rolls_back_callback => "left * right", i64::MAX, 2;
+    minimum_integer_divided_by_negative_one_rolls_back_callback => "left / right", i64::MIN, -1;
+}
+
+#[test]
+fn false_and_skips_a_failing_right_operand() {
+    let (view, success) = run_callback("if left == 0 && left / right > 0 { marker = 1; }", 1, 0);
+    assert!(success);
+    assert_eq!(view.pulse("marker"), Some(&PulseValue::Int(0)));
+}
+
+#[test]
+fn true_or_skips_a_failing_right_operand() {
+    let (view, success) = run_callback("if left == 1 || left / right > 0 { marker = 1; }", 1, 0);
+    assert!(success);
+    assert_eq!(view.pulse("marker"), Some(&PulseValue::Int(1)));
+}
+
+#[test]
+fn callback_branches_read_staged_writes_before_commit() {
+    let (view, success) = run_callback(
+        "marker = left; if marker > 0 { result = marker + right; }",
+        3,
+        4,
+    );
+    assert!(success);
+    assert_eq!(view.pulse("marker"), Some(&PulseValue::Int(3)));
+    assert_eq!(view.pulse("result"), Some(&PulseValue::Int(7)));
+}

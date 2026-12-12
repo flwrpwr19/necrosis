@@ -240,7 +240,7 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [ ] **5.11 Gate.** Tag `v0.3.0-native-ui` after native UI and motion parity. Measure the showcase on integrated GPU hardware and record the results in `docs/perf/phase5.md`.
   - The M5 Pro run recorded 119.958 submissions/s and 8.623 ms p95 through submission. Submitting the first frame on resume lowered median hello-window startup from 160.321 to 110.207 ms in an interleaved comparison. The 8 ms and 16 ms budgets remain unmet. Reference MacBook Air results, input-to-pixels measurement, the test-count gate, and a manual VoiceOver pass remain open. [Phase 5 performance record](docs/perf/phase5.md)
   - Combining the retained paint and presentation submissions kept cadence near 120 submissions/s on the M5 Pro. Across three runs, frame p95 was 8.565–8.648 ms. Physical input-to-pixels timing remains open.
-  - Phase 5 has added 147 of the 250 tests required for release. The latest batch adds 50 cases covering layout, motion, keyboard and pointer input, and accessible widget behavior.
+  - Phase 5 has added 172 of the 250 tests required for release. The latest batch adds 25 cases covering pulse initialization, callback transactions, and glyph rasterization.
 
 **Acceptance gates:** 120 fps + < 8 ms p95 + < 16 ms cold start on target hardware (M-series iGPU); ≥ 250 new tests; headless goldens green in CI; a11y smoke pass.
 

@@ -200,3 +200,45 @@ fn shapes_a_checked_typography_token_with_appearance_overrides() {
         .unwrap();
     assert_eq!(image.bitmap.format, necrosis_ui_gpu::GlyphFormat::Color);
 }
+
+fn raster_input() -> (TextSystem, necrosis_layout::FontId, Glyph) {
+    let mut fonts = TextSystem::from_fonts("en", [FONT.to_vec()]);
+    let shaped = fonts.shape("A", STYLE, Point::default(), None).unwrap();
+    let [Paint::GlyphRun { font, glyphs, .. }] = shaped.paint.as_slice() else {
+        panic!("expected a single glyph run");
+    };
+    (fonts, *font, glyphs[0])
+}
+
+macro_rules! invalid_raster_geometry {
+    ($($name:ident => $size:literal, $scale:expr, $origin:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let (mut fonts, font, mut glyph) = raster_input();
+                glyph.baseline = $origin;
+                assert!(matches!(
+                    fonts.rasterize(font, $size, glyph, $scale),
+                    Err(TextError::InvalidGeometry),
+                ));
+            }
+        )*
+    }
+}
+
+invalid_raster_geometry! {
+    raster_rejects_negative_device_scale => 16.0, -1.0, Point::default();
+    raster_rejects_a_device_scaled_size_above_the_limit => 1025.0, 2.0, Point::default();
+    raster_rejects_an_infinite_vertical_position => 16.0, 1.0, Point { x: 0.0, y: f32::INFINITY };
+    raster_rejects_a_position_outside_the_device_coordinate_range => 16.0, 2.0, Point { x: 2_147_483_648.0, y: 0.0 };
+}
+
+#[test]
+fn raster_rejects_an_index_outside_the_font_glyph_range() {
+    let (mut fonts, font, mut glyph) = raster_input();
+    glyph.index = u32::from(u16::MAX) + 1;
+    assert!(matches!(
+        fonts.rasterize(font, STYLE.font_size, glyph, 1.0),
+        Err(TextError::InvalidGlyph),
+    ));
+}
