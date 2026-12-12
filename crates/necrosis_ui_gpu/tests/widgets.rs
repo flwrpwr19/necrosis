@@ -547,3 +547,240 @@ fn accessibility_clips_visible_bounds_and_omits_offscreen_children() {
     );
     assert!(snapshot.nodes.iter().all(|node| node.id != rows[2]));
 }
+
+mod accessibility_boundaries {
+    use necrosis_layout::NodeId;
+    use necrosis_ui_gpu::{AccessibilityAction, AccessibilityNode, AccessibilityRole};
+
+    use super::*;
+
+    fn node(tree: &WidgetTree, id: NodeId) -> AccessibilityNode {
+        tree.accessibility()
+            .nodes
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+    }
+
+    fn frame(tree: &mut WidgetTree) {
+        tree.frame(VIEWPORT, &mut fonts(), STYLE).unwrap();
+    }
+
+    #[test]
+    fn before_the_first_frame_only_the_window_is_exposed() {
+        let mut tree = control_tree();
+        append_control(&mut tree, Widget::button("Apply"));
+
+        let snapshot = tree.accessibility();
+        assert_eq!(snapshot.root, tree.root());
+        assert_eq!(snapshot.focus, tree.root());
+        assert_eq!(snapshot.nodes.len(), 1);
+        assert_eq!(snapshot.nodes[0].role, AccessibilityRole::Window);
+        assert!(snapshot.nodes[0].children.is_empty());
+        assert!(snapshot.nodes[0].bounds.is_none());
+    }
+
+    #[test]
+    fn nested_groups_preserve_document_order_in_the_accessibility_tree() {
+        let mut tree = control_tree();
+        let group = tree
+            .append(
+                tree.root(),
+                LayoutStyle {
+                    mode: LayoutMode::Row,
+                    ..LayoutStyle::default()
+                },
+                Widget::Container,
+            )
+            .unwrap();
+        let child = tree
+            .append(group, LayoutStyle::default(), Widget::button("A"))
+            .unwrap();
+        let sibling = append_control(&mut tree, Widget::button("B"));
+        frame(&mut tree);
+
+        let snapshot = tree.accessibility();
+        assert_eq!(snapshot.nodes[0].children, [group, sibling]);
+        assert_eq!(snapshot.nodes[1].id, group);
+        assert_eq!(snapshot.nodes[1].role, AccessibilityRole::Group);
+        assert_eq!(snapshot.nodes[1].children, [child]);
+        assert_eq!(snapshot.nodes[2].id, child);
+        assert_eq!(snapshot.nodes[3].id, sibling);
+    }
+
+    #[test]
+    fn static_text_exposes_its_updated_label_under_the_same_id() {
+        let mut tree = control_tree();
+        let text = append_control(&mut tree, Widget::Text("Old".into()));
+        frame(&mut tree);
+        tree.set_label(text, "New").unwrap();
+        frame(&mut tree);
+
+        let updated = node(&tree, text);
+        assert_eq!(updated.role, AccessibilityRole::StaticText);
+        assert_eq!(updated.label.as_deref(), Some("New"));
+        assert!(updated.value.is_none());
+    }
+
+    #[test]
+    fn renaming_a_focused_button_preserves_focus() {
+        let mut tree = control_tree();
+        let button = append_control(&mut tree, Widget::button("Start"));
+        frame(&mut tree);
+        tree.accessibility_action(button, AccessibilityAction::Focus);
+        tree.set_label(button, "Stop").unwrap();
+        frame(&mut tree);
+
+        assert_eq!(tree.accessibility().focus, button);
+        assert_eq!(node(&tree, button).label.as_deref(), Some("Stop"));
+    }
+
+    #[test]
+    fn an_unlabeled_inputs_value_is_kept_separate_from_its_name() {
+        let (tree, input) = focused_input("Ada");
+        let field = node(&tree, input);
+
+        assert_eq!(field.role, AccessibilityRole::TextInput);
+        assert!(field.label.is_none());
+        assert_eq!(field.value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn changing_an_input_name_keeps_its_controlled_value() {
+        let (mut tree, input) = focused_input("Ada");
+        tree.set_input_label(input, "Given name").unwrap();
+
+        let field = node(&tree, input);
+        assert_eq!(field.label.as_deref(), Some("Given name"));
+        assert_eq!(field.value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn disabling_a_focused_input_returns_accessibility_focus_to_the_window() {
+        let (mut tree, input) = focused_input("Ada");
+        tree.set_enabled(input, false).unwrap();
+
+        assert_eq!(tree.focused(), None);
+        assert_eq!(tree.accessibility().focus, tree.root());
+        assert!(node(&tree, input).disabled);
+    }
+
+    #[test]
+    fn a_disabled_input_rejects_assistive_edits() {
+        let (mut tree, input) = focused_input("Ada");
+        tree.set_enabled(input, false).unwrap();
+
+        assert_eq!(
+            tree.accessibility_action(input, AccessibilityAction::SetValue("Bea")),
+            None
+        );
+        assert_eq!(node(&tree, input).value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn disabling_an_unfocused_control_keeps_focus_on_the_current_input() {
+        let mut tree = control_tree();
+        let button = append_control(&mut tree, Widget::button("Apply"));
+        let input = append_control(&mut tree, Widget::input("Ada"));
+        frame(&mut tree);
+        tree.accessibility_action(input, AccessibilityAction::Focus);
+        tree.set_enabled(button, false).unwrap();
+
+        assert_eq!(tree.accessibility().focus, input);
+        assert!(node(&tree, button).disabled);
+    }
+
+    #[test]
+    fn an_assistive_press_leaves_keyboard_focus_on_the_input() {
+        let mut tree = control_tree();
+        let input = append_control(&mut tree, Widget::input("Ada"));
+        let button = append_control(&mut tree, Widget::button("Apply"));
+        frame(&mut tree);
+        tree.accessibility_action(input, AccessibilityAction::Focus);
+
+        assert_eq!(
+            tree.accessibility_action(button, AccessibilityAction::Press),
+            Some(WidgetAction::Activate(button))
+        );
+        assert_eq!(tree.accessibility().focus, input);
+    }
+
+    #[test]
+    fn an_assistive_edit_filters_controls_and_unicode_line_separators() {
+        let (mut tree, input) = focused_input("Ada");
+        assert_eq!(
+            tree.accessibility_action(
+                input,
+                AccessibilityAction::SetValue("A\r\nB\u{2028}C\u{2029}D\tE")
+            ),
+            Some(WidgetAction::Edit {
+                node: input,
+                value: "ABCDE".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_assistive_edit_proposal_leaves_the_value_untouched_until_commit() {
+        let (mut tree, input) = focused_input("Ada");
+        tree.accessibility_action(input, AccessibilityAction::SetValue("Bea"));
+        assert_eq!(node(&tree, input).value.as_deref(), Some("Ada"));
+
+        tree.set_input(input, "Bea").unwrap();
+        assert_eq!(node(&tree, input).value.as_deref(), Some("Bea"));
+    }
+
+    #[test]
+    fn committing_an_assistive_edit_moves_the_caret_to_the_end() {
+        let (mut tree, input) = focused_input("Ada");
+        tree.handle(WidgetEvent::Key(WidgetKey::Home));
+        tree.accessibility_action(input, AccessibilityAction::SetValue("Zoë"));
+        tree.set_input(input, "Zoë").unwrap();
+
+        assert_eq!(
+            tree.handle(WidgetEvent::Text("!")),
+            Some(WidgetAction::Edit {
+                node: input,
+                value: "Zoë!".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn scrolling_hides_a_stale_accessibility_press_target() {
+        let mut tree = WidgetTree::new(LayoutStyle {
+            mode: LayoutMode::Scroll,
+            height: Some(40.0),
+            ..LayoutStyle::default()
+        });
+        let mut append = |label| {
+            tree.append(
+                tree.root(),
+                LayoutStyle {
+                    height: Some(40.0),
+                    ..LayoutStyle::default()
+                },
+                Widget::button(label),
+            )
+            .unwrap()
+        };
+        let first = append("First");
+        let second = append("Second");
+        frame(&mut tree);
+        tree.handle(WidgetEvent::Scroll {
+            position: CONTROL_POINT,
+            delta_y: 40.0,
+        });
+        frame(&mut tree);
+
+        assert_eq!(tree.accessibility().nodes[0].children, [second]);
+        assert_eq!(
+            tree.accessibility_action(first, AccessibilityAction::Press),
+            None
+        );
+        assert_eq!(
+            tree.accessibility_action(second, AccessibilityAction::Press),
+            Some(WidgetAction::Activate(second))
+        );
+    }
+}

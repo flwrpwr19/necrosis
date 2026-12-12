@@ -849,3 +849,288 @@ mod frame_and_reload_boundaries {
         assert_eq!(next.pulse("value"), Some(&PulseValue::Text("live".into())));
     }
 }
+
+mod checked_accessibility {
+    use necrosis_layout::NodeId;
+    use necrosis_ui_gpu::{AccessibilityNode, NativeSurface};
+
+    use super::*;
+
+    const SOURCE: &str = r#"
+        surface View(title: pulse[str], action_label: pulse[str], name: pulse[str],
+                     count: pulse[int], locked: pulse[bool], open: pulse[bool]) {
+            Column {
+                Input(label: title, value: name, disabled: locked, on_change: rite(value: str) {
+                    if count >= 0 { name = value; }
+                })
+                Input(label: "Mirror", value: name)
+                Button(action_label, disabled: locked, on_press: rite() {
+                    name = "Pressed";
+                    count = count + 1;
+                })
+                when open {
+                    Button("Reset", on_press: rite() { count = 0; })
+                }
+                Text("Count: {count}")
+            }
+        }
+    "#;
+
+    struct View {
+        surface: NativeSurface,
+        fonts: TextSystem,
+    }
+
+    impl View {
+        fn new() -> Self {
+            let surface = NativeProgram::lower(&check_surface(SOURCE), "View")
+                .unwrap()
+                .mount([
+                    ("title", PulseValue::Text("Name".into())),
+                    ("action_label", PulseValue::Text("Increment".into())),
+                    ("name", PulseValue::Text("Ada".into())),
+                    ("count", PulseValue::Int(1)),
+                    ("locked", PulseValue::Bool(false)),
+                    ("open", PulseValue::Bool(true)),
+                ])
+                .unwrap();
+            let mut view = Self {
+                surface,
+                fonts: TextSystem::from_fonts(
+                    "en",
+                    [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+                ),
+            };
+            view.render();
+            view
+        }
+
+        fn render(&mut self) {
+            assert!(self
+                .surface
+                .render(VIEWPORT, &mut self.fonts, STYLE)
+                .unwrap()
+                .is_some());
+        }
+
+        fn find(&self, label: &str) -> Option<AccessibilityNode> {
+            self.surface
+                .accessibility()
+                .nodes
+                .into_iter()
+                .find(|node| node.label.as_deref() == Some(label))
+        }
+
+        fn node(&self, label: &str) -> AccessibilityNode {
+            self.find(label)
+                .unwrap_or_else(|| panic!("expected node labeled {label}"))
+        }
+
+        fn set(&mut self, path: &str, value: PulseValue) {
+            self.surface.set_pulse(path, value).unwrap();
+        }
+
+        fn act(&mut self, id: NodeId, action: AccessibilityAction<'_>) {
+            self.surface.dispatch_accessibility(id, action).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_pulse_updates_the_inputs_accessible_name_under_the_same_id() {
+        let mut view = View::new();
+        let input = view.node("Name").id;
+        view.set("title", PulseValue::Text("Recipient".into()));
+        view.render();
+
+        assert!(view.find("Name").is_none());
+        let renamed = view.node("Recipient");
+        assert_eq!(renamed.id, input);
+        assert_eq!(renamed.role, AccessibilityRole::TextInput);
+        assert_eq!(renamed.value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn a_pulse_updates_the_buttons_accessible_label_without_replacing_its_callback() {
+        let mut view = View::new();
+        let button = view.node("Increment").id;
+        view.set("action_label", PulseValue::Text("Advance".into()));
+        view.render();
+
+        assert!(view.find("Increment").is_none());
+        assert_eq!(view.node("Advance").id, button);
+        view.act(button, AccessibilityAction::Press);
+        assert_eq!(view.surface.pulse("count"), Some(&PulseValue::Int(2)));
+    }
+
+    #[test]
+    fn disabling_a_checked_input_clears_accessibility_focus_and_rejects_edits() {
+        let mut view = View::new();
+        let input = view.node("Name").id;
+        view.act(input, AccessibilityAction::Focus);
+        view.set("locked", PulseValue::Bool(true));
+        view.render();
+
+        let snapshot = view.surface.accessibility();
+        assert_eq!(snapshot.focus, snapshot.root);
+        assert!(view.node("Name").disabled);
+        view.act(input, AccessibilityAction::SetValue("Bea"));
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Ada".into()))
+        );
+    }
+
+    #[test]
+    fn an_assistive_press_cannot_run_a_disabled_buttons_checked_callback() {
+        let mut view = View::new();
+        view.set("locked", PulseValue::Bool(true));
+        view.render();
+
+        let button = view.node("Increment");
+        assert!(button.disabled);
+        view.act(button.id, AccessibilityAction::Press);
+        assert_eq!(view.surface.pulse("count"), Some(&PulseValue::Int(1)));
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Ada".into()))
+        );
+    }
+
+    #[test]
+    fn enabling_a_checked_button_restores_its_action_on_the_original_id() {
+        let mut view = View::new();
+        let button = view.node("Increment").id;
+        view.set("locked", PulseValue::Bool(true));
+        view.render();
+        view.set("locked", PulseValue::Bool(false));
+        view.render();
+
+        assert_eq!(view.node("Increment").id, button);
+        assert!(!view.node("Increment").disabled);
+        view.act(button, AccessibilityAction::Press);
+        assert_eq!(view.surface.pulse("count"), Some(&PulseValue::Int(2)));
+    }
+
+    #[test]
+    fn closing_a_branch_rejects_a_stale_assistive_button_press() {
+        let mut view = View::new();
+        let reset = view.node("Reset").id;
+        view.set("open", PulseValue::Bool(false));
+        view.render();
+
+        assert!(view.find("Reset").is_none());
+        view.act(reset, AccessibilityAction::Press);
+        assert_eq!(view.surface.pulse("count"), Some(&PulseValue::Int(1)));
+    }
+
+    #[test]
+    fn reopening_a_branch_restores_the_same_assistive_button_target() {
+        let mut view = View::new();
+        let reset = view.node("Reset").id;
+        view.set("open", PulseValue::Bool(false));
+        view.render();
+        view.set("open", PulseValue::Bool(true));
+        view.render();
+
+        assert_eq!(view.node("Reset").id, reset);
+        view.act(reset, AccessibilityAction::Press);
+        assert_eq!(view.surface.pulse("count"), Some(&PulseValue::Int(0)));
+    }
+
+    #[test]
+    fn an_assistive_press_refreshes_the_accessible_counter_text_after_render() {
+        let mut view = View::new();
+        let label = view.node("Count: 1").id;
+        view.act(view.node("Increment").id, AccessibilityAction::Press);
+        view.render();
+
+        assert!(view.find("Count: 1").is_none());
+        assert_eq!(view.node("Count: 2").id, label);
+        assert_eq!(view.node("Count: 2").role, AccessibilityRole::StaticText);
+    }
+
+    #[test]
+    fn a_checked_callback_can_reject_an_assistive_edit() {
+        let mut view = View::new();
+        view.set("count", PulseValue::Int(-1));
+        view.render();
+
+        view.act(view.node("Name").id, AccessibilityAction::SetValue("Bea"));
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Ada".into()))
+        );
+        assert_eq!(view.node("Name").value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn an_assistive_button_callback_rolls_back_all_pulses_on_error() {
+        let mut view = View::new();
+        view.set("count", PulseValue::Int(i64::MAX));
+        view.render();
+
+        let button = view.node("Increment").id;
+        assert!(view
+            .surface
+            .dispatch_accessibility(button, AccessibilityAction::Press)
+            .is_err());
+        assert_eq!(
+            view.surface.pulse("count"),
+            Some(&PulseValue::Int(i64::MAX))
+        );
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Ada".into()))
+        );
+        assert_eq!(view.node("Name").value.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn an_assistive_edit_updates_both_inputs_that_share_a_pulse() {
+        let mut view = View::new();
+        let input = view.node("Name").id;
+        view.act(input, AccessibilityAction::SetValue("Bea"));
+        view.render();
+
+        assert_eq!(view.node("Name").value.as_deref(), Some("Bea"));
+        assert_eq!(view.node("Mirror").value.as_deref(), Some("Bea"));
+        assert_eq!(view.surface.accessibility().focus, input);
+    }
+
+    #[test]
+    fn a_keyboard_edit_can_follow_an_assistive_edit_without_an_intervening_frame() {
+        let mut view = View::new();
+        view.act(view.node("Name").id, AccessibilityAction::SetValue("Zoë"));
+        view.surface.dispatch(WidgetEvent::Text("!")).unwrap();
+
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Zoë!".into()))
+        );
+    }
+
+    #[test]
+    fn assistive_edits_and_focus_are_local_to_one_mount() {
+        let mut view = View::new();
+        let other = View::new();
+        view.act(view.node("Name").id, AccessibilityAction::SetValue("Bea"));
+
+        assert_eq!(view.node("Name").value.as_deref(), Some("Bea"));
+        assert_eq!(other.node("Name").value.as_deref(), Some("Ada"));
+        let snapshot = other.surface.accessibility();
+        assert_eq!(snapshot.focus, snapshot.root);
+    }
+
+    #[test]
+    fn an_input_without_a_callback_cannot_write_its_controlled_pulse() {
+        let mut view = View::new();
+        view.act(view.node("Mirror").id, AccessibilityAction::SetValue("Bea"));
+        view.render();
+
+        assert_eq!(
+            view.surface.pulse("name"),
+            Some(&PulseValue::Text("Ada".into()))
+        );
+        assert_eq!(view.node("Mirror").value.as_deref(), Some("Ada"));
+    }
+}

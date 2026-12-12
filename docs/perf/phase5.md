@@ -114,11 +114,12 @@ frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 The reference hardware, physical input-to-pixels measurement, and cold
 startup gate remain open for the native release.
 
-The workspace registers 1,273 Rust tests with
-`cargo test --locked --workspace -- --list`. That is 222 above the 1,051
-recorded for [Phase 4](phase4.md), with 28 remaining for the 250-test gate.
-The latest batch added 15 retained-rendering tests and 10 glyph-atlas tests
-covering tile damage, clipping, DPI changes, glyph reuse, and cache limits.
+The workspace registers 1,301 Rust tests with
+`cargo test --locked --workspace -- --list`. That is 250 above the 1,051
+recorded for [Phase 4](phase4.md), meeting the Phase 5 test-count gate.
+The final batch added 14 widget accessibility tests and 14 checked native
+surface tests for accessible names, focus, and controlled callbacks.
+The manual VoiceOver smoke test remains open.
 
 ## Reproduce
 
