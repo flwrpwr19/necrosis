@@ -2,11 +2,15 @@
 """Measure Phase 5 counter cadence and process launch to first native submission."""
 
 import argparse
+import json
 import os
 from pathlib import Path
+import platform
 import selectors
 from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired, run
 import time
+
+HELLO_STARTUP_LIMIT_MS = 16
 
 
 def startup(command, marker, exits):
@@ -47,28 +51,46 @@ def percentile(samples, percentage):
 
 def report_startup(name, command, marker, launches, *, exits=False):
     timings = [startup(command, marker, exits) for _ in range(launches)]
+    stats = {
+        "samples_ms": timings,
+        "min_ms": min(timings),
+        "p50_ms": percentile(timings, 50),
+        "p95_ms": percentile(timings, 95),
+    }
     print(
         f"{name}, {len(timings)} fresh processes: "
-        f"p50 {percentile(timings, 50):.3f} ms, "
-        f"p95 {percentile(timings, 95):.3f} ms, "
-        f"min {min(timings):.3f} ms"
+        f"p50 {stats['p50_ms']:.3f} ms, "
+        f"p95 {stats['p95_ms']:.3f} ms, "
+        f"min {stats['min_ms']:.3f} ms"
     )
+    return stats
+
+
+def measure(command, timeout):
+    output = run(command, check=True, timeout=timeout, text=True, stdout=PIPE).stdout
+    print(output, end="", flush=True)
+    return output
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, default=Path("target/release"))
     parser.add_argument("--launches", type=int, default=10)
+    parser.add_argument("--report", type=Path, help="Write measurements to a JSON file")
+    parser.add_argument(
+        "--check-startup", action="store_true",
+        help="Exit 1 if any hello-window startup measures 16 ms or more",
+    )
     args = parser.parse_args()
     if args.launches < 1:
         parser.error("--launches must be positive")
 
     target = args.target.resolve()
     source = Path(__file__).resolve().parent.parent / "demo" / "phase5-native.nc"
-    run([str(target / "examples/native_cadence")], check=True, timeout=45)
-    run([str(target / "examples/pulse_storm")], check=True, timeout=30)
-    run([str(target / "examples/pulse_storm"), "--gpu"], check=True, timeout=30)
-    report_startup(
+    cadence = measure([str(target / "examples/native_cadence")], timeout=45)
+    pulse_cpu = measure([str(target / "examples/pulse_storm")], timeout=30)
+    pulse_gpu = measure([str(target / "examples/pulse_storm"), "--gpu"], timeout=30)
+    hello = report_startup(
         "hello-window launch", [str(target / "examples/window"), "--startup"],
         b"Hello window ready", args.launches, exits=True,
     )
@@ -77,8 +99,29 @@ def main():
         "preview", "--native", str(source), "--surface", "CounterView",
         "--pulse", "model.count=0", "--pulse", "model.name=Ada", "--no-color",
     ]
-    report_startup("preview launch", command, b"Native preview ready", args.launches)
+    preview = report_startup("preview launch", command, b"Native preview ready", args.launches)
+    within_budget = sum(sample < HELLO_STARTUP_LIMIT_MS for sample in hello["samples_ms"])
+    if args.report:
+        evidence = {
+            "platform": platform.platform(),
+            "binary_directory": str(target),
+            "counter_submission": cadence,
+            "pulse_storm_cpu": pulse_cpu,
+            "pulse_storm_gpu_readback": pulse_gpu,
+            "hello_window_to_first_submission": hello,
+            "checked_preview_to_first_submission": preview,
+            "hello_window_startup_limit_ms": HELLO_STARTUP_LIMIT_MS,
+            "hello_window_samples_within_budget": within_budget,
+            "input_to_pixels_p95_ms": None,
+        }
+        args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+
+    if args.check_startup:
+        print(f"Hello-window startup under {HELLO_STARTUP_LIMIT_MS} ms in "
+              f"{within_budget}/{args.launches} launches")
+        return int(within_budget < args.launches)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

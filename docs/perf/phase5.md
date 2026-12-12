@@ -193,6 +193,18 @@ After one warmup per copy, 12 paired launches alternated order. Median time
 from Rust main to first submission was 117.9 ms standalone and 131.5 ms
 bundled. Packaging the binary did not improve this workload.
 
+## Release measurement report
+
+Use `--report` to save each launch time with the benchmark output. Use
+`--check-startup` to exit with status 1 when any hello-window launch reaches
+16 ms before its first submission. The script writes the report before
+returning that status. Input-to-pixels remains unset until measured with
+physical input and display capture.
+
+On the M5 Pro, the checked run measured 119.944 counter submissions/s and
+0 of 10 hello-window launches under 16 ms. The fastest launch took
+117.724 ms, and p95 was 524.688 ms.
+
 ## Reproduce
 
 Run from the workspace root in a graphical session with the target display
@@ -203,4 +215,5 @@ cargo build --locked --release -p necrosis_ui_gpu --features window \
   --example window --example native_cadence --example pulse_storm
 cargo build --locked --release -p necrosis_driver --features native-preview
 python3 scripts/phase5-perf.py
+python3 scripts/phase5-perf.py --report /tmp/necrosis-phase5.json --check-startup
 ```
