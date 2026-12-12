@@ -1,5 +1,6 @@
 use std::{
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -43,7 +44,7 @@ impl NativeSurface {
     ///
     /// Returns an error when window initialization, rendering, or a callback fails.
     pub fn show(self, title: &str, fonts: TextSystem, style: TextStyle<'_>) -> Result<(), Failure> {
-        self.open_window(title, fonts, style, None)
+        self.open_window(title, move || Ok(fonts), style, None)
     }
 
     /// Present a surface and replace it as a source watcher produces checked mounts.
@@ -60,13 +61,39 @@ impl NativeSurface {
         style: TextStyle<'_>,
         mut reload: impl FnMut() -> Option<Self>,
     ) -> Result<(), Failure> {
-        self.open_window(title, fonts, style, Some(&mut reload))
+        self.open_window(title, move || Ok(fonts), style, Some(&mut reload))
+    }
+
+    /// Open a live preview and discover system fonts alongside window and GPU setup.
+    ///
+    /// # Errors
+    /// Returns an error if font initialization or the native preview fails.
+    pub fn show_live_with_system_fonts(
+        self,
+        title: &str,
+        style: TextStyle<'_>,
+        mut reload: impl FnMut() -> Option<Self>,
+    ) -> Result<(), Failure> {
+        thread::scope(|scope| {
+            let fonts =
+                thread::Builder::new().spawn_scoped(scope, TextSystem::with_system_fonts)?;
+            self.open_window(
+                title,
+                move || {
+                    fonts
+                        .join()
+                        .map_err(|_| "System font discovery panicked".into())
+                },
+                style,
+                Some(&mut reload),
+            )
+        })
     }
 
     fn open_window(
         self,
         title: &str,
-        fonts: TextSystem,
+        fonts: impl FnOnce() -> Result<TextSystem, Failure>,
         style: TextStyle<'_>,
         mut reload: Option<&mut dyn FnMut() -> Option<Self>>,
     ) -> Result<(), Failure> {
@@ -169,11 +196,12 @@ impl NativeSurface {
 impl<'style> Preview<'style> {
     fn new(
         mut surface: NativeSurface,
-        fonts: TextSystem,
+        fonts: impl FnOnce() -> Result<TextSystem, Failure>,
         style: TextStyle<'style>,
         window: &Arc<winit::window::Window>,
     ) -> Result<Self, Failure> {
         let renderer = pollster::block_on(WindowRenderer::new(Arc::clone(window)))?;
+        let fonts = fonts()?;
         surface.set_motion_preference(motion_preference());
         Ok(Self {
             surface,

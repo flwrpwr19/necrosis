@@ -137,6 +137,26 @@ preview measured 156.647 ms minimum, 158.791 ms median, and 3,345.955 ms p95.
 These are times through first submission. The 16 ms cold-start gate is
 still open, as are physical input-to-pixels and the reference MacBook Air run.
 
+## Overlapping font discovery
+
+A five-launch trace found 33–53 ms of host font discovery in four launches
+and 164 ms in one outlier. The CLI now starts font discovery on a worker
+while the window thread creates the event loop, window, and GPU renderer.
+The preview joins the worker before laying out its first frame.
+
+On the same M5 Pro, 12 paired release launches alternated between sequential
+and overlapping discovery after one warmup launch per binary. Both used
+the checked counter with the same seeds. The OS cache was left intact.
+
+| To first submission | Sequential | Overlapping |
+| --- | ---: | ---: |
+| Minimum | 141.274 ms | 116.196 ms |
+| Median | 148.519 ms | 124.071 ms |
+| p95 | 164.450 ms | 141.445 ms |
+
+The median fell by 16.5%. This change benefits checked preview startup.
+The gradient-only hello window does not discover host fonts.
+
 ## Reproduce
 
 Run from the workspace root in a graphical session with the target display

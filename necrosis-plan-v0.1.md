@@ -242,6 +242,7 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
   - Combining the retained paint and presentation submissions kept cadence near 120 submissions/s on the M5 Pro. Across three runs, frame p95 was 8.565–8.648 ms. Physical input-to-pixels timing remains open.
   - The test-count gate is met. Phase 5 added 250 tests. The final 28 cover widget accessibility and assistive callbacks on checked native surfaces.
   - The automated macOS accessibility smoke test passed on the M5 Pro. It checks roles, names, focus, keyboard edits, and assistive button actions across live reload. [Accessibility checklist](docs/a11y.md)
+  - Overlapping host font discovery with window and GPU setup reduced median checked-preview startup from 148.519 to 124.071 ms in 12 paired M5 Pro launches. The hello-window startup gate remains open. [Phase 5 performance record](docs/perf/phase5.md)
 
 **Acceptance gates:** 120 fps + < 8 ms p95 + < 16 ms cold start on target hardware (M-series iGPU); ≥ 250 new tests; headless goldens green in CI; a11y smoke pass.
 

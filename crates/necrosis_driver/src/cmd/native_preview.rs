@@ -33,7 +33,7 @@ pub(crate) fn open(
         time::Duration,
     };
 
-    use necrosis_ui_gpu::{TextStyle, TextSystem};
+    use necrosis_ui_gpu::TextStyle;
 
     let name = surface.ok_or_else(|| {
         io::Error::new(
@@ -93,9 +93,8 @@ pub(crate) fn open(
                 thread::park_timeout(Duration::from_millis(100));
             }
         });
-        let result = view.show_live(
+        let result = view.show_live_with_system_fonts(
             name,
-            TextSystem::with_system_fonts(),
             TextStyle {
                 family: "sans-serif",
                 font_size: 16.0,
