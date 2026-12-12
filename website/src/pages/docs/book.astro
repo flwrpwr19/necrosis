@@ -1,0 +1,28 @@
+---
+import Site from '../../layouts/Site.astro';
+import Sample from '../../components/Sample.astro';
+import language from '../../examples/book-cultures.nc?raw';
+import counter from '../../examples/book-counter.nc?raw';
+import { sitePath } from '../../lib/paths';
+---
+<Site title="Language and UI tour · Necrosis" current="docs">
+  <article class="wrap prose">
+    <h1>Language and UI tour</h1>
+    <h2>Borrow a value</h2>
+    <p>A <code>tissue</code> groups fields into a type. The <code>Batch</code> below owns one integer. Passing <code>&amp;batch</code> lets the rite read its fields and leaves the caller free to use the batch again.</p>
+    <Sample name="book-cultures.nc" source={language} />
+    <p>Save the example and run its culture. Change the expected count from six to five to see a failed assertion.</p>
+    <Sample name="Terminal" source="necrosis test book-cultures.nc" output="culture: 1 passed, 0 lesions" />
+    <h2>Update a surface</h2>
+    <p>Press the button to record a sample. The count lives in a <code>pulse</code>. The button writes to it and the text reads it. The web backend tracks that read so it can update the count in place.</p>
+    <iframe title="Interactive sample counter" src={sitePath('book/counter.html')} loading="lazy" sandbox="allow-scripts"></iframe>
+    <Sample name="book-counter.nc" source={counter} />
+    <p>Run <code>necrosis preview --web book-counter.nc</code> to try your own edits. Use <code>necrosis build --web book-counter.nc</code> to save the page in <code>target/web/index.html</code>.</p>
+    <h2>Explore the standard library</h2>
+    <p>Use <code>graft</code> to import a tome or one of its exposed symbols. The <a href={sitePath('book/std/index.html')}>standard library reference</a> includes the declarations the compiler bundles. Generate a local copy with <code>necrosis doc std</code>.</p>
+  </article>
+</Site>
+<style>
+  article { max-width: 56rem; padding-block: 3rem; }
+  iframe { width: 100%; min-height: 10rem; background: white; border: 0; }
+</style>

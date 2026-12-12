@@ -1,6 +1,6 @@
 # Necrosis website
 
-Run these commands from `website/` with Node 22.12 or newer.
+Run these commands from `website/` with Node 22.12 or newer, the repository Rust toolchain, and a system C compiler. The build runs the book’s culture, compiles the interactive counter, and generates the standard library reference.
 
 ```sh
 npm ci

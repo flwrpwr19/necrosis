@@ -6,6 +6,7 @@ import { referenceSections } from './src/lib/reference-sections.mjs';
 
 export default defineConfig({
   output: 'static',
+  publicDir: './target/public',
   base: process.env.NECROSIS_SITE_BASE || '/',
   build: { format: 'file' },
   markdown: {

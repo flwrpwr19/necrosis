@@ -8,6 +8,8 @@ name = "necrosis"
 path = "src/main.rs"
 
 [dependencies]
+necrosis_fmt = { path = "../necrosis_fmt" }
+necrosis_pkg = { path = "../necrosis_pkg" }
 clap = { version = "=4.5.4", default-features = false, features = ["std", "help", "usage", "derive"] }
 necrosis_diags = { path = "../necrosis_diags" }
 necrosis_syntax = { path = "../necrosis_syntax" }

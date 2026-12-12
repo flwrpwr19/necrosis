@@ -8,6 +8,35 @@ tokens.
 The Rust toolchain scaffolds projects and checks syntax, names, types, and
 ownership for supported parts of the language.
 
+## Format, document, and share code
+
+Run `necrosis fmt` in a project to format its tomes. In CI, use
+`necrosis fmt --check` to list files that need formatting. Either form accepts
+a single source file or a directory.
+
+Place a `///` comment directly above a declaration to include its description
+in the HTML reference. Run `necrosis doc --open` to build and open
+`target/doc/index.html`. Run `necrosis doc std` for the bundled standard
+library. Surface previews use the web backend. When the generator cannot
+supply a parameter, the reference page gives the reason.
+
+Libraries publish a `src/lib.nc` and a `Necrosis.toml` with a project name
+and a semantic version matching a Git tag such as `v1.2.0`. To try a local
+library named `arithmetic`, run these commands in the consuming project.
+
+```sh
+necrosis add ../arithmetic --version '^1.2'
+necrosis check
+necrosis update
+necrosis remove arithmetic
+```
+
+For a hosted library, use `gh:OWNER/REPO` or its HTTPS or SSH URL in place of
+the local path. Commit the generated `Necrosis.lock` alongside the manifest.
+The compiler loads exposed declarations through imports such as
+`graft arithmetic::answer;`. Cached revisions work offline. Use
+`[dev-dependencies]` for libraries needed by cultures alone.
+
 ## Run a program
 
 ```sh

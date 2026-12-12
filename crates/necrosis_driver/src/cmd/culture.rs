@@ -72,17 +72,19 @@ fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), Run
     let binary = manifest::load(root)?;
     let mode = check::Mode::Verify {
         integration: !args.lib,
+        test: true,
         entry: binary.source.as_deref(),
     };
-    let (verified, sources) =
-        check::check(root, color, mode)?
-            .verified
-            .ok_or(RunError::Diagnosed(
-                "project verification failed; see compiler diagnostics",
-            ))?;
+    let checked = check::check(root, color, mode)?;
+    let (verified, sources) = checked.verified.ok_or(RunError::Diagnosed(
+        "project verification failed; see compiler diagnostics",
+    ))?;
     let mut entries = Vec::new();
     for (entry, def) in build::definitions(&verified, SymbolKind::Culture) {
-        let module = check::module_path(root, Path::new(sources.name(def.span.file)))?.join("::");
+        if def.span.file.0 as usize >= checked.project_file_count {
+            continue;
+        }
+        let module = checked.module_names[def.span.file.0 as usize].clone();
         let name = format!("{module}::{}", def.name);
         if args.filter.as_ref().map_or(true, |filter| {
             if args.exact {

@@ -263,12 +263,13 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 
 ### Tasks
 
-- [ ] **6.1 necrotize (fmt).** `necrosis_fmt`: spec-styled canonical formatting (4-space, trailing commas like spec examples, surface bodies prop-then-children). Idempotency property test over corpus + fuzz inputs; diff-noise check on std.
-- [ ] **6.2 pathology (doc).** `necrosis doc`: `///` comments → HTML pages, surfaces/tokens rendered with live previews (web backend of the surface itself — docs show the real component). Test: build docs for std, assert key symbols present.
-- [ ] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
+- [x] **6.1 necrotize (fmt).** `necrosis_fmt`: spec-styled canonical formatting (4-space, trailing commas like spec examples, surface bodies prop-then-children). Idempotency property test over corpus + fuzz inputs; diff-noise check on std.
+- [x] **6.2 pathology (doc).** `necrosis doc`: `///` comments → HTML pages, surfaces/tokens rendered with live previews (web backend of the surface itself — docs show the real component). Test: build docs for std, assert key symbols present.
+- [x] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
 - [x] **6.4 culture hardening.** The CLI lists module-qualified culture names and supports substring and exact filters, isolated fixture copies, library-only selection, per-culture timings, and JUnit XML reports.
 - [ ] **6.5 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
 - [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
+  - The website builds the language tour’s culture, an interactive counter from its displayed source, and the bundled standard-library reference. Astro still renders the surrounding book pages.
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
 
 **Acceptance gates:** every spec §10 command implemented and documented; ≥ 150 new tests; macOS ARM64 and Linux x64 CI pass; gates enforced in CI.

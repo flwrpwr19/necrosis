@@ -40,9 +40,20 @@ pub(super) fn add(sources: &mut SourceMap, database: &mut Database, modules: &mu
             })
         });
         if imports_anatomy {
-            let file = sources.add_file("<std>/ui/anatomy.nc", ANATOMY);
-            database.set_source(file, ANATOMY);
-            modules.push(Module::new(file, ANATOMY_PATH));
+            add_anatomy(sources, database, modules);
         }
     }
+}
+
+fn add_anatomy(sources: &mut SourceMap, database: &mut Database, modules: &mut Vec<Module>) {
+    let file = sources.add_file("<std>/ui/anatomy.nc", ANATOMY);
+    database.set_source(file, ANATOMY);
+    modules.push(Module::new(file, ANATOMY_PATH));
+}
+
+pub(super) fn all(sources: &mut SourceMap, database: &mut Database) -> Vec<Module> {
+    let mut modules = Vec::new();
+    add(sources, database, &mut modules);
+    add_anatomy(sources, database, &mut modules);
+    modules
 }

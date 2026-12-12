@@ -2,6 +2,10 @@
 
 This Phase 3 baseline covers the working tree’s compiler, native runtime, fuzz workspace, and repository-defined build and release checks. The candidate replacements below follow the [self-hosting roadmap](../necrosis-plan-v0.1.md#phase-8--self-hosting-and-rust-retirement).
 
+## Phase 6 toolchain additions
+
+The formatter reuses the syntax crate, `tempfile`, and the existing property-test harness. The package resolver uses `semver` for version requirements, `toml_edit` for manifest and lockfile edits, and `rustix` for Unix file locking. It runs the system Git executable. The self-hosted toolchain needs compatible version selection, manifest editing, process execution, and file locking. The local Git fixtures exercise those interfaces offline.
+
 ## Resolved Cargo packages
 
 | Scope | Local packages | Direct registry packages | Transitive-only registry packages | Registry total |

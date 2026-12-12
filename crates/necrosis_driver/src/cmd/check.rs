@@ -19,12 +19,15 @@ pub(crate) enum Mode<'a> {
     Web,
     Verify {
         integration: bool,
+        test: bool,
         entry: Option<&'a Path>,
     },
 }
 
 pub(crate) struct Checked {
     pub(crate) success: bool,
+    pub(super) project_file_count: usize,
+    pub(super) module_names: Vec<String>,
     pub(crate) analysis: Option<(necrosis_check::Analysis, SourceMap)>,
     pub(crate) verified: Option<(necrosis_check::VerifiedProgram, SourceMap)>,
 }
@@ -52,7 +55,9 @@ pub(super) fn check_with_database(
     let mut verified = None;
     let mut analysis = None;
 
-    for file in &files {
+    let project_file_count = files.len();
+    let inputs = module_inputs(path, mode, &files)?;
+    for (file, module) in &inputs {
         let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
         if u32::try_from(source.len()).is_err() {
             return Err(io::Error::new(
@@ -67,9 +72,8 @@ pub(super) fn check_with_database(
         if mode == Mode::Syntax {
             lesions.extend(parse_tome(id, &source).lesions);
         } else {
-            let path = module_path(path, file)?;
             database.set_source(id, &source);
-            modules.push(Module::new(id, path));
+            modules.push(Module::new(id, module.iter().cloned()));
         }
     }
 
@@ -128,12 +132,53 @@ pub(super) fn check_with_database(
         (None, analysis.map(|analysis| (analysis, sources)))
     };
     Ok(Checked {
+        project_file_count,
+        module_names: modules
+            .iter()
+            .map(|module| module.path.join("::"))
+            .collect(),
         success: !lesions
             .iter()
             .any(|lesion| lesion.severity == Severity::Error),
         verified,
         analysis,
     })
+}
+
+fn module_inputs(
+    path: &Path,
+    mode: Mode<'_>,
+    files: &[PathBuf],
+) -> io::Result<Vec<(PathBuf, Vec<String>)>> {
+    let mut inputs = files
+        .iter()
+        .map(|file| Ok((file.clone(), module_path(path, file)?)))
+        .collect::<io::Result<Vec<_>>>()?;
+    if path.is_dir() && mode != Mode::Syntax && !inputs.is_empty() {
+        let packages = if matches!(
+            mode,
+            Mode::Verify { test: true, .. }
+                | Mode::Semantic
+                | Mode::Reactivity
+                | Mode::Autopsy { .. }
+        ) {
+            necrosis_pkg::resolve_for_tests(path)
+        } else {
+            necrosis_pkg::resolve(path)
+        }
+        .map_err(io::Error::other)?;
+        for package in packages {
+            let src = package.root.join("src");
+            for file in source_files(&src, Mode::Syntax)? {
+                let mut module = vec![package.name.replace('-', "_")];
+                if file != src.join("lib.nc") {
+                    module.extend(module_path(&package.root, &file)?);
+                }
+                inputs.push((file, module));
+            }
+        }
+    }
+    Ok(inputs)
 }
 
 fn verification_lesions(report: necrosis_check::Report) -> Vec<Lesion> {

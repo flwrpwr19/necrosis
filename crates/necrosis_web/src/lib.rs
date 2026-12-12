@@ -311,3 +311,102 @@ impl PreviewEmitter {
         render::document(&program, surface, args, span, options, plans)
     }
 }
+
+/// Render a checked declaration for a pathology page. Surface arguments use
+/// example values and token samples share the surface renderer's CSS lowering.
+///
+/// # Errors
+/// Reports declaration kinds or values the web backend cannot preview.
+pub fn documentation_preview(
+    resolved: &Resolved,
+    declaration: Span,
+    options: Options,
+    plans: &[necrosis_react::SurfacePlan],
+) -> Result<String, WebError> {
+    let emitter = PreviewEmitter::default();
+    let program = Program::new(resolved, &emitter);
+    if let Some(surface) = program.surfaces.get(&site(declaration)) {
+        if let [main] = program.mains.as_slice() {
+            if let Ok((root, args, span)) = program.main_entry(main) {
+                if root.span == surface.span {
+                    return render::document(&program, root, args, span, options, plans);
+                }
+            }
+        }
+        let args = surface
+            .params
+            .iter()
+            .map(sample_argument)
+            .collect::<Result<Vec<_>, _>>()?;
+        return render::document(&program, surface, &args, surface.span, options, plans);
+    }
+    let token = program
+        .tokens
+        .get(&site(declaration))
+        .ok_or_else(|| WebError::at(declaration, "no web preview for this declaration"))?;
+    let base = value::evaluate(
+        &program,
+        &token.value,
+        &value::Environment::default(),
+        declaration,
+    )?;
+    let (property, sample, base_css) = match base.clone().payload() {
+        value::Value::Color(_) => ("background", "", "min-height:3rem"),
+        value::Value::Length(_) => ("width", "", "height:1rem;background-color:currentColor"),
+        value::Value::Record(_) => ("font", "The quick brown fox", ""),
+        _ => {
+            return Err(WebError::at(
+                declaration,
+                "no visual sample for this token type",
+            ))
+        }
+    };
+    let mut sheet = css::Sheet::new(false);
+    let styles = sheet.value_styles(
+        &program,
+        property,
+        value::Value::Token {
+            declaration,
+            base: Box::new(base),
+            varies: !token.variants.is_empty(),
+        },
+        &value::Environment::default(),
+        declaration,
+    )?;
+    let class = sheet.class(&styles, &[], false, false).unwrap_or_default();
+    Ok(format!("<!doctype html><html lang='en'><meta charset='utf-8'><title>Token sample</title><style>{}</style><div class='{class}' style='{base_css}'>{sample}</div></html>", sheet.finish()))
+}
+
+fn sample_argument(param: &necrosis_syntax::Param) -> Result<Expr, WebError> {
+    use necrosis_syntax::{Block, Type};
+    if let Type::Named { path, args } = &param.ty {
+        if let [name] = path.as_slice() {
+            match (name.as_str(), args.as_slice()) {
+                ("str", []) => return Ok(Expr::Str(param.name.clone())),
+                ("int", []) => return Ok(Expr::Int(1)),
+                ("bool", []) => return Ok(Expr::Bool(false)),
+                ("float", []) => return Ok(Expr::Float(1.0)),
+                _ => {}
+            }
+        }
+    }
+    if let Type::Fn { params, ret } = &param.ty {
+        let void = ret.as_deref().map_or(true, |ty| {
+            matches!(ty, Type::Named {path, ..} if path == &["void"]) || *ty == Type::Unit
+        });
+        if params.is_empty() && void {
+            return Ok(Expr::Closure(
+                vec![],
+                Block {
+                    stmts: vec![],
+                    tail: None,
+                    span: param.span,
+                },
+            ));
+        }
+    }
+    Err(WebError::at(
+        param.span,
+        format!("provide an example value for parameter {}", param.name),
+    ))
+}

@@ -18,6 +18,8 @@ members = [
     "crates/necrosis_layout",
     "crates/necrosis_ui_gpu",
     "crates/necrosis_driver",
+    "crates/necrosis_fmt",
+    "crates/necrosis_pkg",
 ]
 
 [workspace.lints.rust]

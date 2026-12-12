@@ -1,0 +1,15 @@
+[package]
+name = "necrosis_fmt"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+necrosis_syntax = { path = "../necrosis_syntax" }
+necrosis_diags = { path = "../necrosis_diags" }
+tempfile = "=3.8.1"
+
+[dev-dependencies]
+proptest = "=1.4.0"

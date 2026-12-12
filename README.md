@@ -11,7 +11,7 @@ cargo build --locked -p necrosis_driver
 ./target/debug/necrosis preview --web demo/phase4-anatomy.nc
 ```
 
-**Latest release** `v0.2.0-web` · Native UI is in development.
+**Latest release** `v0.2.0-web` · Native UI is undergoing hardware validation. On `main`, the CLI also formats projects, generates HTML documentation, and resolves Git dependencies.
 
 ## Performance
 

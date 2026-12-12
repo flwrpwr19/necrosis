@@ -26,6 +26,9 @@ pub(super) type Files = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
 pub(super) fn snapshot(path: &Path) -> Files {
     let mut files = source_files(path, Mode::Web).unwrap_or_else(|_| vec![path.to_owned()]);
     files.push(root_path(path).join("Necrosis.toml"));
+    if path.is_dir() {
+        files.push(path.join("Necrosis.lock"));
+    }
     files
         .into_iter()
         .map(|path| {

@@ -1,0 +1,85 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn cli(project: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(project)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(project: &Path, args: &[&str]) -> Output {
+    let output = cli(project, args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    output
+}
+
+#[test]
+fn formatter_check_agrees_with_write_and_ignores_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("target")).unwrap();
+    fs::write(root.join("target/generated.nc"), "broken !").unwrap();
+    let input = "rite main(){io::println(\"hello\");}";
+    fs::write(root.join("main.nc"), input).unwrap();
+    let check = cli(root, &["necrotize", "--check"]);
+    assert!(!check.status.success());
+    assert_eq!(fs::read_to_string(root.join("main.nc")).unwrap(), input);
+    let changed = success(root, &["fmt"]);
+    assert_eq!(check.stdout, changed.stdout);
+    assert!(success(root, &["fmt", "--check"]).stdout.is_empty());
+    assert_eq!(success(root, &["run"]).stdout, b"hello\n");
+}
+
+#[test]
+fn a_git_library_is_importable_and_its_cultures_stay_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let lib = temp.path().join("arithmetic");
+    let app = temp.path().join("app");
+    fs::create_dir_all(lib.join("src")).unwrap();
+    fs::write(
+        lib.join("Necrosis.toml"),
+        "[project]\nname='arithmetic'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(lib.join("src/lib.nc"), "expose rite answer() -> int { return 42; }\nculture broken { assert_eq(1, 2); }\nrite main() {}").unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "."],
+        vec![
+            "-c",
+            "user.name=Tests",
+            "-c",
+            "user.email=tests@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "library",
+        ],
+        vec!["-c", "tag.gpgSign=false", "tag", "v1.0.0"],
+    ] {
+        let output = Command::new("git")
+            .current_dir(&lib)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    success(temp.path(), &["new", "app"]);
+    fs::write(app.join("src/main.nc"), "graft arithmetic::answer; rite main() { assert_eq(answer(), 42); } culture linked { assert_eq(answer(), 42); }").unwrap();
+    success(&app, &["add", "../arithmetic", "--version", "^1"]);
+    let lock = fs::read(app.join("Necrosis.lock")).unwrap();
+    success(&app, &["check"]);
+    success(&app, &["run"]);
+    fs::rename(&lib, temp.path().join("offline")).unwrap();
+    assert_eq!(
+        success(&app, &["culture", "--lib"]).stdout,
+        b"culture: 1 passed, 0 lesions\n"
+    );
+    assert_eq!(lock, fs::read(app.join("Necrosis.lock")).unwrap());
+    success(&app, &["remove", "arithmetic"]);
+    assert!(!cli(&app, &["check"]).status.success());
+}

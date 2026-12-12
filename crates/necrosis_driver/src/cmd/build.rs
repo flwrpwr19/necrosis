@@ -67,14 +67,16 @@ fn build(path: &Path, color: bool, dump_mir: bool, run: bool) -> io::Result<Opti
     let binary = manifest::load(path)?;
     let settings = Mode::Verify {
         integration: false,
+        test: false,
         entry: binary.source.as_deref(),
     };
-    let Some((verified, sources)) = check(path, color, settings)?.verified else {
+    let checked = check(path, color, settings)?;
+    let Some((verified, sources)) = checked.verified else {
         return Ok(None);
     };
     let selected = binary.source.as_ref().map(fs::canonicalize).transpose()?;
     let mut entries = definitions(&verified, SymbolKind::Rite).filter(|(_, def)| {
-        if def.name != "main" {
+        if def.name != "main" || def.span.file.0 as usize >= checked.project_file_count {
             return false;
         }
         if let Some(entry) = &selected {

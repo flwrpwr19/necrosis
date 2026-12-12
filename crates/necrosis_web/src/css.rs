@@ -116,6 +116,17 @@ impl Sheet {
         span: Span,
     ) -> Result<Styles, WebError> {
         let value = evaluate(program, expr, scope, span)?;
+        self.value_styles(program, name, value, scope, span)
+    }
+
+    pub fn value_styles(
+        &mut self,
+        program: &Program<'_>,
+        name: &str,
+        value: Value,
+        scope: &Environment,
+        span: Span,
+    ) -> Result<Styles, WebError> {
         if let Value::Token {
             declaration, base, ..
         } = value

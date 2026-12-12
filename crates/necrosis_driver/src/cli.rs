@@ -106,6 +106,48 @@ pub(crate) enum Command {
     #[command(visible_alias = "culture")]
     Test(CultureArgs),
 
+    /// Format a Necrosis file or all tomes in a directory.
+    #[command(visible_alias = "necrotize")]
+    Fmt {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// List files that need formatting and exit unsuccessfully if any differ.
+        #[arg(long)]
+        check: bool,
+    },
+
+    /// Generate HTML documentation for a project or the bundled std library.
+    #[command(visible_alias = "pathology")]
+    Doc {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Open the generated index in the default browser.
+        #[arg(long)]
+        open: bool,
+    },
+
+    /// Add a library from a Git repository.
+    Add {
+        source: String,
+        #[arg(long, value_name = "REQUIREMENT")]
+        version: Option<String>,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+
+    /// Remove a dependency from the project.
+    Remove {
+        name: String,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+
+    /// Refresh Git dependencies within their version constraints.
+    Update {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+
     /// Remove the current project's target directory.
     Clean,
 }

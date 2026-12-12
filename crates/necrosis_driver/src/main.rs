@@ -79,6 +79,15 @@ fn main() -> ExitCode {
         } => cmd::watch::serve(&path, surface.as_deref(), color, port, !no_open).map(|()| true),
         Command::Run { path } => return finish(cmd::build::run(&path, color)),
         Command::Test(args) => cmd::culture::run(&args, color),
+        Command::Fmt { path, check } => cmd::format(&path, check),
+        Command::Doc { path, open } => cmd::document(&path, color, open),
+        Command::Add {
+            project,
+            source,
+            version,
+        } => cmd::packages(necrosis_pkg::add(&project, &source, version.as_deref())),
+        Command::Remove { project, name } => cmd::packages(necrosis_pkg::remove(&project, &name)),
+        Command::Update { project } => cmd::packages(necrosis_pkg::update(&project)),
         Command::Clean => cmd::clean().map(|()| true),
     };
 
