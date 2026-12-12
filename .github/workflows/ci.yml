@@ -40,6 +40,28 @@ jobs:
           cargo test --locked -p necrosis_driver --features native-preview --bin necrosis native_preview::tests
           timeout 45s xvfb-run -a python3 scripts/native-watch-smoke.py target/debug/necrosis
 
+  macos-toolchain:
+    name: macOS ARM64 toolchain
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.75"
+      - name: Verify native compiler and command-line tools
+        run: cargo test --locked -p necrosis_driver --features native-preview
+      - name: Run standard library cultures with a JUnit report
+        run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-std-cultures
+          path: target/std-cultures.xml
+          if-no-files-found: ignore
+
   web-audit:
     name: Web conformance and Lighthouse
     runs-on: ubuntu-24.04
