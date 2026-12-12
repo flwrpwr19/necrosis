@@ -119,7 +119,23 @@ The workspace registers 1,301 Rust tests with
 recorded for [Phase 4](phase4.md), meeting the Phase 5 test-count gate.
 The final batch added 14 widget accessibility tests and 14 checked native
 surface tests for accessible names, focus, and controlled callbacks.
-The manual VoiceOver smoke test remains open.
+
+## Release verification follow-up
+
+The [automated macOS accessibility smoke test](../a11y.md) passed with the
+debug and release native preview. The manual VoiceOver check remains open.
+
+A fresh M5 Pro release run measured 119.483 counter submissions/s over
+240 frames after 30 warmup frames on the built-in 120 Hz display. The p95
+was 8.622 ms between submissions and 8.587 ms for counter update through
+submission. The pulse storm measured 1.551 ms CPU p95 and 4.178 ms p95
+through offscreen GPU draw and readback over 50 frames each.
+
+Over 10 fresh processes per workload, hello-window startup measured
+111.787 ms minimum, 118.479 ms median, and 219.335 ms p95. The checked
+preview measured 156.647 ms minimum, 158.791 ms median, and 3,345.955 ms p95.
+These are times through first submission. The 16 ms cold-start gate is
+still open, as are physical input-to-pixels and the reference MacBook Air run.
 
 ## Reproduce
 
