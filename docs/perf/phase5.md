@@ -173,6 +173,26 @@ A six-launch experiment delayed showing the window until the resume event.
 Median time from main to submission was 122.0 ms. This provided no evidence
 of a startup improvement, so the shipped example retains its visibility timing.
 
+## Native AppKit control
+
+Across 12 fresh processes on the M5 Pro, a minimal Objective-C program spent
+44.3–74.7 ms in `[NSApplication sharedApplication]` and another 23.1–35.9 ms
+constructing a buffered, titled NSWindow. The control stops before displaying
+the window. It isolates the AppKit calls used during startup without loading
+winit, the Necrosis renderer, or a GPU device. The application call alone
+exceeded 16 ms in every sample on this machine.
+
+```sh
+xcrun clang -O2 -fobjc-arc -framework AppKit scripts/appkit-startup.m -o /tmp/necrosis-appkit-startup
+for i in $(seq 1 12); do /tmp/necrosis-appkit-startup; done
+```
+
+A second experiment launched identical copies of the Necrosis hello-window
+executable directly, one standalone and one inside a minimal macOS app bundle.
+After one warmup per copy, 12 paired launches alternated order. Median time
+from Rust main to first submission was 117.9 ms standalone and 131.5 ms
+bundled. Packaging the binary did not improve this workload.
+
 ## Reproduce
 
 Run from the workspace root in a graphical session with the target display
