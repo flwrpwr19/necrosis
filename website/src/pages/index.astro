@@ -6,7 +6,7 @@ import vault from '../../assets/containment-vault.webp';
 import specimen from '../../assets/necrosis-specimen.png';
 import hello from '../examples/hello.nc?raw';
 import { sitePath } from '../lib/paths';
-import { currentPhase, latestRelease } from '../lib/roadmap';
+import { activePhaseLabel, activePhases, latestRelease } from '../lib/roadmap';
 
 const docs = sitePath('docs/specification.html');
 const roadmap = sitePath('docs/roadmap.html');
@@ -48,7 +48,7 @@ const roadmap = sitePath('docs/roadmap.html');
         <Sample name="hello.nc" source={hello} output="Hello, Necrosis" />
         <div class="example-meta">
           {latestRelease && <a href={sitePath('docs/roadmap.html')}>Latest release <code>{latestRelease}</code></a>}
-          {currentPhase && <> · <a href={sitePath('docs/roadmap.html')}>Phase {currentPhase} in progress</a></>}
+          {activePhases.length > 0 && <> · <a href={sitePath('docs/roadmap.html')}>{activePhaseLabel} in progress</a></>}
         </div>
       </div>
     </div>

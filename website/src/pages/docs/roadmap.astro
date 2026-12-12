@@ -1,13 +1,14 @@
 ---
 import Site from '../../layouts/Site.astro';
-import { currentPhase, phaseTasks, progress, releases, retirement } from '../../lib/roadmap';
+import { activePhaseLabel, activePhases, phaseTasks, releases, retirement } from '../../lib/roadmap';
 import { sitePath } from '../../lib/paths';
 ---
 <Site title="Roadmap · Necrosis" current="roadmap">
   <div class="wrap roadmap">
     <header class="page-title">
       <h1>Roadmap</h1>
-      {currentPhase && <p>Phase {currentPhase} in progress{progress.total > 0 && ` · ${progress.complete} of ${progress.total} tasks complete`}</p>}
+      {activePhases.length > 0 && <p>{activePhaseLabel} in progress</p>}
+
     </header>
     <ol class="phase-list" start="0" aria-label="Release phases">
       {releases.map(([phase, status, release]) => {
@@ -15,7 +16,7 @@ import { sitePath } from '../../lib/paths';
         const tasks = phaseTasks(number);
         const complete = tasks.filter((task) => task.complete).length;
         return (
-          <li aria-current={status === 'In progress' ? 'step' : undefined}>
+          <li>
             <details class="phase">
               <summary class="phase-line">
                 <span class="phase-id">Phase {number}</span>

@@ -82,7 +82,16 @@ project directory, or beside a single source file.
 
 Run `necrosis test` to execute `culture` blocks in the project and its
 `tests/` directory. Use `necrosis test --lib` for cultures in the application
-tomes.
+tomes. List the available names with `necrosis test --list`. Names include
+the module path, such as `tests::integration::addition`. Use `--filter addition`
+for a substring match or `--filter tests::integration::addition --exact` for a
+single culture.
+
+`--fixtures DIR` gives each selected culture a fresh working directory containing
+the files in DIR. Fixture trees can contain regular files and directories.
+`--timings` prints each culture’s elapsed time to stderr, including compilation,
+fixture setup, and execution. `--junit target/cultures.xml` writes a CI report
+for the selected cases, including failed assertions and runner errors.
 
 The compiler bundles standard tomes for console and file I/O, formatting,
 collections, strings, `Option`, `Result`, and `Iterator`. See the

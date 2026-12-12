@@ -17,7 +17,8 @@ function rows(heading: string, columns: number) {
 export const releases = rows('Release milestones', 3);
 export const latestRelease = releases.filter(([, status]) => status === 'Released').at(-1)?.[2].split(' · ')[0];
 export const retirement = rows('Phase 8 — Self-hosting and Rust retirement', 3);
-export const currentPhase = releases.find(([, status]) => status === 'In progress')?.[0].split(' · ')[0];
+export const activePhases = releases.filter(([, status]) => status === 'In progress').map(([phase]) => phase.split(' · ')[0]);
+export const activePhaseLabel = activePhases.length === 1 ? `Phase ${activePhases[0]}` : `Phases ${activePhases.join(' and ')}`;
 
 
 export interface PhaseTask {
@@ -59,9 +60,3 @@ for (const [phase, status] of releases) {
     throw new Error(`Release status disagrees with the checklist for Phase ${phase}`);
   }
 }
-
-const currentTasks = currentPhase ? phaseTasks(currentPhase) : [];
-export const progress = {
-  complete: currentTasks.filter((task) => task.complete).length,
-  total: currentTasks.length,
-};

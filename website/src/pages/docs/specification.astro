@@ -9,6 +9,7 @@ const headings = (await getHeadings()).filter(({ depth }: { depth: number }) => 
 const contents = [
   { slug: 'run-your-first-program', text: 'Quickstart' },
   { slug: 'run-the-web-showcase', text: 'Web showcase' },
+  { slug: 'run-cultures', text: 'Culture runner' },
   { slug: 'inspect-a-mir-graph', text: 'MIR dump' },
   ...headings,
 ];
@@ -37,6 +38,10 @@ const contents = [
       <p>Build the static demo or open a live browser preview of the bundled motion showcase.</p>
       <Sample name="Terminal" source={'./target/debug/necrosis build --web demo/phase4-static.nc\n./target/debug/necrosis preview --web demo/motion/showcase.nc'} />
       <p>The static build writes <code>demo/target/web/index.html</code>. Save a source change while preview is running to see it in the browser.</p>
+      <h2 id="run-cultures">Culture runner</h2>
+      <p>List the cultures in your project, then select a name or module with <code>--filter</code>. Add <code>--exact</code> to run one fully qualified name.</p>
+      <Sample name="Terminal" source={'necrosis test --list\nnecrosis test --filter integration --timings --junit target/cultures.xml'} />
+      <p>Use <code>--lib</code> to select application cultures. Pass <code>--fixtures DIR</code> when each culture needs a fresh copy of its test data.</p>
       <h2 id="inspect-a-mir-graph">MIR dump</h2>
       <p>Writes <code>target/mir.dot</code> beside the source file.</p>
       <Sample name="Terminal" source="NECROSIS_DUMP_MIR=1 ./target/debug/necrosis build website/src/examples/hello.nc" />

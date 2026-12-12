@@ -178,7 +178,7 @@ fn incomplete(span: Span, stage: &str) -> Lesion {
     }
 }
 
-fn module_path(root: &Path, path: &Path) -> io::Result<Vec<String>> {
+pub(super) fn module_path(root: &Path, path: &Path) -> io::Result<Vec<String>> {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = if relative.as_os_str().is_empty() {
         Path::new(path.file_name().unwrap_or_default())

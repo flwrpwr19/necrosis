@@ -78,7 +78,7 @@ fn main() -> ExitCode {
             ..
         } => cmd::watch::serve(&path, surface.as_deref(), color, port, !no_open).map(|()| true),
         Command::Run { path } => return finish(cmd::build::run(&path, color)),
-        Command::Test { path, lib } => cmd::build::cultures(&path, color, lib),
+        Command::Test(args) => cmd::culture::run(&args, color),
         Command::Clean => cmd::clean().map(|()| true),
     };
 

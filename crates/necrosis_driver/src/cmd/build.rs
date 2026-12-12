@@ -137,60 +137,7 @@ fn build(path: &Path, color: bool, dump_mir: bool, run: bool) -> io::Result<Opti
     Ok(Some(artifact))
 }
 
-pub(crate) fn cultures(path: &Path, color: bool, lib: bool) -> io::Result<bool> {
-    let binary = manifest::load(path)?;
-    let settings = Mode::Verify {
-        integration: !lib,
-        entry: binary.source.as_deref(),
-    };
-    let Some((verified, sources)) = check(path, color, settings)?.verified else {
-        return Ok(false);
-    };
-    let entries: Vec<_> = definitions(&verified, SymbolKind::Culture).collect();
-    if entries.is_empty() {
-        println!("culture: 0 passed, 0 lesions");
-        return Ok(true);
-    }
-    let Some(program) = lower(&verified, &sources, color) else {
-        return Ok(false);
-    };
-    let bindings = c_bindings(&verified);
-    let c_sources: Vec<_> = binary.c_sources.iter().map(PathBuf::as_path).collect();
-    let directory = tempfile::tempdir()?;
-    let mut passed = 0;
-    let mut failed = 0;
-    for (entry, definition) in entries {
-        let executable = directory.path().join(entry.0.to_string());
-        if let Err(error) = necrosis_codegen::emit_executable_with_c(
-            &program,
-            entry,
-            &executable,
-            Options::default(),
-            &bindings,
-            &c_sources,
-        ) {
-            report_codegen_error(&verified, &sources, color, definition.span, &error);
-            failed += 1;
-            continue;
-        }
-        let output = Command::new(&executable)
-            .output()
-            .map_err(|error| at_path(&executable, &error))?;
-        if output.status.success() {
-            passed += 1;
-        } else {
-            failed += 1;
-            eprintln!("culture {} failed ({})", definition.name, output.status);
-            io::stderr().write_all(&output.stdout)?;
-            io::stderr().write_all(&output.stderr)?;
-        }
-    }
-    let label = if failed == 1 { "lesion" } else { "lesions" };
-    println!("culture: {passed} passed, {failed} {label}");
-    Ok(failed == 0)
-}
-
-fn definitions(
+pub(super) fn definitions(
     verified: &necrosis_check::VerifiedProgram,
     kind: SymbolKind,
 ) -> impl Iterator<Item = (SymbolId, &Definition)> {
@@ -203,7 +150,7 @@ fn definitions(
         .map(|(index, definition)| (SymbolId(index), definition))
 }
 
-fn c_bindings(verified: &necrosis_check::VerifiedProgram) -> Vec<CBinding<'_>> {
+pub(super) fn c_bindings(verified: &necrosis_check::VerifiedProgram) -> Vec<CBinding<'_>> {
     let mut bindings = Vec::new();
     for (_, parsed) in &verified.resolved().tomes {
         for item in &parsed.tome.items {
@@ -233,7 +180,7 @@ fn c_bindings(verified: &necrosis_check::VerifiedProgram) -> Vec<CBinding<'_>> {
     bindings
 }
 
-fn lower(
+pub(super) fn lower(
     verified: &necrosis_check::VerifiedProgram,
     sources: &SourceMap,
     color: bool,
@@ -287,7 +234,7 @@ fn report_mir_error(sources: &SourceMap, color: bool, code: &str, span: Span, me
     eprintln!("{}", Renderer { color }.render(sources, &[lesion]));
 }
 
-fn report_codegen_error(
+pub(super) fn report_codegen_error(
     verified: &necrosis_check::VerifiedProgram,
     sources: &SourceMap,
     color: bool,

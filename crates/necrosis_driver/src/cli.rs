@@ -104,14 +104,37 @@ pub(crate) enum Command {
 
     /// Run culture blocks.
     #[command(visible_alias = "culture")]
-    Test {
-        #[arg(default_value = ".")]
-        path: PathBuf,
-        /// Run only cultures in application tomes.
-        #[arg(long)]
-        lib: bool,
-    },
+    Test(CultureArgs),
 
     /// Remove the current project's target directory.
     Clean,
+}
+
+// Each boolean represents an independent command-line switch.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(clap::Args)]
+pub(crate) struct CultureArgs {
+    #[arg(default_value = ".")]
+    pub(crate) path: PathBuf,
+    /// Run only cultures in application tomes.
+    #[arg(long)]
+    pub(crate) lib: bool,
+    /// Select cultures whose module-qualified name contains this string.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) filter: Option<String>,
+    /// Require a complete module-qualified name.
+    #[arg(long, requires = "filter")]
+    pub(crate) exact: bool,
+    /// Print matching names without compiling or running the cultures.
+    #[arg(long, conflicts_with_all = ["timings", "junit", "fixtures"])]
+    pub(crate) list: bool,
+    /// Print per-culture build and run time to stderr.
+    #[arg(long)]
+    pub(crate) timings: bool,
+    /// Give each culture a private working copy of this fixture directory.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) fixtures: Option<PathBuf>,
+    /// Write a JUnit XML report for this run.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) junit: Option<PathBuf>,
 }

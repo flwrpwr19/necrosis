@@ -97,7 +97,7 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 3 · Native programs | Released | `v0.1.0-first-pulse` · Native execution, standard library, and culture tests. |
 | 4 · Web UI and motion | Released | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
 | 5 · Native UI parity | In progress | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
-| 6 · Toolchain | Planned | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
+| 6 · Toolchain | In progress | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
 | 7 · Editor tooling and 1.0 | Planned | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
 | 9 · Windows x64 | Planned | After Phase 8, bootstrap and ship the self-hosted toolchain and native renderer on Windows x64. |
@@ -266,7 +266,7 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [ ] **6.1 necrotize (fmt).** `necrosis_fmt`: spec-styled canonical formatting (4-space, trailing commas like spec examples, surface bodies prop-then-children). Idempotency property test over corpus + fuzz inputs; diff-noise check on std.
 - [ ] **6.2 pathology (doc).** `necrosis doc`: `///` comments → HTML pages, surfaces/tokens rendered with live previews (web backend of the surface itself — docs show the real component). Test: build docs for std, assert key symbols present.
 - [ ] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
-- [ ] **6.4 culture hardening.** Test naming, filters, fixtures, `necrosis test --lib`, timing report. JUnit XML output for CI integrations.
+- [x] **6.4 culture hardening.** The CLI lists module-qualified culture names and supports substring and exact filters, isolated fixture copies, library-only selection, per-culture timings, and JUnit XML reports.
 - [ ] **6.5 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
 - [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
