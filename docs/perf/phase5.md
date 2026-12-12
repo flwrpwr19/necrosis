@@ -157,6 +157,22 @@ the checked counter with the same seeds. The OS cache was left intact.
 The median fell by 16.5%. This change benefits checked preview startup.
 The gradient-only hello window does not discover host fonts.
 
+## Hello-window startup breakdown
+
+Run `target/release/examples/window --trace-startup` to time the release
+example from entry into Rust main through its first successful submission.
+The process-launch benchmark above also includes time before main.
+
+In ten fresh M5 Pro processes, event-loop creation took 45.9–77.1 ms,
+window creation took 42.9–58.1 ms, and renderer setup took 2.8–4.8 ms.
+Event dispatch and the first draw took another 14.4–19.7 ms. Median time
+from main to first submission was 116.5 ms. Even the fastest event-loop
+creation exceeded the entire 16 ms budget.
+
+A six-launch experiment delayed showing the window until the resume event.
+Median time from main to submission was 122.0 ms. This provided no evidence
+of a startup improvement, so the shipped example retains its visibility timing.
+
 ## Reproduce
 
 Run from the workspace root in a graphical session with the target display

@@ -10,9 +10,12 @@ use winit::{
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let started = std::time::Instant::now();
+    let trace = std::env::args().any(|arg| arg == "--trace-startup");
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
     let startup = std::env::args().any(|arg| arg == "--startup");
     let events = EventLoop::new()?;
+    let event_loop_ready = started.elapsed();
     events.set_control_flow(ControlFlow::Wait);
     let window = Arc::new(
         WindowBuilder::new()
@@ -20,21 +23,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .with_inner_size(LogicalSize::new(480, 300))
             .build(&events)?,
     );
+    let window_ready = started.elapsed();
     let mut renderer = pollster::block_on(WindowRenderer::new(Arc::clone(&window)))?;
-    let paint = [Paint::GradientQuad {
-        bounds: Rect {
-            origin: Point { x: 40.0, y: 40.0 },
-            size: Size {
-                width: 280.0,
-                height: 150.0,
-            },
-        },
-        radius: 20.0,
-        start: Point { x: 40.0, y: 40.0 },
-        end: Point { x: 320.0, y: 190.0 },
-        start_color: [212, 145, 84, 255],
-        end_color: [97, 47, 71, 255],
-    }];
+    let renderer_ready = started.elapsed();
+    let paint = gradient();
     let mut first_frame = None;
     let mut resized = false;
     let mut smoke_complete = false;
@@ -56,8 +48,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             WindowEvent::RedrawRequested => match renderer.draw([23, 20, 19, 255], &paint) {
                 Ok(Presentation::Retry) => window.request_redraw(),
-                Ok(Presentation::Presented { .. }) if startup => {
+                Ok(Presentation::Presented { .. }) if startup || trace => {
+                    let submitted = started.elapsed();
                     eprintln!("Hello window ready");
+                    if trace {
+                        eprintln!(
+                            "event_loop={:?} window={:?} renderer={:?} first_draw_and_event_dispatch={:?} main_to_submission={:?}",
+                            event_loop_ready,
+                            window_ready - event_loop_ready,
+                            renderer_ready - window_ready,
+                            submitted - renderer_ready,
+                            submitted,
+                        );
+                    }
                     startup_complete = true;
                     target.exit();
                 }
@@ -105,4 +108,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("window closed before its first submission".into());
     }
     Ok(())
+}
+
+fn gradient() -> [Paint; 1] {
+    [Paint::GradientQuad {
+        bounds: Rect {
+            origin: Point { x: 40.0, y: 40.0 },
+            size: Size {
+                width: 280.0,
+                height: 150.0,
+            },
+        },
+        radius: 20.0,
+        start: Point { x: 40.0, y: 40.0 },
+        end: Point { x: 320.0, y: 190.0 },
+        start_color: [212, 145, 84, 255],
+        end_color: [97, 47, 71, 255],
+    }]
 }
