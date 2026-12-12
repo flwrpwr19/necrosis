@@ -692,3 +692,160 @@ fn callback_branches_read_staged_writes_before_commit() {
     assert_eq!(view.pulse("marker"), Some(&PulseValue::Int(3)));
     assert_eq!(view.pulse("result"), Some(&PulseValue::Int(7)));
 }
+
+mod frame_and_reload_boundaries {
+    use super::{check_surface, NativeProgram, PulseValue, TextStyle, TextSystem, STYLE, VIEWPORT};
+    use necrosis_layout::Size;
+    use necrosis_ui_gpu::NativeSurface;
+
+    fn clean_surface(check: impl FnOnce(&mut NativeSurface, &mut TextSystem)) {
+        let checked = check_surface(r#"surface View(value: pulse[int]) { Text("{value}") }"#);
+        let program = NativeProgram::lower(&checked, "View").unwrap();
+        let mut view = program
+            .mount_preview([("value", PulseValue::Int(4))], true)
+            .unwrap();
+        let mut fonts = TextSystem::from_fonts(
+            "en",
+            [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+        );
+        view.render(VIEWPORT, &mut fonts, STYLE).unwrap().unwrap();
+        assert!(view.render(VIEWPORT, &mut fonts, STYLE).unwrap().is_none());
+        check(&mut view, &mut fonts);
+    }
+
+    macro_rules! style_changes {
+        ($($name:ident => $field:ident: $value:expr;)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    clean_surface(|view, fonts| {
+                        let changed = TextStyle { $field: $value, ..STYLE };
+                        let frame = view.render(VIEWPORT, fonts, changed).unwrap().unwrap();
+                        assert_eq!(frame.refreshed_widgets, 0);
+                        assert!(view.render(VIEWPORT, fonts, changed).unwrap().is_none());
+                    });
+                }
+            )*
+        };
+    }
+
+    style_changes! {
+        changing_only_font_family_invalidates_the_frame => family: "sans-serif";
+        changing_only_font_size_invalidates_the_frame => font_size: 18.0;
+        changing_only_line_height_invalidates_the_frame => line_height: 32.0;
+        changing_only_color_invalidates_the_frame => color: [0, 0, 0, 255];
+    }
+
+    #[test]
+    fn width_only_resize_produces_new_geometry_without_refreshing_bindings() {
+        clean_surface(|view, fonts| {
+            let resized = Size {
+                width: 240.0,
+                ..VIEWPORT
+            };
+            let frame = view.render(resized, fonts, STYLE).unwrap().unwrap();
+            assert_eq!(frame.refreshed_widgets, 0);
+            assert_eq!(view.accessibility().nodes[0].bounds.unwrap().size, resized);
+        });
+    }
+
+    #[test]
+    fn height_only_resize_produces_new_geometry_without_refreshing_bindings() {
+        clean_surface(|view, fonts| {
+            let resized = Size {
+                height: 200.0,
+                ..VIEWPORT
+            };
+            let frame = view.render(resized, fonts, STYLE).unwrap().unwrap();
+            assert_eq!(frame.refreshed_widgets, 0);
+            assert_eq!(view.accessibility().nodes[0].bounds.unwrap().size, resized);
+        });
+    }
+
+    #[test]
+    fn setting_the_current_pulse_value_leaves_the_frame_clean() {
+        clean_surface(|view, fonts| {
+            view.set_pulse("value", PulseValue::Int(4)).unwrap();
+            assert!(view.render(VIEWPORT, fonts, STYLE).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn setting_an_unknown_path_leaves_live_values_and_geometry_clean() {
+        clean_surface(|view, fonts| {
+            assert!(view.set_pulse("missing", PulseValue::Int(9)).is_err());
+            assert_eq!(view.pulse("value"), Some(&PulseValue::Int(4)));
+            assert!(view.render(VIEWPORT, fonts, STYLE).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn failed_resize_does_not_commit_invalid_geometry_or_suppress_recovery() {
+        clean_surface(|view, fonts| {
+            let before = view.accessibility().nodes[0].bounds;
+            let invalid = Size {
+                width: -1.0,
+                ..VIEWPORT
+            };
+            assert!(view.render(invalid, fonts, STYLE).is_err());
+            assert_eq!(view.accessibility().nodes[0].bounds, before);
+            let repaired = Size {
+                width: 260.0,
+                ..VIEWPORT
+            };
+            assert!(view.render(repaired, fonts, STYLE).unwrap().is_some());
+            assert_eq!(view.accessibility().nodes[0].bounds.unwrap().size, repaired);
+        });
+    }
+
+    fn mount(source: &str, seeds: &[(&str, PulseValue)]) -> NativeSurface {
+        let checked = check_surface(source);
+        let program = NativeProgram::lower(&checked, "View").unwrap();
+        program.mount_preview(seeds.iter().cloned(), true).unwrap()
+    }
+
+    #[test]
+    fn reload_type_changes_are_sorted_by_path_and_keep_replacement_seeds() {
+        let previous = mount(
+            r#"surface View(z: pulse[int], a: pulse[int]) { Text("Old") }"#,
+            &[],
+        );
+        let mut next = mount(
+            r#"surface View(z: pulse[str], a: pulse[bool]) { Text("New") }"#,
+            &[
+                ("a", PulseValue::Bool(true)),
+                ("z", PulseValue::Text("seed".into())),
+            ],
+        );
+        assert_eq!(next.restore_pulses_from(&previous).unwrap(), ["a", "z"]);
+        assert_eq!(next.pulse("a"), Some(&PulseValue::Bool(true)));
+        assert_eq!(next.pulse("z"), Some(&PulseValue::Text("seed".into())));
+    }
+
+    #[test]
+    fn reload_ignores_removed_paths_and_leaves_new_explicit_seeds_intact() {
+        let previous = mount(
+            r#"surface View(old: pulse[int]) { Text("Old") }"#,
+            &[("old", PulseValue::Int(7))],
+        );
+        let mut next = mount(
+            r#"surface View(new: pulse[int]) { Text("New") }"#,
+            &[("new", PulseValue::Int(9))],
+        );
+        assert!(next.restore_pulses_from(&previous).unwrap().is_empty());
+        assert_eq!(next.pulse("old"), None);
+        assert_eq!(next.pulse("new"), Some(&PulseValue::Int(9)));
+    }
+
+    #[test]
+    fn reloaded_text_pulse_is_owned_independently_of_the_previous_surface() {
+        let source = r#"surface View(value: pulse[str]) { Text("{value}") }"#;
+        let mut previous = mount(source, &[("value", PulseValue::Text("live".into()))]);
+        let mut next = mount(source, &[]);
+        assert!(next.restore_pulses_from(&previous).unwrap().is_empty());
+        previous
+            .set_pulse("value", PulseValue::Text("changed".into()))
+            .unwrap();
+        assert_eq!(next.pulse("value"), Some(&PulseValue::Text("live".into())));
+    }
+}

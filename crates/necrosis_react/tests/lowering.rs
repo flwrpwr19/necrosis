@@ -855,3 +855,201 @@ fn indexed_paths_can_rebind_after_release_without_losing_queued_work() {
     runtime.queue_pulse(replacement).unwrap();
     assert_eq!(runtime.flush().instances().count(), 0);
 }
+
+mod routing_boundaries {
+    use super::plans;
+    use necrosis_infer::{PulseDependency, PulseProjection};
+    use necrosis_react::{Runtime, RuntimeError, SurfacePlan};
+
+    fn single_reader() -> Vec<SurfacePlan> {
+        plans(r#"surface View(value: pulse[int]) { Text("{value}") }"#)
+    }
+
+    fn direct_path(plan: &SurfacePlan) -> PulseDependency {
+        PulseDependency {
+            declaration: plan.parameters()[0],
+            projections: Vec::new(),
+        }
+    }
+
+    macro_rules! nonconcrete_paths {
+        ($($name:ident => $projection:expr;)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    let lowered = single_reader();
+                    let plan = &lowered[0];
+                    let mut runtime = Runtime::default();
+                    let instance = runtime.mount(plan, None).unwrap();
+                    let pulse = runtime.create_pulse();
+                    runtime.bind_pulse(instance, direct_path(plan), pulse).unwrap();
+                    let mut invalid = direct_path(plan);
+                    invalid.projections.push($projection);
+                    assert_eq!(runtime.bind_pulse(instance, invalid, pulse), Err(RuntimeError::NonConcretePath));
+                    runtime.queue_pulse(pulse).unwrap();
+                    let pending = runtime.flush();
+                    assert_eq!(pending.instances().next().unwrap().1.regions().collect::<Vec<_>>(), [0]);
+                }
+            )*
+        };
+    }
+
+    nonconcrete_paths! {
+        binding_rejects_a_negative_index => PulseProjection::Index(-1);
+        binding_rejects_a_wildcard_index => PulseProjection::AnyIndex;
+        binding_rejects_a_slice_projection => PulseProjection::Slice;
+    }
+
+    #[test]
+    fn mounting_with_a_retired_parent_is_rejected() {
+        let lowered = single_reader();
+        let plan = &lowered[0];
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(plan, None).unwrap();
+        runtime.unmount(parent).unwrap();
+        assert_eq!(
+            runtime.mount(plan, Some(parent)),
+            Err(RuntimeError::UnknownInstance(parent))
+        );
+    }
+
+    #[test]
+    fn binding_to_a_retired_instance_leaves_the_pulse_unrouted() {
+        let lowered = single_reader();
+        let plan = &lowered[0];
+        let mut runtime = Runtime::default();
+        let instance = runtime.mount(plan, None).unwrap();
+        let pulse = runtime.create_pulse();
+        runtime.unmount(instance).unwrap();
+        assert_eq!(
+            runtime.bind_pulse(instance, direct_path(plan), pulse),
+            Err(RuntimeError::UnknownInstance(instance))
+        );
+        runtime.queue_pulse(pulse).unwrap();
+        assert_eq!(runtime.flush().instances().count(), 0);
+    }
+
+    #[test]
+    fn a_retired_pulse_cannot_displace_a_live_route() {
+        let lowered = single_reader();
+        let plan = &lowered[0];
+        let mut runtime = Runtime::default();
+        let instance = runtime.mount(plan, None).unwrap();
+        let retired = runtime.create_pulse();
+        let live = runtime.create_pulse();
+        runtime.release_pulse(retired).unwrap();
+        runtime
+            .bind_pulse(instance, direct_path(plan), live)
+            .unwrap();
+        assert_eq!(
+            runtime.bind_pulse(instance, direct_path(plan), retired),
+            Err(RuntimeError::UnknownPulse(retired))
+        );
+        runtime.queue_pulse(live).unwrap();
+        assert!(runtime.flush().needs_layout_and_paint());
+    }
+
+    #[test]
+    fn releasing_twice_cannot_retire_a_later_pulse() {
+        let mut runtime = Runtime::default();
+        let retired = runtime.create_pulse();
+        runtime.release_pulse(retired).unwrap();
+        let later = runtime.create_pulse();
+        assert_eq!(
+            runtime.release_pulse(retired),
+            Err(RuntimeError::UnknownPulse(retired))
+        );
+        runtime.queue_pulse(later).unwrap();
+    }
+
+    #[test]
+    fn unmounting_twice_cannot_remove_a_later_instance() {
+        let lowered = single_reader();
+        let plan = &lowered[0];
+        let mut runtime = Runtime::default();
+        let retired = runtime.mount(plan, None).unwrap();
+        runtime.unmount(retired).unwrap();
+        let later = runtime.mount(plan, None).unwrap();
+        assert_eq!(
+            runtime.unmount(retired),
+            Err(RuntimeError::UnknownInstance(retired))
+        );
+        runtime.unmount(later).unwrap();
+    }
+
+    #[test]
+    fn a_static_element_is_not_a_child_surface_construction_site() {
+        let lowered =
+            plans(r#"surface Parent { Text("leaf") Child() } surface Child { Text("child") }"#);
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(&lowered[0], None).unwrap();
+        assert_eq!(
+            runtime.mount_child(&lowered[1], parent, 0),
+            Err(RuntimeError::InvalidConstructionSite)
+        );
+        runtime.mount_child(&lowered[1], parent, 1).unwrap();
+    }
+
+    fn ambient_reader() -> Vec<SurfacePlan> {
+        plans(
+            r#"
+            surface Parent(value: pulse[int]) {
+                ambient width: int = value { Child() }
+                Text("leaf")
+            }
+            surface Child { Grid(columns: ambient(width)) }
+        "#,
+        )
+    }
+
+    #[test]
+    fn ambient_binding_rejects_a_nonprovider_region() {
+        let lowered = ambient_reader();
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(&lowered[0], None).unwrap();
+        let child = runtime.mount_child(&lowered[1], parent, 1).unwrap();
+        assert_eq!(
+            runtime.bind_ambient(child, parent, 2),
+            Err(RuntimeError::InvalidProvider)
+        );
+    }
+
+    #[test]
+    fn ambient_binding_rejects_an_out_of_bounds_region() {
+        let lowered = ambient_reader();
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(&lowered[0], None).unwrap();
+        let child = runtime.mount_child(&lowered[1], parent, 1).unwrap();
+        assert_eq!(
+            runtime.bind_ambient(child, parent, usize::MAX),
+            Err(RuntimeError::InvalidProvider)
+        );
+    }
+
+    #[test]
+    fn ambient_provider_must_be_an_ancestor_even_at_the_same_source_site() {
+        let lowered = ambient_reader();
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(&lowered[0], None).unwrap();
+        let other = runtime.mount(&lowered[0], None).unwrap();
+        let child = runtime.mount_child(&lowered[1], parent, 1).unwrap();
+        assert_eq!(
+            runtime.bind_ambient(child, other, 0),
+            Err(RuntimeError::InvalidProvider)
+        );
+        runtime.bind_ambient(child, parent, 0).unwrap();
+    }
+
+    #[test]
+    fn ambient_binding_rejects_a_retired_consumer() {
+        let lowered = ambient_reader();
+        let mut runtime = Runtime::default();
+        let parent = runtime.mount(&lowered[0], None).unwrap();
+        let child = runtime.mount_child(&lowered[1], parent, 1).unwrap();
+        runtime.unmount(child).unwrap();
+        assert_eq!(
+            runtime.bind_ambient(child, parent, 0),
+            Err(RuntimeError::UnknownInstance(child))
+        );
+    }
+}
