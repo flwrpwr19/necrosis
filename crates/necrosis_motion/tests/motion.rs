@@ -254,3 +254,231 @@ fn reveal_pairs_opacity_and_clip_tracks_at_the_same_offsets() {
     near(reduced.clip_right, 0.0);
     assert!(reduced.finished);
 }
+
+#[test]
+fn single_keyframe_is_a_finished_constant() {
+    let track = Keyframes::new(vec![Keyframe {
+        at: Duration::ZERO,
+        value: -4.0,
+        easing: Easing::SmoothStep,
+    }])
+    .unwrap();
+    assert_eq!(track.duration(), Duration::ZERO);
+    let sample = track.sample(Duration::MAX);
+    assert!(sample.finished);
+    near(sample.value, -4.0);
+    near(sample.velocity, 0.0);
+}
+
+#[test]
+fn interior_keyframe_uses_the_outgoing_segment_velocity() {
+    let track = Keyframes::new(vec![
+        Keyframe {
+            at: ms(0),
+            value: 0.0,
+            easing: Easing::Linear,
+        },
+        Keyframe {
+            at: ms(100),
+            value: 1.0,
+            easing: Easing::Linear,
+        },
+        Keyframe {
+            at: ms(200),
+            value: -1.0,
+            easing: Easing::SmoothStep,
+        },
+    ])
+    .unwrap();
+    near(track.sample(ms(99)).velocity, 10.0);
+    let boundary = track.sample(ms(100));
+    near(boundary.value, 1.0);
+    near(boundary.velocity, -20.0);
+    assert!(!boundary.finished);
+}
+
+#[test]
+fn descending_smoothstep_has_negative_velocity() {
+    let track = Keyframes::new(vec![
+        Keyframe {
+            at: ms(0),
+            value: 3.0,
+            easing: Easing::SmoothStep,
+        },
+        Keyframe {
+            at: ms(500),
+            value: -1.0,
+            easing: Easing::Linear,
+        },
+    ])
+    .unwrap();
+    let sample = track.sample(ms(250));
+    near(sample.value, 1.0);
+    near(sample.velocity, -12.0);
+    assert!(!sample.finished);
+}
+
+#[test]
+fn constant_segment_holds_value_until_finished() {
+    let track = Keyframes::new(vec![
+        Keyframe {
+            at: ms(0),
+            value: 8.0,
+            easing: Easing::Linear,
+        },
+        Keyframe {
+            at: ms(150),
+            value: 8.0,
+            easing: Easing::Linear,
+        },
+    ])
+    .unwrap();
+    near(track.sample(ms(149)).value, 8.0);
+    near(track.sample(ms(149)).velocity, 0.0);
+    assert!(!track.sample(ms(149)).finished);
+    assert!(track.sample(ms(150)).finished);
+}
+
+#[test]
+fn undamped_spring_crosses_target_then_reverses_at_overshoot() {
+    let spring = Spring::new(0.0, 10.0, 1.0, 0.0, ms(1500)).unwrap();
+    near(spring.sample(ms(250)).value, 10.0);
+    near(
+        spring.sample(ms(250)).velocity,
+        10.0 * std::f64::consts::TAU,
+    );
+    near(spring.sample(ms(500)).value, 20.0);
+    near(spring.sample(ms(500)).velocity, 0.0);
+    assert!(spring.sample(ms(501)).velocity < 0.0);
+}
+
+#[test]
+fn critical_spring_approaches_a_lower_target_without_overshoot() {
+    let spring = Spring::new(5.0, 1.0, 2.0, 1.0, ms(500)).unwrap();
+    let positions = [ms(40), ms(80), ms(160)].map(|at| spring.sample(at).value);
+    assert!(5.0 > positions[0] && positions[0] > positions[1]);
+    assert!(positions[1] > positions[2] && positions[2] > 1.0);
+    assert!(spring.sample(ms(80)).velocity < 0.0);
+}
+
+#[test]
+fn spring_with_equal_endpoints_remains_at_rest() {
+    let sample = Spring::new(-2.0, -2.0, 2.0, 1.5, ms(500))
+        .unwrap()
+        .sample(ms(123));
+    near(sample.value, -2.0);
+    near(sample.velocity, 0.0);
+    assert!(!sample.finished);
+}
+
+#[test]
+fn zero_duration_spring_exposes_its_target_immediately() {
+    let spring = Spring::new(-2.0, 4.0, 1.0, 1.0, Duration::ZERO).unwrap();
+    let sample = spring.sample(Duration::ZERO);
+    near(sample.value, 4.0);
+    near(sample.velocity, 0.0);
+    assert!(sample.finished);
+}
+
+#[test]
+fn retargeting_a_finished_spring_restarts_at_rest() {
+    let spring = Spring::new(2.0, 3.0, 2.0, 0.3, ms(80)).unwrap();
+    let redirected = spring.retarget(ms(200), -4.0).unwrap();
+    assert_eq!(redirected.duration(), ms(80));
+    let start = redirected.sample(Duration::ZERO);
+    near(start.value, 3.0);
+    near(start.velocity, 0.0);
+    assert!(!start.finished);
+    assert!(redirected.sample(ms(40)).velocity < 0.0);
+}
+
+#[test]
+fn empty_timeline_schedules_have_no_duration_or_clips() {
+    for timeline in [
+        Timeline::parallel(vec![]),
+        Timeline::sequence(vec![]).unwrap(),
+        Timeline::stagger(vec![], Duration::MAX).unwrap(),
+    ] {
+        assert!(timeline.clips().is_empty());
+        assert_eq!(timeline.duration(MotionPreference::Full), Duration::ZERO);
+    }
+}
+
+#[test]
+fn stagger_duration_includes_an_earlier_clip_that_outlasts_the_last_clip() {
+    let timeline = Timeline::stagger(
+        vec![linear(ms(600), 1.0).into(), linear(ms(100), 1.0).into()],
+        ms(200),
+    )
+    .unwrap();
+    assert_eq!(timeline.duration(MotionPreference::Full), ms(600));
+    let [first, second] = timeline.clips() else {
+        panic!("expected two clips")
+    };
+    assert!(
+        !first
+            .sample(ms(300), MotionPreference::Full)
+            .unwrap()
+            .finished
+    );
+    assert!(
+        second
+            .sample(ms(300), MotionPreference::Full)
+            .unwrap()
+            .finished
+    );
+}
+
+#[test]
+fn zero_duration_sequence_clip_does_not_delay_its_successor() {
+    let instant = Spring::new(0.0, 3.0, 1.0, 1.0, Duration::ZERO).unwrap();
+    let timeline = Timeline::sequence(vec![instant.into(), linear(ms(90), 1.0).into()]).unwrap();
+    let [first, second] = timeline.clips() else {
+        panic!("expected two clips")
+    };
+    assert!(
+        first
+            .sample(ms(0), MotionPreference::Full)
+            .unwrap()
+            .finished
+    );
+    assert_eq!(second.start(), Duration::ZERO);
+    assert_eq!(timeline.duration(MotionPreference::Full), ms(90));
+}
+
+#[test]
+fn sequence_handoff_samples_both_clips_at_the_exact_boundary() {
+    let timeline =
+        Timeline::sequence(vec![linear(ms(40), 1.0).into(), linear(ms(60), 2.0).into()]).unwrap();
+    let [first, second] = timeline.clips() else {
+        panic!("expected two clips")
+    };
+    assert!(second.sample(ms(39), MotionPreference::Full).is_none());
+    assert!(
+        first
+            .sample(ms(40), MotionPreference::Full)
+            .unwrap()
+            .finished
+    );
+    let start = second.sample(ms(40), MotionPreference::Full).unwrap();
+    assert!(!start.finished);
+    near(start.value, 0.0);
+}
+
+#[test]
+fn zero_duration_reveal_exposes_the_final_frame_in_full_motion() {
+    let sample = necrosis_motion::Reveal::new(Duration::ZERO)
+        .unwrap()
+        .sample(Duration::ZERO, MotionPreference::Full);
+    near(sample.opacity, 1.0);
+    near(sample.clip_right, 0.0);
+    assert!(sample.finished);
+}
+
+#[test]
+fn reveal_rejects_a_duration_that_collapses_the_interior_offset() {
+    assert_eq!(
+        necrosis_motion::Reveal::new(Duration::from_nanos(1)).unwrap_err(),
+        MotionError::UnorderedKeyframes,
+    );
+}

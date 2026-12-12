@@ -387,3 +387,205 @@ visibility_cases!(
     hidden_subtree_does_not_affect_overlay_extent => LayoutMode::Overlay,
     hidden_subtree_does_not_affect_scroll_extent => LayoutMode::Scroll,
 );
+
+fn check_row_distribution(justify: Justify, first_x: f32, second_x: f32) {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        mode: LayoutMode::Row,
+        justify,
+        ..LayoutStyle::default()
+    });
+    let first = tree.append(tree.root(), fixed(20.0, 10.0)).unwrap();
+    let second = tree.append(tree.root(), fixed(20.0, 10.0)).unwrap();
+    LayoutEngine::default()
+        .layout(&mut tree, size(100.0, 25.0), &[])
+        .unwrap();
+    assert_eq!(bounds(&tree, first), rect(first_x, 0.0, 20.0, 10.0));
+    assert_eq!(bounds(&tree, second), rect(second_x, 0.0, 20.0, 10.0));
+}
+
+macro_rules! row_distribution {
+    ($($name:ident: $justify:ident => $first:literal, $second:literal;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                check_row_distribution(Justify::$justify, $first, $second);
+            }
+        )*
+    };
+}
+
+row_distribution! {
+    row_justify_start_keeps_free_space_after_items: Start => 0.0, 20.0;
+    row_justify_end_keeps_free_space_before_items: End => 60.0, 80.0;
+    row_justify_center_splits_free_space_at_edges: Center => 30.0, 50.0;
+    row_space_between_keeps_edges_flush: SpaceBetween => 0.0, 80.0;
+    row_space_around_halves_the_gap_at_outer_edges: SpaceAround => 15.0, 65.0;
+    row_space_evenly_matches_outer_and_inner_gaps: SpaceEvenly => 20.0, 60.0;
+}
+
+fn check_row_cross_axis(align: Align, y: f32, height: f32) {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        mode: LayoutMode::Row,
+        align,
+        ..LayoutStyle::default()
+    });
+    let child = tree
+        .append(
+            tree.root(),
+            LayoutStyle {
+                width: Some(20.0),
+                ..LayoutStyle::default()
+            },
+        )
+        .unwrap();
+    tree.set_intrinsic_size(child, size(20.0, 20.0)).unwrap();
+    LayoutEngine::default()
+        .layout(&mut tree, size(100.0, 50.0), &[])
+        .unwrap();
+    assert_eq!(bounds(&tree, child), rect(0.0, y, 20.0, height));
+}
+
+macro_rules! row_cross_axis {
+    ($($name:ident: $align:ident => $y:literal, $height:literal;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                check_row_cross_axis(Align::$align, $y, $height);
+            }
+        )*
+    };
+}
+
+row_cross_axis! {
+    row_align_start_preserves_intrinsic_height_at_top: Start => 0.0, 20.0;
+    row_align_end_preserves_intrinsic_height_at_bottom: End => 30.0, 20.0;
+    row_align_center_centers_intrinsic_height: Center => 15.0, 20.0;
+    row_align_stretch_fills_an_auto_cross_dimension: Stretch => 0.0, 50.0;
+}
+
+fn rejects_child_style(style: LayoutStyle) {
+    let mut tree = LayoutTree::new(LayoutStyle::default());
+    let child = tree.append(tree.root(), fixed(20.0, 20.0)).unwrap();
+    let mut engine = LayoutEngine::default();
+    let viewport = size(80.0, 60.0);
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    let previous = bounds(&tree, child);
+    *tree.style_mut(child).unwrap() = style;
+    assert_eq!(
+        engine.layout(&mut tree, viewport, &[]).unwrap_err(),
+        LayoutError::InvalidInput
+    );
+    assert_eq!(bounds(&tree, child), previous);
+}
+
+macro_rules! rejects_child_styles {
+    ($($name:ident => $field:ident: $value:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                rejects_child_style(LayoutStyle { $field: $value, ..LayoutStyle::default() });
+            }
+        )*
+    };
+}
+
+rejects_child_styles! {
+    rejects_negative_explicit_width => width: Some(-1.0);
+    rejects_infinite_explicit_height => height: Some(f32::INFINITY);
+    rejects_nan_padding => padding: f32::NAN;
+    rejects_negative_gap => gap: -0.25;
+    rejects_grid_columns_above_the_track_limit => mode: LayoutMode::Grid {
+        columns: NonZeroU32::new(4097), rows: None,
+    };
+}
+
+#[test]
+fn rejects_negative_intrinsic_height() {
+    let mut tree = LayoutTree::new(LayoutStyle::default());
+    let leaf = tree.append(tree.root(), LayoutStyle::default()).unwrap();
+    tree.set_intrinsic_size(leaf, size(12.0, -1.0)).unwrap();
+    assert_eq!(
+        LayoutEngine::default()
+            .layout(&mut tree, size(80.0, 60.0), &[])
+            .unwrap_err(),
+        LayoutError::InvalidInput,
+    );
+    assert!(tree.node(leaf).unwrap().layout().is_none());
+}
+
+#[test]
+fn rejects_nonfinite_minimum_content_width() {
+    let mut tree = LayoutTree::new(LayoutStyle::default());
+    let leaf = tree.append(tree.root(), LayoutStyle::default()).unwrap();
+    tree.set_intrinsic_min_width(leaf, Some(f32::INFINITY))
+        .unwrap();
+    assert_eq!(
+        LayoutEngine::default()
+            .layout(&mut tree, size(80.0, 60.0), &[])
+            .unwrap_err(),
+        LayoutError::InvalidInput,
+    );
+}
+
+#[test]
+fn rejects_a_rule_with_equal_minimum_and_exclusive_maximum() {
+    let mut tree = LayoutTree::new(LayoutStyle::default());
+    let rule = WidthRule {
+        node: tree.root(),
+        min_width: Some(40.0),
+        max_width: Some(40.0),
+        style: fixed(12.0, 8.0),
+    };
+    assert_eq!(
+        LayoutEngine::default()
+            .layout(&mut tree, size(80.0, 60.0), &[rule])
+            .unwrap_err(),
+        LayoutError::InvalidInput,
+    );
+}
+
+#[test]
+fn overlapping_breakpoints_use_the_last_match_and_fall_back_on_resize() {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        mode: LayoutMode::Column,
+        ..LayoutStyle::default()
+    });
+    let child = tree.append(tree.root(), fixed(12.0, 8.0)).unwrap();
+    let rules = [
+        WidthRule {
+            node: child,
+            min_width: Some(40.0),
+            max_width: None,
+            style: fixed(24.0, 8.0),
+        },
+        WidthRule {
+            node: child,
+            min_width: Some(60.0),
+            max_width: None,
+            style: fixed(36.0, 8.0),
+        },
+    ];
+    let mut engine = LayoutEngine::default();
+    for (width, expected) in [(64.0, 36.0), (50.0, 24.0), (35.0, 12.0)] {
+        engine.layout(&mut tree, size(width, 60.0), &rules).unwrap();
+        assert_eq!(bounds(&tree, child), rect(0.0, 0.0, expected, 8.0));
+    }
+}
+
+#[test]
+fn appending_a_sibling_updates_the_retained_solver_in_document_order() {
+    let mut tree = LayoutTree::new(LayoutStyle {
+        mode: LayoutMode::Row,
+        gap: 6.0,
+        ..LayoutStyle::default()
+    });
+    let first = tree.append(tree.root(), fixed(20.0, 8.0)).unwrap();
+    let mut engine = LayoutEngine::default();
+    let viewport = size(80.0, 40.0);
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    let second = tree.append(tree.root(), fixed(24.0, 10.0)).unwrap();
+    engine.layout(&mut tree, viewport, &[]).unwrap();
+    assert_eq!(bounds(&tree, first), rect(0.0, 0.0, 20.0, 8.0));
+    assert_eq!(bounds(&tree, second), rect(26.0, 0.0, 24.0, 10.0));
+    assert_eq!(tree.node(tree.root()).unwrap().children(), &[first, second]);
+}
