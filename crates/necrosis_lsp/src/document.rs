@@ -1,0 +1,134 @@
+use necrosis_diags::{FileId, Lesion, Severity, Span};
+use necrosis_resolve::query::{Database, SymbolKind};
+use serde_json::{json, Value};
+
+pub(super) const FILE: FileId = FileId(0);
+
+pub(super) struct Document {
+    pub(super) version: i64,
+    pub(super) db: Database,
+    text: String,
+    lines: Vec<usize>,
+}
+
+impl Document {
+    pub(super) fn new(version: i64, text: &str) -> Self {
+        let mut document = Self {
+            version,
+            db: Database::default(),
+            text: String::new(),
+            lines: Vec::new(),
+        };
+        document.replace(version, text);
+        document
+    }
+
+    pub(super) fn replace(&mut self, version: i64, text: &str) {
+        self.version = version;
+        self.db.set_source(FILE, text);
+        self.text.clear();
+        self.text.push_str(text);
+        self.lines.clear();
+        self.lines.push(0);
+        self.lines.extend(
+            text.bytes()
+                .enumerate()
+                .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
+        );
+    }
+
+    pub(super) fn diagnostics(&self, lesions: Vec<Lesion>, uri: &str) -> Vec<Value> {
+        lesions
+            .into_iter()
+            .filter(|lesion| lesion.span.file == FILE)
+            .map(|lesion| {
+                let severity = match lesion.severity {
+                    Severity::Error => 1,
+                    Severity::Warning => 2,
+                    Severity::Note => 3,
+                };
+                let mut message = lesion.message;
+                for note in [lesion.cause, lesion.prognosis].into_iter().flatten() {
+                    message.push('\n');
+                    message.push_str(&note);
+                }
+                let related: Vec<_> = lesion
+                    .reckoning
+                    .into_iter()
+                    .filter(|span| span.file == FILE)
+                    .map(|span| {
+                        json!({
+                            "location": {"uri": uri, "range": self.range(span)},
+                            "message": "Related source"
+                        })
+                    })
+                    .collect();
+                let mut diagnostic = json!({
+                    "range": self.range(lesion.span),
+                    "severity": severity, "code": lesion.code,
+                    "source": "necrosis", "message": message
+                });
+                if !related.is_empty() {
+                    diagnostic["relatedInformation"] = json!(related);
+                }
+                diagnostic
+            })
+            .collect()
+    }
+
+    pub(super) fn symbols(&mut self) -> Vec<Value> {
+        self.db
+            .symbols(FILE)
+            .iter()
+            .flat_map(|symbols| symbols.iter())
+            .map(|symbol| {
+                let kind = match symbol.kind {
+                    SymbolKind::Rite | SymbolKind::Culture => 12,
+                    SymbolKind::Tissue => 23,
+                    SymbolKind::Enum => 10,
+                    SymbolKind::TypeAlias | SymbolKind::Surface => 5,
+                    SymbolKind::Graft => 11,
+                    SymbolKind::Fossil | SymbolKind::Token => 14,
+                    SymbolKind::Vessel => 13,
+                };
+                let range = self.range(symbol.span);
+                json!({
+                    "name": symbol.name, "kind": kind,
+                    "range": range, "selectionRange": range
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn format(&self) -> Vec<Value> {
+        match necrosis_fmt::format_source(&self.text) {
+            Ok(new_text) if new_text != self.text => vec![json!({
+                "range": {"start": self.position(0), "end": self.position(self.text.len())},
+                "newText": new_text
+            })],
+            _ => Vec::new(),
+        }
+    }
+
+    fn range(&self, span: Span) -> Value {
+        json!({
+            "start": self.position(span.start as usize),
+            "end": self.position(span.end as usize)
+        })
+    }
+
+    fn position(&self, offset: usize) -> Value {
+        let mut offset = offset.min(self.text.len());
+        while !self.text.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line = self.lines.partition_point(|&start| start <= offset) - 1;
+        let contents = &self.text[self.lines[line]..offset];
+        let column = contents
+            .strip_suffix('\r')
+            .unwrap_or(contents)
+            .encode_utf16()
+            .count();
+        json!({"line":line,"character":column})
+    }
+}

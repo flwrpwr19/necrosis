@@ -1043,6 +1043,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
 name = "jni"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1373,12 +1379,15 @@ dependencies = [
  "necrosis_infer",
  "necrosis_ir",
  "necrosis_lint",
+ "necrosis_lsp",
  "necrosis_pkg",
  "necrosis_react",
  "necrosis_resolve",
  "necrosis_syntax",
  "necrosis_ui_gpu",
  "necrosis_web",
+ "percent-encoding",
+ "serde_json",
  "tempfile",
  "toml",
 ]
@@ -1429,6 +1438,16 @@ dependencies = [
  "necrosis_diags",
  "necrosis_resolve",
  "necrosis_syntax",
+]
+
+[[package]]
+name = "necrosis_lsp"
+version = "0.1.0"
+dependencies = [
+ "necrosis_diags",
+ "necrosis_fmt",
+ "necrosis_resolve",
+ "serde_json",
 ]
 
 [[package]]
@@ -2069,6 +2088,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.150"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -3078,3 +3110,9 @@ name = "zlib-rs"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

@@ -15,6 +15,8 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Serve editor diagnostics, symbols, and formatting over standard I/O.
+    Lsp,
     /// Scaffold a project in a new or empty directory.
     #[command(visible_alias = "genesis")]
     New { dir: PathBuf },

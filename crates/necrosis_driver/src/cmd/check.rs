@@ -144,7 +144,7 @@ pub(super) fn check_with_database(
     })
 }
 
-fn read_source(file: &Path) -> io::Result<String> {
+pub(super) fn read_source(file: &Path) -> io::Result<String> {
     let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
     if u32::try_from(source.len()).is_err() {
         return Err(io::Error::new(

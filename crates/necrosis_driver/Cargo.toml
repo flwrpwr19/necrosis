@@ -20,10 +20,15 @@ necrosis_react = { path = "../necrosis_react" }
 necrosis_infer = { path = "../necrosis_infer" }
 necrosis_check = { path = "../necrosis_check" }
 necrosis_lint = { path = "../necrosis_lint" }
+necrosis_lsp = { path = "../necrosis_lsp" }
 necrosis_ir = { path = "../necrosis_ir" }
 necrosis_codegen = { path = "../necrosis_codegen" }
+percent-encoding = "=2.3.2"
 tempfile = "=3.8.1"
 toml = { version = "=0.8.23", default-features = false, features = ["parse"] }
+
+[dev-dependencies]
+serde_json = "=1.0.150"
 
 
 [features]

@@ -4,7 +4,7 @@ Necrosis is a statically typed language for native desktop applications and webs
 
 ## Current status
 
-**Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 has shipped native preview development to main. The native release remains gated on reference-hardware performance and the release checks below.
+**Phase 4 is complete.** `v0.2.0-web` adds the surface compiler, a static HTML/CSS backend with WASM islands, the bundled anatomy components and motion showcase, and live preview with transfusion. Phase 5 has shipped native preview development to main. The native and toolchain tags await MacBook Air qualification after Phase 9. Editor tooling, self-hosting, and Windows development can proceed before that qualification.
 
 Native rites can return records borrowing from their inputs. The checker tracks tuple and record fields separately, and a local record can replace a field's reference while retaining its sibling loans. Fixed arrays support mutable-reference elements. A constant index can move or replace a slot, and a runtime index can access the referent without moving the reference. Borrowed slices support shared references to integers, Booleans, and strings. Replacing a stored reference through an alias remains open.
 
@@ -16,7 +16,7 @@ Native rites can return records borrowing from their inputs. The checker tracks 
 - Minimal surface area (spec §2.1): every feature must justify a new keyword. Defer: async/await, macros, async runtime.
 - Fearless necrosis (spec §2.4): unused vessels are compile-time errors from Phase 1 onward — never a lint.
 - Rust remains the bootstrap language during the migration. The standard library moves to `.nc` in Phase 7. No new runtime dependencies in `necrosis_syntax` or `necrosis_diags` (they must stay embeddable for the LSP and playground).
-- Platform order: macOS ARM64 and Linux x64 first, WebAssembly for the web backend, then Windows x64 after self-hosting and Rust retirement.
+- Platform order: macOS ARM64 and Linux x64 first, WebAssembly for the web backend, then Windows x64 after self-hosting and Rust retirement. Schedule MacBook Air reference qualification after the Windows version ships.
 - Rust MSRV: 1.75. Crates are `#![deny(unsafe_code)]` except `necrosis_ui_gpu` and `necrosis_codegen` (documented `unsafe` only, with `// SAFETY:` comments).
 
 ---
@@ -96,11 +96,12 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 2 · Type system | Released | `v0.0.3-fulltype` · Grafts, pattern matching, and checked borrow regions. |
 | 3 · Native programs | Released | `v0.1.0-first-pulse` · Native execution, standard library, and culture tests. |
 | 4 · Web UI and motion | Released | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
-| 5 · Native UI parity | In progress | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
+| 5 · Native UI parity | Qualification deferred | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
 | 6 · Toolchain | In progress | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
-| 7 · Editor tooling and 1.0 | Planned | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
+| 7 · Editor tooling and 1.0 | In progress | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
 | 9 · Windows x64 | Planned | After Phase 8, bootstrap and ship the self-hosted toolchain and native renderer on Windows x64. |
+| 10 · MacBook Air qualification | Deferred | After Phase 9, qualify the native showcase on a physical MacBook Air and close the outstanding release checks. |
 
 
 ---
@@ -237,7 +238,7 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
   - The optional `native-preview` driver feature opens a checked surface in a winit window. Native preview checks source edits on a background worker, retains the last good frame through errors, and preserves compatible pulse values by path and type. `preview --native --web` also serves the browser view from the same project and stops the loopback server when the native window closes. The two views maintain independent state. The combined smoke test verifies web reload notifications and native replacement after an invalid source edit.
 - [x] **5.10 Native motion parity.** Run the web showcase's surfaces on native. Verify the same component states, interrupted springs, staggered sequences, layout transitions, and reduced-motion behavior.
   - Native and web preview run the same Showcase source. Native tests verify pulse-driven spring reversal, delayed reveals, layout interpolation, and reduced-motion sampling. The macOS preview reads the system preference at launch.
-- [ ] **5.11 Gate.** Tag `v0.3.0-native-ui` after native UI and motion parity. Measure the showcase on integrated GPU hardware and record the results in `docs/perf/phase5.md`.
+- [ ] **5.11 Gate.** Qualify the native showcase in Phase 10 before tagging `v0.3.0-native-ui`. Record the reference measurements in `docs/perf/phase5.md`.
   - The M5 Pro run recorded 119.958 submissions/s and 8.623 ms p95 through submission. Submitting the first frame on resume lowered median hello-window startup from 160.321 to 110.207 ms in an interleaved comparison. The 8 ms and 16 ms budgets remain unmet. Reference MacBook Air results, input-to-pixels measurement, and a manual VoiceOver pass remain open. [Phase 5 performance record](docs/perf/phase5.md)
   - Combining the retained paint and presentation submissions kept cadence near 120 submissions/s on the M5 Pro. Across three runs, frame p95 was 8.565–8.648 ms. Physical input-to-pixels timing remains open.
   - The test-count gate is met. Phase 5 added 250 tests. The final 28 cover widget accessibility and assistive callbacks on checked native surfaces.
@@ -268,14 +269,14 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [x] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
 - [x] **6.4 culture hardening.** The CLI lists module-qualified culture names and supports substring and exact filters, isolated fixture copies, library-only selection, per-culture timings, and JUnit XML reports.
 - [ ] **6.5 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
-  - A [camera capture guide](docs/perf/input-to-pixels.md) and CSV analyzer calculate physical input-to-pixels p95 and a frame-quantization upper bound from observed input and display frames. The manual reference-hardware CI workflow checks the commit on a labeled Apple Silicon MacBook Air and retains measurements on failure. The native and toolchain tag workflow requires hosted CI, hardware results, and confirmation of manual review for the candidate SHA. Runner registration, physical capture, and repository protection against direct tag pushes remain open.
+  - A [camera capture guide](docs/perf/input-to-pixels.md) and CSV analyzer calculate physical input-to-pixels p95 and a frame-quantization upper bound from observed input and display frames. The manual reference-hardware CI workflow checks the commit on a labeled Apple Silicon MacBook Air and retains measurements on failure. The native and toolchain tag workflow requires hosted CI, hardware results, and confirmation of manual review for the candidate SHA. Implement the reference runner and physical capture in Phase 10. The open repository protections and hardware qualification apply to release tags. Regular development uses hosted CI.
 - [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
   - The website builds the language tour’s culture, interactive counter and tray lessons from their displayed source, and the bundled standard-library reference. The book headings, prose, and reference link compile from Necrosis chapter surfaces. Astro supplies navigation, code samples, and the frames around the interactive lessons.
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
 
-The default workspace suite passes 1,505 tests locally, up from 1,301 at the Phase 5 baseline. The native compiler conformance suite runs 133 programs under both debug and release profiles. Each run checks the executable’s output. Additional profile tests exercise overflow, zero divisors, named binaries, and linking C sources.
+The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Phase 5 baseline. The native compiler conformance suite runs 133 programs under both debug and release profiles. Each run checks the executable’s output. Additional profile tests exercise overflow, zero divisors, named binaries, and linking C sources.
 
-**Acceptance gates:** every spec §10 command implemented and documented; ≥ 150 new tests; macOS ARM64 and Linux x64 CI pass; gates enforced in CI.
+**Acceptance gates:** every spec §10 command implemented and documented, ≥ 150 new tests, macOS ARM64 and Linux x64 CI pass. Reference hardware qualification for the release tag resumes in Phase 10.
 
 ---
 
@@ -290,11 +291,12 @@ The default workspace suite passes 1,505 tests locally, up from 1,301 at the Pha
 ### Tasks
 
 - [ ] **7.1 LSP.** `necrosis_lsp` on the query system: diagnostics, hover (types + token values), completions (props from tables, tokens from scope, graft methods), go-to-def/references, rename (surfaces, tokens, vessels), code actions (`prefix with _`, add missing field, apply contrast fix). Property tables make completions exact — this is a headline feature; market it.
+  - `necrosis lsp` now serves live diagnostics, document outlines, and formatting over standard I/O. It checks unsaved text with the bundled standard library and saved sibling tomes, and reports positions in UTF-16. Cross-buffer overlays, external package context, navigation, and completions remain open.
 - [ ] **7.2 LLVM pass (optional backend).** `--backend llvm` for release builds; A/B benches vs Cranelift recorded; keep Cranelift default for dev (transfusion speed).
 - [ ] **7.3 Cross-compilation.** Target triples per Resolution Log #7; cibuildwheel-style release automation; signed artifacts.
 - [ ] **7.4 Core WASM target.** Non-UI necrosis to WASM for tooling/filters; shared with islands runtime.
 - [ ] **7.5 Graft devirtualization + MIR opts.** Inlining, const-fold, DCE (spec §12.2); bench suite regression-tracked.
-- [ ] **7.6 Dogfood app + site.** Built in-repo under `showcase/`; every perf gate measured on it; issues feed the 1.0 list. Marketing copy: stop-slop pass.
+- [ ] **7.6 Dogfood app + site.** Built in-repo under `showcase/`. Measure it on available hardware and use the results to drive the 1.0 work. Run MacBook Air reference qualification in Phase 10. Marketing copy: stop-slop pass.
 - [ ] **7.7 1.0 gate.** Spec conformance audit (every spec example runs); docs complete; semver stability pledge for surface/token/std APIs; tag `v1.0.0-necrosis`.
 
 ---
@@ -315,7 +317,7 @@ Start the dependency audit during Phase 3. Run the standard-library port, compil
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 
-The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance gates before making it the default. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
+The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
 
 ## Phase 9 — Windows x64
 
@@ -323,6 +325,13 @@ Start after Phase 8 ships the self-hosted Necrosis compiler, retires Rust, and v
 
 - [ ] **9.1 Bootstrap and toolchain.** Build from source on a clean Windows x64 runner and pass the compiler, CLI, standard library, and native execution suites.
 - [ ] **9.2 Native UI and release.** Verify the renderer, accessibility, input, and performance gates. Normalize platform-sensitive golden tests and include Windows artifacts in the release pipeline.
+
+## Phase 10 — MacBook Air qualification
+
+Start after the Windows x64 version ships. Use a physical Apple Silicon MacBook Air for reference measurements.
+
+- [ ] **10.1 Reference setup.** Pin the Air model, macOS version, display mode, and input device. Set up the qualification workflow for reviewed commits and retain machine and benchmark metadata.
+- [ ] **10.2 Measure and qualify.** Run the native showcase, frame-time, physical input-to-pixels, cold-start, and manual VoiceOver checks. Close the deferred qualification requirements from 5.11, 6.5, and 6.7 when the required evidence passes.
 
 ## Post-1.0 backlog
 

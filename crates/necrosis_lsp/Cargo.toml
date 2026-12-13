@@ -1,0 +1,13 @@
+[package]
+name = "necrosis_lsp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+necrosis_diags = { path = "../necrosis_diags" }
+necrosis_fmt = { path = "../necrosis_fmt" }
+necrosis_resolve = { path = "../necrosis_resolve" }
+serde_json = "=1.0.150"
+
+[lints]
+workspace = true

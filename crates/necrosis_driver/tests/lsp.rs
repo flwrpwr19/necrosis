@@ -1,0 +1,186 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, Cursor, Read, Write};
+use std::process::{Command, Stdio};
+
+const URI: &str = "untitled:lesson.nc";
+
+fn exchange(messages: &[Value]) -> Vec<Value> {
+    let mut input = Vec::new();
+    for message in messages {
+        let body = message.to_string();
+        write!(input, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let mut stream = Cursor::new(output.stdout);
+    let mut messages = Vec::new();
+    loop {
+        let mut header = String::new();
+        if stream.read_line(&mut header).unwrap() == 0 {
+            return messages;
+        }
+        let length = header
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut separator = String::new();
+        stream.read_line(&mut separator).unwrap();
+        assert_eq!(separator, "\r\n");
+        let mut payload = vec![0; length];
+        stream.read_exact(&mut payload).unwrap();
+        messages.push(serde_json::from_slice(&payload).unwrap());
+    }
+}
+
+fn request(id: i32, method: &str, params: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+}
+
+fn notification(method: &str, params: &Value) -> Value {
+    json!({"jsonrpc":"2.0","method":method,"params":params})
+}
+
+#[test]
+fn editor_uses_unsaved_text_for_diagnostics_outline_and_formatting() {
+    let bad = r#"rite main() { io::println("🧫"); vessel x: int = ; }"#;
+    let good = r#"rite     main(){io::println("🧫");}"#;
+    let document = json!({"textDocument":{"uri":URI}});
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        notification(
+            "textDocument/didOpen",
+            &json!({
+                "textDocument":{"uri":URI,"languageId":"necrosis","version":1,"text":bad}
+            }),
+        ),
+        request(2, "textDocument/formatting", &document),
+        notification(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":good}]
+            }),
+        ),
+        notification(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":URI,"version":1},"contentChanges":[{"text":bad}]
+            }),
+        ),
+        request(3, "textDocument/documentSymbol", &document),
+        request(4, "textDocument/formatting", &document),
+        notification("textDocument/didClose", &document),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["textDocumentSync"]["change"],
+        1
+    );
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["positionEncoding"],
+        "utf-16"
+    );
+    let diagnostics = &replies[1]["params"];
+    assert_eq!(diagnostics["uri"], URI);
+    assert_eq!(diagnostics["version"], 1);
+    assert_eq!(diagnostics["diagnostics"][0]["severity"], 1);
+    let expected_col = bad[..bad.find("= ;").unwrap() + 2].encode_utf16().count();
+    assert_eq!(
+        diagnostics["diagnostics"][0]["range"]["start"]["character"],
+        expected_col
+    );
+    assert_eq!(replies[2]["result"], json!([]));
+    assert_eq!(replies[3]["params"]["diagnostics"], json!([]));
+    assert_eq!(replies[3]["params"]["version"], 2);
+    assert_eq!(replies[4]["result"][0]["name"], "main");
+    assert_eq!(
+        replies[5]["result"][0]["newText"],
+        "rite main() {\n    io::println(\"🧫\");\n}\n"
+    );
+    assert_eq!(
+        replies[5]["result"][0]["range"]["end"]["character"],
+        good.encode_utf16().count()
+    );
+    assert_eq!(replies[6]["params"]["diagnostics"], json!([]));
+    assert_eq!(replies[7], json!({"jsonrpc":"2.0","id":5,"result":null}));
+}
+
+#[test]
+fn editor_publishes_semantic_diagnostics_and_handles_unknown_requests() {
+    let replies = exchange(&[
+        request(1, "textDocument/documentSymbol", &Value::Null),
+        request(2, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        notification(
+            "textDocument/didOpen",
+            &json!({
+                "textDocument":{"uri":URI,"languageId":"necrosis","version":10,
+                    "text":"rite main() { missing(); }"}
+            }),
+        ),
+        request(3, "unknown/method", &Value::Null),
+        request(4, "shutdown", &Value::Null),
+        request(5, "textDocument/documentSymbol", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(replies[0]["error"]["code"], -32002);
+    assert_eq!(replies[2]["params"]["diagnostics"][0]["code"], "E101");
+    assert_eq!(replies[3]["error"]["code"], -32601);
+    assert_eq!(replies[5]["error"]["code"], -32600);
+}
+
+#[test]
+fn editor_resolves_imports_from_saved_project_tomes() {
+    let project = tempfile::Builder::new()
+        .prefix("necrosis editor ")
+        .tempdir()
+        .unwrap();
+    let root = project.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Necrosis.toml"),
+        "[project]\nname = \"editor-demo\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/helper.nc"),
+        "expose rite answer() -> int { 42 }",
+    )
+    .unwrap();
+    let path = root.join("src/main.nc");
+    // The editor text deliberately differs from the saved file.
+    std::fs::write(&path, "rite main() { missing(); }").unwrap();
+    let uri = format!("file://{}", path.to_str().unwrap().replace(' ', "%20"));
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        notification(
+            "textDocument/didOpen",
+            &json!({
+                "textDocument":{"uri":uri,"languageId":"necrosis","version":1,
+                    "text":"graft helper::answer; rite main() { io::println(answer()); }"}
+            }),
+        ),
+        request(2, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(replies[1]["params"]["uri"], uri);
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+}

@@ -17,6 +17,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let color = !cli.no_color && io::stdout().is_terminal();
     let result = match cli.command {
+        Command::Lsp => cmd::lsp::serve(),
         Command::New { dir } => cmd::new::scaffold(&dir).map(|()| true),
         Command::Check {
             path,
