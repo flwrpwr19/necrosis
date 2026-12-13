@@ -16,11 +16,11 @@ publishes syntax, semantic, ownership, and design diagnostics as you type.
 The client can also request a document outline or format the open buffer.
 Formatting uses the same rules as `necrosis fmt`.
 
-For a file inside a project with a `Necrosis.toml`, diagnostics include
-saved sibling tomes for the relevant native, test, or web target. The
-current buffer overrides its saved file. Other open buffers contribute
-through their saved files. External Git packages still require
-`necrosis check` for full project diagnostics.
+For a project with a `Necrosis.toml`, the server checks the relevant native,
+test, or web tomes together. Open buffers supply their unsaved text, including
+new files. An edit updates diagnostics in other open files in the project.
+Closing a file restores its saved contents for analysis. External Git
+packages still require `necrosis check` for full project diagnostics.
 
 ## Format, document, and share code
 

@@ -161,7 +161,7 @@ fn editor_resolves_imports_from_saved_project_tomes() {
     .unwrap();
     std::fs::write(
         root.join("src/helper.nc"),
-        "expose rite answer() -> int { 42 }",
+        "expose rite answer() -> int { return 42; }",
     )
     .unwrap();
     let path = root.join("src/main.nc");
@@ -183,4 +183,132 @@ fn editor_resolves_imports_from_saved_project_tomes() {
     ]);
     assert_eq!(replies[1]["params"]["uri"], uri);
     assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+}
+
+fn open(uri: &str, text: &str) -> Value {
+    notification(
+        "textDocument/didOpen",
+        &json!({"textDocument":{"uri":uri,"languageId":"necrosis","version":1,"text":text}}),
+    )
+}
+
+fn diagnostic_history<'a>(replies: &'a [Value], uri: &str) -> Vec<&'a Value> {
+    replies
+        .iter()
+        .filter(|reply| reply["method"] == "textDocument/publishDiagnostics")
+        .map(|reply| &reply["params"])
+        .filter(|params| params["uri"] == uri)
+        .collect()
+}
+
+#[test]
+fn editor_rechecks_dependents_after_unsaved_changes_and_close() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Necrosis.toml"),
+        "[project]\nname = \"workspace\"\n",
+    )
+    .unwrap();
+    let uri = |name: &str| format!("file://{}/src/{name}.nc", root.display());
+    let main = uri("main");
+    let helper = uri("helper");
+    let other = "untitled:other.nc";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(other, "rite other() {}"),
+        open(
+            &main,
+            "graft helper::answer; rite main() { io::println(answer()); }",
+        ),
+        open(&helper, "expose rite answer() -> int { return 42; }"),
+        notification(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":helper,"version":2},
+                "contentChanges":[{"text":"expose rite other() -> int { return 0; }"}]
+            }),
+        ),
+        notification(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":helper,"version":3},
+                "contentChanges":[{"text":"expose rite answer() -> int { return 21; }"}]
+            }),
+        ),
+        notification(
+            "textDocument/didClose",
+            &json!({"textDocument":{"uri":helper}}),
+        ),
+        request(2, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+
+    let history = diagnostic_history(&replies, &main);
+    assert_eq!(history.len(), 5, "{replies:?}");
+    for (params, clean) in history.into_iter().zip([false, true, false, true, false]) {
+        assert_eq!(params["version"], 1);
+        let entries = params["diagnostics"].as_array().unwrap();
+        assert_eq!(entries.is_empty(), clean, "{entries:?}");
+    }
+    assert_eq!(diagnostic_history(&replies, other).len(), 1);
+    assert!(!root.join("src/helper.nc").exists());
+}
+
+#[test]
+fn editor_applies_native_buffers_to_web_and_tests_only_within_the_project() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    for dir in ["src", "web", "tests"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    std::fs::write(
+        root.join("Necrosis.toml"),
+        "[project]\nname = \"workspace\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/helper.nc"),
+        "expose rite absent() -> int { return 0; }",
+    )
+    .unwrap();
+    let uri = |name: &str| format!("file://{}/{name}.nc", root.display());
+    let native = uri("src/helper");
+    let web = uri("web/main");
+    let test = uri("tests/check");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(
+            &web,
+            "graft helper::answer; rite main() { io::println(answer()); }",
+        ),
+        open(
+            &test,
+            "graft helper::answer; rite probe() -> int { return answer(); }",
+        ),
+        open(&native, "expose rite answer() -> int { return 42; }"),
+        notification(
+            "textDocument/didClose",
+            &json!({"textDocument":{"uri":native}}),
+        ),
+        request(2, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    for uri in [&web, &test] {
+        let history = diagnostic_history(&replies, uri);
+        assert!(!history.first().unwrap()["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(history
+            .iter()
+            .any(|event| event["diagnostics"] == json!([])));
+        assert!(!history.last().unwrap()["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 }

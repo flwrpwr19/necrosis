@@ -4,12 +4,11 @@
 mod document;
 mod transport;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
-use document::{Document, FILE};
+use document::Document;
 use necrosis_diags::{FileId, Lesion};
-use necrosis_resolve::query::Database;
 use serde_json::{json, Value};
 
 #[derive(PartialEq, Eq)]
@@ -19,8 +18,21 @@ enum State {
     Stopped,
 }
 
-/// Serve editor requests. The checker receives a database whose document
-/// source already contains the current buffer, including unsaved edits.
+/// An open editor buffer, including any unsaved edits.
+pub struct Buffer<'a> {
+    pub uri: &'a str,
+    pub text: &'a str,
+}
+
+/// Checker results for one open buffer.
+pub struct Diagnostics {
+    pub uri: String,
+    pub file: FileId,
+    pub lesions: Vec<Lesion>,
+}
+
+/// Serve editor requests. After an edit, the checker receives the URI that
+/// changed and a snapshot of all remaining open buffers.
 ///
 /// Returns true after an orderly shutdown.
 /// # Errors
@@ -28,11 +40,11 @@ enum State {
 pub fn serve(
     mut input: impl BufRead,
     mut output: impl Write,
-    check: impl FnMut(&mut Database, FileId, &str) -> Vec<Lesion>,
+    check: impl FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>,
 ) -> io::Result<bool> {
     let mut server = Server {
         state: State::Starting,
-        documents: HashMap::new(),
+        documents: BTreeMap::new(),
         check,
     };
     while let Some(bytes) = transport::read(&mut input)? {
@@ -44,7 +56,7 @@ pub fn serve(
         {
             return Ok(server.state == State::Stopped);
         }
-        if let Some(reply) = server.handle(&message) {
+        for reply in server.handle(&message) {
             transport::write(&mut output, &reply)?;
         }
     }
@@ -53,25 +65,51 @@ pub fn serve(
 
 struct Server<F> {
     state: State,
-    documents: HashMap<String, Document>,
+    documents: BTreeMap<String, Document>,
     check: F,
 }
 
-impl<F: FnMut(&mut Database, FileId, &str) -> Vec<Lesion>> Server<F> {
-    fn handle(&mut self, message: &Value) -> Option<Value> {
+impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
+    fn handle(&mut self, message: &Value) -> Vec<Value> {
         let id = message.get("id");
         let (Some("2.0"), Some(method)) = (message["jsonrpc"].as_str(), message["method"].as_str())
         else {
-            return Some(error(id.unwrap_or(&Value::Null), -32600, "Invalid request"));
+            return vec![error(id.unwrap_or(&Value::Null), -32600, "Invalid request")];
         };
         let params = &message["params"];
         if let Some(id) = id {
-            Some(self.request(id, method, params))
-        } else if self.state == State::Running {
-            self.notify(method, params)
-        } else {
-            None
+            return vec![self.request(id, method, params)];
         }
+        if self.state != State::Running {
+            return Vec::new();
+        }
+        let Some(uri) = self.update(method, params) else {
+            return Vec::new();
+        };
+        let buffers: Vec<_> = self
+            .documents
+            .iter()
+            .map(|(uri, doc)| Buffer {
+                uri,
+                text: &doc.text,
+            })
+            .collect();
+        let mut replies = Vec::new();
+        if method == "textDocument/didClose" {
+            replies.push(publish(&json!({"uri":uri,"diagnostics":[]})));
+        }
+        replies.extend(
+            (self.check)(uri, &buffers)
+                .into_iter()
+                .filter_map(|report| {
+                    let doc = self.documents.get(&report.uri)?;
+                    Some(publish(&json!({
+                        "uri":report.uri,"version":doc.version,
+                        "diagnostics":doc.diagnostics(report.file, report.lesions, &report.uri)
+                    })))
+                }),
+        );
+        replies
     }
 
     fn request(&mut self, id: &Value, method: &str, params: &Value) -> Value {
@@ -82,7 +120,7 @@ impl<F: FnMut(&mut Database, FileId, &str) -> Vec<Lesion>> Server<F> {
                     "serverInfo":{"name":"Necrosis"},
                     "capabilities":{
                         "positionEncoding":"utf-16",
-                        "textDocumentSync":{"openClose":true,"change":1},
+                        "textDocumentSync":{"openClose":true,"change":1,"save":true},
                         "documentSymbolProvider":true,
                         "documentFormattingProvider":true
                     }
@@ -109,14 +147,13 @@ impl<F: FnMut(&mut Database, FileId, &str) -> Vec<Lesion>> Server<F> {
         json!({"jsonrpc":"2.0","id":id,"result":result})
     }
 
-    fn notify(&mut self, method: &str, params: &Value) -> Option<Value> {
+    fn update<'a>(&mut self, method: &str, params: &'a Value) -> Option<&'a str> {
         let info = &params["textDocument"];
         let uri = info["uri"].as_str()?;
-        let doc = match method {
+        match method {
             "textDocument/didOpen" => {
                 let doc = Document::new(info["version"].as_i64()?, info["text"].as_str()?);
                 self.documents.insert(uri.to_owned(), doc);
-                self.documents.get_mut(uri)?
             }
             "textDocument/didChange" => {
                 let doc = self.documents.get_mut(uri)?;
@@ -128,18 +165,16 @@ impl<F: FnMut(&mut Database, FileId, &str) -> Vec<Lesion>> Server<F> {
                     return None;
                 }
                 doc.replace(version, changes.last()?["text"].as_str()?);
-                doc
+            }
+            "textDocument/didSave" => {
+                self.documents.get(uri)?;
             }
             "textDocument/didClose" => {
                 self.documents.remove(uri)?;
-                return Some(publish(&json!({"uri":uri,"diagnostics":[]})));
             }
             _ => return None,
-        };
-        let lesions = (self.check)(&mut doc.db, FILE, uri);
-        Some(publish(&json!({
-            "uri":uri,"version":doc.version,"diagnostics":doc.diagnostics(lesions, uri)
-        })))
+        }
+        Some(uri)
     }
 }
 

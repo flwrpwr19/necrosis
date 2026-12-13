@@ -1,13 +1,13 @@
 use necrosis_diags::{FileId, Lesion, Severity, Span};
-use necrosis_resolve::query::{Database, SymbolKind};
-use serde_json::{json, Value};
+use std::sync::Arc;
 
-pub(super) const FILE: FileId = FileId(0);
+use necrosis_resolve::query::{Database, Symbol, SymbolKind};
+use serde_json::{json, Value};
 
 pub(super) struct Document {
     pub(super) version: i64,
-    pub(super) db: Database,
-    text: String,
+    pub(super) text: String,
+    symbols: Option<Arc<[Symbol]>>,
     lines: Vec<usize>,
 }
 
@@ -15,8 +15,8 @@ impl Document {
     pub(super) fn new(version: i64, text: &str) -> Self {
         let mut document = Self {
             version,
-            db: Database::default(),
             text: String::new(),
+            symbols: None,
             lines: Vec::new(),
         };
         document.replace(version, text);
@@ -25,7 +25,7 @@ impl Document {
 
     pub(super) fn replace(&mut self, version: i64, text: &str) {
         self.version = version;
-        self.db.set_source(FILE, text);
+        self.symbols = None;
         self.text.clear();
         self.text.push_str(text);
         self.lines.clear();
@@ -37,10 +37,10 @@ impl Document {
         );
     }
 
-    pub(super) fn diagnostics(&self, lesions: Vec<Lesion>, uri: &str) -> Vec<Value> {
+    pub(super) fn diagnostics(&self, file: FileId, lesions: Vec<Lesion>, uri: &str) -> Vec<Value> {
         lesions
             .into_iter()
-            .filter(|lesion| lesion.span.file == FILE)
+            .filter(|lesion| lesion.span.file == file)
             .map(|lesion| {
                 let severity = match lesion.severity {
                     Severity::Error => 1,
@@ -55,7 +55,7 @@ impl Document {
                 let related: Vec<_> = lesion
                     .reckoning
                     .into_iter()
-                    .filter(|span| span.file == FILE)
+                    .filter(|span| span.file == file)
                     .map(|span| {
                         json!({
                             "location": {"uri": uri, "range": self.range(span)},
@@ -77,8 +77,13 @@ impl Document {
     }
 
     pub(super) fn symbols(&mut self) -> Vec<Value> {
-        self.db
-            .symbols(FILE)
+        if self.symbols.is_none() {
+            let mut db = Database::default();
+            let file = FileId(0);
+            db.set_source(file, &self.text);
+            self.symbols = db.symbols(file);
+        }
+        self.symbols
             .iter()
             .flat_map(|symbols| symbols.iter())
             .map(|symbol| {
