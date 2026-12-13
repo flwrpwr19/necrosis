@@ -7,7 +7,7 @@ mod transport;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
-use document::{location_range, Document};
+use document::{index_lines, indexed_range, location_range, Document};
 use necrosis_diags::{FileId, Lesion, Span};
 use serde_json::{json, Value};
 
@@ -31,8 +31,8 @@ pub struct Diagnostics {
     pub lesions: Vec<Lesion>,
 }
 
-/// A definition and the source text used to compute its editor coordinates.
-pub struct Definition<'a> {
+/// A source location and the text used to compute its editor coordinates.
+pub struct Location<'a> {
     pub uri: String,
     pub text: &'a str,
     pub span: Span,
@@ -48,8 +48,14 @@ pub struct Hover<'a> {
 /// Compiler operations requested by the protocol server.
 pub trait Analysis {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics>;
-    fn definition(&mut self, uri: &str, offset: u32) -> Option<Definition<'_>>;
+    fn definition(&mut self, uri: &str, offset: u32) -> Option<Location<'_>>;
     fn hover(&mut self, uri: &str, offset: u32) -> Option<Hover<'_>>;
+    fn references(
+        &mut self,
+        uri: &str,
+        offset: u32,
+        include_declaration: bool,
+    ) -> Vec<Location<'_>>;
 }
 
 /// Serve editor requests. After an edit, the checker receives the URI that
@@ -146,6 +152,7 @@ impl<F: Analysis> Server<F> {
                         "documentSymbolProvider":true,
                         "definitionProvider":true,
                         "hoverProvider":true,
+                        "referencesProvider":true,
                         "documentFormattingProvider":true
                     }
                 })
@@ -166,7 +173,10 @@ impl<F: Analysis> Server<F> {
                     None => json!([]),
                 }
             }
-            (State::Running, "textDocument/definition" | "textDocument/hover") => {
+            (
+                State::Running,
+                "textDocument/definition" | "textDocument/hover" | "textDocument/references",
+            ) => {
                 let position = &params["position"];
                 let (Some(uri), Some(line), Some(character)) = (
                     params["textDocument"]["uri"].as_str(),
@@ -180,7 +190,15 @@ impl<F: Analysis> Server<F> {
                     .get(uri)
                     .and_then(|doc| doc.offset(line, character));
                 offset.map_or(Value::Null, |offset| {
-                    self.position_query(method, uri, offset)
+                    if method == "textDocument/references" {
+                        let include_declaration = params["context"]["includeDeclaration"]
+                            .as_bool()
+                            .unwrap_or(false);
+                        let references = self.analysis.references(uri, offset, include_declaration);
+                        locations_json(references)
+                    } else {
+                        self.position_query(method, uri, offset)
+                    }
                 })
             }
             _ => return error(id, -32601, "Method not found"),
@@ -197,10 +215,10 @@ impl<F: Analysis> Server<F> {
                 }))
             })
         } else {
-            self.analysis.definition(uri, offset).and_then(|location| {
-                let range = location_range(location.text, location.span)?;
-                Some(json!({"uri":location.uri,"range":range}))
-            })
+            self.analysis
+                .definition(uri, offset)
+                .as_ref()
+                .and_then(location_json)
         };
         result.unwrap_or(Value::Null)
     }
@@ -234,6 +252,27 @@ impl<F: Analysis> Server<F> {
         }
         Some(uri)
     }
+}
+
+fn locations_json(references: Vec<Location<'_>>) -> Value {
+    let mut results = Vec::with_capacity(references.len());
+    let mut lines = Vec::new();
+    let mut file = None;
+    for location in references {
+        if file != Some(location.span.file) {
+            index_lines(location.text, &mut lines);
+            file = Some(location.span.file);
+        }
+        if let Some(range) = indexed_range(location.text, &lines, location.span) {
+            results.push(json!({"uri": location.uri, "range": range}));
+        }
+    }
+    Value::Array(results)
+}
+
+fn location_json(location: &Location<'_>) -> Option<Value> {
+    let range = location_range(location.text, location.span)?;
+    Some(json!({"uri":location.uri,"range":range}))
 }
 
 fn index(value: &Value) -> Option<usize> {

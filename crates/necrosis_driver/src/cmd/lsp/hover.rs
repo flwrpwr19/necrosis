@@ -3,7 +3,7 @@ use necrosis_infer::BindingTypes;
 use necrosis_lsp::Hover;
 use necrosis_resolve::query::Database;
 use necrosis_resolve::{Resolved, SymbolId, Target};
-use necrosis_syntax::{lex, Token};
+use necrosis_syntax::lex;
 
 use super::navigation;
 use crate::cmd::doc::{doc_comments, signature_end};
@@ -19,9 +19,7 @@ pub(super) fn describe<'a>(
     let tokens = lex(file, text).tokens;
     let index = navigation::cursor_index(&tokens, offset)?;
     let cursor = &tokens[index];
-    let target = navigation::reference_at(resolved, &tokens, index)
-        .map(|reference| reference.target)
-        .or_else(|| declaration_at(db, resolved, cursor).map(Target::Symbol))?;
+    let target = navigation::target_at(db, resolved, &tokens, index)?;
     let contents = match target {
         Target::Symbol(id) => describe_symbol(db, resolved, binding_types, id)?,
         Target::Variant { tissue, ordinal } => {
@@ -74,28 +72,4 @@ fn describe_symbol(
 fn slice(db: &Database, span: Span) -> Option<&str> {
     db.source(span.file)?
         .get(span.start as usize..span.end as usize)
-}
-
-fn declaration_at(db: &Database, resolved: &Resolved, cursor: &Token) -> Option<SymbolId> {
-    resolved
-        .definitions
-        .iter()
-        .enumerate()
-        .filter(|(_, definition)| {
-            navigation::contains(definition.span, cursor.span)
-                && (definition.name == cursor.text
-                    || definition
-                        .name
-                        .strip_prefix("token.")
-                        .is_some_and(|path| path.rsplit('.').next() == Some(cursor.text.as_str())))
-        })
-        .filter_map(|(index, definition)| {
-            let name = navigation::name_span(db, definition.span, &definition.name)?;
-            (name.end - name.start < definition.span.end - definition.span.start
-                || name == cursor.span)
-                .then_some((index, name))
-        })
-        .filter(|(_, name)| navigation::contains(*name, cursor.span))
-        .min_by_key(|(_, name)| name.end - name.start)
-        .map(|(index, _)| SymbolId(index))
 }

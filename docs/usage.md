@@ -21,6 +21,11 @@ inferred binding types, declaration signatures, attached `///` comments,
 and declared design token values, including theme variants. Formatting
 uses the same rules as `necrosis fmt`.
 
+Find References includes import paths and uses in the active project's
+native, test, or web target. The editor can include the declaration in the
+results. References inside string interpolation and ambiguous expression
+ranges are skipped.
+
 For a project with a `Necrosis.toml`, the server checks the relevant native,
 test, or web tomes together. Open buffers supply their unsaved text, including
 new files. An edit updates diagnostics in other open files in the project.

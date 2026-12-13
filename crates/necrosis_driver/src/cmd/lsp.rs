@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
 use necrosis_infer::BindingTypes;
-use necrosis_lsp::{Analysis, Buffer, Definition, Diagnostics, Hover};
+use necrosis_lsp::{Analysis, Buffer, Diagnostics, Hover, Location};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -109,6 +109,35 @@ struct Project {
     open: BTreeMap<String, FileId>,
 }
 
+impl Project {
+    fn location(&self, span: Span) -> Option<Location<'_>> {
+        let name = self.sources.name(span.file);
+        if name.starts_with('<') {
+            // Bundled sources have no editor-visible file URI.
+            return None;
+        }
+        let uri = if name.starts_with('/') {
+            file_uri(name)
+        } else {
+            name.to_owned()
+        };
+        Some(Location {
+            uri,
+            span,
+            text: self.db.source(span.file)?,
+        })
+    }
+}
+
+impl Workspace {
+    fn open_project(&mut self, uri: &str) -> Option<(&mut Project, FileId)> {
+        let context = Context::classify(uri, local_path(uri).as_deref());
+        let project = self.projects.get_mut(&context)?;
+        let file = *project.open.get(uri)?;
+        Some((project, file))
+    }
+}
+
 impl Analysis for Workspace {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics> {
         let files: Vec<_> = buffers
@@ -193,34 +222,16 @@ impl Analysis for Workspace {
         }
         reports
     }
-    fn definition(&mut self, uri: &str, offset: u32) -> Option<Definition<'_>> {
-        let context = Context::classify(uri, local_path(uri).as_deref());
-        let project = self.projects.get_mut(&context)?;
-        let file = *project.open.get(uri)?;
+    fn definition(&mut self, uri: &str, offset: u32) -> Option<Location<'_>> {
+        let (project, file) = self.open_project(uri)?;
         // Resolution reuses a checked snapshot. If syntax checking stopped
         // early, it still provides references from the well-formed tomes.
         let resolved = project.db.resolve(&project.modules);
         let span = navigation::definition(&project.db, &resolved, file, offset)?;
-        let name = project.sources.name(span.file);
-        if name.starts_with('<') {
-            // Bundled sources have no editor-visible file URI.
-            return None;
-        }
-        let uri = if name.starts_with('/') {
-            file_uri(name)
-        } else {
-            name.to_owned()
-        };
-        Some(Definition {
-            uri,
-            span,
-            text: project.db.source(span.file)?,
-        })
+        project.location(span)
     }
     fn hover(&mut self, uri: &str, offset: u32) -> Option<Hover<'_>> {
-        let context = Context::classify(uri, local_path(uri).as_deref());
-        let project = self.projects.get_mut(&context)?;
-        let file = *project.open.get(uri)?;
+        let (project, file) = self.open_project(uri)?;
         let resolved = project.db.resolve(&project.modules);
         hover::describe(
             &project.db,
@@ -229,6 +240,21 @@ impl Analysis for Workspace {
             file,
             offset,
         )
+    }
+    fn references(
+        &mut self,
+        uri: &str,
+        offset: u32,
+        include_declaration: bool,
+    ) -> Vec<Location<'_>> {
+        let Some((project, file)) = self.open_project(uri) else {
+            return Vec::new();
+        };
+        let resolved = project.db.resolve(&project.modules);
+        navigation::references(&project.db, &resolved, file, offset, include_declaration)
+            .into_iter()
+            .filter_map(|span| project.location(span))
+            .collect()
     }
 }
 

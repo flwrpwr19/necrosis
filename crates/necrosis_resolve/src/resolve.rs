@@ -78,6 +78,8 @@ pub struct Resolved {
     pub tomes: Vec<(FileId, Arc<ParseResult>)>,
     pub definitions: Vec<Definition>,
     pub references: Vec<Reference>,
+    /// Import edges with a resolved target, kept separate from expression references.
+    pub import_references: Vec<Reference>,
     pub lesions: Vec<Lesion>,
     pub(crate) enum_members: BTreeMap<usize, BTreeMap<String, usize>>,
     pub(crate) bundled_std: BTreeMap<String, FileId>,
@@ -359,6 +361,11 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
             let import = edge.import;
             match target {
                 Ok(target) => {
+                    result.import_references.push(Reference {
+                        path: import.path.clone(),
+                        span: import.span,
+                        target,
+                    });
                     let name = import.alias.as_ref().or_else(|| import.path.last());
                     if let Some(name) = name {
                         insert(

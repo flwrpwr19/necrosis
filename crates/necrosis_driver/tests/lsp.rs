@@ -517,7 +517,8 @@ fn definition_uses_lexical_scope_and_ignores_comments_and_strings() {
 fn definition_resolves_local_variants_and_repeated_references() {
     let uses = "rite main() { io::println(value() + value()); }";
     let variant = "rite choose() -> Event { return Event::Ready; }";
-    let src = format!("tissue Event {{ Ready, Pending, }}\nrite value() -> int {{ return 1; }}\n{uses}\n{variant}");
+    let tissue = "tissue Event { Ready, Pending, }";
+    let src = format!("{tissue}\nrite value() -> int {{ return 1; }}\n{uses}\n{variant}");
     let replies = exchange(&[
         request(1, "initialize", &json!({"capabilities":{}})),
         notification("initialized", &json!({})),
@@ -525,6 +526,7 @@ fn definition_resolves_local_variants_and_repeated_references() {
         define(2, URI, 2, uses, "value"),
         define(3, URI, 3, variant, "Ready"),
         hover(9, URI, 3, variant, "Ready"),
+        references(10, URI, 0, tissue, "Ready", true),
         request(4, "shutdown", &Value::Null),
         notification("exit", &Value::Null),
     ]);
@@ -539,6 +541,10 @@ fn definition_resolves_local_variants_and_repeated_references() {
     assert_eq!(
         response(&replies, 9)["result"]["contents"]["value"],
         "Event::Ready"
+    );
+    assert_eq!(
+        locations_at(response(&replies, 10), URI),
+        [(0, 15), (3, 39)]
     );
 }
 
@@ -620,4 +626,123 @@ fn hover_displays_design_token_values_and_ignores_string_literals() {
         .as_str()
         .unwrap()
         .contains("size: 28px"));
+}
+
+fn references(
+    id: i32,
+    uri: &str,
+    line: usize,
+    source: &str,
+    name: &str,
+    declaration: bool,
+) -> Value {
+    let mut message = define(id, uri, line, source, name);
+    message["method"] = json!("textDocument/references");
+    message["params"]["context"] = json!({"includeDeclaration":declaration});
+    message
+}
+
+fn locations_at(message: &Value, uri: &str) -> Vec<(u64, u64)> {
+    message["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|location| location["uri"] == uri)
+        .map(|location| {
+            let range = &location["range"]["start"];
+            (
+                range["line"].as_u64().unwrap(),
+                range["character"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn references_cross_imports_and_restore_saved_sources_after_close() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("Necrosis.toml"), "[project]\nname = 'sample'\n").unwrap();
+    let declare = "expose rite answer() -> int { return 42; }";
+    std::fs::write(root.join("src/helper.nc"), declare).unwrap();
+    std::fs::write(
+        root.join("src/caller.nc"),
+        "graft helper::answer;\nrite probe() -> int { return answer(); }",
+    )
+    .unwrap();
+    let uri = |name: &str| format!("file://{}/src/{name}.nc", root.display());
+    let main = uri("main");
+    let helper = uri("helper");
+    let caller = uri("caller");
+    let import = "graft helper::answer as sample;";
+    let calls = "rite main() { io::println(sample() + sample()); }";
+    let src = format!("{import}\n{calls}\n// sample()");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(&main, &src),
+        references(2, &main, 1, calls, "sample", false),
+        references(3, &main, 0, import, "answer", true),
+        open(&helper, &format!("\n{declare}")),
+        references(4, &helper, 1, declare, "answer", true),
+        open(&caller, "rite probe() -> int { return 0; }"),
+        references(5, &main, 1, calls, "sample", true),
+        notification(
+            "textDocument/didClose",
+            &json!({"textDocument":{"uri":caller}}),
+        ),
+        references(6, &main, 1, calls, "sample", false),
+        request(7, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["referencesProvider"],
+        true
+    );
+    assert_eq!(
+        locations_at(response(&replies, 2), &main),
+        [(0, 14), (1, 26), (1, 37)]
+    );
+    assert_eq!(
+        locations_at(response(&replies, 2), &caller),
+        [(0, 14), (1, 29)]
+    );
+    assert!(locations_at(response(&replies, 2), &helper).is_empty());
+    assert_eq!(locations_at(response(&replies, 3), &helper), [(0, 12)]);
+    assert_eq!(locations_at(response(&replies, 4), &helper), [(1, 12)]);
+    assert_eq!(
+        locations_at(response(&replies, 4), &main),
+        [(0, 14), (1, 26), (1, 37)]
+    );
+    assert!(locations_at(response(&replies, 5), &caller).is_empty());
+    assert_eq!(
+        locations_at(response(&replies, 6), &caller),
+        [(0, 14), (1, 29)]
+    );
+}
+
+#[test]
+fn references_distinguish_shadowed_names_and_utf16_positions() {
+    let outer = r#"    io::println("🧫"); io::println(value + value);"#;
+    let inner = "        io::println(value);";
+    let src = format!("rite main() {{\n    vessel value = 1;\n    if true {{\n        vessel value = 2;\n{inner}\n    }}\n{outer}\n}}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &src),
+        references(2, URI, 6, outer, "value", true),
+        references(3, URI, 3, "        vessel value = 2;", "value", false),
+        request(4, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    let columns: Vec<_> = outer
+        .match_indices("value")
+        .map(|(index, _)| u64::try_from(outer[..index].encode_utf16().count()).unwrap())
+        .collect();
+    assert_eq!(
+        locations_at(response(&replies, 2), URI),
+        [(1, 11), (6, columns[0]), (6, columns[1])]
+    );
+    assert_eq!(locations_at(response(&replies, 3), URI), [(4, 20)]);
 }

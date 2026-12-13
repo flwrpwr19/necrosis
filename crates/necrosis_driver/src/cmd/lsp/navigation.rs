@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use necrosis_diags::{FileId, Span};
 use necrosis_resolve::query::Database;
 use necrosis_resolve::{Reference, Resolved, SymbolId, Target};
@@ -13,6 +15,10 @@ pub(super) fn definition(
     let tokens = lex(file, source).tokens;
     let index = cursor_index(&tokens, offset)?;
     let target = reference_at(resolved, &tokens, index)?.target;
+    declaration_span(db, resolved, target)
+}
+
+fn declaration_span(db: &Database, resolved: &Resolved, target: Target) -> Option<Span> {
     let span = match target {
         Target::Symbol(id) => {
             let definition = resolved.definitions.get(id.0)?;
@@ -32,13 +38,99 @@ pub(super) fn definition(
     Some(span)
 }
 
+pub(super) fn references(
+    db: &Database,
+    resolved: &Resolved,
+    file: FileId,
+    offset: u32,
+    include_declaration: bool,
+) -> Vec<Span> {
+    let Some(text) = db.source(file) else {
+        return Vec::new();
+    };
+    let tokens = lex(file, text).tokens;
+    let Some(target) =
+        cursor_index(&tokens, offset).and_then(|index| target_at(db, resolved, &tokens, index))
+    else {
+        return Vec::new();
+    };
+    if matches!(target, Target::Builtin(_)) {
+        return Vec::new();
+    }
+
+    // Count same-spelled references at each resolver site. A site with
+    // conflicting targets cannot be mapped to individual tokens reliably.
+    let mut sites = BTreeMap::new();
+    for reference in all_references(resolved).filter(|reference| reference.target == target) {
+        sites
+            .entry(site_key(reference))
+            .and_modify(|(_, count)| *count += 1)
+            .or_insert((reference, 1));
+    }
+    for reference in all_references(resolved).filter(|reference| reference.target != target) {
+        sites.remove(&site_key(reference));
+    }
+    let mut found = Vec::new();
+    let mut current_file = file;
+    let mut tokens = tokens;
+    for (reference, count) in sites.into_values() {
+        if reference.span.file != current_file {
+            let Some(source) = db.source(reference.span.file) else {
+                continue;
+            };
+            current_file = reference.span.file;
+            tokens = lex(current_file, source).tokens;
+        }
+        let before = found.len();
+        if for_each_spelling(&tokens, reference, |span| found.push(span)).is_none()
+            || found.len() - before != count
+        {
+            found.truncate(before);
+        }
+    }
+    if include_declaration {
+        found.extend(declaration_span(db, resolved, target));
+    }
+    found.sort_by_key(|span| (span.file.0, span.start, span.end));
+    found.dedup();
+    found
+}
+
+fn site_key(reference: &Reference) -> (u32, u32, u32, &[String]) {
+    (
+        reference.span.file.0,
+        reference.span.start,
+        reference.span.end,
+        &reference.path,
+    )
+}
+
+fn all_references(resolved: &Resolved) -> impl Iterator<Item = &Reference> + Clone {
+    resolved
+        .references
+        .iter()
+        .chain(&resolved.import_references)
+}
+
+pub(super) fn target_at(
+    db: &Database,
+    resolved: &Resolved,
+    tokens: &[Token],
+    index: usize,
+) -> Option<Target> {
+    reference_at(resolved, tokens, index)
+        .map(|reference| reference.target)
+        .or_else(|| declaration_at(db, resolved, &tokens[index]).map(Target::Symbol))
+        .or_else(|| variant_at(db, resolved, &tokens[index]))
+}
+
 pub(super) fn cursor_index(tokens: &[Token], offset: u32) -> Option<usize> {
     let index = tokens.partition_point(|token| token.span.end <= offset);
     let token = tokens.get(index)?;
     (token.kind == TokenKind::Ident && offset >= token.span.start).then_some(index)
 }
 
-pub(super) fn reference_at<'a>(
+fn reference_at<'a>(
     resolved: &'a Resolved,
     tokens: &[Token],
     index: usize,
@@ -46,7 +138,7 @@ pub(super) fn reference_at<'a>(
     let cursor = &tokens[index];
     // The resolver can report an enclosing statement span. Require the
     // corresponding tokens and references to agree before returning a jump.
-    let mut candidates = resolved.references.iter().filter(|reference| {
+    let mut candidates = all_references(resolved).filter(|reference| {
         contains(reference.span, cursor.span)
             && spelling_start(tokens, index, &reference.path).is_some()
     });
@@ -57,12 +149,12 @@ pub(super) fn reference_at<'a>(
     {
         return None;
     }
-    let uses = resolved
-        .references
-        .iter()
+    let uses = all_references(resolved)
         .filter(|reference| reference.span == best.span && reference.path == best.path)
         .count();
-    if spelling_count(tokens, best, &cursor.text)? != uses {
+    let mut spellings = 0;
+    for_each_spelling(tokens, best, |_| spellings += 1)?;
+    if spellings != uses {
         return None;
     }
 
@@ -77,9 +169,13 @@ fn width(span: Span) -> u32 {
     span.end - span.start
 }
 
-fn spelling_count(tokens: &[Token], reference: &Reference, last: &str) -> Option<usize> {
+fn for_each_spelling(
+    tokens: &[Token],
+    reference: &Reference,
+    mut found: impl FnMut(Span),
+) -> Option<()> {
     let start = tokens.partition_point(|token| token.span.start < reference.span.start);
-    let mut count = 0;
+    let last = reference.path.last()?.rsplit('.').next()?;
     for index in start..tokens.len() {
         let token = &tokens[index];
         if token.span.end > reference.span.end {
@@ -93,10 +189,10 @@ fn spelling_count(tokens: &[Token], reference: &Reference, last: &str) -> Option
             return None;
         }
         if spelling_start(tokens, index, &reference.path).is_some_and(|first| first >= start) {
-            count += 1;
+            found(token.span);
         }
     }
-    Some(count)
+    Some(())
 }
 
 fn name(token: &Token) -> Option<&str> {
@@ -208,4 +304,57 @@ pub(super) fn top_level(resolved: &Resolved, span: Span) -> Option<&TomeItem> {
         node = &inner.node;
     }
     Some(node)
+}
+
+fn variant_at(db: &Database, resolved: &Resolved, cursor: &Token) -> Option<Target> {
+    resolved
+        .definitions
+        .iter()
+        .enumerate()
+        .find_map(|(index, definition)| {
+            if !contains(definition.span, cursor.span) {
+                return None;
+            }
+            let TomeItem::Enum(declaration) = top_level(resolved, definition.span)? else {
+                return None;
+            };
+            declaration
+                .variants
+                .iter()
+                .enumerate()
+                .find_map(|(ordinal, variant)| {
+                    if variant.name != cursor.text || !contains(variant.span, cursor.span) {
+                        return None;
+                    }
+                    let name = name_span(db, variant.span, &variant.name)?;
+                    (name == cursor.span).then_some(Target::Variant {
+                        tissue: SymbolId(index),
+                        ordinal,
+                    })
+                })
+        })
+}
+
+fn declaration_at(db: &Database, resolved: &Resolved, cursor: &Token) -> Option<SymbolId> {
+    resolved
+        .definitions
+        .iter()
+        .enumerate()
+        .filter(|(_, definition)| {
+            contains(definition.span, cursor.span)
+                && (definition.name == cursor.text
+                    || definition
+                        .name
+                        .strip_prefix("token.")
+                        .is_some_and(|path| path.rsplit('.').next() == Some(cursor.text.as_str())))
+        })
+        .filter_map(|(index, definition)| {
+            let name = name_span(db, definition.span, &definition.name)?;
+            (name.end - name.start < definition.span.end - definition.span.start
+                || name == cursor.span)
+                .then_some((index, name))
+        })
+        .filter(|(_, name)| contains(*name, cursor.span))
+        .min_by_key(|(_, name)| name.end - name.start)
+        .map(|(index, _)| SymbolId(index))
 }

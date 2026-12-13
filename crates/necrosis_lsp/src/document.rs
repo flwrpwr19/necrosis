@@ -28,13 +28,7 @@ impl Document {
         self.symbols = None;
         self.text.clear();
         self.text.push_str(text);
-        self.lines.clear();
-        self.lines.push(0);
-        self.lines.extend(
-            text.bytes()
-                .enumerate()
-                .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
-        );
+        index_lines(text, &mut self.lines);
     }
 
     pub(super) fn diagnostics(&self, file: FileId, lesions: Vec<Lesion>, uri: &str) -> Vec<Value> {
@@ -143,15 +137,41 @@ impl Document {
         while !self.text.is_char_boundary(offset) {
             offset -= 1;
         }
-        let line = self.lines.partition_point(|&start| start <= offset) - 1;
-        let contents = &self.text[self.lines[line]..offset];
-        let column = contents
-            .strip_suffix('\r')
-            .unwrap_or(contents)
-            .encode_utf16()
-            .count();
-        json!({"line":line,"character":column})
+        indexed_position(&self.text, &self.lines, offset)
+            .expect("document offset is a character boundary")
     }
+}
+
+pub(super) fn index_lines(text: &str, lines: &mut Vec<usize>) {
+    lines.clear();
+    lines.push(0);
+    lines.extend(
+        text.bytes()
+            .enumerate()
+            .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
+    );
+}
+
+fn indexed_position(text: &str, lines: &[usize], offset: usize) -> Option<Value> {
+    let line = lines.partition_point(|&start| start <= offset) - 1;
+    let contents = text.get(lines[line]..offset)?;
+    Some(position(line, contents))
+}
+
+fn position(line: usize, prefix: &str) -> Value {
+    let column = prefix
+        .strip_suffix('\r')
+        .unwrap_or(prefix)
+        .encode_utf16()
+        .count();
+    json!({"line":line,"character":column})
+}
+
+pub(super) fn indexed_range(text: &str, lines: &[usize], span: Span) -> Option<Value> {
+    Some(json!({
+        "start":indexed_position(text, lines, span.start as usize)?,
+        "end":indexed_position(text, lines, span.end as usize)?
+    }))
 }
 
 /// Translate a compiler span without retaining another copy of a closed file.
@@ -160,12 +180,7 @@ pub(super) fn location_range(text: &str, span: Span) -> Option<Value> {
         let prefix = text.get(..offset as usize)?;
         let line = prefix.bytes().filter(|&byte| byte == b'\n').count();
         let last = prefix.rsplit('\n').next().unwrap_or_default();
-        let column = last
-            .strip_suffix('\r')
-            .unwrap_or(last)
-            .encode_utf16()
-            .count();
-        Some(json!({"line":line,"character":column}))
+        Some(position(line, last))
     };
     Some(json!({"start":position(span.start)?,"end":position(span.end)?}))
 }
