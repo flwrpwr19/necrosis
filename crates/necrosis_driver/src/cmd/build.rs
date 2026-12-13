@@ -10,14 +10,21 @@ use necrosis_ir::Program;
 use necrosis_resolve::{query::SymbolKind, Definition, SymbolId};
 use necrosis_syntax::TomeItem;
 
+use crate::cli::NativeArgs;
+
 use super::{
     at_path,
     check::{check, Mode},
     manifest,
 };
 
-pub(crate) fn compile(path: &Path, color: bool, dump_mir: bool) -> io::Result<bool> {
-    if let Some(artifact) = build(path, color, dump_mir, false)? {
+pub(crate) fn compile(
+    path: &Path,
+    native: &NativeArgs,
+    color: bool,
+    dump_mir: bool,
+) -> io::Result<bool> {
+    if let Some(artifact) = build(path, native, color, dump_mir, false)? {
         println!("Built {}", artifact.destination.display());
         Ok(true)
     } else {
@@ -25,8 +32,8 @@ pub(crate) fn compile(path: &Path, color: bool, dump_mir: bool) -> io::Result<bo
     }
 }
 
-pub(crate) fn run(path: &Path, color: bool) -> io::Result<ExitCode> {
-    let Some(artifact) = build(path, color, false, true)? else {
+pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<ExitCode> {
+    let Some(artifact) = build(path, native, color, false, true)? else {
         return Ok(ExitCode::FAILURE);
     };
     let executable = artifact.private_path();
@@ -63,8 +70,14 @@ impl Artifact {
     }
 }
 
-fn build(path: &Path, color: bool, dump_mir: bool, run: bool) -> io::Result<Option<Artifact>> {
-    let binary = manifest::load(path)?;
+fn build(
+    path: &Path,
+    native: &NativeArgs,
+    color: bool,
+    dump_mir: bool,
+    run: bool,
+) -> io::Result<Option<Artifact>> {
+    let binary = manifest::load(path, native.bin.as_deref())?;
     let settings = Mode::Verify {
         integration: false,
         test: false,
@@ -102,28 +115,48 @@ fn build(path: &Path, color: bool, dump_mir: bool, run: bool) -> io::Result<Opti
     let Some(program) = lower(&verified, &sources, color) else {
         return Ok(None);
     };
-    let destination = executable_path(path, binary.name.as_deref())?;
-    let directory = root_path(path)
-        .join("target/.necrosis")
+    let target = root_path(path).join("target");
+    let profile = if native.release { "release" } else { "debug" };
+    let output = target.join(profile);
+    let destination = executable_path(path, binary.name.as_deref(), &output)?;
+    let directory = target
+        .join(if native.release {
+            ".necrosis-release"
+        } else {
+            ".necrosis"
+        })
         .join(destination.file_name().unwrap_or_default());
-    let run_directory = run
-        .then(|| tempfile::tempdir_in(root_path(path).join("target/debug")))
-        .transpose()?;
+    let run_directory = run.then(|| tempfile::tempdir_in(&output)).transpose()?;
     let artifact = Artifact {
         destination,
         run_directory,
     };
     let executable = artifact.private_path();
     let bindings = c_bindings(&verified);
-    let c_sources: Vec<_> = binary.c_sources.iter().map(PathBuf::as_path).collect();
+    let c_sources: Vec<_> = binary
+        .c_sources
+        .iter()
+        .chain(&checked.dependency_c_sources)
+        .map(PathBuf::as_path)
+        .collect();
+    let options = Options {
+        checked_arithmetic: !native.release,
+    };
     let emission = if bindings.is_empty() && c_sources.is_empty() {
-        necrosis_codegen::emit_incremental(&program, entry, &executable, &directory, &sources)
+        necrosis_codegen::emit_incremental_with_options(
+            &program,
+            entry,
+            &executable,
+            &directory,
+            &sources,
+            options,
+        )
     } else {
         necrosis_codegen::emit_executable_with_c(
             &program,
             entry,
             &executable,
-            Options::default(),
+            options,
             &bindings,
             &c_sources,
         )
@@ -197,7 +230,11 @@ pub(super) fn lower(
     Some(program)
 }
 
-fn executable_path(path: &Path, configured_name: Option<&OsStr>) -> io::Result<PathBuf> {
+fn executable_path(
+    path: &Path,
+    configured_name: Option<&OsStr>,
+    directory: &Path,
+) -> io::Result<PathBuf> {
     let absolute = fs::canonicalize(path).map_err(|error| at_path(path, &error))?;
     let name = if path.is_dir() {
         absolute.file_name()
@@ -210,8 +247,7 @@ fn executable_path(path: &Path, configured_name: Option<&OsStr>) -> io::Result<P
             "expected a project or source file name",
         )
     })?;
-    let directory = root_path(path).join("target/debug");
-    fs::create_dir_all(&directory).map_err(|error| at_path(&directory, &error))?;
+    fs::create_dir_all(directory).map_err(|error| at_path(directory, &error))?;
     Ok(directory.join(name))
 }
 

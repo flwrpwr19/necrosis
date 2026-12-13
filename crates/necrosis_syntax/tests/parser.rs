@@ -217,3 +217,18 @@ fn missing_brace_keeps_the_next_rite() {
     };
     assert_eq!(rite.name, "second");
 }
+
+#[test]
+fn rejects_integer_magnitudes_outside_signed_64_bit_range() {
+    for literal in ["9223372036854775808", "-9223372036854775809"] {
+        let source = format!("rite read() -> int {{ return {literal}; }}");
+        let result = parse_tome(FileId(0), &source);
+        let error = &result.lesions[0];
+        assert_eq!(error.code, "E003");
+        assert_eq!(error.message, "numeric literal is out of range");
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            literal.trim_start_matches('-')
+        );
+    }
+}

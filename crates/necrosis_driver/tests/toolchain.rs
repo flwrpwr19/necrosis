@@ -41,10 +41,20 @@ fn a_git_library_is_importable_and_its_cultures_stay_private() {
     fs::create_dir_all(lib.join("src")).unwrap();
     fs::write(
         lib.join("Necrosis.toml"),
-        "[project]\nname='arithmetic'\nversion='1.0.0'\n",
+        "[project]\nname='arithmetic'\nversion='1.0.0'\n[native]\nsources=['native.c']\n",
     )
     .unwrap();
-    fs::write(lib.join("src/lib.nc"), "expose rite answer() -> int { return 42; }\nculture broken { assert_eq(1, 2); }\nrite main() {}").unwrap();
+    fs::write(
+        lib.join("native.c"),
+        "#include <stdint.h>\nint64_t count_samples(void) { return 42; }",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("src/detail.nc"),
+        r#"extern "C" rite count_samples() -> int; expose rite value() -> int { return count_samples(); }"#,
+    )
+    .unwrap();
+    fs::write(lib.join("src/lib.nc"), "graft detail::value; expose rite answer() -> int { return value(); }\nculture broken { assert_eq(1, 2); }\nrite main() {}").unwrap();
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],
@@ -68,7 +78,13 @@ fn a_git_library_is_importable_and_its_cultures_stay_private() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
     }
+    success(&lib, &["check"]);
     success(temp.path(), &["new", "app"]);
+    fs::write(
+        app.join("src/detail.nc"),
+        "expose rite value() -> int { return 99; }",
+    )
+    .unwrap();
     fs::write(app.join("src/main.nc"), "graft arithmetic::answer; rite main() { assert_eq(answer(), 42); } culture linked { assert_eq(answer(), 42); }").unwrap();
     success(&app, &["add", "../arithmetic", "--version", "^1"]);
     let lock = fs::read(app.join("Necrosis.lock")).unwrap();
@@ -80,6 +96,6 @@ fn a_git_library_is_importable_and_its_cultures_stay_private() {
         b"culture: 1 passed, 0 lesions\n"
     );
     assert_eq!(lock, fs::read(app.join("Necrosis.lock")).unwrap());
-    success(&app, &["remove", "arithmetic"]);
+    success(&app, &["debride", "remove", "arithmetic"]);
     assert!(!cli(&app, &["check"]).status.success());
 }

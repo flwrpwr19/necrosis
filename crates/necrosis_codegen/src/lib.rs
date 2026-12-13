@@ -132,9 +132,33 @@ pub fn emit_incremental(
     directory: &Path,
     sources: &SourceMap,
 ) -> Result<(), CodegenError> {
+    emit_incremental_with_options(
+        program,
+        entry,
+        destination,
+        directory,
+        sources,
+        Options::default(),
+    )
+}
+
+/// Build with per-tome object caching and the requested arithmetic profile.
+///
+/// # Errors
+/// Reports invalid MIR, unsupported entry signatures or hosts, and build failures.
+///
+/// # Panics
+/// Panics if a function's file ID is absent from `sources`.
+pub fn emit_incremental_with_options(
+    program: &Program,
+    entry: SymbolId,
+    destination: &Path,
+    directory: &Path,
+    sources: &SourceMap,
+    options: Options,
+) -> Result<(), CodegenError> {
     let startup = verify_entry(program, entry)?;
     let (program, entry) = cache::canonicalize(program, entry, sources);
-    let options = Options::default();
     let mut objects = cache::objects(&program, entry, options, directory, |file| {
         native::emit(&program, entry, options, &[], Some(file))
     })?;

@@ -1200,6 +1200,9 @@ impl Parser {
             }
             Some(TokenKind::Minus) => {
                 self.bump();
+                if self.take_min_int() {
+                    return Some(Expr::Int(i64::MIN));
+                }
                 let expr = self.parse_prefix_expr(allow_struct)?;
                 Some(Expr::Unary(UnaryOp::Neg, Box::new(expr)))
             }
@@ -1277,6 +1280,24 @@ impl Parser {
         }
 
         Some(expr)
+    }
+
+    // After a minus sign, this one integer magnitude cannot first be stored as i64.
+    fn take_min_int(&mut self) -> bool {
+        let is_min = self.peek().is_some_and(|token| {
+            token.kind == TokenKind::Int
+                && token.text.len() >= 19
+                && token
+                    .text
+                    .bytes()
+                    .filter(|&b| b != b'_')
+                    .skip_while(|&b| b == b'0')
+                    .eq(b"9223372036854775808".iter().copied())
+        });
+        if is_min {
+            self.bump();
+        }
+        is_min
     }
 
     fn parse_number<T: std::str::FromStr>(&mut self, unit: Option<&str>) -> Option<T> {
@@ -1797,6 +1818,9 @@ impl Parser {
             }
             Some(TokenKind::Minus) => {
                 self.bump();
+                if self.take_min_int() {
+                    return Some(Pattern::Literal(Expr::Int(i64::MIN)));
+                }
                 if matches!(self.peek_kind(), Some(TokenKind::Int | TokenKind::Float)) {
                     let number = self.parse_primary_expr(false)?;
                     Some(Pattern::Literal(Expr::Unary(

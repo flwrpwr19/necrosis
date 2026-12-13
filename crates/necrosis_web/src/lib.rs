@@ -18,7 +18,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
-use necrosis_diags::Span;
+use necrosis_diags::{FileId, Span};
 use necrosis_resolve::{Resolved, SymbolId, Target};
 use necrosis_syntax::{Expr, ParseResult, RiteDecl, Stmt, SurfaceDecl, TokenDecl, TomeItem};
 
@@ -160,20 +160,28 @@ impl<'a> Program<'a> {
     fn entry(
         &self,
         selected: Option<&str>,
+        project_file: impl Fn(FileId) -> bool,
     ) -> Result<(&'a SurfaceDecl, &'a [Expr], Span), WebError> {
         if selected.is_none() {
-            if let [rite] = self.mains.as_slice() {
+            let mut mains = self
+                .mains
+                .iter()
+                .filter(|rite| project_file(rite.span.file));
+            if let Some(rite) = mains.next() {
+                if mains.next().is_some() {
+                    return Err(WebError {
+                        span: None,
+                        message: "several rites named main; select a web root with --surface"
+                            .into(),
+                    });
+                }
                 return self.main_entry(rite);
-            }
-            if self.mains.len() > 1 {
-                return Err(WebError {
-                    span: None,
-                    message: "several rites named main; select a web root with --surface".into(),
-                });
             }
         }
         let mut candidates = self.surfaces.values().copied().filter(|surface| {
-            surface.params.is_empty() && selected.map_or(true, |name| name == surface.name)
+            project_file(surface.span.file)
+                && surface.params.is_empty()
+                && selected.map_or(true, |name| name == surface.name)
         });
         match (candidates.next(), candidates.next()) {
             (Some(surface), None) => Ok((surface, &[], surface.span)),
@@ -306,8 +314,22 @@ impl PreviewEmitter {
         options: Options,
         plans: &[impl Borrow<necrosis_react::SurfacePlan>],
     ) -> Result<String, WebError> {
+        self.emit_project(resolved, selected, options, plans, |_| true)
+    }
+
+    /// Select the entry point from project files while rendering with all dependencies.
+    /// # Errors
+    /// Reports missing or ambiguous entry points and unsupported surface content.
+    pub fn emit_project(
+        &self,
+        resolved: &Resolved,
+        selected: Option<&str>,
+        options: Options,
+        plans: &[impl Borrow<necrosis_react::SurfacePlan>],
+        project_file: impl Fn(FileId) -> bool,
+    ) -> Result<String, WebError> {
         let program = Program::new(resolved, self);
-        let (surface, args, span) = program.entry(selected)?;
+        let (surface, args, span) = program.entry(selected, project_file)?;
         render::document(&program, surface, args, span, options, plans)
     }
 }

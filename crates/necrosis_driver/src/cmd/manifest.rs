@@ -14,8 +14,11 @@ pub(crate) struct Binary {
     pub(crate) c_sources: Vec<PathBuf>,
 }
 
-pub(crate) fn load(project: &Path) -> io::Result<Binary> {
+pub(crate) fn load(project: &Path, requested: Option<&str>) -> io::Result<Binary> {
     if !project.is_dir() {
+        if requested.is_some() {
+            return Err(invalid(project, "--bin requires a project directory"));
+        }
         return Ok(Binary::default());
     }
     let (file, manifest) = read(project)?;
@@ -40,10 +43,31 @@ pub(crate) fn load(project: &Path) -> io::Result<Binary> {
             ));
         }
     }
-    let default = name
-        .and_then(|name| binaries.iter().find(|(binary, _)| *binary == Some(name)))
-        .or_else(|| binaries.first());
-    let name = default
+    let project_dir = fs::canonicalize(project).map_err(|error| at_path(project, &error))?;
+    let implicit_name = name.or_else(|| project_dir.file_name()?.to_str());
+    let selected = if let Some(requested) = requested {
+        let mut matches = binaries
+            .iter()
+            .filter(|(bin, _)| bin.or(implicit_name) == Some(requested));
+        let selected = matches.next();
+        if matches.next().is_some() {
+            return Err(invalid(
+                &file,
+                format!("duplicate binary target `{requested}`"),
+            ));
+        }
+        if selected.is_none() && !(binaries.is_empty() && implicit_name == Some(requested)) {
+            return Err(invalid(
+                &file,
+                format!("unknown binary target `{requested}`"),
+            ));
+        }
+        selected
+    } else {
+        name.and_then(|name| binaries.iter().find(|(binary, _)| *binary == Some(name)))
+            .or_else(|| binaries.first())
+    };
+    let name = selected
         .and_then(|(name, _)| *name)
         .or(name)
         .map(|name| {
@@ -54,28 +78,38 @@ pub(crate) fn load(project: &Path) -> io::Result<Binary> {
             }
         })
         .transpose()?;
-    let source = default
+    let source = selected
         .and_then(|(_, path)| *path)
         .map(|source| source_path(project, &file, source, "nc"))
         .transpose()?;
-    let mut c_sources = Vec::new();
-    let native = settings(manifest.get("native"), "native", &file)?;
-    if let Some(sources) = native.and_then(|native| native.get("sources")) {
-        let sources = sources
-            .as_array()
-            .ok_or_else(|| invalid(&file, "native.sources must be an array of .c paths"))?;
-        for source in sources {
-            let source = source
-                .as_str()
-                .ok_or_else(|| invalid(&file, "native.sources must contain only paths"))?;
-            c_sources.push(source_path(project, &file, source, "c")?);
-        }
-    }
+    let c_sources = c_sources(project, &file, &manifest)?;
     Ok(Binary {
         name,
         source,
         c_sources,
     })
+}
+
+pub(super) fn dependency_c_sources(project: &Path) -> io::Result<Vec<PathBuf>> {
+    let (file, manifest) = read(project)?;
+    c_sources(project, &file, &manifest)
+}
+
+fn c_sources(project: &Path, file: &Path, manifest: &Table) -> io::Result<Vec<PathBuf>> {
+    let mut c_sources = Vec::new();
+    let native = settings(manifest.get("native"), "native", file)?;
+    if let Some(sources) = native.and_then(|native| native.get("sources")) {
+        let sources = sources
+            .as_array()
+            .ok_or_else(|| invalid(file, "native.sources must be an array of .c paths"))?;
+        for source in sources {
+            let source = source
+                .as_str()
+                .ok_or_else(|| invalid(file, "native.sources must contain only paths"))?;
+            c_sources.push(source_path(project, file, source, "c")?);
+        }
+    }
+    Ok(c_sources)
 }
 
 pub(super) fn load_web(root: &Path) -> io::Result<necrosis_web::Options> {

@@ -53,6 +53,8 @@ pub(super) struct Preview {
 }
 
 struct CheckedWeb {
+    web_entry: Option<FileId>,
+    project_file_count: usize,
     resolved: Arc<Resolved>,
     sources: SourceMap,
     plans: Vec<Arc<necrosis_react::SurfacePlan>>,
@@ -70,16 +72,24 @@ impl Preview {
         self.emitter.clear_styles();
         self.checked = None;
         let options = manifest::load_web(root_path(path))?;
-        let Some((analysis, sources)) =
-            check_with_database(path, color, Mode::Web, database)?.analysis
-        else {
+        let checked = check_with_database(path, color, Mode::Web, database)?;
+        let Some((analysis, sources)) = checked.analysis else {
             return Ok(None);
         };
         let plans = self
             .plans
             .lower(&analysis.resolved, &analysis.inferred)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "surface lowering failed"))?;
+        let entry_path = path.join("web/main.nc");
+        let web_entry = analysis
+            .resolved
+            .tomes
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|&id| Path::new(sources.name(id)) == entry_path);
         let checked = CheckedWeb {
+            web_entry,
+            project_file_count: checked.project_file_count,
             resolved: analysis.resolved,
             sources,
             plans,
@@ -124,7 +134,16 @@ impl Preview {
 
 impl CheckedWeb {
     fn emit(&self, emitter: &PreviewEmitter, selected: Option<&str>) -> Result<String, WebError> {
-        emitter.emit(&self.resolved, selected, self.options, &self.plans)
+        emitter.emit_project(
+            &self.resolved,
+            selected,
+            self.options,
+            &self.plans,
+            |file| match (selected, self.web_entry) {
+                (None, Some(entry)) => file == entry,
+                _ => (file.0 as usize) < self.project_file_count,
+            },
+        )
     }
 }
 

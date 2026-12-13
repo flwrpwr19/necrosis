@@ -27,6 +27,7 @@ pub(crate) enum Mode<'a> {
 pub(crate) struct Checked {
     pub(crate) success: bool,
     pub(super) project_file_count: usize,
+    pub(super) dependency_c_sources: Vec<PathBuf>,
     pub(super) module_names: Vec<String>,
     pub(crate) analysis: Option<(necrosis_check::Analysis, SourceMap)>,
     pub(crate) verified: Option<(necrosis_check::VerifiedProgram, SourceMap)>,
@@ -56,24 +57,21 @@ pub(super) fn check_with_database(
     let mut analysis = None;
 
     let project_file_count = files.len();
-    let inputs = module_inputs(path, mode, &files)?;
-    for (file, module) in &inputs {
-        let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
-        if u32::try_from(source.len()).is_err() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "{} exceeds the compiler's source size limit",
-                    file.display()
-                ),
-            ));
-        }
+    let mut dependency_c_sources = Vec::new();
+    let inputs = module_inputs(path, mode, &files, &mut dependency_c_sources)?;
+    for (file, module) in inputs {
+        let source = read_source(&file)?;
         let id = sources.add_file(&file.to_string_lossy(), &source);
         if mode == Mode::Syntax {
             lesions.extend(parse_tome(id, &source).lesions);
         } else {
             database.set_source(id, &source);
-            modules.push(Module::new(id, module.iter().cloned()));
+            let module = Module::new(id, module);
+            modules.push(if id.0 as usize >= project_file_count {
+                module.in_package()
+            } else {
+                module
+            });
         }
     }
 
@@ -132,6 +130,7 @@ pub(super) fn check_with_database(
         (None, analysis.map(|analysis| (analysis, sources)))
     };
     Ok(Checked {
+        dependency_c_sources,
         project_file_count,
         module_names: modules
             .iter()
@@ -145,10 +144,25 @@ pub(super) fn check_with_database(
     })
 }
 
+fn read_source(file: &Path) -> io::Result<String> {
+    let source = fs::read_to_string(file).map_err(|error| at_path(file, &error))?;
+    if u32::try_from(source.len()).is_err() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} exceeds the compiler's source size limit",
+                file.display()
+            ),
+        ));
+    }
+    Ok(source)
+}
+
 fn module_inputs(
     path: &Path,
     mode: Mode<'_>,
     files: &[PathBuf],
+    dependency_c_sources: &mut Vec<PathBuf>,
 ) -> io::Result<Vec<(PathBuf, Vec<String>)>> {
     let mut inputs = files
         .iter()
@@ -168,6 +182,9 @@ fn module_inputs(
         }
         .map_err(io::Error::other)?;
         for package in packages {
+            if matches!(mode, Mode::Verify { .. }) {
+                dependency_c_sources.extend(super::manifest::dependency_c_sources(&package.root)?);
+            }
             let src = package.root.join("src");
             for file in source_files(&src, Mode::Syntax)? {
                 let mut module = vec![package.name.replace('-', "_")];
@@ -262,6 +279,10 @@ pub(super) fn source_files(path: &Path, mode: Mode<'_>) -> io::Result<Vec<PathBu
     let mut pending = if matches!(mode, Mode::Verify { .. } | Mode::Web) && src.is_dir() {
         let tests = path.join("tests");
         let mut roots = vec![src];
+        let web = path.join("web");
+        if mode == Mode::Web && web.is_dir() {
+            roots.push(web);
+        }
         if matches!(
             mode,
             Mode::Verify {
@@ -295,6 +316,7 @@ pub(super) fn source_files(path: &Path, mode: Mode<'_>) -> io::Result<Vec<PathBu
                     ) && path
                         .strip_prefix(pending_root)
                         .is_ok_and(|relative| relative == Path::new("tests")))
+                    || (matches!(mode, Mode::Verify { .. }) && path == pending_root.join("web"))
                 {
                     continue;
                 }

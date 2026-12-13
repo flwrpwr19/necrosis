@@ -46,8 +46,10 @@ pub(crate) enum Command {
     Build {
         #[arg(default_value = ".")]
         path: PathBuf,
+        #[command(flatten)]
+        native: NativeArgs,
         /// Emit HTML and CSS, with WASM for supported interactive regions.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["bin", "release"])]
         web: bool,
         /// Select a zero-argument surface as the web entry point.
         #[arg(long, requires = "web")]
@@ -59,7 +61,7 @@ pub(crate) enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
         /// Enable the web target.
-        #[arg(long, required = true)]
+        #[arg(long)]
         web: bool,
         /// Select a zero-argument surface as the web entry point.
         #[arg(long)]
@@ -74,7 +76,7 @@ pub(crate) enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
         /// Enable the browser target.
-        #[arg(long, required_unless_present = "native")]
+        #[arg(long)]
         web: bool,
         /// Enable the native target in a build with native-preview.
         #[arg(long, requires = "surface")]
@@ -89,7 +91,7 @@ pub(crate) enum Command {
         #[arg(long = "pulse", value_name = "PATH=VALUE", requires = "native")]
         pulses: Vec<String>,
         /// Loopback port for the browser target (zero selects an available port).
-        #[arg(long, default_value_t = 8917, requires = "web")]
+        #[arg(long, default_value_t = 8917)]
         port: u16,
         /// Suppress browser launch. With the native target alone, validate without a window.
         #[arg(long)]
@@ -100,6 +102,8 @@ pub(crate) enum Command {
     Run {
         #[arg(default_value = ".")]
         path: PathBuf,
+        #[command(flatten)]
+        native: NativeArgs,
     },
 
     /// Run culture blocks.
@@ -126,26 +130,13 @@ pub(crate) enum Command {
         open: bool,
     },
 
-    /// Add a library from a Git repository.
-    Add {
-        source: String,
-        #[arg(long, value_name = "REQUIREMENT")]
-        version: Option<String>,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-    },
+    #[command(flatten)]
+    Package(PackageCommand),
 
-    /// Remove a dependency from the project.
-    Remove {
-        name: String,
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
-    },
-
-    /// Refresh Git dependencies within their version constraints.
-    Update {
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
+    /// Manage Git package dependencies.
+    Debride {
+        #[command(subcommand)]
+        operation: PackageCommand,
     },
 
     /// Remove the current project's target directory.
@@ -179,4 +170,39 @@ pub(crate) struct CultureArgs {
     /// Write a JUnit XML report for this run.
     #[arg(long, value_name = "FILE")]
     pub(crate) junit: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct NativeArgs {
+    /// Select a binary target by name.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) bin: Option<String>,
+    /// Optimize native code with wrapping signed arithmetic.
+    #[arg(long)]
+    pub(crate) release: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PackageCommand {
+    /// Add a library from a Git repository.
+    Add {
+        source: String,
+        #[arg(long, value_name = "REQUIREMENT")]
+        version: Option<String>,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+
+    /// Remove a dependency from the project.
+    Remove {
+        name: String,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+
+    /// Refresh Git dependencies within their version constraints.
+    Update {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
 }

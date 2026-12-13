@@ -14,6 +14,7 @@ pub struct Module {
     pub file: FileId,
     pub path: Vec<String>,
     bundled: bool,
+    packaged: bool,
 }
 
 impl Module {
@@ -22,7 +23,15 @@ impl Module {
             file,
             path: path.into_iter().map(Into::into).collect(),
             bundled: false,
+            packaged: false,
         }
+    }
+
+    /// Mark this module as part of a dependency whose name is the first path component.
+    #[must_use]
+    pub fn in_package(mut self) -> Self {
+        self.packaged = true;
+        self
     }
 
     /// A compiler-supplied tome under `std` with private intrinsic access.
@@ -221,9 +230,20 @@ struct Edge<'a> {
     suffix: &'a [String],
 }
 
+type ModulePaths = BTreeMap<Vec<String>, FileId>;
+
+fn import_base(path: &[String], paths: &ModulePaths) -> Option<(Target, usize)> {
+    (1..=path.len()).rev().find_map(|count| {
+        paths
+            .get(&path[..count])
+            .map(|&file| (Target::Module(file), count))
+    })
+}
+
 fn edges<'a>(
     imports: &'a [Import],
-    paths: &BTreeMap<Vec<String>, FileId>,
+    paths: &ModulePaths,
+    local_paths: Option<&ModulePaths>,
     bundled: bool,
 ) -> Vec<Edge<'a>> {
     imports
@@ -236,11 +256,9 @@ fn edges<'a>(
                     suffix: &import.path[1..],
                 };
             }
-            let local = (1..=import.path.len()).rev().find_map(|count| {
-                paths
-                    .get(&import.path[..count])
-                    .map(|&file| (Target::Module(file), count))
-            });
+            let local = local_paths
+                .and_then(|paths| import_base(&import.path, paths))
+                .or_else(|| import_base(&import.path, paths));
             let base = local.or_else(|| match import.path.first().map(String::as_str) {
                 Some("std") => Some((Target::Builtin("std"), 1)),
                 _ => None,
@@ -395,10 +413,63 @@ fn register_enums(tables: &Tables, result: &mut Resolved) {
     }
 }
 
+fn module_edges<'a>(
+    modules: &[&Module],
+    paths: &ModulePaths,
+    graph: &'a crate::query::TomeGraph,
+) -> BTreeMap<u32, Vec<Edge<'a>>> {
+    // Within a library, imports use the same src-relative names as when
+    // checking that library on its own. The consuming application cannot
+    // supply a missing sibling tome.
+    let mut dependencies = ModulePaths::new();
+    let mut package_tomes = BTreeMap::<&str, ModulePaths>::new();
+    for module in modules {
+        if module.packaged
+            || module.bundled
+            || module.path.first().is_some_and(|name| name == "std")
+        {
+            dependencies.insert(module.path.clone(), module.file);
+        }
+        if module.packaged {
+            if let Some((name, relative)) = module.path.split_first() {
+                let local = if relative.is_empty() {
+                    vec!["lib".to_owned()]
+                } else {
+                    relative.to_vec()
+                };
+                package_tomes
+                    .entry(name)
+                    .or_default()
+                    .insert(local, module.file);
+            }
+        }
+    }
+    modules
+        .iter()
+        .map(|module| {
+            let local = module
+                .packaged
+                .then(|| module.path.first())
+                .flatten()
+                .and_then(|name| package_tomes.get(name.as_str()));
+            let visible = if module.packaged {
+                &dependencies
+            } else {
+                paths
+            };
+            (
+                module.file.0,
+                edges(graph.imports(module.file), visible, local, module.bundled),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
     let mut result = Resolved::default();
     let graph = db.tome_graph();
     let mut tables = Tables::new();
+    let mut accepted = Vec::with_capacity(modules.len());
     let mut paths = BTreeMap::new();
 
     for module in modules {
@@ -408,6 +479,7 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
         if tables.contains_key(&module.file.0) {
             continue;
         }
+        accepted.push(module);
         let file = module.file;
         if module.bundled {
             if let [_, name] = module.path.as_slice() {
@@ -454,13 +526,7 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
     }
 
     register_enums(&tables, &mut result);
-    let edges = tables
-        .keys()
-        .map(|&file| {
-            let bundled = result.is_bundled_std(FileId(file));
-            (file, edges(graph.imports(FileId(file)), &paths, bundled))
-        })
-        .collect();
+    let edges = module_edges(&accepted, &paths, &graph);
     bind_imports(&edges, &mut tables, &mut result);
     result.visibility = tables
         .iter()

@@ -31,6 +31,9 @@ necrosis update
 necrosis remove arithmetic
 ```
 
+The same operations are available under `necrosis debride add`,
+`necrosis debride remove`, and `necrosis debride update`.
+
 For a hosted library, use `gh:OWNER/REPO` or its HTTPS or SSH URL in place of
 the local path. Commit the generated `Necrosis.lock` alongside the manifest.
 The compiler loads exposed declarations through imports such as
@@ -55,6 +58,14 @@ ambient providers, and render regions. The counter fixture exercises the plan.
 ```sh
 ./target/debug/necrosis check --reactivity crates/necrosis_syntax/tests/cases/positive/counter.nc
 ```
+
+A new project includes a console entry in `src/main.nc` and a themed
+page in `web/main.nc`. From the project directory, run `necrosis build --web`
+and `necrosis preview` to open the page. Use `necrosis watch` to serve it
+without launching a browser. Both commands also accept `--web`. The web
+backend includes shared tomes from `src/` and web-specific tomes from `web/`.
+When `web/main.nc` exists it supplies the default entry. An explicit
+`--surface NAME` selects a zero-argument project surface.
 
 Compile a static surface to HTML and CSS with the web target.
 
@@ -103,7 +114,9 @@ accessibility and best practices on all three. Reports are written to
 `build` and `run` require complete semantic checking. On macOS ARM64
 and Linux x64, `build` uses Cranelift and a system C compiler to create
 an executable under `target/debug`. `run` builds it and returns its exit
-status. Native desktop UI is in development in Phase 5.
+status. Use `--bin NAME` to select a manifest binary. Build or run with
+`--release` to use wrapping signed arithmetic and write the executable to
+`target/release`. Each profile maintains a separate incremental object cache.
 
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the

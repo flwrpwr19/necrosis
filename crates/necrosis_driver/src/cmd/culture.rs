@@ -69,7 +69,7 @@ impl std::fmt::Display for RunError {
 
 fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), RunError> {
     let root = &args.path;
-    let binary = manifest::load(root)?;
+    let binary = manifest::load(root, None)?;
     let mode = check::Mode::Verify {
         integration: !args.lib,
         test: true,
@@ -113,6 +113,7 @@ fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), Run
     let c_sources: Vec<_> = binary
         .c_sources
         .iter()
+        .chain(&checked.dependency_c_sources)
         .map(std::path::PathBuf::as_path)
         .collect();
     let directory = tempfile::tempdir()?;

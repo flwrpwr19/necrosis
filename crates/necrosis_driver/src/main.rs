@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use cli::{Cli, Command};
+use cli::{Cli, Command, PackageCommand};
 use cmd::check::{check, Mode};
 
 fn main() -> ExitCode {
@@ -41,9 +41,11 @@ fn main() -> ExitCode {
             path,
             web: true,
             surface,
+            ..
         } => cmd::web::compile(&path, surface.as_deref(), color),
-        Command::Build { path, .. } => cmd::build::compile(
+        Command::Build { path, native, .. } => cmd::build::compile(
             &path,
+            &native,
             color,
             std::env::var_os("NECROSIS_DUMP_MIR").is_some_and(|value| value == "1"),
         ),
@@ -77,17 +79,21 @@ fn main() -> ExitCode {
             no_open,
             ..
         } => cmd::watch::serve(&path, surface.as_deref(), color, port, !no_open).map(|()| true),
-        Command::Run { path } => return finish(cmd::build::run(&path, color)),
+        Command::Run { path, native } => return finish(cmd::build::run(&path, &native, color)),
         Command::Test(args) => cmd::culture::run(&args, color),
         Command::Fmt { path, check } => cmd::format(&path, check),
         Command::Doc { path, open } => cmd::document(&path, color, open),
-        Command::Add {
-            project,
-            source,
-            version,
-        } => cmd::packages(necrosis_pkg::add(&project, &source, version.as_deref())),
-        Command::Remove { project, name } => cmd::packages(necrosis_pkg::remove(&project, &name)),
-        Command::Update { project } => cmd::packages(necrosis_pkg::update(&project)),
+        Command::Package(operation) | Command::Debride { operation } => match operation {
+            PackageCommand::Add {
+                project,
+                source,
+                version,
+            } => cmd::packages(necrosis_pkg::add(&project, &source, version.as_deref())),
+            PackageCommand::Remove { project, name } => {
+                cmd::packages(necrosis_pkg::remove(&project, &name))
+            }
+            PackageCommand::Update { project } => cmd::packages(necrosis_pkg::update(&project)),
+        },
         Command::Clean => cmd::clean().map(|()| true),
     };
 

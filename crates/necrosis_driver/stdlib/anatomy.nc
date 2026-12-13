@@ -1,3 +1,4 @@
+/// Display a titled panel with body text on the theme paper color.
 expose surface Cavity(title: str, body: str) {
     padding: token.space.lg;
     background: token.paper;
@@ -8,6 +9,7 @@ expose surface Cavity(title: str, body: str) {
     }
 }
 
+/// Display a labeled button and call action when pressed while enabled.
 expose surface Clamp(label: str, disabled: bool, action: fn() -> void) {
     Button(label, disabled: disabled, on_press: action) {
         padding: token.space.sm;
@@ -18,6 +20,7 @@ expose surface Clamp(label: str, disabled: bool, action: fn() -> void) {
     }
 }
 
+/// Show a dialog with separate labels for the trigger and dismiss controls.
 expose surface Membrane(title: str, body: str, trigger: str, dismiss: str) {
     Dialog(title, trigger: trigger, dismiss: dismiss) {
         padding: token.space.lg;
@@ -31,6 +34,7 @@ expose surface Membrane(title: str, body: str, trigger: str, dismiss: str) {
     }
 }
 
+/// Pair an input with a visible label and placeholder.
 expose surface Field(label: str, placeholder: str) {
     Column(spacing: token.space.sm) {
         Text(label) style type.body { color: token.ink; }

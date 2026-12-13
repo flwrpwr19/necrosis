@@ -77,12 +77,22 @@ fn new_scaffolds_a_checkable_project_and_refuses_to_overwrite() {
     let project = root.join("example");
     let manifest = fs::read_to_string(project.join("Necrosis.toml")).unwrap();
     assert!(manifest.contains("name = \"example\""));
-    for path in ["src/main.nc", "assets/.gitkeep", "tests/.gitkeep"] {
+    for path in [
+        "src/main.nc",
+        "web/main.nc",
+        "assets/.gitkeep",
+        "tests/.gitkeep",
+    ] {
         assert!(project.join(path).is_file());
     }
     let check = run(&project, &["check", "."]);
     assert!(check.status.success(), "{}", stderr(&check));
-    assert_eq!(stdout(&check), "0 lesions, 1 tome\n");
+    assert_eq!(stdout(&check), "0 lesions, 2 tomes\n");
+    let web = run(&project, &["build", "--web"]);
+    assert!(web.status.success(), "{}", stderr(&web));
+    let page = fs::read_to_string(project.join("target/web/index.html")).unwrap();
+    assert!(page.contains(">Hello, Necrosis</span>"));
+    assert_eq!(stdout(&run(&project, &["run"])), "Hello, necrosis\n");
 
     let repeat = run(root, &["new", "example"]);
     assert_eq!(repeat.status.code(), Some(1));
@@ -838,6 +848,74 @@ fn unsupported_web_events_preserve_the_previous_artifact() {
         stderr(&output)
     );
     assert_eq!(fs::read(&artifact).unwrap(), original);
+}
+
+#[test]
+fn web_entry_points_belong_to_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let widgets = dir.path().join("widgets");
+    for project in [&app, &widgets] {
+        fs::create_dir_all(project.join("src")).unwrap();
+    }
+    fs::write(
+        widgets.join("Necrosis.toml"),
+        "[project]\nname = 'widgets'\nversion = '1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        widgets.join("src/lib.nc"),
+        r#"expose surface Label { Text("from widgets") }
+           surface Page { Text("dependency page") }
+           rite main() {}"#,
+    )
+    .unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=Tests",
+            "-c",
+            "user.email=tests@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "widgets",
+        ],
+        &["-c", "tag.gpgSign=false", "tag", "v1.0.0"],
+    ] {
+        let output = Command::new("git")
+            .current_dir(&widgets)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    fs::write(
+        app.join("Necrosis.toml"),
+        "[dependencies]\nwidgets = { git = '../widgets', version = '1' }\n",
+    )
+    .unwrap();
+    let source = app.join("src/page.nc");
+    let page = "graft widgets::Label; surface Page { Label() }";
+    for (main, flags) in [
+        ("graft std::ui; rite main() { ui::show(Page); }", &[][..]),
+        ("", &[]),
+        ("", &["--surface", "Page"]),
+    ] {
+        fs::write(&source, format!("{page} {main}")).unwrap();
+        let mut args = vec!["build", "--web"];
+        args.extend_from_slice(flags);
+        let output = run(&app, &args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let html = fs::read_to_string(app.join("target/web/index.html")).unwrap();
+        assert!(html.contains("from widgets"));
+    }
+    let output = run(&app, &["build", "--web", "--surface", "Label"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("E408"));
 }
 
 #[test]

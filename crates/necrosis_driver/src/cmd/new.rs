@@ -47,12 +47,16 @@ pub(crate) fn scaffold(path: &Path) -> io::Result<()> {
     // Create the manifest exclusively before creating subdirectories so
     // simultaneous invocations cannot overwrite each other's scaffold.
     created.write(path.join("Necrosis.toml"), &manifest)?;
-    for subdir in ["src", "assets", "tests"] {
+    for subdir in ["src", "web", "assets", "tests"] {
         let child = path.join(subdir);
         fs::create_dir(&child).map_err(|error| at_path(&child, &error))?;
         created.dirs.push(child);
     }
     created.write(path.join("src/main.nc"), HELLO)?;
+    created.write(
+        path.join("web/main.nc"),
+        include_str!("../../templates/web.nc"),
+    )?;
     created.write(path.join("assets/.gitkeep"), "")?;
     created.write(path.join("tests/.gitkeep"), "")?;
     created.complete = true;

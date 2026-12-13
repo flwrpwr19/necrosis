@@ -167,6 +167,20 @@ function verifyIsland() {
   `);
 }
 
+function verifyBookCounter() {
+  const html = build("book-counter.nc", readFileSync("website/src/examples/book-counter.nc", "utf8"));
+  verifyPage(html, `
+    const timer = setInterval(() => {
+      const button = document.querySelector("button[data-nc-ready]");
+      if (!button) return;
+      clearInterval(timer);
+      button.click();
+      document.querySelector("#result").textContent =
+        document.querySelector("main").textContent.includes("Recorded samples: 1") ? "PASS" : "wrong count";
+    }, 20);
+  `);
+}
+
 function verifyIndependentBoot() {
   const html = build("independent.nc", `
     graft std::ui;
@@ -775,6 +789,7 @@ try {
     verifyAnatomy();
     buildLibrary();
     verifyIsland();
+    verifyBookCounter();
     verifyIndependentBoot();
     verifyCapturedScalar();
     verifyComputedText();

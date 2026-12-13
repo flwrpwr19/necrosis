@@ -6,14 +6,17 @@
 use std::fs;
 use std::process::Command;
 
-fn golden(source: &str, expected: &str) {
+fn golden(source: &str, expected: &str, release: bool) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("main.nc"), source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+    command
         .current_dir(dir.path())
-        .args(["run", "main.nc", "--no-color"])
-        .output()
-        .unwrap();
+        .args(["run", "main.nc", "--no-color"]);
+    if release {
+        command.arg("--release");
+    }
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{source}\n{}",
@@ -23,30 +26,37 @@ fn golden(source: &str, expected: &str) {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
+// Run each source through both CLI profiles with the same output oracle.
+macro_rules! profile_pair {
+    ($name:ident, $source:expr, $expected:literal) => {
+        #[test]
+        fn $name() {
+            golden($source, $expected, false);
+        }
+        mod $name {
+            #[test]
+            fn release() {
+                super::golden($source, $expected, true);
+            }
+        }
+    };
+}
+
 macro_rules! programs {
     ($($name:ident($source:literal) => $expected:literal;)*) => {
-        $(
-            #[test]
-            fn $name() {
-                golden($source, $expected);
-            }
-        )*
+        $(profile_pair!($name, $source, $expected);)*
     }
 }
 
 macro_rules! bodies {
     ($($name:ident($source:literal) => $expected:literal;)*) => {
-        $(
-            #[test]
-            fn $name() {
-                golden(concat!("rite main() { ", $source, " }"), $expected);
-            }
-        )*
+        $(profile_pair!($name, concat!("rite main() { ", $source, " }"), $expected);)*
     }
 }
 
 bodies! {
     empty_entry("") => "";
+    minimum_i64_literal_in_a_pattern("match -9_223_372_036_854_775_808 { -9223372036854775808 => io::println(42), _ => io::println(0), }") => "42\n";
     positive_i64_boundary("io::println(9223372036854775807);") => "9223372036854775807\n";
     negative_i64_boundary("io::println(-9223372036854775807 - 1);") => "-9223372036854775808\n";
     integer_addition("io::println(27 + 15);") => "42\n";

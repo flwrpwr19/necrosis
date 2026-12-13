@@ -268,9 +268,12 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [x] **6.3 debride (pkg).** `necrosis_pkg`: Necrosis.toml parse/validate, git-based deps (Resolution Log #3), `Necrosis.lock`, content-addressed cache, `add/remove/update`, semver compat check. Tests: against local git fixtures (no network in CI).
 - [x] **6.4 culture hardening.** The CLI lists module-qualified culture names and supports substring and exact filters, isolated fixture copies, library-only selection, per-culture timings, and JUnit XML reports.
 - [ ] **6.5 Gates in CI.** Frame-time, input-latency, cold-start benches run on a pinned CI runner; failures block release tags (spec §9.9 "release gates, not aspirations").
+  - A [camera capture guide](docs/perf/input-to-pixels.md) and CSV analyzer calculate physical input-to-pixels p95 and a frame-quantization upper bound from observed input and display frames. Reference-hardware capture is pending.
 - [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
   - The website builds the language tour’s culture, an interactive counter from its displayed source, and the bundled standard-library reference. Astro still renders the surrounding book pages.
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
+
+The default workspace suite passes 1,505 tests locally, up from 1,301 at the Phase 5 baseline. The native compiler conformance suite runs 133 programs under both debug and release profiles. Each run checks the executable’s output. Additional profile tests exercise overflow, zero divisors, named binaries, and linking C sources.
 
 **Acceptance gates:** every spec §10 command implemented and documented; ≥ 150 new tests; macOS ARM64 and Linux x64 CI pass; gates enforced in CI.
 

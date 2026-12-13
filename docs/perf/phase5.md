@@ -195,11 +195,28 @@ bundled. Packaging the binary did not improve this workload.
 
 ## Release measurement report
 
-Use `--report` to save each launch time with the benchmark output. Use
-`--check-startup` to exit with status 1 when any hello-window launch reaches
-16 ms before its first submission. The script writes the report before
-returning that status. Input-to-pixels remains unset until measured with
-physical input and display capture.
+The collector runs all five workloads. Its flags are:
+
+| Flag | Effect |
+| --- | --- |
+| `--target DIRECTORY` | Read release binaries from this directory (default `target/release`). |
+| `--launches N` | Start N fresh processes for each startup workload (default 10, minimum 1). |
+| `--report FILE` | Write JSON with raw benchmark output, startup samples, parsed `native_measurements`, `measurement_errors`, and individual `local_budget_checks`. |
+| `--check-startup` | Require every hello-window launch to reach first submission in less than 16 ms. |
+| `--check-native` | Apply the startup check and require counter frame p95, CPU pulse-storm p95, and GPU pulse-storm p95 each below 8 ms, plus at least 120 FIFO counter submissions/s. |
+
+With either check enabled, a failed budget returns status 1 after the
+report is written. A missing or invalid benchmark reading appears as
+`null` with a diagnostic and fails the corresponding check. Without check
+flags, the collector records budget misses without changing the exit status.
+A benchmark process failure or timeout aborts collection. Frame and rate
+comparisons use the examples’ reported precision of three decimal places.
+
+The counter interval p95 describes the spacing of submissions. The frame
+p95 times work from counter update through submission. The startup samples
+include OS cache effects. The report leaves physical `input_to_pixels_p95_ms`
+and `reference_macbook_air_verified` unset. Those require separate physical
+input/display evidence and a run on the specified hardware, respectively.
 
 On the M5 Pro, the checked run measured 119.944 counter submissions/s and
 0 of 10 hello-window launches under 16 ms. The fastest launch took
@@ -215,5 +232,5 @@ cargo build --locked --release -p necrosis_ui_gpu --features window \
   --example window --example native_cadence --example pulse_storm
 cargo build --locked --release -p necrosis_driver --features native-preview
 python3 scripts/phase5-perf.py
-python3 scripts/phase5-perf.py --report /tmp/necrosis-phase5.json --check-startup
+python3 scripts/phase5-perf.py --report /tmp/necrosis-phase5.json --check-native
 ```

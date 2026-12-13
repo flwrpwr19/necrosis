@@ -68,6 +68,14 @@ pub(crate) fn generate(path: &Path, color: bool) -> io::Result<Option<PathBuf>> 
     };
     let mut published = tempfile::NamedTempFile::new_in(&folder)?;
     std::io::Write::write_all(&mut published, index.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        published
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(generation.path(), fs::Permissions::from_mode(0o755))?;
+    }
     published
         .persist(&destination)
         .map_err(|e| at_path(&destination, &e.error))?;

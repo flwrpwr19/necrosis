@@ -1,8 +1,12 @@
 graft intrinsic::io as raw;
+/// Write a value and a newline to standard output.
 expose graft intrinsic::io::println;
+/// Write a value and a newline to standard error.
 expose graft intrinsic::io::eprintln;
+/// Write a value to standard output without a trailing newline.
 expose graft intrinsic::io::print;
 
+/// Read a line from standard input and return the text or an error.
 expose rite read_line() -> Result[str, str] {
     return raw::read_line();
 }
