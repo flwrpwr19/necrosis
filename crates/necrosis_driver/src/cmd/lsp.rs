@@ -1,19 +1,22 @@
+mod navigation;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
-use necrosis_lsp::{Buffer, Diagnostics};
+use necrosis_lsp::{Analysis, Buffer, Definition, Diagnostics};
 use necrosis_resolve::{query::Database, Module};
-use percent_encoding::percent_decode_str;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
 use super::check::{module_path, package_sources, read_source, source_files, Mode};
 
 pub(crate) fn serve() -> io::Result<bool> {
-    let mut workspace = Workspace::default();
-    necrosis_lsp::serve(io::stdin().lock(), io::stdout().lock(), |uri, buffers| {
-        workspace.refresh(uri, buffers)
-    })
+    necrosis_lsp::serve(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        Workspace::default(),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,10 +95,18 @@ impl OpenFile<'_> {
 
 #[derive(Default)]
 struct Workspace {
-    databases: BTreeMap<Context, Database>,
+    projects: BTreeMap<Context, Project>,
 }
 
-impl Workspace {
+#[derive(Default)]
+struct Project {
+    db: Database,
+    sources: SourceMap,
+    modules: Vec<Module>,
+    open: BTreeMap<String, FileId>,
+}
+
+impl Analysis for Workspace {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics> {
         let files: Vec<_> = buffers
             .iter()
@@ -110,7 +121,7 @@ impl Workspace {
             })
             .collect();
         let contexts: BTreeSet<_> = files.iter().map(|file| &file.context).collect();
-        self.databases
+        self.projects
             .retain(|context, _| contexts.contains(context));
         let changed = Context::classify(uri, local_path(uri).as_deref());
         let mut reports = Vec::new();
@@ -118,7 +129,8 @@ impl Workspace {
             .into_iter()
             .filter(|context| context.scope() == changed.scope())
         {
-            let db = self.databases.entry(context.clone()).or_default();
+            let project = self.projects.entry(context.clone()).or_default();
+            let db = &mut project.db;
             let mut sources = SourceMap::new();
             let (mut modules, open) = match context {
                 Context::Project(root, target) => {
@@ -137,7 +149,14 @@ impl Workspace {
             } else {
                 None
             };
-            let lesions = diagnose(db, &mut sources, modules);
+            super::stdlib::add(&mut sources, db, &mut modules);
+            let lesions = diagnose(db, &modules);
+            project.sources = sources;
+            project.modules = modules;
+            project.open = open
+                .iter()
+                .map(|(file, uri)| ((*uri).to_owned(), *file))
+                .collect();
             let mut by_file: BTreeMap<_, Vec<_>> = BTreeMap::new();
             for lesion in lesions {
                 by_file.entry(lesion.span.file.0).or_default().push(lesion);
@@ -169,6 +188,30 @@ impl Workspace {
             }));
         }
         reports
+    }
+    fn definition(&mut self, uri: &str, offset: u32) -> Option<Definition<'_>> {
+        let context = Context::classify(uri, local_path(uri).as_deref());
+        let project = self.projects.get_mut(&context)?;
+        let file = *project.open.get(uri)?;
+        // Resolution reuses a checked snapshot. If syntax checking stopped
+        // early, it still provides references from the well-formed tomes.
+        let resolved = project.db.resolve(&project.modules);
+        let span = navigation::definition(&project.db, &resolved, file, offset)?;
+        let name = project.sources.name(span.file);
+        if name.starts_with('<') {
+            // Bundled sources have no editor-visible file URI.
+            return None;
+        }
+        let uri = if name.starts_with('/') {
+            file_uri(name)
+        } else {
+            name.to_owned()
+        };
+        Some(Definition {
+            uri,
+            span,
+            text: project.db.source(span.file)?,
+        })
     }
 }
 
@@ -243,13 +286,12 @@ fn add_source(db: &mut Database, sources: &mut SourceMap, name: &str, text: &str
     file
 }
 
-fn diagnose(db: &mut Database, sources: &mut SourceMap, mut modules: Vec<Module>) -> Vec<Lesion> {
-    super::stdlib::add(sources, db, &mut modules);
+fn diagnose(db: &mut Database, modules: &[Module]) -> Vec<Lesion> {
     let mut stale = u32::try_from(modules.len()).expect("source count fits in FileId");
     while db.remove_source(FileId(stale)) {
         stale += 1;
     }
-    match necrosis_check::analyze(db, &modules) {
+    match necrosis_check::analyze(db, modules) {
         Ok(analysis) => {
             let mut lesions = analysis.report.lesions;
             lesions.extend(necrosis_lint::inspect(&analysis.resolved, false));
@@ -257,6 +299,16 @@ fn diagnose(db: &mut Database, sources: &mut SourceMap, mut modules: Vec<Module>
         }
         Err(report) => report.lesions,
     }
+}
+
+fn file_uri(path: &str) -> String {
+    const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'/')
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    format!("file://{}", utf8_percent_encode(path, ESCAPE))
 }
 
 fn local_path(uri: &str) -> Option<PathBuf> {

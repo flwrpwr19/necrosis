@@ -115,6 +115,22 @@ impl Document {
         }
     }
 
+    pub(super) fn offset(&self, line: usize, character: usize) -> Option<u32> {
+        let start = *self.lines.get(line)?;
+        let end = self.lines.get(line + 1).copied().unwrap_or(self.text.len());
+        let contents = self.text[start..end].trim_end_matches(['\r', '\n']);
+        let mut units = 0;
+        for (byte, ch) in contents.char_indices() {
+            if units == character {
+                return u32::try_from(start + byte).ok();
+            }
+            units += ch.len_utf16();
+        }
+        (units == character)
+            .then(|| u32::try_from(start + contents.len()).ok())
+            .flatten()
+    }
+
     fn range(&self, span: Span) -> Value {
         json!({
             "start": self.position(span.start as usize),
@@ -136,4 +152,20 @@ impl Document {
             .count();
         json!({"line":line,"character":column})
     }
+}
+
+/// Translate a compiler span without retaining another copy of a closed file.
+pub(super) fn location_range(text: &str, span: Span) -> Option<Value> {
+    let position = |offset: u32| {
+        let prefix = text.get(..offset as usize)?;
+        let line = prefix.bytes().filter(|&byte| byte == b'\n').count();
+        let last = prefix.rsplit('\n').next().unwrap_or_default();
+        let column = last
+            .strip_suffix('\r')
+            .unwrap_or(last)
+            .encode_utf16()
+            .count();
+        Some(json!({"line":line,"character":column}))
+    };
+    Some(json!({"start":position(span.start)?,"end":position(span.end)?}))
 }

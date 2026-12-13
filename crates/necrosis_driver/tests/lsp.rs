@@ -364,6 +364,7 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
             &test,
             "graft fixture::answer; rite probe() -> int { return answer(); }",
         ),
+        define(9, &main, 0, program, "answer"),
         request(2, "shutdown", &Value::Null),
         notification("exit", &Value::Null),
     ];
@@ -374,6 +375,16 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
             json!([])
         );
     }
+    let location = &response(&initial, 9)["result"];
+    assert_eq!(
+        location["uri"],
+        format!(
+            "file://{}/target/necrosis/pkg/{}/src/lib.nc",
+            root.display(),
+            "a".repeat(40)
+        )
+    );
+    assert_eq!(location["range"]["start"], json!({"line":0,"character":12}));
     let runtime = exchange(&[
         request(1, "initialize", &json!({"capabilities":{}})),
         notification("initialized", &json!({})),
@@ -401,4 +412,127 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
     }));
     assert_eq!(std::fs::read_to_string(lock_path).unwrap(), lock);
     assert!(!root.join("target/necrosis/pkg/resolution.lock").exists());
+}
+
+fn define(id: i32, uri: &str, line: usize, source: &str, name: &str) -> Value {
+    let byte = source.rfind(name).unwrap();
+    let column = source[..byte].encode_utf16().count();
+    request(
+        id,
+        "textDocument/definition",
+        &json!({"textDocument":{"uri":uri},"position":{"line":line,"character":column}}),
+    )
+}
+
+fn response(messages: &[Value], id: i32) -> &Value {
+    messages.iter().find(|reply| reply["id"] == id).unwrap()
+}
+
+#[test]
+fn definition_tracks_unsaved_import_targets_and_utf16_positions() {
+    let project = tempfile::Builder::new()
+        .prefix("editor definition ")
+        .tempdir()
+        .unwrap();
+    let root = project.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("Necrosis.toml"), "[project]\nname = 'sample'\n").unwrap();
+    // A syntax error elsewhere must not block jumps between well-formed tomes.
+    std::fs::write(root.join("src/incomplete.nc"), "rite incomplete(").unwrap();
+    let helper_path = root.join("src/helper.nc");
+    std::fs::write(&helper_path, "expose rite sample() -> int { return 42; }").unwrap();
+    let main = format!(
+        "file://{}/src/main.nc",
+        root.to_str().unwrap().replace(' ', "%20")
+    );
+    let helper = format!(
+        "file://{}",
+        helper_path.to_str().unwrap().replace(' ', "%20")
+    );
+    let line = r#"rite main() { io::println("🧫" + fmt::format("{}", pick())); }"#;
+    let src = format!("graft helper::sample as pick;\n{line}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(&main, &src),
+        define(2, &main, 1, line, "pick"),
+        open(&helper, "\n\nexpose rite sample() -> int { return 7; }"),
+        define(3, &main, 1, line, "pick"),
+        notification(
+            "textDocument/didClose",
+            &json!({"textDocument":{"uri":helper}}),
+        ),
+        define(4, &main, 1, line, "pick"),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["definitionProvider"],
+        true
+    );
+    for (id, line) in [(2, 0), (3, 2), (4, 0)] {
+        let location = &response(&replies, id)["result"];
+        assert_eq!(location["uri"], helper);
+        assert_eq!(
+            location["range"],
+            json!({
+                "start":{"line":line,"character":12},
+                "end":{"line":line,"character":18}
+            })
+        );
+    }
+}
+
+#[test]
+fn definition_uses_lexical_scope_and_ignores_comments_and_strings() {
+    let outer = "    io::println(value);";
+    let inner = "        io::println(value);";
+    let commented = "    // value is a local";
+    let string = "    io::println(\"value\");";
+    let src = format!("rite main() {{\n    vessel value = 1;\n    if true {{\n        vessel value = 2;\n{inner}\n    }}\n{outer}\n{commented}\n{string}\n}}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &src),
+        define(2, URI, 4, inner, "value"),
+        define(3, URI, 6, outer, "value"),
+        define(4, URI, 7, commented, "value"),
+        define(5, URI, 8, string, "value"),
+        request(6, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 2)["result"]["range"]["start"],
+        json!({"line":3,"character":15})
+    );
+    assert_eq!(
+        response(&replies, 3)["result"]["range"]["start"],
+        json!({"line":1,"character":11})
+    );
+    assert_eq!(response(&replies, 4)["result"], Value::Null);
+    assert_eq!(response(&replies, 5)["result"], Value::Null);
+}
+
+#[test]
+fn definition_resolves_local_variants_and_repeated_references() {
+    let uses = "rite main() { io::println(value() + value()); }";
+    let variant = "rite choose() -> Event { return Event::Ready; }";
+    let src = format!("tissue Event {{ Ready, Pending, }}\nrite value() -> int {{ return 1; }}\n{uses}\n{variant}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &src),
+        define(2, URI, 2, uses, "value"),
+        define(3, URI, 3, variant, "Ready"),
+        request(4, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 2)["result"]["range"]["start"],
+        json!({"line":1,"character":5})
+    );
+    assert_eq!(
+        response(&replies, 3)["result"]["range"]["start"],
+        json!({"line":0,"character":15})
+    );
 }

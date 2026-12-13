@@ -117,6 +117,12 @@ impl Database {
         removed
     }
 
+    /// The current source text, if the file is loaded.
+    #[must_use]
+    pub fn source(&self, file: FileId) -> Option<&str> {
+        self.files.get(&file.0).map(|entry| entry.source.as_str())
+    }
+
     /// Parse a known file, retaining both the partial AST and its diagnostics.
     pub fn parse(&mut self, file: FileId) -> Option<Arc<ParseResult>> {
         let entry = self.files.get_mut(&file.0)?;

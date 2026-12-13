@@ -7,8 +7,8 @@ mod transport;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
-use document::Document;
-use necrosis_diags::{FileId, Lesion};
+use document::{location_range, Document};
+use necrosis_diags::{FileId, Lesion, Span};
 use serde_json::{json, Value};
 
 #[derive(PartialEq, Eq)]
@@ -31,6 +31,19 @@ pub struct Diagnostics {
     pub lesions: Vec<Lesion>,
 }
 
+/// A definition and the source text used to compute its editor coordinates.
+pub struct Definition<'a> {
+    pub uri: String,
+    pub text: &'a str,
+    pub span: Span,
+}
+
+/// Compiler operations requested by the protocol server.
+pub trait Analysis {
+    fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics>;
+    fn definition(&mut self, uri: &str, offset: u32) -> Option<Definition<'_>>;
+}
+
 /// Serve editor requests. After an edit, the checker receives the URI that
 /// changed and a snapshot of all remaining open buffers.
 ///
@@ -40,12 +53,12 @@ pub struct Diagnostics {
 pub fn serve(
     mut input: impl BufRead,
     mut output: impl Write,
-    check: impl FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>,
+    analysis: impl Analysis,
 ) -> io::Result<bool> {
     let mut server = Server {
         state: State::Starting,
         documents: BTreeMap::new(),
-        check,
+        analysis,
     };
     while let Some(bytes) = transport::read(&mut input)? {
         let Ok(message) = serde_json::from_slice::<Value>(&bytes) else {
@@ -66,10 +79,10 @@ pub fn serve(
 struct Server<F> {
     state: State,
     documents: BTreeMap<String, Document>,
-    check: F,
+    analysis: F,
 }
 
-impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
+impl<F: Analysis> Server<F> {
     fn handle(&mut self, message: &Value) -> Vec<Value> {
         let id = message.get("id");
         let (Some("2.0"), Some(method)) = (message["jsonrpc"].as_str(), message["method"].as_str())
@@ -99,7 +112,8 @@ impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
             replies.push(publish(&json!({"uri":uri,"diagnostics":[]})));
         }
         replies.extend(
-            (self.check)(uri, &buffers)
+            self.analysis
+                .refresh(uri, &buffers)
                 .into_iter()
                 .filter_map(|report| {
                     let doc = self.documents.get(&report.uri)?;
@@ -122,6 +136,7 @@ impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
                         "positionEncoding":"utf-16",
                         "textDocumentSync":{"openClose":true,"change":1,"save":true},
                         "documentSymbolProvider":true,
+                        "definitionProvider":true,
                         "documentFormattingProvider":true
                     }
                 })
@@ -141,6 +156,27 @@ impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
                     Some(doc) => json!(doc.format()),
                     None => json!([]),
                 }
+            }
+            (State::Running, "textDocument/definition") => {
+                let position = &params["position"];
+                let (Some(uri), Some(line), Some(character)) = (
+                    params["textDocument"]["uri"].as_str(),
+                    index(&position["line"]),
+                    index(&position["character"]),
+                ) else {
+                    return error(id, -32602, "Missing document URI or position");
+                };
+                let location = self
+                    .documents
+                    .get(uri)
+                    .and_then(|doc| doc.offset(line, character))
+                    .and_then(|offset| self.analysis.definition(uri, offset));
+                location
+                    .and_then(|location| {
+                        let range = location_range(location.text, location.span)?;
+                        Some(json!({"uri":location.uri,"range":range}))
+                    })
+                    .unwrap_or(Value::Null)
             }
             _ => return error(id, -32601, "Method not found"),
         };
@@ -176,6 +212,10 @@ impl<F: FnMut(&str, &[Buffer<'_>]) -> Vec<Diagnostics>> Server<F> {
         }
         Some(uri)
     }
+}
+
+fn index(value: &Value) -> Option<usize> {
+    usize::try_from(value.as_u64()?).ok()
 }
 
 fn error(id: &Value, code: i32, message: &str) -> Value {
