@@ -69,9 +69,9 @@ pub struct ExecutionCounts {
     pub graphs: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone)]
 struct FileQueries {
-    source: String,
+    source: Arc<str>,
     parse: Option<Arc<ParseResult>>,
     symbols: Option<Arc<[Symbol]>>,
     imports: Option<Arc<[Import]>>,
@@ -92,19 +92,32 @@ impl Database {
         if self
             .files
             .get(&file.0)
-            .is_some_and(|entry| entry.source == source)
+            .is_some_and(|entry| entry.source.as_ref() == source)
         {
             return;
         }
         self.files.insert(
             file.0,
             FileQueries {
-                source: source.to_owned(),
-                ..FileQueries::default()
+                source: Arc::from(source),
+                parse: None,
+                symbols: None,
+                imports: None,
             },
         );
         self.graph = None;
         self.resolved = None;
+    }
+
+    /// Create a temporary snapshot sharing unchanged source and syntax data.
+    #[must_use]
+    pub fn with_source(&self, file: FileId, source: &str) -> Self {
+        let mut snapshot = Self {
+            files: self.files.clone(),
+            ..Self::default()
+        };
+        snapshot.set_source(file, source);
+        snapshot
     }
 
     /// Remove a source and invalidate the project graph if the file existed.
@@ -120,7 +133,7 @@ impl Database {
     /// The current source text, if the file is loaded.
     #[must_use]
     pub fn source(&self, file: FileId) -> Option<&str> {
-        self.files.get(&file.0).map(|entry| entry.source.as_str())
+        self.files.get(&file.0).map(|entry| entry.source.as_ref())
     }
 
     /// Parse a known file, retaining both the partial AST and its diagnostics.

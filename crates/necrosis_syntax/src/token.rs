@@ -183,3 +183,24 @@ pub struct Token {
     pub span: Span,
     pub text: String,
 }
+
+impl Token {
+    /// Decode a color lexeme to 24-bit RGB, expanding shorthand colors.
+    #[must_use]
+    pub fn color_value(&self) -> Option<u32> {
+        if self.kind != TokenKind::Color {
+            return None;
+        }
+        let hex = self.text.strip_prefix('#')?;
+        let value = u32::from_str_radix(hex, 16).ok()?;
+        match hex.len() {
+            3 => Some(
+                (((value >> 8) * 17) << 16)
+                    | ((((value >> 4) & 15) * 17) << 8)
+                    | ((value & 15) * 17),
+            ),
+            6 => Some(value),
+            _ => None,
+        }
+    }
+}

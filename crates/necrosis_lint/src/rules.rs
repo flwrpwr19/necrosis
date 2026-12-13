@@ -249,8 +249,9 @@ fn large_text(value: &Expr) -> bool {
     size >= 24.0 || (size >= 56.0 / 3.0 && bold)
 }
 
-// WCAG 2.x uses sRGB transfer and relative luminance for contrast ratios.
-fn contrast_ratio(ink: u32, paper: u32) -> f64 {
+/// WCAG 2.x contrast ratio using sRGB transfer and relative luminance.
+#[must_use]
+pub fn contrast_ratio(ink: u32, paper: u32) -> f64 {
     let luminance = |value: u32| {
         let linear = |shift| {
             let srgb = f64::from((value >> shift) & 0xFFu32) / 255.0;

@@ -30,6 +30,7 @@ use necrosis_syntax::{Block, Expr, IfExpr, Param, RiteDecl, Stmt, TomeItem, Type
 use crate::{BindingMode, Scheme, Solver, Ty, TypeError};
 
 pub use design_tokens::TextStyle;
+pub use methods::complete as complete_methods;
 pub use methods::MethodReceiver;
 pub use reactive::{PulseDependency, PulseProjection};
 
@@ -224,7 +225,10 @@ pub fn infer(resolved: &Resolved) -> Inferred {
             ..Inferred::default()
         };
     }
-    let mut checker = Checker::new(resolved);
+    check_tomes(Checker::new(resolved), resolved).finish()
+}
+
+fn check_tomes<'a>(mut checker: Checker<'a>, resolved: &'a Resolved) -> Checker<'a> {
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
             checker.register_record(&item.node, item.span);
@@ -255,11 +259,18 @@ pub fn infer(resolved: &Resolved) -> Inferred {
     for (_, parsed) in &resolved.tomes {
         for item in &parsed.tome.items {
             checker.item(&item.node, item.span);
+            if checker
+                .method_probe
+                .as_ref()
+                .is_some_and(methods::Probe::found)
+            {
+                return checker;
+            }
         }
     }
     checker.check_bound_obligations();
     checker.resolve_projections(true);
-    checker.finish()
+    checker
 }
 
 type Site = (u32, u32, u32);
@@ -301,6 +312,7 @@ struct Checker<'a> {
     obligations: Vec<bounds::Obligation>,
     projections: Vec<projections::Pending>,
     method_calls: BTreeMap<Site, Vec<methods::CallSite>>,
+    method_probe: Option<methods::Probe<'a>>,
     method_targets: BTreeMap<usize, Span>,
     graft_calls: BTreeMap<usize, (SymbolId, Vec<Ty>)>,
     method_declarations: BTreeMap<Site, Ty>,
@@ -369,6 +381,7 @@ impl<'a> Checker<'a> {
             projections: Vec::new(),
             method_calls: BTreeMap::new(),
             method_targets: BTreeMap::new(),
+            method_probe: None,
             graft_calls: BTreeMap::new(),
             method_declarations: BTreeMap::new(),
             iterator_targets: BTreeMap::new(),

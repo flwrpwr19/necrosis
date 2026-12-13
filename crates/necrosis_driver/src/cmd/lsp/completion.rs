@@ -1,5 +1,5 @@
 use necrosis_diags::{FileId, Span};
-use necrosis_infer::widget_properties;
+use necrosis_infer::{complete_methods, widget_properties};
 use necrosis_lsp::Completion;
 use necrosis_resolve::Resolved;
 use necrosis_syntax::{lex, property_site, PropertySite, Token, TokenKind};
@@ -35,6 +35,42 @@ pub(super) fn complete(project: &mut Project, file: FileId, offset: u32) -> Vec<
             .collect();
     }
 
+    if matches!(&tokens[..index], [.., dot] if dot.kind == TokenKind::Dot) {
+        let probe = method_probe(source, &tokens, span, next);
+        let Some((mut snapshot, marker, call_end)) = probe else {
+            return Vec::new();
+        };
+        let prefix = &source[span.start as usize..offset as usize];
+        let resolve = |text: &str| project.db.with_source(file, text).resolve(&project.modules);
+        let mut resolved = resolve(&snapshot);
+        if let Some(brace) = tokens
+            .get(next)
+            .filter(|token| token.kind == TokenKind::RBrace)
+        {
+            let brace_start = call_end + (brace.span.start - span.end) as usize;
+            if resolved.lesions.iter().any(|lesion| {
+                lesion.span.file == file
+                    && lesion.span.start as usize == brace_start
+                    && lesion.code == "E003"
+                    && lesion.message == "expected `;`, found `}`"
+            }) {
+                snapshot.insert(call_end, ';');
+                resolved = resolve(&snapshot);
+            }
+        }
+        return complete_methods(&resolved, file, &marker)
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .map(|(name, signature)| Completion {
+                span,
+                label: name.clone(),
+                replacement: name,
+                kind: 2, // Method
+                detail: signature.display_in(&resolved).to_string(),
+            })
+            .collect();
+    }
+
     let prefix = source[span.start as usize..offset as usize].to_owned();
     let suffix = tokens.split_off(index);
     let following = &suffix[next - index..];
@@ -51,6 +87,61 @@ pub(super) fn complete(project: &mut Project, file: FileId, offset: u32) -> Vec<
     };
     let resolved = project.db.resolve(&project.modules);
     properties(&resolved, span, &prefix, following, site)
+}
+
+/// Check a synthetic call in a separate snapshot. The original workspace
+/// still contains the editor's exact text, including any incomplete syntax.
+fn method_probe(
+    source: &str,
+    tokens: &[Token],
+    span: Span,
+    next: usize,
+) -> Option<(String, String, usize)> {
+    let following = tokens.get(next).map(|token| token.kind);
+    if matches!(
+        following,
+        Some(TokenKind::Dot | TokenKind::PathSep | TokenKind::Colon)
+    ) {
+        return None;
+    }
+    let mut marker = "__necrosis_complete".to_owned();
+    while source.contains(&marker) {
+        marker.push('_');
+    }
+    let mut snapshot = source[..span.start as usize].to_owned();
+    snapshot.push_str(&marker);
+    if following != Some(TokenKind::LParen) {
+        snapshot.push_str("()");
+    }
+    let call_end = snapshot.len();
+    snapshot.push_str(&source[span.end as usize..]);
+    if following.is_none() {
+        let mut delimiters = Vec::new();
+        for token in tokens {
+            match token.kind {
+                TokenKind::LParen => delimiters.push((TokenKind::RParen, ')')),
+                TokenKind::LBrack => delimiters.push((TokenKind::RBrack, ']')),
+                TokenKind::LBrace => delimiters.push((TokenKind::RBrace, '}')),
+                TokenKind::RParen | TokenKind::RBrack | TokenKind::RBrace
+                    if delimiters.pop().map(|(kind, _)| kind) != Some(token.kind) =>
+                {
+                    return None
+                }
+                _ => {}
+            }
+        }
+        // Start any synthetic terminator on its own line after trailing comments.
+        snapshot.push('\n');
+        let mut terminated = false;
+        for (_, closer) in delimiters.into_iter().rev() {
+            if closer == '}' && !terminated {
+                snapshot.push(';');
+                terminated = true;
+            }
+            snapshot.push(closer);
+        }
+    }
+    Some((snapshot, marker, call_end))
 }
 
 fn properties(

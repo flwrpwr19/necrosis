@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use necrosis_diags::Span;
-use necrosis_resolve::SymbolId;
+use necrosis_diags::{FileId, Severity, Span};
+use necrosis_resolve::{Resolved, SymbolId};
 use necrosis_syntax::{Expr, ImplBlock, RiteDecl, TomeItem};
 
-use super::{site, Checker, Inferred};
+use super::{places::Place, site, Checker, Inferred};
 use crate::{Solver, Ty};
 
 #[derive(Clone)]
@@ -31,6 +31,40 @@ pub(super) struct CallSite {
     pub(super) receiver: Ty,
     mode: MethodReceiver,
     pub(super) result: Ty,
+}
+
+pub(super) struct Probe<'a> {
+    file: FileId,
+    marker: &'a str,
+    matches: Option<Vec<(String, Ty)>>,
+}
+
+impl Probe<'_> {
+    pub(super) fn found(&self) -> bool {
+        self.matches.is_some()
+    }
+}
+
+/// Look up graft methods at a temporary method call in an editor snapshot.
+#[must_use]
+pub fn complete(resolved: &Resolved, file: FileId, marker: &str) -> Vec<(String, Ty)> {
+    if resolved
+        .lesions
+        .iter()
+        .any(|lesion| lesion.severity == Severity::Error)
+    {
+        return Vec::new();
+    }
+    let mut checker = Checker::new(resolved);
+    checker.method_probe = Some(Probe {
+        file,
+        marker,
+        matches: None,
+    });
+    super::check_tomes(checker, resolved)
+        .method_probe
+        .and_then(|probe| probe.matches)
+        .unwrap_or_default()
 }
 
 impl Inferred {
@@ -239,6 +273,63 @@ impl Checker<'_> {
         self.active_self = None;
     }
 
+    fn method_completions(
+        &mut self,
+        receiver: &Ty,
+        writable: bool,
+        by_value: bool,
+        span: Span,
+    ) -> Vec<(String, Ty)> {
+        let names = if let Ty::Parameter { owner, name } = receiver {
+            if let Some(super::bounds::Bound::Graft(graft, _)) = self.bound(*owner, name) {
+                self.grafts
+                    .get(&graft.0)
+                    .into_iter()
+                    .flat_map(|contract| contract.methods.keys().cloned())
+                    .collect()
+            } else {
+                self.graft_method_names(receiver)
+            }
+        } else {
+            self.graft_method_names(receiver)
+        };
+
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let (method, replacements) = self.lookup_method(receiver, &name, span)?;
+                let mut params = method.params.into_iter();
+                let self_type = params.next()?;
+                match self_type {
+                    Ty::Ref { mutable: true, .. } if !writable => return None,
+                    Ty::Ref { .. } => {}
+                    _ if !by_value => return None,
+                    _ => {}
+                }
+                let signature = Ty::Function(params.collect(), Box::new(method.ret));
+                let signature =
+                    substitute(&signature, &mut |owner| replacements.get(&owner.0).cloned());
+                Some((name, signature))
+            })
+            .collect()
+    }
+
+    fn capture_method_completions(&mut self, receiver: Option<Place>, span: Span) {
+        let matches = receiver.map_or_else(Vec::new, |receiver| {
+            let original = receiver.ty.clone();
+            let receiver = receiver.auto_deref();
+            self.method_completions(
+                &receiver.ty,
+                receiver.is_writable(),
+                original == receiver.ty,
+                span,
+            )
+        });
+        if let Some(probe) = &mut self.method_probe {
+            probe.matches = Some(matches);
+        }
+    }
+
     pub(super) fn method_call(
         &mut self,
         expression: &Expr,
@@ -249,6 +340,14 @@ impl Checker<'_> {
         ret: Option<&Ty>,
     ) -> Option<Ty> {
         let receiver = self.place_base(receiver, span, ret);
+        if self
+            .method_probe
+            .as_ref()
+            .is_some_and(|probe| probe.file == span.file && probe.marker == name)
+        {
+            self.capture_method_completions(receiver, span);
+            return None;
+        }
         let args = args
             .iter()
             .map(|arg| self.expr(arg, span, ret))
@@ -269,17 +368,7 @@ impl Checker<'_> {
             self.record_method_call(span, name, &receiver.ty, mode, &result);
             return Some(result);
         }
-        let (method, mut replacements) = match &receiver.ty {
-            Ty::Named(id, _) => self.nominal_method(*id, &receiver.ty, name, span)?,
-            Ty::Parameter {
-                owner,
-                name: parameter,
-            } if self.has_graft_bound(*owner, parameter) => (
-                self.bound_method(*owner, parameter, &receiver.ty, name, span)?,
-                BTreeMap::new(),
-            ),
-            _ => self.graft_method(&receiver.ty, name, span)?,
-        };
+        let (method, mut replacements) = self.lookup_method(&receiver.ty, name, span)?;
         let (adjusted, mode) = if let Ty::Ref { mutable, .. } = method.params[0] {
             if mutable && !receiver.is_writable() {
                 self.type_error(
@@ -341,6 +430,25 @@ impl Checker<'_> {
         }
         self.record_method_call(span, name, &receiver.ty, mode, &result);
         Some(result)
+    }
+
+    fn lookup_method(
+        &mut self,
+        receiver: &Ty,
+        name: &str,
+        span: Span,
+    ) -> Option<(Method, BTreeMap<usize, Ty>)> {
+        match receiver {
+            Ty::Named(id, _) => self.nominal_method(*id, receiver, name, span),
+            Ty::Parameter {
+                owner,
+                name: parameter,
+            } if self.has_graft_bound(*owner, parameter) => Some((
+                self.bound_method(*owner, parameter, receiver, name, span)?,
+                BTreeMap::new(),
+            )),
+            _ => self.graft_method(receiver, name, span),
+        }
     }
 
     fn nominal_method(

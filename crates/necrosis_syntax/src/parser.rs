@@ -1431,19 +1431,7 @@ impl Parser {
                 self.bump();
                 Some(Expr::Bool(false))
             }
-            Some(TokenKind::Color) => {
-                let token = self.bump()?;
-                let hex = token.text.trim_start_matches('#');
-                let value = u32::from_str_radix(hex, 16).ok()?;
-                let value = if hex.len() == 3 {
-                    (((value >> 8) * 17) << 16)
-                        | ((((value >> 4) & 15) * 17) << 8)
-                        | ((value & 15) * 17)
-                } else {
-                    value
-                };
-                Some(Expr::Color(value))
-            }
+            Some(TokenKind::Color) => self.bump()?.color_value().map(Expr::Color),
             Some(TokenKind::Length) => self
                 .parse_number(Some("px"))
                 .map(|value| Expr::Length(value, "px".into())),

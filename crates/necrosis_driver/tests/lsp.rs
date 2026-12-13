@@ -1067,3 +1067,103 @@ fn completion_does_not_replace_an_operand_repeat_an_argument_or_split_a_comment(
         assert_eq!(response(&replies, id)["result"], json!([]), "id {id}");
     }
 }
+
+#[test]
+fn completion_uses_graft_dispatch_for_concrete_and_bounded_receivers() {
+    let declarations = "graft Inspect { rite read(&self) -> int; rite reset(&mut self); rite take(self) -> int; }\n\
+        tissue Counter { value: int, }\n\
+        impl Inspect for Counter {\n\
+            rite read(&self) -> int { return self.value; }\n\
+            rite reset(&mut self) { self.value = 0; }\n\
+            rite take(self) -> int { return self.value; }\n\
+        }\n";
+    let concrete = "rite inspect(counter: Counter) -> int { return counter.re";
+    let generic = "rite inspect[T: Inspect](counter: T) -> int { return counter.re";
+    let none = "rite inspect(counter: int) -> int { return counter.re";
+    let borrowed = "rite inspect(counter: &Counter) -> int { return counter.ta";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, &format!("{declarations}{concrete}junk }}")),
+        complete(2, URI, 7, concrete),
+        open(URI, &format!("{declarations}{generic}")),
+        complete(3, URI, 7, generic),
+        open(URI, &format!("{declarations}{none}")),
+        complete(4, URI, 7, none),
+        open(URI, &format!("{declarations}{borrowed}; }}")),
+        complete(5, URI, 7, borrowed),
+        request(6, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    for id in 2..=3 {
+        let items = response(&replies, id)["result"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "id {id}: {items:?}");
+        assert_eq!(items[0]["label"], "read");
+        assert_eq!(items[0]["kind"], 2);
+        assert_eq!(items[0]["textEdit"]["newText"], "read");
+    }
+    for id in 4..=5 {
+        assert_eq!(response(&replies, id)["result"], json!([]));
+    }
+}
+
+fn quick_fixes(id: i32, line: usize, end: usize) -> Value {
+    request(
+        id,
+        "textDocument/codeAction",
+        &json!({
+            "textDocument":{"uri":URI},
+            "range":{"start":{"line":line,"character":0},"end":{"line":line,"character":end}},
+            "context":{"diagnostics":[],"only":["quickfix"]}
+        }),
+    )
+}
+
+#[test]
+fn code_actions_fix_current_unused_vessels_missing_fields_and_theme_contrast() {
+    let unused = "rite main() { vessel mut count: int = 0; count = 1; }";
+    let missing = "tissue Counter { value: int, visible: bool, }\n\
+        rite main() -> Counter { return Counter { value: 5 }; }\n\
+        rite bad() -> bool { return 1; }";
+    let contrast = "token pigment.ink: color = #767676;\n\
+        token pigment.paper: color = #757575;\n\
+        token pigment.alt: color = #fff;\n\
+        surface Panel { background: token.pigment.paper; Text(\"low contrast\") { color: token.pigment.ink; } }\n\
+        surface Other { background: token.pigment.alt; Text(\"higher contrast\") { color: token.pigment.ink; } }";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, unused),
+        quick_fixes(2, 0, unused.len()),
+        open(URI, missing),
+        quick_fixes(3, 1, missing.lines().nth(1).unwrap().len()),
+        open(URI, contrast),
+        quick_fixes(4, 0, contrast.lines().next().unwrap().len()),
+        open(URI, &contrast.replace("#757575", "#777")),
+        quick_fixes(5, 0, contrast.lines().next().unwrap().len()),
+        open(URI, "rite main() {}"),
+        quick_fixes(6, 0, 0),
+        request(7, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
+    let unused_edits = response(&replies, 2)["result"][0]["edit"]["changes"][URI]
+        .as_array()
+        .unwrap();
+    assert_eq!(unused_edits.len(), 2);
+    assert!(unused_edits.iter().all(|edit| edit["newText"] == "_count"));
+    assert!(
+        response(&replies, 3)["result"][0]["edit"]["changes"][URI][0]["newText"]
+            .as_str()
+            .unwrap()
+            .contains("visible: false")
+    );
+    for id in 4..=5 {
+        assert_eq!(
+            response(&replies, id)["result"][0]["edit"]["changes"][URI][0]["newText"],
+            "#000000"
+        );
+    }
+    assert_eq!(response(&replies, 6)["result"], json!([]));
+}

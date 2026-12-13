@@ -61,6 +61,13 @@ pub struct RenameFile {
     pub spans: Vec<Span>,
 }
 
+/// A diagnostic fix backed by edits to the current workspace snapshot.
+pub struct QuickFix {
+    pub title: String,
+    pub files: Vec<RenameFile>,
+    pub replacement: String,
+}
+
 /// Compiler operations requested by the protocol server.
 pub trait Analysis {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics>;
@@ -73,6 +80,13 @@ pub trait Analysis {
         include_declaration: bool,
     ) -> Vec<Location<'_>>;
     fn complete(&mut self, uri: &str, offset: u32) -> Vec<Completion>;
+    fn quick_fixes(
+        &mut self,
+        uri: &str,
+        start: u32,
+        end: u32,
+        buffers: &[Buffer<'_>],
+    ) -> Vec<QuickFix>;
     fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span>;
     /// Calculate and validate rename edits against the current open buffers.
     /// # Errors
@@ -180,6 +194,7 @@ impl<F: Analysis> Server<F> {
                         "definitionProvider":true,
                         "hoverProvider":true,
                         "referencesProvider":true,
+                        "codeActionProvider":{"codeActionKinds":["quickfix"]},
                         "completionProvider":{"triggerCharacters":["."]},
                         "renameProvider":{"prepareProvider":true},
                         "documentFormattingProvider":true
@@ -192,6 +207,7 @@ impl<F: Analysis> Server<F> {
                 self.state = State::Stopped;
                 Value::Null
             }
+            (State::Running, "textDocument/codeAction") => self.code_actions(params),
             (State::Running, "textDocument/documentSymbol" | "textDocument/formatting") => {
                 let Some(uri) = params["textDocument"]["uri"].as_str() else {
                     return error(id, -32602, "Missing document URI");
@@ -251,6 +267,44 @@ impl<F: Analysis> Server<F> {
             _ => return error(id, -32601, "Method not found"),
         };
         json!({"jsonrpc":"2.0","id":id,"result":result})
+    }
+
+    fn code_actions(&mut self, params: &Value) -> Value {
+        if params["context"]["only"]
+            .as_array()
+            .is_some_and(|kinds| !kinds.iter().any(|kind| kind == "quickfix" || kind == ""))
+        {
+            return json!([]);
+        }
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return json!([]);
+        };
+        let bounds = || {
+            let document = self.documents.get(uri)?;
+            let offset = |key: &str| {
+                let item = &params["range"][key];
+                document.offset(index(&item["line"])?, index(&item["character"])?)
+            };
+            Some((offset("start")?, offset("end")?))
+        };
+        let Some((start, end)) = bounds().filter(|(start, end)| start <= end) else {
+            return json!([]);
+        };
+        let fixes: Vec<_> = self
+            .analysis
+            .quick_fixes(uri, start, end, &open_buffers(&self.documents))
+            .into_iter()
+            .filter_map(|fix| {
+                let edit = rename_json(
+                    fix.files,
+                    &fix.replacement,
+                    &self.documents,
+                    self.versioned_edits,
+                )?;
+                Some(json!({"title":fix.title,"kind":"quickfix","edit":edit}))
+            })
+            .collect();
+        json!(fixes)
     }
 
     fn rename_query(

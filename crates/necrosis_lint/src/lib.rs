@@ -8,6 +8,8 @@ use necrosis_syntax::{ElementExpr, Expr, SurfaceBody, SurfaceItem, TokenDecl, To
 
 mod rules;
 
+pub use rules::contrast_ratio;
+
 type Site = (u32, u32, u32);
 
 fn site(span: Span) -> Site {

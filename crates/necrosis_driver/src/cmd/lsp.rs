@@ -1,6 +1,7 @@
 mod completion;
 mod hover;
 mod navigation;
+mod quick_fix;
 mod rename;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
 use necrosis_infer::BindingTypes;
-use necrosis_lsp::{Analysis, Buffer, Completion, Diagnostics, Hover, Location, RenameFile};
+use necrosis_lsp::{
+    Analysis, Buffer, Completion, Diagnostics, Hover, Location, QuickFix, RenameFile,
+};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -108,6 +111,7 @@ struct Project {
     sources: SourceMap,
     modules: Vec<Module>,
     binding_types: Option<BindingTypes>,
+    action_diagnostics: BTreeMap<u32, Vec<Lesion>>,
     open: BTreeMap<String, FileId>,
 }
 
@@ -183,8 +187,17 @@ impl Analysis for Workspace {
                 .map(|(file, uri)| ((*uri).to_owned(), *file))
                 .collect();
             let mut by_file: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            project.action_diagnostics.clear();
             for lesion in lesions {
-                by_file.entry(lesion.span.file.0).or_default().push(lesion);
+                let file = lesion.span.file.0;
+                if lesion.severity == Severity::Error || lesion.code == "W8001" {
+                    project
+                        .action_diagnostics
+                        .entry(file)
+                        .or_default()
+                        .push(lesion.clone());
+                }
+                by_file.entry(file).or_default().push(lesion);
             }
             reports.extend(open.into_iter().map(|(file, uri)| {
                 let mut lesions = by_file.remove(&file.0).unwrap_or_default();
@@ -253,6 +266,19 @@ impl Analysis for Workspace {
             return Vec::new();
         };
         completion::complete(project, file, offset)
+    }
+
+    fn quick_fixes(
+        &mut self,
+        uri: &str,
+        start: u32,
+        end: u32,
+        buffers: &[Buffer<'_>],
+    ) -> Vec<QuickFix> {
+        let Some((project, file)) = self.open_project(uri) else {
+            return Vec::new();
+        };
+        quick_fix::actions(project, Span { file, start, end }, uri, buffers)
     }
 
     fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span> {

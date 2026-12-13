@@ -1,6 +1,6 @@
 //! Contracts and dispatch for concrete graft implementations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::{FileId, Span};
 use necrosis_resolve::{query::SymbolKind, SymbolId, Target};
@@ -669,6 +669,18 @@ impl<'a> Checker<'a> {
             .get(&graft.0)?
             .iter()
             .find(|implementation| implementation.span == block.span)
+    }
+
+    pub(super) fn graft_method_names(&self, receiver: &Ty) -> BTreeSet<String> {
+        self.graft_candidates(receiver)
+            .flat_map(BTreeMap::values)
+            .flatten()
+            .filter(|implementation| {
+                self.applicable_arguments(implementation, receiver, &mut Vec::new())
+                    .is_some()
+            })
+            .flat_map(|implementation| implementation.methods.keys().cloned())
+            .collect()
     }
 
     pub(super) fn graft_method(

@@ -23,8 +23,14 @@ uses the same rules as `necrosis fmt`.
 
 Completion suggests built-in widget properties in surface bodies and named
 arguments, including event handlers. At `token.`, it suggests design tokens
-visible from the current tome. These suggestions work while the surface or
-token path is still incomplete.
+visible from the current tome. Method completion uses graft implementations
+and generic graft bounds for the receiver. The server repairs common
+incomplete call syntax when computing these suggestions. Method
+suggestions require the resulting project snapshot to resolve.
+
+Quick fixes prefix unused vessel names with `_`, fill a missing record
+field when its type has a supported literal default, and suggest black or
+white for a color token when the change resolves a contrast warning.
 
 Find References includes import paths and uses in the active project's
 native, test, or web target. The editor can include the declaration in the
