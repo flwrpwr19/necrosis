@@ -26,6 +26,12 @@ native, test, or web target. The editor can include the declaration in the
 results. References inside string interpolation and ambiguous expression
 ranges are skipped.
 
+Rename proposes workspace edits for surfaces, design-token names, and
+vessels. It checks the native, web, and test targets for name collisions
+and changes in how references resolve. Use the declaration or a use with
+the original spelling when a symbol has an explicit import alias. Rename
+returns an error when a reference cannot be located precisely.
+
 For a project with a `Necrosis.toml`, the server checks the relevant native,
 test, or web tomes together. Open buffers supply their unsaved text, including
 new files. An edit updates diagnostics in other open files in the project.

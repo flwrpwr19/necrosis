@@ -58,6 +58,21 @@ pub(super) fn references(
         return Vec::new();
     }
 
+    let mut found = reference_spans(db, resolved, target, false).unwrap_or_default();
+    if include_declaration {
+        found.extend(declaration_span(db, resolved, target));
+    }
+    found.sort_by_key(|span| (span.file.0, span.start, span.end));
+    found.dedup();
+    found
+}
+
+pub(super) fn reference_spans(
+    db: &Database,
+    resolved: &Resolved,
+    target: Target,
+    require_complete: bool,
+) -> Option<Vec<Span>> {
     // Count same-spelled references at each resolver site. A site with
     // conflicting targets cannot be mapped to individual tokens reliably.
     let mut sites = BTreeMap::new();
@@ -68,32 +83,30 @@ pub(super) fn references(
             .or_insert((reference, 1));
     }
     for reference in all_references(resolved).filter(|reference| reference.target != target) {
-        sites.remove(&site_key(reference));
+        if sites.remove(&site_key(reference)).is_some() && require_complete {
+            return None;
+        }
     }
     let mut found = Vec::new();
-    let mut current_file = file;
-    let mut tokens = tokens;
+    let mut current_file = None;
+    let mut tokens = Vec::new();
     for (reference, count) in sites.into_values() {
-        if reference.span.file != current_file {
-            let Some(source) = db.source(reference.span.file) else {
-                continue;
-            };
-            current_file = reference.span.file;
-            tokens = lex(current_file, source).tokens;
+        if Some(reference.span.file) != current_file {
+            let source = db.source(reference.span.file)?;
+            current_file = Some(reference.span.file);
+            tokens = lex(reference.span.file, source).tokens;
         }
         let before = found.len();
         if for_each_spelling(&tokens, reference, |span| found.push(span)).is_none()
             || found.len() - before != count
         {
+            if require_complete {
+                return None;
+            }
             found.truncate(before);
         }
     }
-    if include_declaration {
-        found.extend(declaration_span(db, resolved, target));
-    }
-    found.sort_by_key(|span| (span.file.0, span.start, span.end));
-    found.dedup();
-    found
+    Some(found)
 }
 
 fn site_key(reference: &Reference) -> (u32, u32, u32, &[String]) {

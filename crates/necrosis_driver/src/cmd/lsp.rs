@@ -1,5 +1,6 @@
 mod hover;
 mod navigation;
+mod rename;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
 use necrosis_infer::BindingTypes;
-use necrosis_lsp::{Analysis, Buffer, Diagnostics, Hover, Location};
+use necrosis_lsp::{Analysis, Buffer, Diagnostics, Hover, Location, RenameFile};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -140,18 +141,7 @@ impl Workspace {
 
 impl Analysis for Workspace {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics> {
-        let files: Vec<_> = buffers
-            .iter()
-            .map(|buffer| {
-                let path = local_path(buffer.uri);
-                OpenFile {
-                    uri: buffer.uri,
-                    text: buffer.text,
-                    context: Context::classify(buffer.uri, path.as_deref()),
-                    path,
-                }
-            })
-            .collect();
+        let files = open_files(buffers);
         let contexts: BTreeSet<_> = files.iter().map(|file| &file.context).collect();
         self.projects
             .retain(|context, _| contexts.contains(context));
@@ -166,7 +156,8 @@ impl Analysis for Workspace {
             let mut sources = SourceMap::new();
             let (mut modules, open) = match context {
                 Context::Project(root, target) => {
-                    load_project(db, root, *target, &files, &mut sources)
+                    let loaded = load_project(db, root, *target, &files, &mut sources);
+                    (loaded.modules, loaded.open)
                 }
                 Context::Standalone(_) => {
                     let Some(file) = files.iter().find(|file| &file.context == context) else {
@@ -256,6 +247,47 @@ impl Analysis for Workspace {
             .filter_map(|span| project.location(span))
             .collect()
     }
+    fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span> {
+        let context = Context::classify(uri, local_path(uri).as_deref());
+        let (project, file) = self.open_project(uri)?;
+        let resolved = project.db.resolve(&project.modules);
+        let selection = rename::select(&project.db, &resolved, file, offset)?;
+        let location = project.location(selection.declaration)?;
+        rename::editable(&context, &location.uri).then_some(selection.cursor)
+    }
+
+    fn rename(
+        &mut self,
+        uri: &str,
+        offset: u32,
+        name: &str,
+        buffers: &[Buffer<'_>],
+    ) -> Result<Vec<RenameFile>, String> {
+        let context = Context::classify(uri, local_path(uri).as_deref());
+        let files = open_files(buffers);
+        rename::edits(&context, &files, uri, offset, name)
+    }
+}
+
+fn open_files<'a>(buffers: &[Buffer<'a>]) -> Vec<OpenFile<'a>> {
+    buffers
+        .iter()
+        .map(|buffer| {
+            let path = local_path(buffer.uri);
+            OpenFile {
+                uri: buffer.uri,
+                text: buffer.text,
+                context: Context::classify(buffer.uri, path.as_deref()),
+                path,
+            }
+        })
+        .collect()
+}
+
+struct LoadedProject<'a> {
+    modules: Vec<Module>,
+    open: Vec<(FileId, &'a str)>,
+    incomplete: Option<io::Error>,
 }
 
 fn load_project<'a>(
@@ -264,12 +296,12 @@ fn load_project<'a>(
     target: Target,
     files: &'a [OpenFile<'_>],
     sources: &mut SourceMap,
-) -> (Vec<Module>, Vec<(FileId, &'a str)>) {
-    let mut inputs: BTreeMap<_, _> = source_files(root, target.mode())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|path| (path, None))
-        .collect();
+) -> LoadedProject<'a> {
+    let (paths, mut incomplete) = match source_files(root, target.mode()) {
+        Ok(paths) => (paths, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let mut inputs: BTreeMap<_, _> = paths.into_iter().map(|path| (path, None)).collect();
     let src = root.join("src");
     for file in files
         .iter()
@@ -284,8 +316,12 @@ fn load_project<'a>(
     let mut modules = Vec::new();
     let mut open = Vec::new();
     for (path, overlay) in inputs {
-        let Ok(module) = module_path(root, &path) else {
-            continue;
+        let module = match module_path(root, &path) {
+            Ok(module) => module,
+            Err(error) => {
+                incomplete.get_or_insert(error);
+                continue;
+            }
         };
         let id = if let Some(overlay) = overlay {
             let id = add_source(db, sources, overlay.uri, overlay.text);
@@ -293,14 +329,22 @@ fn load_project<'a>(
                 open.push((id, overlay.uri));
             }
             id
-        } else if let Ok(text) = read_source(&path) {
-            add_source(db, sources, &path.to_string_lossy(), &text)
         } else {
-            continue;
+            match read_source(&path) {
+                Ok(text) => add_source(db, sources, &path.to_string_lossy(), &text),
+                Err(error) => {
+                    incomplete.get_or_insert(error);
+                    continue;
+                }
+            }
         };
         modules.push(Module::new(id, module));
     }
-    (modules, open)
+    LoadedProject {
+        modules,
+        open,
+        incomplete,
+    }
 }
 
 fn load_packages(

@@ -556,7 +556,10 @@ impl<'a> Scope<'a> {
                         for arg in &el.args {
                             scope.expr(arg, item.span);
                         }
-                        if target == Some(Target::Builtin("Text")) {
+                        if matches!(
+                            target,
+                            Some(Target::Builtin("Text" | "Heading" | "Paragraph" | "Link"))
+                        ) {
                             scope.text_interpolation(&el.args, item.span);
                         }
                         if let Some(style) = &el.style {

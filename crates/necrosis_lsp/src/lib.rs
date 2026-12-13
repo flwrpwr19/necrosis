@@ -45,6 +45,13 @@ pub struct Hover<'a> {
     pub contents: String,
 }
 
+/// Proposed replacements in a single editor document.
+pub struct RenameFile {
+    pub uri: String,
+    pub text: String,
+    pub spans: Vec<Span>,
+}
+
 /// Compiler operations requested by the protocol server.
 pub trait Analysis {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics>;
@@ -56,6 +63,17 @@ pub trait Analysis {
         offset: u32,
         include_declaration: bool,
     ) -> Vec<Location<'_>>;
+    fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span>;
+    /// Calculate and validate rename edits against the current open buffers.
+    /// # Errors
+    /// Explains why a complete rename cannot be calculated.
+    fn rename(
+        &mut self,
+        uri: &str,
+        offset: u32,
+        name: &str,
+        buffers: &[Buffer<'_>],
+    ) -> Result<Vec<RenameFile>, String>;
 }
 
 /// Serve editor requests. After an edit, the checker receives the URI that
@@ -73,6 +91,7 @@ pub fn serve(
         state: State::Starting,
         documents: BTreeMap::new(),
         analysis,
+        versioned_edits: false,
     };
     while let Some(bytes) = transport::read(&mut input)? {
         let Ok(message) = serde_json::from_slice::<Value>(&bytes) else {
@@ -94,6 +113,7 @@ struct Server<F> {
     state: State,
     documents: BTreeMap<String, Document>,
     analysis: F,
+    versioned_edits: bool,
 }
 
 impl<F: Analysis> Server<F> {
@@ -113,14 +133,7 @@ impl<F: Analysis> Server<F> {
         let Some(uri) = self.update(method, params) else {
             return Vec::new();
         };
-        let buffers: Vec<_> = self
-            .documents
-            .iter()
-            .map(|(uri, doc)| Buffer {
-                uri,
-                text: &doc.text,
-            })
-            .collect();
+        let buffers = open_buffers(&self.documents);
         let mut replies = Vec::new();
         if method == "textDocument/didClose" {
             replies.push(publish(&json!({"uri":uri,"diagnostics":[]})));
@@ -144,6 +157,10 @@ impl<F: Analysis> Server<F> {
         let result = match (&self.state, method) {
             (State::Starting, "initialize") => {
                 self.state = State::Running;
+                self.versioned_edits = params["capabilities"]["workspace"]["workspaceEdit"]
+                    ["documentChanges"]
+                    .as_bool()
+                    .unwrap_or(false);
                 json!({
                     "serverInfo":{"name":"Necrosis"},
                     "capabilities":{
@@ -153,6 +170,7 @@ impl<F: Analysis> Server<F> {
                         "definitionProvider":true,
                         "hoverProvider":true,
                         "referencesProvider":true,
+                        "renameProvider":{"prepareProvider":true},
                         "documentFormattingProvider":true
                     }
                 })
@@ -175,7 +193,11 @@ impl<F: Analysis> Server<F> {
             }
             (
                 State::Running,
-                "textDocument/definition" | "textDocument/hover" | "textDocument/references",
+                "textDocument/definition"
+                | "textDocument/hover"
+                | "textDocument/references"
+                | "textDocument/prepareRename"
+                | "textDocument/rename",
             ) => {
                 let position = &params["position"];
                 let (Some(uri), Some(line), Some(character)) = (
@@ -185,25 +207,55 @@ impl<F: Analysis> Server<F> {
                 ) else {
                     return error(id, -32602, "Missing document URI or position");
                 };
-                let offset = self
-                    .documents
-                    .get(uri)
-                    .and_then(|doc| doc.offset(line, character));
-                offset.map_or(Value::Null, |offset| {
-                    if method == "textDocument/references" {
-                        let include_declaration = params["context"]["includeDeclaration"]
-                            .as_bool()
-                            .unwrap_or(false);
-                        let references = self.analysis.references(uri, offset, include_declaration);
-                        locations_json(references)
-                    } else {
-                        self.position_query(method, uri, offset)
+                let document = self.documents.get(uri);
+                let offset = document.and_then(|doc| doc.offset(line, character));
+                if let Some(offset) = offset {
+                    match method {
+                        "textDocument/references" => {
+                            let include_declaration = params["context"]["includeDeclaration"]
+                                .as_bool()
+                                .unwrap_or(false);
+                            locations_json(self.analysis.references(
+                                uri,
+                                offset,
+                                include_declaration,
+                            ))
+                        }
+                        "textDocument/prepareRename" => self
+                            .analysis
+                            .prepare_rename(uri, offset)
+                            .and_then(|span| location_range(&document?.text, span))
+                            .unwrap_or(Value::Null),
+                        "textDocument/rename" => match self.rename_query(uri, offset, params) {
+                            Ok(changes) => changes,
+                            Err((code, message)) => return error(id, code, &message),
+                        },
+                        _ => self.position_query(method, uri, offset),
                     }
-                })
+                } else {
+                    Value::Null
+                }
             }
             _ => return error(id, -32601, "Method not found"),
         };
         json!({"jsonrpc":"2.0","id":id,"result":result})
+    }
+
+    fn rename_query(
+        &mut self,
+        uri: &str,
+        offset: u32,
+        params: &Value,
+    ) -> Result<Value, (i32, String)> {
+        let name = params["newName"]
+            .as_str()
+            .ok_or_else(|| (-32602, "Missing new name".into()))?;
+        let files = self
+            .analysis
+            .rename(uri, offset, name, &open_buffers(&self.documents))
+            .map_err(|message| (-32803, message))?;
+        rename_json(files, name, &self.documents, self.versioned_edits)
+            .ok_or_else(|| (-32803, "An edit range no longer maps to the source".into()))
     }
 
     fn position_query(&mut self, method: &str, uri: &str, offset: u32) -> Value {
@@ -251,6 +303,51 @@ impl<F: Analysis> Server<F> {
             _ => return None,
         }
         Some(uri)
+    }
+}
+
+fn open_buffers(documents: &BTreeMap<String, Document>) -> Vec<Buffer<'_>> {
+    documents
+        .iter()
+        .map(|(uri, doc)| Buffer {
+            uri,
+            text: &doc.text,
+        })
+        .collect()
+}
+
+fn rename_json(
+    files: Vec<RenameFile>,
+    name: &str,
+    documents: &BTreeMap<String, Document>,
+    versioned: bool,
+) -> Option<Value> {
+    let mut changes = serde_json::Map::new();
+    let mut document_changes = Vec::new();
+    let mut lines = Vec::new();
+    for file in files {
+        index_lines(&file.text, &mut lines);
+        let edits: Vec<_> = file
+            .spans
+            .into_iter()
+            .map(|span| {
+                indexed_range(&file.text, &lines, span)
+                    .map(|range| json!({"range":range,"newText":name}))
+            })
+            .collect::<Option<_>>()?;
+        if versioned {
+            let version = documents.get(&file.uri).map(|doc| doc.version);
+            document_changes.push(json!({
+                "textDocument":{"uri":file.uri,"version":version},"edits":edits
+            }));
+        } else {
+            changes.insert(file.uri, json!(edits));
+        }
+    }
+    if versioned {
+        Some(json!({"documentChanges":document_changes}))
+    } else {
+        Some(json!({"changes":changes}))
     }
 }
 

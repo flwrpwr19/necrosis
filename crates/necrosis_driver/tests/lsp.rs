@@ -746,3 +746,144 @@ fn references_distinguish_shadowed_names_and_utf16_positions() {
     );
     assert_eq!(locations_at(response(&replies, 3), URI), [(4, 20)]);
 }
+
+fn rename(id: i32, uri: &str, line: usize, source: &str, old: &str, new: &str) -> Value {
+    let mut message = define(id, uri, line, source, old);
+    message["method"] = json!("textDocument/rename");
+    message["params"]["newName"] = json!(new);
+    message
+}
+
+#[test]
+fn rename_surface_checks_native_web_and_test_tomes_and_preserves_aliases() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().canonicalize().unwrap();
+    for dir in ["src", "web", "tests"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("Necrosis.toml"), "[project]\nname = 'sample'\n").unwrap();
+    let declaration = "expose surface Card { Text(\"sample\") }";
+    std::fs::write(root.join("src/view.nc"), declaration).unwrap();
+    let web = "graft view::Card as Tile;\nsurface Screen { Tile() }";
+    std::fs::write(root.join("web/main.nc"), web).unwrap();
+    std::fs::write(
+        root.join("tests/show.nc"),
+        "graft view::Card;\nsurface Demo { Card() }",
+    )
+    .unwrap();
+    let uri = |path: &str| format!("file://{}/{path}", root.display());
+    let view_uri = uri("src/view.nc");
+    let requests = [
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(&view_uri, declaration),
+        rename(2, &view_uri, 0, declaration, "Card", "Panel"),
+        request(3, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ];
+    let replies = exchange(&requests);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
+    let changes = &response(&replies, 2)["result"]["changes"];
+    for (file, count) in [("src/view.nc", 1), ("web/main.nc", 1), ("tests/show.nc", 2)] {
+        let edits = changes[uri(file)]
+            .as_array()
+            .unwrap_or_else(|| panic!("{replies:?}"));
+        assert_eq!(edits.len(), count);
+        assert!(edits.iter().all(|edit| edit["newText"] == "Panel"));
+    }
+    assert_eq!(
+        changes[uri("web/main.nc")][0]["range"]["start"],
+        json!({"line":0,"character":12})
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("web/main.nc")).unwrap(),
+        web
+    );
+}
+
+#[test]
+fn rename_checks_binding_capture_and_rejects_keywords() {
+    let line = "    vessel count = 1;";
+    let code = format!("rite main() {{\n{line}\n    if true {{\n        vessel item = 2;\n        io::println(count + item);\n    }}\n}}");
+    let capture = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &code),
+        rename(2, URI, 1, line, "count", "item"),
+        rename(3, URI, 1, line, "count", "total"),
+        rename(4, URI, 1, line, "count", "vessel"),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert!(response(&capture, 2).get("error").is_some());
+    assert_eq!(
+        response(&capture, 3)["result"]["changes"][URI]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(response(&capture, 4).get("error").is_some());
+}
+
+#[test]
+fn rename_token_edits_only_the_leaf_and_versions_open_buffers() {
+    let declaration = "token type.notice: text_style = { size: 16px, weight: 400, leading: 1.5 };";
+    let usage = r#"surface Panel { Text("notice") style type.notice }"#;
+    let source = format!("{declaration}\n{usage}");
+    let mut prepare = define(2, URI, 1, usage, "notice");
+    prepare["method"] = json!("textDocument/prepareRename");
+    let replies = exchange(&[
+        request(
+            1,
+            "initialize",
+            &json!({
+                "capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}
+            }),
+        ),
+        notification("initialized", &json!({})),
+        open(URI, &source),
+        prepare,
+        rename(3, URI, 1, usage, "notice", "callout"),
+        request(4, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    let prepared = &response(&replies, 2)["result"];
+    let start = usage.rfind("notice").unwrap();
+    assert_eq!(
+        *prepared,
+        json!({"start":{"line":1,"character":start},"end":{"line":1,"character":start+6}})
+    );
+    let replacements = &response(&replies, 3)["result"]["documentChanges"][0];
+    assert_eq!(replacements["textDocument"], json!({"uri":URI,"version":1}));
+    assert_eq!(replacements["edits"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        replacements["edits"][1],
+        json!({"range":prepared,"newText":"callout"})
+    );
+}
+
+#[test]
+fn rename_declines_names_used_inside_interpolation() {
+    let declaration = "expose vessel count = 1;";
+    let usage = r#"surface Panel { Paragraph("{count}") }"#;
+    let source = format!("{declaration}\n{usage}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &source),
+        rename(2, URI, 0, declaration, "count", "total"),
+        request(3, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert!(
+        response(&replies, 2)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be located precisely"),
+        "{replies:?}"
+    );
+}
