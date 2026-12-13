@@ -185,17 +185,28 @@ fn module_inputs(
             if matches!(mode, Mode::Verify { .. }) {
                 dependency_c_sources.extend(super::manifest::dependency_c_sources(&package.root)?);
             }
-            let src = package.root.join("src");
-            for file in source_files(&src, Mode::Syntax)? {
-                let mut module = vec![package.name.replace('-', "_")];
-                if file != src.join("lib.nc") {
-                    module.extend(module_path(&package.root, &file)?);
-                }
-                inputs.push((file, module));
-            }
+            inputs.extend(package_sources(&package)?);
         }
     }
     Ok(inputs)
+}
+
+pub(super) fn package_sources(
+    package: &necrosis_pkg::Package,
+) -> io::Result<Vec<(PathBuf, Vec<String>)>> {
+    let src = package.root.join("src");
+    let lib = src.join("lib.nc");
+    let prefix = package.name.replace('-', "_");
+    source_files(&src, Mode::Syntax)?
+        .into_iter()
+        .map(|file| {
+            let mut module = vec![prefix.clone()];
+            if file != lib {
+                module.extend(module_path(&package.root, &file)?);
+            }
+            Ok((file, module))
+        })
+        .collect()
 }
 
 fn verification_lesions(report: necrosis_check::Report) -> Vec<Lesion> {

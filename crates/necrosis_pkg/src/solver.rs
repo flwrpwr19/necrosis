@@ -10,14 +10,16 @@ use crate::{git, Package, Result};
 pub(crate) struct Solver<'a> {
     cache: &'a Path,
     pins: &'a Pins,
+    cached_only: bool,
     releases: BTreeMap<String, Vec<(Version, String)>>,
 }
 
 impl<'a> Solver<'a> {
-    pub(crate) fn new(cache: &'a Path, pins: &'a Pins) -> Self {
+    pub(crate) fn new(cache: &'a Path, pins: &'a Pins, cached_only: bool) -> Self {
         Self {
             cache,
             pins,
+            cached_only,
             releases: BTreeMap::new(),
         }
     }
@@ -52,6 +54,11 @@ impl<'a> Solver<'a> {
                 tried = Some(pin.rev.clone());
             }
         }
+        if self.cached_only {
+            return Err(last_error.unwrap_or_else(|| {
+                format!("no compatible locked revision for {} {}", dep.name, dep.req)
+            }));
+        }
         if !self.releases.contains_key(&dep.source) {
             let releases = git::releases(self.cache, &dep.source)?;
             self.releases.insert(dep.source.clone(), releases);
@@ -81,7 +88,18 @@ impl<'a> Solver<'a> {
         pending: &[Dependency],
         selected: &Pins,
     ) -> Result<Pins> {
-        let root = git::checkout(self.cache, &dep.source, rev)?;
+        let root = if self.cached_only {
+            let root = self.cache.join(rev);
+            if !root.is_dir() {
+                return Err(format!(
+                    "{} {version} ({rev}) is missing from the package cache",
+                    dep.name
+                ));
+            }
+            root
+        } else {
+            git::checkout(self.cache, &dep.source, rev)?
+        };
         let manifest = manifest::read(&root.join("Necrosis.toml"))?;
         let (name, declared) = manifest::identity(&manifest)?;
         if name != Some(dep.name.as_str()) || declared.as_ref() != Some(version) {

@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 use std::io::{BufRead, Cursor, Read, Write};
 use std::process::{Command, Stdio};
 
@@ -12,6 +13,7 @@ fn exchange(messages: &[Value]) -> Vec<Value> {
     }
     let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
         .arg("lsp")
+        .env("PATH", "")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -311,4 +313,92 @@ fn editor_applies_native_buffers_to_web_and_tests_only_within_the_project() {
             .unwrap()
             .is_empty());
     }
+}
+
+#[test]
+fn editor_loads_locked_runtime_and_dev_packages_without_invoking_git() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    for dir in ["src", "tests"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    std::fs::write(
+        root.join("Necrosis.toml"),
+        r#"
+[project]
+name = "example"
+[dependencies]
+supply = { git = "https://example.invalid/supply.git", version = "1" }
+[dev-dependencies]
+fixture = { git = "https://example.invalid/fixture.git", version = "1" }
+"#,
+    )
+    .unwrap();
+    let mut lock = String::from("version = 1\n");
+    for (name, digit) in [("supply", "a"), ("fixture", "b")] {
+        let revision = digit.repeat(40);
+        let cache = root.join("target/necrosis/pkg").join(&revision);
+        std::fs::create_dir_all(cache.join("src")).unwrap();
+        std::fs::write(
+            cache.join("Necrosis.toml"),
+            format!("[project]\nname = '{name}'\nversion = '1.0.0'\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            cache.join("src/lib.nc"),
+            "expose rite answer() -> int { return 42; }",
+        )
+        .unwrap();
+        write!(lock, "\n[[package]]\nname = '{name}'\ngit = 'https://example.invalid/{name}.git'\nversion = '1.0.0'\nrev = '{revision}'\n").unwrap();
+    }
+    let lock_path = root.join("Necrosis.lock");
+    std::fs::write(&lock_path, &lock).unwrap();
+    let main = format!("file://{}/src/main.nc", root.display());
+    let test = format!("file://{}/tests/example.nc", root.display());
+    let program = "graft supply::answer; rite main() { io::println(answer()); }";
+    let messages = [
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(&main, program),
+        open(
+            &test,
+            "graft fixture::answer; rite probe() -> int { return answer(); }",
+        ),
+        request(2, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ];
+    let initial = exchange(&messages);
+    for uri in [&main, &test] {
+        assert_eq!(
+            diagnostic_history(&initial, uri)[0]["diagnostics"],
+            json!([])
+        );
+    }
+    let runtime = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(
+            &main,
+            "graft fixture::answer; rite main() { io::println(answer()); }",
+        ),
+        request(2, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        diagnostic_history(&runtime, &main)[0]["diagnostics"][0]["code"],
+        "E101"
+    );
+    std::fs::remove_dir_all(root.join("target/necrosis/pkg").join("b".repeat(40))).unwrap();
+    let missing = exchange(&messages);
+    for report in diagnostic_history(&missing, &main) {
+        assert_eq!(report["diagnostics"], json!([]));
+    }
+    let diagnostics = diagnostic_history(&missing, &test)[0]["diagnostics"]
+        .as_array()
+        .unwrap();
+    assert!(diagnostics.iter().any(|entry| {
+        entry["code"] == "W8101" && entry["message"].as_str().unwrap().contains("fixture 1.0.0")
+    }));
+    assert_eq!(std::fs::read_to_string(lock_path).unwrap(), lock);
+    assert!(!root.join("target/necrosis/pkg/resolution.lock").exists());
 }

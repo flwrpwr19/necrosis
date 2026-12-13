@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use necrosis_diags::{FileId, Lesion, SourceMap};
+use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
 use necrosis_lsp::{Buffer, Diagnostics};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::percent_decode_str;
 
-use super::check::{module_path, read_source, source_files, Mode};
+use super::check::{module_path, package_sources, read_source, source_files, Mode};
 
 pub(crate) fn serve() -> io::Result<bool> {
     let mut workspace = Workspace::default();
@@ -120,7 +120,7 @@ impl Workspace {
         {
             let db = self.databases.entry(context.clone()).or_default();
             let mut sources = SourceMap::new();
-            let (modules, open) = match context {
+            let (mut modules, open) = match context {
                 Context::Project(root, target) => {
                     load_project(db, root, *target, &files, &mut sources)
                 }
@@ -132,15 +132,40 @@ impl Workspace {
                     (vec![Module::new(id, ["editor"])], vec![(id, file.uri)])
                 }
             };
+            let package_error = if let Context::Project(root, target) = context {
+                load_packages(db, &mut sources, &mut modules, root, *target).err()
+            } else {
+                None
+            };
             let lesions = diagnose(db, &mut sources, modules);
             let mut by_file: BTreeMap<_, Vec<_>> = BTreeMap::new();
             for lesion in lesions {
                 by_file.entry(lesion.span.file.0).or_default().push(lesion);
             }
-            reports.extend(open.into_iter().map(|(file, uri)| Diagnostics {
-                uri: uri.to_owned(),
-                file,
-                lesions: by_file.remove(&file.0).unwrap_or_default(),
+            reports.extend(open.into_iter().map(|(file, uri)| {
+                let mut lesions = by_file.remove(&file.0).unwrap_or_default();
+                if let Some(error) = &package_error {
+                    lesions.push(Lesion {
+                        code: "W8101".into(),
+                        severity: Severity::Warning,
+                        span: Span {
+                            file,
+                            start: 0,
+                            end: 0,
+                        },
+                        message: format!("editor package graph is incomplete: {error}"),
+                        prognosis: Some(
+                            "run necrosis check in the project to refresh the package cache".into(),
+                        ),
+                        cause: None,
+                        reckoning: Vec::new(),
+                    });
+                }
+                Diagnostics {
+                    uri: uri.to_owned(),
+                    file,
+                    lesions,
+                }
             }));
         }
         reports
@@ -190,6 +215,25 @@ fn load_project<'a>(
         modules.push(Module::new(id, module));
     }
     (modules, open)
+}
+
+fn load_packages(
+    db: &mut Database,
+    sources: &mut SourceMap,
+    modules: &mut Vec<Module>,
+    root: &Path,
+    target: Target,
+) -> io::Result<()> {
+    let packages =
+        necrosis_pkg::resolve_cached(root, target == Target::Test).map_err(io::Error::other)?;
+    for package in packages {
+        for (path, module) in package_sources(&package)? {
+            let text = read_source(&path)?;
+            let id = add_source(db, sources, &path.to_string_lossy(), &text);
+            modules.push(Module::new(id, module).in_package());
+        }
+    }
+    Ok(())
 }
 
 fn add_source(db: &mut Database, sources: &mut SourceMap, name: &str, text: &str) -> FileId {

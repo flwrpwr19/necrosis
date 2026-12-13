@@ -19,8 +19,10 @@ Formatting uses the same rules as `necrosis fmt`.
 For a project with a `Necrosis.toml`, the server checks the relevant native,
 test, or web tomes together. Open buffers supply their unsaved text, including
 new files. An edit updates diagnostics in other open files in the project.
-Closing a file restores its saved contents for analysis. External Git
-packages still require `necrosis check` for full project diagnostics.
+Closing a file restores its saved contents for analysis. The editor reads
+locked Git packages from the local project cache and includes development
+dependencies for test files. If the cache is incomplete, run
+`necrosis check` in the project to refresh it.
 
 ## Format, document, and share code
 

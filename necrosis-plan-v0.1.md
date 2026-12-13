@@ -291,7 +291,7 @@ The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Ph
 ### Tasks
 
 - [ ] **7.1 LSP.** `necrosis_lsp` on the query system: diagnostics, hover (types + token values), completions (props from tables, tokens from scope, graft methods), go-to-def/references, rename (surfaces, tokens, vessels), code actions (`prefix with _`, add missing field, apply contrast fix). Property tables make completions exact — this is a headline feature; market it.
-  - `necrosis lsp` now serves live diagnostics, document outlines, and formatting over standard I/O. It checks unsaved buffers together with saved sibling tomes and the bundled standard library. Edits refresh dependent diagnostics in the native, web, and test targets. External package context, navigation, and completions remain open.
+  - `necrosis lsp` now serves live diagnostics, document outlines, and formatting over standard I/O. It checks unsaved buffers together with saved sibling tomes and the bundled standard library. Edits refresh dependent diagnostics in the native, web, and test targets. The editor checks locked Git dependencies from the local cache, including development dependencies for tests. Navigation and completions remain open.
 - [ ] **7.2 LLVM pass (optional backend).** `--backend llvm` for release builds; A/B benches vs Cranelift recorded; keep Cranelift default for dev (transfusion speed).
 - [ ] **7.3 Cross-compilation.** Target triples per Resolution Log #7; cibuildwheel-style release automation; signed artifacts.
 - [ ] **7.4 Core WASM target.** Non-UI necrosis to WASM for tooling/filters; shared with islands runtime.

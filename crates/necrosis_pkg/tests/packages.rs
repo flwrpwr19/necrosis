@@ -1,6 +1,6 @@
 use std::{fs, path::Path, process::Command};
 
-use necrosis_pkg::{add, remove, resolve, resolve_for_tests, update};
+use necrosis_pkg::{add, remove, resolve, resolve_cached, resolve_for_tests, update};
 use tempfile::tempdir;
 
 fn git(path: &Path, args: &[&str]) {
@@ -109,8 +109,29 @@ fn backtracks_across_transitive_constraints_and_includes_dev_on_request() {
     assert_eq!(runtime.len(), 2);
     assert_eq!(runtime[0].name, "lib");
     assert_eq!(runtime[0].version, "1.0.0");
-    assert_eq!(resolve_for_tests(root).unwrap().len(), 3);
+    let all = resolve_for_tests(root).unwrap();
+    assert_eq!(all.len(), 3);
     assert_eq!(resolve(root).unwrap(), runtime);
+    let lock = fs::read_to_string(root.join("Necrosis.lock")).unwrap();
+    assert_eq!(resolve_cached(root, false).unwrap(), runtime);
+    assert_eq!(resolve_cached(root, true).unwrap(), all);
+    assert_eq!(
+        fs::read_to_string(root.join("Necrosis.lock")).unwrap(),
+        lock
+    );
+    let manifest = root.join("Necrosis.toml");
+    let edited = fs::read_to_string(&manifest).unwrap().replace(
+        "lib = { git = 'lib', version = '1' }",
+        "lib = { git = 'lib', version = '2' }",
+    );
+    fs::write(manifest, edited).unwrap();
+    assert!(resolve_cached(root, false)
+        .unwrap_err()
+        .contains("no compatible locked revision for lib"));
+    assert_eq!(
+        fs::read_to_string(root.join("Necrosis.lock")).unwrap(),
+        lock
+    );
 }
 
 #[test]

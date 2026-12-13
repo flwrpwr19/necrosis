@@ -85,6 +85,35 @@ pub fn resolve_for_tests(root: &Path) -> Result<Vec<Package>> {
     project(root, &Operation::Resolve { dev: true })
 }
 
+/// Read the cached dependency graph for the current manifest and lockfile.
+/// This never runs Git, creates cache entries, or updates the lockfile.
+///
+/// # Errors
+/// Reports invalid manifests, incompatible pins, and missing cached packages.
+pub fn resolve_cached(root: &Path, include_dev: bool) -> Result<Vec<Package>> {
+    let root = fs::canonicalize(root).map_err(|e| error(root, e))?;
+    let file = root.join("Necrosis.toml");
+    if !file.try_exists().map_err(|e| error(&file, e))? {
+        return Ok(Vec::new());
+    }
+    let doc = manifest::read(&file)?;
+    manifest::identity(&doc)?;
+    let mut pending: Vec<_> = manifest::dependencies(&doc, "dependencies", Some(&root))?
+        .into_values()
+        .collect();
+    if include_dev {
+        pending
+            .extend(manifest::dependencies(&doc, "dev-dependencies", Some(&root))?.into_values());
+    }
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cache = root.join("target/necrosis/pkg");
+    let pins = lock::read(&root.join("Necrosis.lock"), &cache)?;
+    let selected = solver::Solver::new(&cache, &pins, true).solve(pending, &Pins::new())?;
+    Ok(selected.into_values().collect())
+}
+
 fn add_entry(doc: &mut DocumentMut, name: &str, source: &str, req: &str) -> Result<()> {
     VersionReq::parse(req).map_err(|e| format!("invalid version requirement: {e}"))?;
     let deps = doc
@@ -162,7 +191,7 @@ fn project(root: &Path, op: &Operation) -> Result<Vec<Package>> {
     if matches!(op, Operation::Update) {
         previous.clear();
     }
-    let selected = solver::Solver::new(&cache, &previous).solve(pending, &Pins::new())?;
+    let selected = solver::Solver::new(&cache, &previous, false).solve(pending, &Pins::new())?;
     if let Some((name, source)) = default_req {
         add_entry(&mut doc, &name, source, &selected[&name].version)?;
     }
