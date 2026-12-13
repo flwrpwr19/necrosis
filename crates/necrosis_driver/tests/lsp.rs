@@ -524,6 +524,7 @@ fn definition_resolves_local_variants_and_repeated_references() {
         open(URI, &src),
         define(2, URI, 2, uses, "value"),
         define(3, URI, 3, variant, "Ready"),
+        hover(9, URI, 3, variant, "Ready"),
         request(4, "shutdown", &Value::Null),
         notification("exit", &Value::Null),
     ]);
@@ -535,4 +536,88 @@ fn definition_resolves_local_variants_and_repeated_references() {
         response(&replies, 3)["result"]["range"]["start"],
         json!({"line":0,"character":15})
     );
+    assert_eq!(
+        response(&replies, 9)["result"]["contents"]["value"],
+        "Event::Ready"
+    );
+}
+
+fn hover(id: i32, uri: &str, line: usize, source: &str, name: &str) -> Value {
+    let mut message = define(id, uri, line, source, name);
+    message["method"] = json!("textDocument/hover");
+    message
+}
+
+#[test]
+fn hover_displays_inferred_names_and_documented_signatures() {
+    let call = "    io::println(count(batch));";
+    let src = format!(
+        "tissue Batch {{ samples: int, }}\n\
+         /// Count the stored samples.\n\
+         rite count(batch: Batch) -> int {{ return batch.samples; }}\n\
+         rite main() {{\n    vessel batch = Batch {{ samples: 6 }};\n{call}\n}}"
+    );
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &src),
+        hover(2, URI, 5, call, "count"),
+        hover(3, URI, 5, call, "batch"),
+        hover(4, URI, 2, "rite count", "count"),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["hoverProvider"],
+        true
+    );
+    let signature = &response(&replies, 2)["result"];
+    assert_eq!(signature["contents"]["kind"], "plaintext");
+    assert_eq!(
+        signature["contents"]["value"],
+        "rite count(batch: Batch) -> int\n\nCount the stored samples."
+    );
+    assert_eq!(
+        signature["range"],
+        json!({
+            "start":{"line":5,"character":16},
+            "end":{"line":5,"character":21}
+        })
+    );
+    assert_eq!(
+        response(&replies, 3)["result"]["contents"]["value"],
+        "batch: Batch"
+    );
+    assert_eq!(
+        response(&replies, 4)["result"]["contents"]["value"],
+        signature["contents"]["value"]
+    );
+}
+
+#[test]
+fn hover_displays_design_token_values_and_ignores_string_literals() {
+    let usage = r#"surface Panel { Text("accent") { color: token.pigment.accent; } }"#;
+    let declaration = "token pigment.accent: color = #FFFFFF { dark = #101010; }";
+    let style = r#"surface Heading { Text("Heading") style type.heading }"#;
+    let src = format!("/// Panel accent.\n{declaration}\n{usage}\n{style}");
+    let literal = r#"surface Panel { Text("accent"#;
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        notification("initialized", &json!({})),
+        open(URI, &src),
+        hover(2, URI, 2, usage, "accent"),
+        hover(3, URI, 2, literal, "accent"),
+        hover(4, URI, 3, style, "heading"),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 2)["result"]["contents"]["value"],
+        format!("{declaration}\n\nPanel accent.")
+    );
+    assert_eq!(response(&replies, 3)["result"], Value::Null);
+    assert!(response(&replies, 4)["result"]["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("size: 28px"));
 }

@@ -148,14 +148,7 @@ fn render(
                 "<li><a href='{generation}/{filename}#s{id}'>{name}</a></li>"
             );
             let _ = write!(reference, "<section id='s{id}'><h2>{name}</h2>");
-            let end = match node {
-                TomeItem::Surface(surface) => surface.body.span.start,
-                TomeItem::Rite(rite) | TomeItem::ExternC(rite) | TomeItem::Culture(rite) => rite
-                    .body
-                    .as_ref()
-                    .map_or(item.span.end, |body| body.span.start),
-                _ => item.span.end,
-            };
+            let end = signature_end(node, item.span.end);
             let signature = source[id as usize..end as usize].trim_end();
             let _ = write!(
                 reference,
@@ -214,7 +207,17 @@ fn symbol_name(node: &TomeItem) -> Option<String> {
     })
 }
 
-fn doc_comments(source: &str, tokens: &[Token], start: u32) -> String {
+pub(super) fn signature_end(node: &TomeItem, end: u32) -> u32 {
+    match node {
+        TomeItem::Surface(surface) => surface.body.span.start,
+        TomeItem::Rite(rite) | TomeItem::ExternC(rite) | TomeItem::Culture(rite) => {
+            rite.body.as_ref().map_or(end, |body| body.span.start)
+        }
+        _ => end,
+    }
+}
+
+pub(super) fn doc_comments(source: &str, tokens: &[Token], start: u32) -> String {
     let first = tokens.partition_point(|token| token.span.start < start);
     let mut end = start;
     let mut lines = Vec::new();

@@ -16,8 +16,10 @@ publishes syntax, semantic, ownership, and design diagnostics as you type.
 The client can request a document outline, format the open buffer, or jump
 from a resolved name to its declaration. Definition jumps work in local
 scopes, across project files, and into cached packages. Built-in names and
-compiler-embedded library sources have no file to open. Formatting uses
-the same rules as `necrosis fmt`.
+compiler-embedded library sources have no file to open. Hover shows
+inferred binding types, declaration signatures, attached `///` comments,
+and declared design token values, including theme variants. Formatting
+uses the same rules as `necrosis fmt`.
 
 For a project with a `Necrosis.toml`, the server checks the relevant native,
 test, or web tomes together. Open buffers supply their unsaved text, including

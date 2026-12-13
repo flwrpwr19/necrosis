@@ -38,10 +38,18 @@ pub struct Definition<'a> {
     pub span: Span,
 }
 
+/// Text and source range for the name under an editor cursor.
+pub struct Hover<'a> {
+    pub text: &'a str,
+    pub span: Span,
+    pub contents: String,
+}
+
 /// Compiler operations requested by the protocol server.
 pub trait Analysis {
     fn refresh(&mut self, uri: &str, buffers: &[Buffer<'_>]) -> Vec<Diagnostics>;
     fn definition(&mut self, uri: &str, offset: u32) -> Option<Definition<'_>>;
+    fn hover(&mut self, uri: &str, offset: u32) -> Option<Hover<'_>>;
 }
 
 /// Serve editor requests. After an edit, the checker receives the URI that
@@ -137,6 +145,7 @@ impl<F: Analysis> Server<F> {
                         "textDocumentSync":{"openClose":true,"change":1,"save":true},
                         "documentSymbolProvider":true,
                         "definitionProvider":true,
+                        "hoverProvider":true,
                         "documentFormattingProvider":true
                     }
                 })
@@ -157,7 +166,7 @@ impl<F: Analysis> Server<F> {
                     None => json!([]),
                 }
             }
-            (State::Running, "textDocument/definition") => {
+            (State::Running, "textDocument/definition" | "textDocument/hover") => {
                 let position = &params["position"];
                 let (Some(uri), Some(line), Some(character)) = (
                     params["textDocument"]["uri"].as_str(),
@@ -166,21 +175,34 @@ impl<F: Analysis> Server<F> {
                 ) else {
                     return error(id, -32602, "Missing document URI or position");
                 };
-                let location = self
+                let offset = self
                     .documents
                     .get(uri)
-                    .and_then(|doc| doc.offset(line, character))
-                    .and_then(|offset| self.analysis.definition(uri, offset));
-                location
-                    .and_then(|location| {
-                        let range = location_range(location.text, location.span)?;
-                        Some(json!({"uri":location.uri,"range":range}))
-                    })
-                    .unwrap_or(Value::Null)
+                    .and_then(|doc| doc.offset(line, character));
+                offset.map_or(Value::Null, |offset| {
+                    self.position_query(method, uri, offset)
+                })
             }
             _ => return error(id, -32601, "Method not found"),
         };
         json!({"jsonrpc":"2.0","id":id,"result":result})
+    }
+
+    fn position_query(&mut self, method: &str, uri: &str, offset: u32) -> Value {
+        let result = if method == "textDocument/hover" {
+            self.analysis.hover(uri, offset).and_then(|hover| {
+                let range = location_range(hover.text, hover.span)?;
+                Some(json!({
+                    "range":range,"contents":{"kind":"plaintext","value":hover.contents}
+                }))
+            })
+        } else {
+            self.analysis.definition(uri, offset).and_then(|location| {
+                let range = location_range(location.text, location.span)?;
+                Some(json!({"uri":location.uri,"range":range}))
+            })
+        };
+        result.unwrap_or(Value::Null)
     }
 
     fn update<'a>(&mut self, method: &str, params: &'a Value) -> Option<&'a str> {

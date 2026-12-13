@@ -1,3 +1,4 @@
+mod hover;
 mod navigation;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -5,7 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
-use necrosis_lsp::{Analysis, Buffer, Definition, Diagnostics};
+use necrosis_infer::BindingTypes;
+use necrosis_lsp::{Analysis, Buffer, Definition, Diagnostics, Hover};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -103,6 +105,7 @@ struct Project {
     db: Database,
     sources: SourceMap,
     modules: Vec<Module>,
+    binding_types: Option<BindingTypes>,
     open: BTreeMap<String, FileId>,
 }
 
@@ -150,7 +153,8 @@ impl Analysis for Workspace {
                 None
             };
             super::stdlib::add(&mut sources, db, &mut modules);
-            let lesions = diagnose(db, &modules);
+            let (lesions, binding_types) = diagnose(db, &modules);
+            project.binding_types = binding_types;
             project.sources = sources;
             project.modules = modules;
             project.open = open
@@ -212,6 +216,19 @@ impl Analysis for Workspace {
             span,
             text: project.db.source(span.file)?,
         })
+    }
+    fn hover(&mut self, uri: &str, offset: u32) -> Option<Hover<'_>> {
+        let context = Context::classify(uri, local_path(uri).as_deref());
+        let project = self.projects.get_mut(&context)?;
+        let file = *project.open.get(uri)?;
+        let resolved = project.db.resolve(&project.modules);
+        hover::describe(
+            &project.db,
+            &resolved,
+            project.binding_types.as_ref(),
+            file,
+            offset,
+        )
     }
 }
 
@@ -286,7 +303,7 @@ fn add_source(db: &mut Database, sources: &mut SourceMap, name: &str, text: &str
     file
 }
 
-fn diagnose(db: &mut Database, modules: &[Module]) -> Vec<Lesion> {
+fn diagnose(db: &mut Database, modules: &[Module]) -> (Vec<Lesion>, Option<BindingTypes>) {
     let mut stale = u32::try_from(modules.len()).expect("source count fits in FileId");
     while db.remove_source(FileId(stale)) {
         stale += 1;
@@ -295,9 +312,9 @@ fn diagnose(db: &mut Database, modules: &[Module]) -> Vec<Lesion> {
         Ok(analysis) => {
             let mut lesions = analysis.report.lesions;
             lesions.extend(necrosis_lint::inspect(&analysis.resolved, false));
-            lesions
+            (lesions, Some(analysis.inferred.into_binding_types()))
         }
-        Err(report) => report.lesions,
+        Err(report) => (report.lesions, None),
     }
 }
 

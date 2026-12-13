@@ -1,7 +1,7 @@
 use necrosis_diags::{FileId, Span};
 use necrosis_resolve::query::Database;
 use necrosis_resolve::{Reference, Resolved, SymbolId, Target};
-use necrosis_syntax::{interpolation_paths, lex, Token, TokenKind, TomeItem};
+use necrosis_syntax::{interpolation_paths, lex, Token, TokenKind, TomeItem, VariantDecl};
 
 pub(super) fn definition(
     db: &Database,
@@ -11,17 +11,44 @@ pub(super) fn definition(
 ) -> Option<Span> {
     let source = db.source(file)?;
     let tokens = lex(file, source).tokens;
-    let index = tokens.partition_point(|token| token.span.end <= offset);
-    let cursor = tokens.get(index)?;
-    if cursor.kind != TokenKind::Ident || offset < cursor.span.start {
-        return None;
-    }
+    let index = cursor_index(&tokens, offset)?;
+    let target = reference_at(resolved, &tokens, index)?.target;
+    let span = match target {
+        Target::Symbol(id) => {
+            let definition = resolved.definitions.get(id.0)?;
+            name_span(db, definition.span, &definition.name)?
+        }
+        Target::Module(file) => Span {
+            file,
+            start: 0,
+            end: 0,
+        },
+        Target::Variant { tissue, ordinal } => {
+            let variant = variant_declaration(resolved, tissue, ordinal)?;
+            name_span(db, variant.span, &variant.name)?
+        }
+        Target::Builtin(_) => return None,
+    };
+    Some(span)
+}
 
+pub(super) fn cursor_index(tokens: &[Token], offset: u32) -> Option<usize> {
+    let index = tokens.partition_point(|token| token.span.end <= offset);
+    let token = tokens.get(index)?;
+    (token.kind == TokenKind::Ident && offset >= token.span.start).then_some(index)
+}
+
+pub(super) fn reference_at<'a>(
+    resolved: &'a Resolved,
+    tokens: &[Token],
+    index: usize,
+) -> Option<&'a Reference> {
+    let cursor = &tokens[index];
     // The resolver can report an enclosing statement span. Require the
     // corresponding tokens and references to agree before returning a jump.
     let mut candidates = resolved.references.iter().filter(|reference| {
         contains(reference.span, cursor.span)
-            && spelling_start(&tokens, index, &reference.path).is_some()
+            && spelling_start(tokens, index, &reference.path).is_some()
     });
     let best = candidates
         .clone()
@@ -35,27 +62,14 @@ pub(super) fn definition(
         .iter()
         .filter(|reference| reference.span == best.span && reference.path == best.path)
         .count();
-    if spelling_count(&tokens, best, &cursor.text)? != uses {
+    if spelling_count(tokens, best, &cursor.text)? != uses {
         return None;
     }
 
-    let span = match best.target {
-        Target::Symbol(id) => {
-            let definition = resolved.definitions.get(id.0)?;
-            name_span(db, definition.span, &definition.name)?
-        }
-        Target::Module(file) => Span {
-            file,
-            start: 0,
-            end: 0,
-        },
-        Target::Variant { tissue, ordinal } => variant_span(db, resolved, tissue, ordinal)?,
-        Target::Builtin(_) => return None,
-    };
-    Some(span)
+    Some(best)
 }
 
-fn contains(outer: Span, inner: Span) -> bool {
+pub(super) fn contains(outer: Span, inner: Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && outer.end >= inner.end
 }
 
@@ -95,8 +109,12 @@ fn name(token: &Token) -> Option<&str> {
 
 fn spelling_start(tokens: &[Token], end: usize, path: &[String]) -> Option<usize> {
     if let [name] = path {
-        if name.starts_with("token.") {
-            return qualified_start(tokens, end, name.split('.'), TokenKind::Dot);
+        if let Some(style) = name.strip_prefix("token.") {
+            return qualified_start(tokens, end, name.split('.'), TokenKind::Dot).or_else(|| {
+                let start = qualified_start(tokens, end, style.split('.'), TokenKind::Dot)?;
+                let marker = tokens.get(start.checked_sub(1)?)?;
+                (marker.kind == TokenKind::Ident && marker.text == "style").then_some(start)
+            });
         }
     }
     qualified_start(
@@ -139,7 +157,7 @@ fn qualified_start<'a>(
     (!preceded_by_member).then_some(index)
 }
 
-fn name_span(db: &Database, span: Span, name: &str) -> Option<Span> {
+pub(super) fn name_span(db: &Database, span: Span, name: &str) -> Option<Span> {
     let source = db
         .source(span.file)?
         .get(span.start as usize..span.end as usize)?;
@@ -170,29 +188,24 @@ fn name_span(db: &Database, span: Span, name: &str) -> Option<Span> {
     )
 }
 
-fn variant_span(
-    db: &Database,
+pub(super) fn variant_declaration(
     resolved: &Resolved,
     tissue: SymbolId,
     ordinal: usize,
-) -> Option<Span> {
+) -> Option<&VariantDecl> {
     let definition = resolved.definitions.get(tissue.0)?;
-    let (_, parsed) = resolved
-        .tomes
-        .iter()
-        .find(|(file, _)| *file == definition.span.file)?;
-    let item = parsed
-        .tome
-        .items
-        .iter()
-        .find(|item| item.span == definition.span)?;
+    let TomeItem::Enum(declaration) = top_level(resolved, definition.span)? else {
+        return None;
+    };
+    declaration.variants.get(ordinal)
+}
+
+pub(super) fn top_level(resolved: &Resolved, span: Span) -> Option<&TomeItem> {
+    let (_, parsed) = resolved.tomes.iter().find(|(file, _)| *file == span.file)?;
+    let item = parsed.tome.items.iter().find(|item| item.span == span)?;
     let mut node = &item.node;
     while let TomeItem::Expose(inner) = node {
         node = &inner.node;
     }
-    let TomeItem::Enum(declaration) = node else {
-        return None;
-    };
-    let variant = declaration.variants.get(ordinal)?;
-    name_span(db, variant.span, &variant.name)
+    Some(node)
 }

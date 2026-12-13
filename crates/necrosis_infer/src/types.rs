@@ -1,4 +1,4 @@
-use necrosis_resolve::SymbolId;
+use necrosis_resolve::{Resolved, SymbolId};
 
 /// An inference variable allocated by one solver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -124,70 +124,118 @@ impl Ty {
     }
 }
 
+impl Ty {
+    /// Display named types using the declarations from this resolution.
+    #[must_use]
+
+    pub fn display_in<'a>(&'a self, resolved: &'a Resolved) -> impl std::fmt::Display + 'a {
+        TypeDisplay {
+            ty: self,
+            resolved: Some(resolved),
+        }
+    }
+}
+
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Var(var) => write!(f, "?{}", var.0),
-            Self::Parameter { name, .. } => f.write_str(name),
-            Self::Projection { receiver, name, .. } => write!(f, "{receiver}::{name}"),
-            Self::Int => f.write_str("int"),
-            Self::Float => f.write_str("float"),
-            Self::Bool => f.write_str("bool"),
-            Self::Char => f.write_str("char"),
-            Self::Str => f.write_str("str"),
-            Self::Void => f.write_str("void"),
-            Self::Never => f.write_str("never"),
-            Self::Color => f.write_str("color"),
-            Self::Length => f.write_str("length"),
-            Self::Duration => f.write_str("duration"),
-            Self::TextStyle => f.write_str("text_style"),
-            Self::Surface => f.write_str("surface"),
-            Self::Tuple(items) => {
+        TypeDisplay {
+            ty: self,
+            resolved: None,
+        }
+        .fmt(f)
+    }
+}
+
+struct TypeDisplay<'a> {
+    ty: &'a Ty,
+    resolved: Option<&'a Resolved>,
+}
+
+impl<'a> TypeDisplay<'a> {
+    fn child(&self, ty: &'a Ty) -> Self {
+        Self {
+            ty,
+            resolved: self.resolved,
+        }
+    }
+
+    fn list(&self, f: &mut std::fmt::Formatter<'_>, types: &'a [Ty]) -> std::fmt::Result {
+        for (index, ty) in types.iter().enumerate() {
+            if index != 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{}", self.child(ty))?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for TypeDisplay<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.ty {
+            Ty::Var(var) => write!(f, "?{}", var.0),
+            Ty::Parameter { name, .. } => f.write_str(name),
+            Ty::Projection { receiver, name, .. } => write!(f, "{}::{name}", self.child(receiver)),
+            Ty::Int => f.write_str("int"),
+            Ty::Float => f.write_str("float"),
+            Ty::Bool => f.write_str("bool"),
+            Ty::Char => f.write_str("char"),
+            Ty::Str => f.write_str("str"),
+            Ty::Void => f.write_str("void"),
+            Ty::Never => f.write_str("never"),
+            Ty::Color => f.write_str("color"),
+            Ty::Length => f.write_str("length"),
+            Ty::Duration => f.write_str("duration"),
+            Ty::TextStyle => f.write_str("text_style"),
+            Ty::Surface => f.write_str("surface"),
+            Ty::Tuple(items) => {
                 f.write_str("(")?;
-                display_types(f, items)?;
+                self.list(f, items)?;
                 if items.len() == 1 {
                     f.write_str(",")?;
                 }
                 f.write_str(")")
             }
-            Self::Array(inner, len) => write!(f, "[{inner}; {len}]"),
-            Self::Slice(inner) => write!(f, "[{inner}]"),
-            Self::Vec(inner) => write!(f, "Vec[{inner}]"),
-            Self::Map(key, value) => write!(f, "Map[{key}, {value}]"),
-            Self::Set(inner) => write!(f, "Set[{inner}]"),
-            Self::Queue(inner) => write!(f, "Queue[{inner}]"),
-            Self::Range(inner) => write!(f, "range[{inner}]"),
-            Self::Pulse(inner) => write!(f, "pulse[{inner}]"),
-            Self::Option(inner) => write!(f, "Option[{inner}]"),
-            Self::Result(ok, error) => write!(f, "Result[{ok}, {error}]"),
-            Self::Owned(inner) => write!(f, "~{inner}"),
-            Self::Ref { mutable, inner } => {
-                write!(f, "&{}{inner}", if *mutable { "mut " } else { "" })
+            Ty::Array(inner, len) => write!(f, "[{}; {len}]", self.child(inner)),
+            Ty::Slice(inner) => write!(f, "[{}]", self.child(inner)),
+            Ty::Vec(inner) => write!(f, "Vec[{}]", self.child(inner)),
+            Ty::Map(key, value) => write!(f, "Map[{}, {}]", self.child(key), self.child(value)),
+            Ty::Set(inner) => write!(f, "Set[{}]", self.child(inner)),
+            Ty::Queue(inner) => write!(f, "Queue[{}]", self.child(inner)),
+            Ty::Range(inner) => write!(f, "range[{}]", self.child(inner)),
+            Ty::Pulse(inner) => write!(f, "pulse[{}]", self.child(inner)),
+            Ty::Option(inner) => write!(f, "Option[{}]", self.child(inner)),
+            Ty::Result(ok, error) => write!(f, "Result[{}, {}]", self.child(ok), self.child(error)),
+            Ty::Owned(inner) => write!(f, "~{}", self.child(inner)),
+            Ty::Ref { mutable, inner } => {
+                write!(
+                    f,
+                    "&{}{}",
+                    if *mutable { "mut " } else { "" },
+                    self.child(inner)
+                )
             }
-            Self::Function(params, ret) => {
+            Ty::Function(params, ret) => {
                 f.write_str("fn(")?;
-                display_types(f, params)?;
-                write!(f, ") -> {ret}")
+                self.list(f, params)?;
+                write!(f, ") -> {}", self.child(ret))
             }
-            Self::Named(id, args) => {
-                write!(f, "tissue #{}", id.0)?;
+            Ty::Named(id, args) => {
+                if let Some(definition) = self
+                    .resolved
+                    .and_then(|resolved| resolved.definitions.get(id.0))
+                {
+                    f.write_str(&definition.name)?;
+                } else {
+                    write!(f, "tissue #{}", id.0)?;
+                }
                 if args.is_empty() {
                     return Ok(());
                 }
                 f.write_str("[")?;
-                display_types(f, args)?;
+                self.list(f, args)?;
                 f.write_str("]")
             }
         }
     }
-}
-
-fn display_types(f: &mut std::fmt::Formatter<'_>, types: &[Ty]) -> std::fmt::Result {
-    for (index, ty) in types.iter().enumerate() {
-        if index != 0 {
-            f.write_str(", ")?;
-        }
-        write!(f, "{ty}")?;
-    }
-    Ok(())
 }

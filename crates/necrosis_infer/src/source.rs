@@ -57,7 +57,31 @@ pub struct Inferred {
     pub deferred: Vec<Span>,
 }
 
+/// The binding types needed by editor queries.
+pub struct BindingTypes {
+    symbols: BTreeMap<usize, Ty>,
+    locals: BTreeMap<Site, BTreeMap<String, Ty>>,
+}
+
+impl BindingTypes {
+    #[must_use]
+    pub fn get(&self, symbol: SymbolId, name: &str, declaration: Span) -> Option<&Ty> {
+        self.symbols
+            .get(&symbol.0)
+            .or_else(|| self.locals.get(&site(declaration))?.get(name))
+    }
+}
+
 impl Inferred {
+    /// Keep binding types and release inference data that the editor does not use.
+    #[must_use]
+    pub fn into_binding_types(self) -> BindingTypes {
+        BindingTypes {
+            symbols: self.symbols,
+            locals: self.locals,
+        }
+    }
+
     /// Possible nearest providers of a checked ambient read at this source site.
     #[must_use]
     pub fn ambient_sources(&self, span: Span, name: &str) -> &[Span] {

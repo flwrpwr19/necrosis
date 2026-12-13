@@ -10,4 +10,6 @@ pub use types::{Ty, Var};
 
 mod source;
 
-pub use source::{infer, Inferred, MethodReceiver, PulseDependency, PulseProjection, TextStyle};
+pub use source::{
+    infer, BindingTypes, Inferred, MethodReceiver, PulseDependency, PulseProjection, TextStyle,
+};
