@@ -1,43 +1,91 @@
 use std::collections::BTreeMap;
 
-use necrosis_diags::{nearby_name, Span};
+use necrosis_diags::{nearby_name, FileId, Span};
 
-use super::{Reference, Scope, SymbolKind, Target};
+use super::{Reference, Resolved, Scope, SymbolKind, Target};
 
-impl Scope<'_> {
-    pub(super) fn design_token(&mut self, name: &str, span: Span) {
-        let key = format!("token.{name}");
-        let local = &self.tables[&self.file.0];
-        let is_token = |target| {
-            matches!(target, Target::Symbol(id)
-            if self.result.definitions[id.0].kind == Some(SymbolKind::Token))
-        };
-        let defaults = self
-            .result
-            .bundled_std
-            .get("theme")
-            .and_then(|file| self.tables.get(&file.0));
+impl Resolved {
+    fn is_token(&self, target: Target) -> bool {
+        matches!(target, Target::Symbol(id)
+            if self.definitions[id.0].kind == Some(SymbolKind::Token))
+    }
+
+    fn imported_tokens(&self, file: FileId) -> BTreeMap<&str, Vec<Target>> {
         let mut imported = BTreeMap::<&str, Vec<Target>>::new();
-        for entry in local.values() {
-            if let Target::Module(file) = entry.target {
-                for (path, binding) in self.tables.get(&file.0).into_iter().flatten() {
-                    if binding.exported && is_token(binding.target) {
+        for (_, target) in self.imports.get(&file.0).into_iter().flatten() {
+            if let Target::Module(file) = *target {
+                for (path, &target) in self.exports(file) {
+                    if self.is_token(target) {
                         let targets = imported.entry(path).or_default();
-                        if !targets.contains(&binding.target) {
-                            targets.push(binding.target);
+                        if !targets.contains(&target) {
+                            targets.push(target);
                         }
                     }
                 }
             }
         }
+        imported
+    }
+
+    fn theme_exports(&self) -> Option<&BTreeMap<String, Target>> {
+        self.bundled_std
+            .get("theme")
+            .map(|&file| self.exports(file))
+    }
+
+    fn default_tokens(&self) -> impl Iterator<Item = (&str, Target)> {
+        self.theme_exports()
+            .into_iter()
+            .flatten()
+            .filter_map(|(path, &target)| self.is_token(target).then_some((path.as_str(), target)))
+    }
+
+    /// Token paths which can resolve unambiguously from this tome.
+    #[must_use]
+    pub fn visible_tokens(&self, file: FileId) -> BTreeMap<&str, Target> {
+        let imported = self.imported_tokens(file);
+        let mut tokens: BTreeMap<_, _> = self
+            .default_tokens()
+            .filter(|(path, _)| !imported.contains_key(path))
+            .chain(
+                imported
+                    .iter()
+                    .filter_map(|(&path, targets)| match targets.as_slice() {
+                        [target] => Some((path, *target)),
+                        _ => None,
+                    }),
+            )
+            .collect();
+        // Declarations were registered in source order. The first declaration
+        // owns the binding even while a duplicate-name error is present.
+        for (id, definition) in self.definitions.iter().enumerate().rev() {
+            if definition.kind == Some(SymbolKind::Token) && definition.span.file == file {
+                tokens.insert(
+                    definition.name.as_str(),
+                    Target::Symbol(crate::SymbolId(id)),
+                );
+            }
+        }
+        tokens
+    }
+}
+
+impl Scope<'_> {
+    pub(super) fn design_token(&mut self, name: &str, span: Span) {
+        let key = format!("token.{name}");
+        let local = &self.tables[&self.file.0];
+        let is_token = |target| self.result.is_token(target);
+        let imported = self.result.imported_tokens(self.file);
         let local_token = local.get(&key).filter(|binding| is_token(binding.target));
         let target = local_token.map(|binding| binding.target).or_else(|| {
             match imported.get(key.as_str()).map(Vec::as_slice) {
                 Some([target]) => Some(*target),
-                None => defaults
-                    .and_then(|table| table.get(&key))
-                    .filter(|binding| binding.exported && is_token(binding.target))
-                    .map(|binding| binding.target),
+                None => self
+                    .result
+                    .theme_exports()
+                    .and_then(|exports| exports.get(&key))
+                    .copied()
+                    .filter(|&target| is_token(target)),
                 _ => None,
             }
         });
@@ -74,15 +122,9 @@ impl Scope<'_> {
                     .filter_map(|(&path, targets)| (targets.len() == 1).then_some(path)),
             )
             .chain(
-                defaults
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(path, binding)| {
-                        (binding.exported
-                            && is_token(binding.target)
-                            && !imported.contains_key(path.as_str()))
-                        .then_some(path.as_str())
-                    }),
+                self.result
+                    .default_tokens()
+                    .filter_map(|(path, _)| (!imported.contains_key(path)).then_some(path)),
             );
         let closest = nearby_name(&key, candidates).map(|path| format!("did you mean `{path}`?"));
         self.result.lesion(

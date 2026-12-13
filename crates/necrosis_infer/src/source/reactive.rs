@@ -76,7 +76,7 @@ impl Checker<'_> {
         self.deferred.push(surface.span);
     }
 
-    fn surface_body(&mut self, body: &SurfaceBody, parent: Option<Widget>) {
+    fn surface_body(&mut self, body: &SurfaceBody, parent: Option<Widget<'_>>) {
         self.locals.push(BTreeMap::new());
         for item in &body.items {
             match &item.node {

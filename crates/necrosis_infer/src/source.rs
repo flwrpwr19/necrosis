@@ -19,6 +19,8 @@ mod records;
 mod surfaces;
 mod widgets;
 
+pub use widgets::widget_properties;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::{Lesion, Severity, Span};

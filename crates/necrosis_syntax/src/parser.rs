@@ -34,6 +34,41 @@ pub fn parse_tome(file: FileId, src: &str) -> ParseResult {
     }
 }
 
+/// A property position identified by parsing the tokens before the cursor.
+pub enum PropertySite {
+    Body {
+        widget: Option<(String, u32)>,
+    },
+    Arguments {
+        widget: Option<(String, u32)>,
+        named: Vec<String>,
+        positional: bool,
+    },
+}
+
+impl PropertySite {
+    fn hide_shadowed_widget(&mut self, shadows: impl FnOnce(&str, u32) -> bool) {
+        let widget = match self {
+            Self::Body { widget } | Self::Arguments { widget, .. } => widget,
+        };
+        if widget
+            .as_ref()
+            .is_some_and(|(name, start)| shadows(name, *start))
+        {
+            *widget = None;
+        }
+    }
+}
+
+/// Parse a token prefix ending in EOF to determine where a name can be entered.
+#[must_use]
+pub fn property_site(file: FileId, tokens: Vec<Token>) -> Option<PropertySite> {
+    let mut parser = Parser::new(file, tokens, Vec::new());
+    parser.probe_properties = true;
+    parser.parse_tome();
+    parser.property_site
+}
+
 enum BlockPart {
     Statement(Stmt),
     Tail(Spanned<Expr>),
@@ -45,6 +80,8 @@ struct Parser {
     position: usize,
     depth: usize,
     lesions: Vec<Lesion>,
+    probe_properties: bool,
+    property_site: Option<PropertySite>,
 }
 
 impl Parser {
@@ -56,6 +93,8 @@ impl Parser {
             position: 0,
             depth: 0,
             lesions,
+            probe_properties: false,
+            property_site: None,
         }
     }
 
@@ -984,7 +1023,11 @@ impl Parser {
         } else {
             Vec::new()
         };
-        let body = self.parse_surface_body()?;
+        let body = self.parse_surface_body(None);
+        if let Some(site) = &mut self.property_site {
+            site.hide_shadowed_widget(|name, _| params.iter().any(|param| param.name == name));
+        }
+        let body = body?;
 
         let span = self.span_from(node_start);
         Some(SurfaceDecl {
@@ -995,17 +1038,37 @@ impl Parser {
         })
     }
 
-    fn parse_surface_body(&mut self) -> Option<SurfaceBody> {
-        self.nested(Self::parse_surface_body_inner)
+    fn parse_surface_body(&mut self, widget: Option<(&str, u32)>) -> Option<SurfaceBody> {
+        self.nested(|parser| parser.parse_surface_body_inner(widget))
     }
 
-    fn parse_surface_body_inner(&mut self) -> Option<SurfaceBody> {
+    fn parse_surface_body_inner(&mut self, widget: Option<(&str, u32)>) -> Option<SurfaceBody> {
         let start = self.current_span().start;
         self.expect(TokenKind::LBrace)?;
-        let mut items = Vec::new();
+        let mut items: Vec<Spanned<SurfaceItem>> = Vec::new();
         while self.peek_kind() != Some(TokenKind::RBrace) && !self.at_end() {
-            let item = self.parse_surface_item()?;
+            let Some(item) = self.parse_surface_item(widget) else {
+                if let Some(site) = &mut self.property_site {
+                    site.hide_shadowed_widget(|name, start| {
+                        items
+                            .iter()
+                            .take_while(|item| item.span.start < start)
+                            .any(|item| match &item.node {
+                                SurfaceItem::Derived(declaration) => declaration.name == name,
+                                SurfaceItem::Vessel(declaration) => declaration.name == name,
+                                _ => false,
+                            })
+                    });
+                }
+                return None;
+            };
             items.push(item);
+        }
+        if self.probe_properties && self.at_end() {
+            self.property_site = Some(PropertySite::Body {
+                widget: widget.map(|(name, start)| (name.to_owned(), start)),
+            });
+            return None;
         }
         self.expect(TokenKind::RBrace)?;
 
@@ -1019,13 +1082,13 @@ impl Parser {
         })
     }
 
-    fn parse_surface_item(&mut self) -> Option<Spanned<SurfaceItem>> {
+    fn parse_surface_item(&mut self, widget: Option<(&str, u32)>) -> Option<Spanned<SurfaceItem>> {
         let start = self.current_span().start;
         let node = match self.peek_kind() {
             Some(TokenKind::Derived) => self.parse_derived_decl().map(SurfaceItem::Derived),
             Some(TokenKind::Vessel) => self.parse_vessel_decl().map(SurfaceItem::Vessel),
-            Some(TokenKind::Ambient) => self.parse_ambient_stmt().map(SurfaceItem::Ambient),
-            Some(TokenKind::When) => self.parse_when_block().map(SurfaceItem::When),
+            Some(TokenKind::Ambient) => self.parse_ambient_stmt(widget).map(SurfaceItem::Ambient),
+            Some(TokenKind::When) => self.parse_when_block(widget).map(SurfaceItem::When),
             Some(TokenKind::Ident) => {
                 let name = self.expect_ident()?;
                 if matches!(self.peek_kind(), Some(TokenKind::Dot | TokenKind::Colon)) {
@@ -1515,7 +1578,7 @@ impl Parser {
         })
     }
 
-    fn parse_ambient_stmt(&mut self) -> Option<AmbientStmt> {
+    fn parse_ambient_stmt(&mut self, widget: Option<(&str, u32)>) -> Option<AmbientStmt> {
         let node_start = self.current_span().start;
         self.expect(TokenKind::Ambient)?;
         let name = self.expect_ident()?;
@@ -1523,7 +1586,7 @@ impl Parser {
         let ty = self.parse_type()?;
         self.expect(TokenKind::Assign)?;
         let value = self.parse_head()?;
-        let body = self.parse_surface_body()?;
+        let body = self.parse_surface_body(widget)?;
 
         Some(AmbientStmt {
             name,
@@ -1534,11 +1597,11 @@ impl Parser {
         })
     }
 
-    fn parse_when_block(&mut self) -> Option<WhenBlock> {
+    fn parse_when_block(&mut self, widget: Option<(&str, u32)>) -> Option<WhenBlock> {
         let node_start = self.current_span().start;
         self.expect(TokenKind::When)?;
         let condition = self.parse_head()?;
-        let body = self.parse_surface_body()?;
+        let body = self.parse_surface_body(widget)?;
 
         Some(WhenBlock {
             condition,
@@ -1550,7 +1613,26 @@ impl Parser {
     fn parse_element_expr(&mut self, node_start: u32, name: String) -> Option<ElementExpr> {
         let mut args = Vec::new();
         if self.eat(TokenKind::LParen) {
-            while !self.at_end() && self.peek_kind() != Some(TokenKind::RParen) {
+            while self.peek_kind() != Some(TokenKind::RParen) {
+                if self.at_end() {
+                    if self.probe_properties {
+                        self.property_site = Some(PropertySite::Arguments {
+                            widget: Some((name, node_start)),
+                            named: args
+                                .iter()
+                                .filter_map(|arg| match arg {
+                                    Expr::NamedArgument(name, _) => Some(name.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
+                            positional: args
+                                .iter()
+                                .any(|arg| !matches!(arg, Expr::NamedArgument(..))),
+                        });
+                        return None;
+                    }
+                    break;
+                }
                 if self.peek_kind() == Some(TokenKind::Ident)
                     && self
                         .tokens
@@ -1584,7 +1666,7 @@ impl Parser {
         };
 
         let body = if self.peek_kind() == Some(TokenKind::LBrace) {
-            Some(self.parse_surface_body()?)
+            Some(self.parse_surface_body(Some((&name, node_start)))?)
         } else {
             None
         };

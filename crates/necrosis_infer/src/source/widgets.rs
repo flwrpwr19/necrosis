@@ -46,16 +46,16 @@ const INPUT: &[(&str, Ty)] = &[
 ];
 
 #[derive(Clone, Copy)]
-pub(super) struct Widget {
-    pub(super) name: &'static str,
+pub(super) struct Widget<'a> {
+    pub(super) name: &'a str,
     properties: &'static [(&'static str, Ty)],
     required: Option<&'static str>,
     event: Option<(&'static str, &'static [Ty])>,
     children: bool,
 }
 
-impl Widget {
-    fn builtin(name: &'static str) -> Option<Self> {
+impl<'a> Widget<'a> {
+    fn builtin(name: &'a str) -> Option<Self> {
         let mut widget = Self {
             name,
             properties: &[],
@@ -110,8 +110,42 @@ impl Widget {
     }
 }
 
+fn style_properties(
+    widget: Option<Widget<'_>>,
+) -> impl Iterator<Item = &'static (&'static str, Ty)> + Clone {
+    STYLE
+        .iter()
+        .chain(widget.map_or(&[][..], |widget| widget.properties))
+}
+
+/// Properties accepted by the checker in a surface body or widget constructor.
+#[must_use]
+pub fn widget_properties(
+    name: Option<&str>,
+    constructor: bool,
+    positional: bool,
+) -> Vec<(&'static str, Ty)> {
+    let widget = name.and_then(Widget::builtin);
+    if constructor && widget.is_none() {
+        return Vec::new();
+    }
+    let required = widget.and_then(|widget| widget.required);
+    let event = widget.and_then(|widget| widget.event);
+    let mut properties: Vec<_> = style_properties(widget).cloned().collect();
+    if let Some(name) = required.filter(|_| constructor && !positional) {
+        properties.push((name, Ty::Str));
+    }
+    if let Some((name, params)) = event {
+        properties.push((name, Ty::Function(params.to_vec(), Box::new(Ty::Void))));
+    }
+    if constructor && positional {
+        properties.retain(|&(name, _)| Some(name) != required);
+    }
+    properties
+}
+
 impl Checker<'_> {
-    pub(super) fn widget(&mut self, element: &ElementExpr, span: Span) -> Option<Widget> {
+    pub(super) fn widget(&mut self, element: &ElementExpr, span: Span) -> Option<Widget<'static>> {
         let target = self.target(std::slice::from_ref(&element.name), span);
         if let Some(Target::Symbol(id)) = target {
             if self.surface_parameters.contains_key(&id.0) {
@@ -177,7 +211,7 @@ impl Checker<'_> {
 
     pub(super) fn widget_property(
         &mut self,
-        widget: Option<Widget>,
+        widget: Option<Widget<'_>>,
         name: &str,
         value: &Expr,
         span: Span,
@@ -193,9 +227,7 @@ impl Checker<'_> {
             self.check_pair(Some(&expected), actual.as_ref(), span, None);
             return;
         }
-        let properties = STYLE
-            .iter()
-            .chain(widget.into_iter().flat_map(|widget| widget.properties));
+        let properties = style_properties(widget);
         if let Some((_, expected)) = properties.clone().find(|(property, _)| *property == name) {
             let actual = self.expr(value, span, None);
             self.check_pair(Some(expected), actual.as_ref(), span, None);

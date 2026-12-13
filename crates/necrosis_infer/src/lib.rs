@@ -11,5 +11,6 @@ pub use types::{Ty, Var};
 mod source;
 
 pub use source::{
-    infer, BindingTypes, Inferred, MethodReceiver, PulseDependency, PulseProjection, TextStyle,
+    infer, widget_properties, BindingTypes, Inferred, MethodReceiver, PulseDependency,
+    PulseProjection, TextStyle,
 };

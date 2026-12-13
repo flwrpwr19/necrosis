@@ -887,3 +887,183 @@ fn rename_declines_names_used_inside_interpolation() {
         "{replies:?}"
     );
 }
+
+fn complete(id: i32, uri: &str, line: usize, prefix: &str) -> Value {
+    request(
+        id,
+        "textDocument/completion",
+        &json!({
+            "textDocument":{"uri":uri},
+            "position":{"line":line,"character":prefix.encode_utf16().count()}
+        }),
+    )
+}
+
+#[test]
+fn completion_uses_widget_properties_in_unfinished_surfaces() {
+    let body = r#"surface Panel { Column { Text("🧫") Input { when true { disa"#;
+    let args = "surface Panel { Input(label: \"x\", on_";
+    let wrong_widget = "surface Panel { Text(\"x\") { disa";
+    let already_used = "surface Panel { Input(disabled: true, disa";
+    let in_comment = "surface Panel { Input { /* disa */";
+    let in_value = "surface Panel { Input { width: pad";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, body),
+        complete(2, URI, 0, body),
+        open(URI, args),
+        complete(3, URI, 0, args),
+        open(URI, wrong_widget),
+        complete(4, URI, 0, wrong_widget),
+        open(URI, already_used),
+        complete(5, URI, 0, already_used),
+        open(URI, in_comment),
+        complete(6, URI, 0, in_comment.trim_end_matches(" */")),
+        open(URI, in_value),
+        complete(7, URI, 0, in_value),
+        request(8, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["result"]["capabilities"]["completionProvider"]["triggerCharacters"],
+        json!(["."])
+    );
+    let disabled = &response(&replies, 2)["result"][0];
+    assert_eq!(disabled["label"], "disabled");
+    assert_eq!(disabled["detail"], "bool");
+    assert_eq!(disabled["textEdit"]["newText"], "disabled: ");
+    assert_eq!(
+        disabled["textEdit"]["range"]["start"]["character"],
+        body.encode_utf16().count() - 4,
+    );
+    let event = &response(&replies, 3)["result"];
+    assert_eq!(event.as_array().unwrap().len(), 1);
+    assert_eq!(event[0]["label"], "on_change");
+    for id in 4..=7 {
+        assert_eq!(response(&replies, id)["result"], json!([]), "id {id}");
+    }
+}
+
+#[test]
+fn completion_follows_widget_aliases_and_keeps_an_existing_colon() {
+    let import = "graft std::ui::Input as Field;";
+    let before = "surface Panel { Field(dis";
+    let source = format!("{import}\n{before}zzz: true) }}");
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, &source),
+        complete(2, URI, 1, before),
+        request(3, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    let items = response(&replies, 2)["result"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["label"], "disabled");
+    assert_eq!(items[0]["textEdit"]["newText"], "disabled");
+    assert_eq!(
+        items[0]["textEdit"]["range"]["end"]["character"],
+        before.len() + 3,
+    );
+}
+
+#[test]
+fn completion_uses_visible_tokens_and_replaces_the_partial_path() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("Necrosis.toml"), "[project]\nname = 'sample'\n").unwrap();
+    std::fs::write(
+        root.join("src/theme.nc"),
+        "expose token pigment.accent: color = #FFFFFF;\n\
+         expose token pigment.shared: color = #333333;\n\
+         token pigment.hidden: color = #000000;",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/extra.nc"),
+        "expose token pigment.shared: color = #444444;",
+    )
+    .unwrap();
+    let main = format!("file://{}/src/main.nc", root.display());
+    let prefix = "surface Panel { Text(\"🧫\") { color: token.pigment.ac";
+    let src = format!(
+        "graft theme;\ngraft theme as alias;\ngraft extra;\n\
+         token pigment.active: color = #222222;\n{prefix}czzz; }} }}"
+    );
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(&main, &src),
+        complete(2, &main, 4, prefix),
+        complete(3, &main, 4, prefix.trim_end_matches("ac")),
+        request(4, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    let matches = response(&replies, 2)["result"].as_array().unwrap();
+    let names: Vec<_> = matches.iter().map(|item| &item["label"]).collect();
+    assert_eq!(
+        names,
+        [
+            &json!("token.pigment.accent"),
+            &json!("token.pigment.active")
+        ]
+    );
+    assert_eq!(matches[0]["textEdit"]["newText"], "token.pigment.accent");
+    assert_eq!(
+        matches[0]["textEdit"]["range"]["end"]["character"],
+        prefix.encode_utf16().count() + 4,
+    );
+    let all = response(&replies, 3)["result"].as_array().unwrap();
+    assert!(all.iter().all(|item| {
+        let label = item["label"].as_str().unwrap();
+        !label.ends_with(".shared") && !label.ends_with(".hidden")
+    }));
+}
+
+#[test]
+fn completion_respects_surface_bindings_and_token_spacing_during_recovery() {
+    let parameter = "surface Panel(Input: int) { Input(dis";
+    let vessel = "surface Panel { vessel Input: int = 0; when true { Input { dis";
+    let token = "surface Panel { color: token . pigment . ac";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, parameter),
+        complete(2, URI, 0, parameter),
+        open(URI, vessel),
+        complete(3, URI, 0, vessel),
+        open(
+            URI,
+            &format!("token pigment.accent: color = #FFFFFF;\n{token}"),
+        ),
+        complete(4, URI, 1, token),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    for id in 2..=3 {
+        assert_eq!(response(&replies, id)["result"], json!([]), "id {id}");
+    }
+    assert_eq!(
+        response(&replies, 4)["result"][0]["textEdit"]["newText"],
+        "token.pigment.accent",
+    );
+}
+
+#[test]
+fn completion_does_not_replace_an_operand_repeat_an_argument_or_split_a_comment() {
+    let argument = "surface Panel { Input(dis";
+    let operand = "surface Panel(width: str) { Text(wi";
+    let comment = "surface Panel { Input { /";
+    let replies = exchange(&[
+        request(1, "initialize", &json!({"capabilities":{}})),
+        open(URI, &format!("{argument}, disabled: true) }}")),
+        complete(2, URI, 0, argument),
+        open(URI, &format!(r#"{operand}dth ++ "!") }}"#)),
+        complete(3, URI, 0, operand),
+        open(URI, &format!("{comment}* comment */ }} }}")),
+        complete(4, URI, 0, comment),
+        request(5, "shutdown", &Value::Null),
+        notification("exit", &Value::Null),
+    ]);
+    for id in 2..=4 {
+        assert_eq!(response(&replies, id)["result"], json!([]), "id {id}");
+    }
+}

@@ -84,6 +84,7 @@ pub struct Resolved {
     pub(crate) enum_members: BTreeMap<usize, BTreeMap<String, usize>>,
     pub(crate) bundled_std: BTreeMap<String, FileId>,
     pub visibility: BTreeMap<u32, BTreeMap<String, Target>>,
+    pub(crate) imports: BTreeMap<u32, Vec<(String, Target)>>,
 }
 
 impl Resolved {
@@ -96,6 +97,34 @@ impl Resolved {
     pub fn exports(&self, file: FileId) -> &BTreeMap<String, Target> {
         static EMPTY: BTreeMap<String, Target> = BTreeMap::new();
         self.visibility.get(&file.0).unwrap_or(&EMPTY)
+    }
+
+    /// Resolve a widget name in the editor, using its reference when the
+    /// surface parsed successfully and the tome bindings during recovery.
+    #[must_use]
+    pub fn widget_name(&self, file: FileId, start: u32, name: &str) -> Option<&'static str> {
+        let reference = self.references.iter().find(|reference| {
+            reference.span.file == file && reference.span.start == start && reference.path == [name]
+        });
+        let target = if let Some(reference) = reference {
+            reference.target
+        } else {
+            if self.definitions.iter().any(|definition| {
+                definition.kind.is_some() && definition.span.file == file && definition.name == name
+            }) {
+                return None;
+            }
+            self.imports
+                .get(&file.0)
+                .into_iter()
+                .flatten()
+                .find_map(|(alias, target)| (alias == name).then_some(*target))
+                .or_else(|| builtin_member("ui", name))?
+        };
+        match target {
+            Target::Builtin(name) if builtin_member("ui", name).is_some() => Some(name),
+            _ => None,
+        }
     }
 
     pub(crate) fn define(&mut self, name: &str, span: Span, kind: Option<SymbolKind>) -> Target {
@@ -291,16 +320,20 @@ fn insert(
     name: &str,
     binding: Binding,
     result: &mut Resolved,
-) {
+) -> bool {
     match table.entry(name.into()) {
-        std::collections::btree_map::Entry::Occupied(previous) => result.lesion(
-            "E105",
-            binding.span,
-            format!("duplicate declaration of `{name}`"),
-            vec![previous.get().span],
-        ),
+        std::collections::btree_map::Entry::Occupied(previous) => {
+            result.lesion(
+                "E105",
+                binding.span,
+                format!("duplicate declaration of `{name}`"),
+                vec![previous.get().span],
+            );
+            false
+        }
         std::collections::btree_map::Entry::Vacant(slot) => {
             slot.insert(binding);
+            true
         }
     }
 }
@@ -368,7 +401,7 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
                     });
                     let name = import.alias.as_ref().or_else(|| import.path.last());
                     if let Some(name) = name {
-                        insert(
+                        if insert(
                             tables.entry(current).or_default(),
                             name,
                             Binding {
@@ -377,7 +410,13 @@ fn bind_imports(edges: &BTreeMap<u32, Vec<Edge<'_>>>, tables: &mut Tables, resul
                                 exported: import.reexported,
                             },
                             result,
-                        );
+                        ) {
+                            result
+                                .imports
+                                .entry(current)
+                                .or_default()
+                                .push((name.clone(), target));
+                        }
                     }
                 }
                 Err(private) => {
@@ -547,6 +586,9 @@ pub(crate) fn resolve(db: &mut Database, modules: &[Module]) -> Resolved {
     register_enums(&tables, &mut result);
     let edges = module_edges(&accepted, &paths, &graph);
     bind_imports(&edges, &mut tables, &mut result);
+    for imports in result.imports.values_mut() {
+        imports.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    }
     result.visibility = tables
         .iter()
         .map(|(&file, table)| {

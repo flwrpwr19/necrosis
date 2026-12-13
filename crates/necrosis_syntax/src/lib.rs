@@ -13,6 +13,6 @@ mod token;
 
 pub use ast::*;
 pub use lexer::{lex, render_tokens, LexResult};
-pub use parser::{parse_tome, ParseResult};
+pub use parser::{parse_tome, property_site, ParseResult, PropertySite};
 pub use templates::{format_fragments, interpolation_paths, text_template, TextTemplate};
 pub use token::{Token, TokenKind};

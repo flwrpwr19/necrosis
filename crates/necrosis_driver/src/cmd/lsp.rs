@@ -1,3 +1,4 @@
+mod completion;
 mod hover;
 mod navigation;
 mod rename;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use necrosis_diags::{FileId, Lesion, Severity, SourceMap, Span};
 use necrosis_infer::BindingTypes;
-use necrosis_lsp::{Analysis, Buffer, Diagnostics, Hover, Location, RenameFile};
+use necrosis_lsp::{Analysis, Buffer, Completion, Diagnostics, Hover, Location, RenameFile};
 use necrosis_resolve::{query::Database, Module};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -247,6 +248,13 @@ impl Analysis for Workspace {
             .filter_map(|span| project.location(span))
             .collect()
     }
+    fn complete(&mut self, uri: &str, offset: u32) -> Vec<Completion> {
+        let Some((project, file)) = self.open_project(uri) else {
+            return Vec::new();
+        };
+        completion::complete(project, file, offset)
+    }
+
     fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span> {
         let context = Context::classify(uri, local_path(uri).as_deref());
         let (project, file) = self.open_project(uri)?;

@@ -45,6 +45,15 @@ pub struct Hover<'a> {
     pub contents: String,
 }
 
+/// An editor completion with an explicit replacement range.
+pub struct Completion {
+    pub span: Span,
+    pub label: String,
+    pub replacement: String,
+    pub kind: u32,
+    pub detail: String,
+}
+
 /// Proposed replacements in a single editor document.
 pub struct RenameFile {
     pub uri: String,
@@ -63,6 +72,7 @@ pub trait Analysis {
         offset: u32,
         include_declaration: bool,
     ) -> Vec<Location<'_>>;
+    fn complete(&mut self, uri: &str, offset: u32) -> Vec<Completion>;
     fn prepare_rename(&mut self, uri: &str, offset: u32) -> Option<Span>;
     /// Calculate and validate rename edits against the current open buffers.
     /// # Errors
@@ -170,6 +180,7 @@ impl<F: Analysis> Server<F> {
                         "definitionProvider":true,
                         "hoverProvider":true,
                         "referencesProvider":true,
+                        "completionProvider":{"triggerCharacters":["."]},
                         "renameProvider":{"prepareProvider":true},
                         "documentFormattingProvider":true
                     }
@@ -196,6 +207,7 @@ impl<F: Analysis> Server<F> {
                 "textDocument/definition"
                 | "textDocument/hover"
                 | "textDocument/references"
+                | "textDocument/completion"
                 | "textDocument/prepareRename"
                 | "textDocument/rename",
             ) => {
@@ -259,6 +271,23 @@ impl<F: Analysis> Server<F> {
     }
 
     fn position_query(&mut self, method: &str, uri: &str, offset: u32) -> Value {
+        if method == "textDocument/completion" {
+            let items = self.analysis.complete(uri, offset);
+            let Some(doc) = self.documents.get(uri) else {
+                return Value::Null;
+            };
+            let items: Vec<_> = items
+                .into_iter()
+                .filter_map(|item| {
+                    let range = location_range(&doc.text, item.span)?;
+                    Some(json!({
+                        "label":item.label,"kind":item.kind,"detail":item.detail,
+                        "textEdit":{"range":range,"newText":item.replacement}
+                    }))
+                })
+                .collect();
+            return json!(items);
+        }
         let result = if method == "textDocument/hover" {
             self.analysis.hover(uri, offset).and_then(|hover| {
                 let range = location_range(hover.text, hover.span)?;
