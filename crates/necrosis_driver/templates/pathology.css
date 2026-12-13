@@ -1,0 +1,43 @@
+@font-face {
+    font-family: Pixelify;
+    src: url("pixelify-sans.woff2") format("woff2");
+    font-display: swap;
+}
+:root {
+    color-scheme: dark;
+    background: #100e16;
+    color: #f0eaf4;
+    font: 1rem/1.6 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { max-width: 68rem; margin: auto; padding: 0 clamp(1rem, 5vw, 4rem) 5rem; }
+header {
+    display: flex; align-items: center; gap: 1rem;
+    padding-block: 1.25rem; border-bottom: 1px solid #493c52;
+}
+.brand { display: flex; align-items: center; gap: .6rem; font: 1.5rem Pixelify, monospace; }
+.brand::before {
+    content: ""; width: 2rem; height: 2rem;
+    background: url("specimen.png") center/contain no-repeat; image-rendering: pixelated;
+}
+header nav { margin-inline-start: auto; }
+h1 { margin: clamp(2rem, 6vw, 4rem) 0 1.5rem; font: clamp(2.3rem, 7vw, 4.75rem)/1.1 Pixelify, monospace; overflow-wrap: anywhere; }
+h2, code { font-family: ui-monospace, monospace; }
+h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+section { padding: 1.25rem 0; border-top: 1px solid #493c52; scroll-margin-block: 1rem; }
+section:target h2 { color: #d5ef72; }
+a { color: #d5ef72; text-underline-offset: .23em; }
+a:focus-visible, pre:focus-visible { outline: 2px solid #d5ef72; outline-offset: 3px; }
+.tomes section { display: grid; grid-template-columns: minmax(12rem, 1fr) 2fr; gap: .5rem 2rem; }
+ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; }
+li a { color: #e1cfe9; font-family: ui-monospace, monospace; }
+pre { overflow: auto; padding: 1rem; background: #201927; border-inline-start: 3px solid #766084; }
+.docs { max-width: 70ch; white-space: pre-wrap; }
+iframe { width: 100%; min-height: 10rem; background: white; border: 1px solid #64576c; }
+@media (max-width: 42rem) { .tomes section { grid-template-columns: 1fr; } }
+@media print {
+    :root { color-scheme: light; background: white; color: black; }
+    header nav, iframe { display: none; }
+    a, li a { color: inherit; }
+    pre { white-space: pre-wrap; background: transparent; }
+}

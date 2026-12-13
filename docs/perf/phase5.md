@@ -234,3 +234,9 @@ cargo build --locked --release -p necrosis_driver --features native-preview
 python3 scripts/phase5-perf.py
 python3 scripts/phase5-perf.py --report /tmp/necrosis-phase5.json --check-native
 ```
+
+## Reference hardware CI
+
+The **Native reference hardware** workflow runs on the `necrosis-reference-air` macOS ARM64 runner. It builds the checked-out commit, measures the native workloads with an active display, and evaluates the matching physical input capture. The job fails when a measurement misses its budget or the capture is missing. Each run archives the commit, machine model, chip, OS version, raw frame pairs and reports.
+
+On that runner, `NECROSIS_REFERENCE_CAPTURES` points to a directory outside the checkout. Store the CSV and its capture rate as `<commit>/input-to-pixels.csv` and `<commit>/camera-fps.txt`. The [capture guide](input-to-pixels.md) describes the observations behind each row. Dispatch this workflow on `main` from the graphical login session’s runner. A future release workflow can call it as a prerequisite. The manual VoiceOver pass is tracked separately.

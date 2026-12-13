@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,15 @@ try {
   cpSync(join(scratch, 'target/web/index.html'), join(target, 'counter.html'));
   const staged = mkdtempSync(join(target, 'reference-'));
   try {
-    cpSync(join(scratch, 'target/doc'), staged, { recursive: true });
+    // Pathology publishes each local rebuild in a fresh generation. Export
+    // those assets at a stable URL so directory names survive site rebuilds.
+    const docs = join(scratch, 'target/doc');
+    const index = readFileSync(join(docs, 'index.html'), 'utf8');
+    const marker = /^<!--necrosis-doc (pages-[a-zA-Z0-9]{6})-->/.exec(index);
+    if (!marker) throw new Error('Missing published documentation generation');
+    cpSync(join(docs, marker[1]), join(staged, 'pages'), { recursive: true });
+    const publicIndex = index.slice(marker[0].length).replaceAll(`href='${marker[1]}/`, "href='pages/");
+    writeFileSync(join(staged, 'index.html'), publicIndex);
     rmSync(join(target, 'std'), { recursive: true, force: true });
     renameSync(staged, join(target, 'std'));
   } finally {

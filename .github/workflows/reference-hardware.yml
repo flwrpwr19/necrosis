@@ -1,0 +1,71 @@
+name: Native reference hardware
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-reference-display
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require a main branch candidate
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  qualify:
+    needs: candidate
+    runs-on: [self-hosted, macOS, ARM64, necrosis-reference-air]
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Identify the reference machine
+        run: |
+          python3 - <<'PY'
+          import json, os, platform, subprocess
+          from pathlib import Path
+          hardware = json.loads(subprocess.check_output(["system_profiler", "-json", "SPHardwareDataType"]))["SPHardwareDataType"][0]
+          model = hardware["machine_name"]
+          if model != "MacBook Air" or platform.machine() != "arm64":
+              raise SystemExit("Reference measurements require an Apple Silicon MacBook Air")
+          folder = Path("target/reference-evidence") / os.environ["GITHUB_RUN_ID"] / os.environ["GITHUB_RUN_ATTEMPT"]
+          folder.mkdir(parents=True)
+          (folder / "host.json").write_text(json.dumps(dict(commit=os.environ["GITHUB_SHA"], model=model, chip=hardware["chip_type"], macos=platform.mac_ver()[0]), indent=2))
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"EVIDENCE={folder}", file=env)
+          PY
+
+      - name: Build the release workloads
+        run: |
+          cargo build --locked --release -p necrosis_driver --features native-preview
+          cargo build --locked --release -p necrosis_ui_gpu --features window --example window --example native_cadence --example pulse_storm
+
+      - name: Check counter cadence, frame time and cold process startup
+        id: budgets
+        run: python3 scripts/phase5-perf.py --check-native --report "$EVIDENCE/native.json"
+
+      - name: Check physical input-to-pixels capture
+        if: always() && !cancelled() && (steps.budgets.outcome == 'success' || steps.budgets.outcome == 'failure')
+        run: |
+          capture="${NECROSIS_REFERENCE_CAPTURES:?Set the reference capture directory on the runner}/$GITHUB_SHA"
+          cp "$capture/input-to-pixels.csv" "$EVIDENCE/input-to-pixels.csv"
+          cp "$capture/camera-fps.txt" "$EVIDENCE/camera-fps.txt"
+          python3 scripts/physical-latency.py "$EVIDENCE/input-to-pixels.csv" --fps "$(cat "$EVIDENCE/camera-fps.txt")" --report "$EVIDENCE/input-to-pixels.json" --check
+
+      - name: Preserve measurements
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-reference-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error

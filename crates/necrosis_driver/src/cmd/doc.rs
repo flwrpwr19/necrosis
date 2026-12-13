@@ -52,6 +52,7 @@ pub(crate) fn generate(path: &Path, color: bool) -> io::Result<Option<PathBuf>> 
         .prefix("pages-")
         .tempdir_in(&folder)?;
     let name = generation.path().file_name().unwrap().to_string_lossy();
+    write_assets(generation.path())?;
     let index = render(
         &analysis,
         &sources,
@@ -110,14 +111,16 @@ fn render(
 ) -> io::Result<String> {
     let plans = necrosis_react::lower(&analysis.resolved, &analysis.inferred)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "surface lowering failed"))?;
-    let mut index = format!("<!--necrosis-doc {generation}-->{}", page("Pathology"));
+    let mut index = format!(
+        "<!--necrosis-doc {generation}-->{}",
+        page("Pathology", Some(generation))
+    );
     for (file, parsed) in &analysis.resolved.tomes {
         let tome = &names[file.0 as usize];
         let source = sources.text(*file);
         let tokens = lex(*file, source).tokens;
         let filename = format!("tome-{}.html", file.0);
-        let mut reference = page(tome);
-        reference.push_str("<nav><a href='../index.html'>All tomes</a></nav>");
+        let mut reference = page(tome, None);
         let _ = write!(
             index,
             "<section><h2><a href='{generation}/{filename}'>{}</a></h2><ul>",
@@ -154,7 +157,11 @@ fn render(
                 _ => item.span.end,
             };
             let signature = source[id as usize..end as usize].trim_end();
-            let _ = write!(reference, "<pre><code>{}</code></pre>", escape(signature));
+            let _ = write!(
+                reference,
+                "<pre tabindex='0'><code>{}</code></pre>",
+                escape(signature)
+            );
             if !docs.is_empty() {
                 let _ = write!(reference, "<p class='docs'>{}</p>", escape(&docs));
             }
@@ -226,9 +233,46 @@ fn doc_comments(source: &str, tokens: &[Token], start: u32) -> String {
     lines.join("\n")
 }
 
-fn page(title: &str) -> String {
+fn write_assets(folder: &Path) -> io::Result<()> {
+    for (name, bytes) in [
+        (
+            "pathology.css",
+            include_bytes!("../../templates/pathology.css").as_slice(),
+        ),
+        (
+            "specimen.png",
+            include_bytes!("../../../../website/assets/necrosis-specimen.png").as_slice(),
+        ),
+        (
+            "pixelify-sans.woff2",
+            include_bytes!("../../../../website/assets/pixelify-sans.woff2").as_slice(),
+        ),
+        (
+            "pixelify-license.txt",
+            include_bytes!("../../../../website/assets/pixelify-license.txt").as_slice(),
+        ),
+    ] {
+        let path = folder.join(name);
+        fs::write(&path, bytes).map_err(|e| at_path(&path, &e))?;
+    }
+    Ok(())
+}
+
+fn page(title: &str, generation: Option<&str>) -> String {
     let title = escape(title);
-    format!("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>{title}</title><style>body{{font:1rem/1.5 system-ui;margin:2rem auto;max-width:64rem;padding:0 1rem}}pre{{overflow:auto;padding:1rem;background:#f4f3ef}}section{{border-top:1px solid #ccc;margin-top:2rem}}.docs{{white-space:pre-wrap}}iframe{{width:100%;min-height:8rem;box-sizing:border-box;border:1px solid #bbb}}</style><main><h1>{title}</h1>")
+    let stylesheet = generation.map_or_else(
+        || "pathology.css".into(),
+        |dir| format!("{dir}/pathology.css"),
+    );
+    let (class, nav) = if generation.is_some() {
+        ("tomes", "")
+    } else {
+        (
+            "reference",
+            "<nav><a href='../index.html'>All tomes</a></nav>",
+        )
+    };
+    format!("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>{title} · Necrosis</title><link rel='stylesheet' href='{stylesheet}'><header><span class='brand'>Necrosis</span>{nav}</header><main class='{class}'><h1>{title}</h1>")
 }
 
 fn escape(text: &str) -> String {

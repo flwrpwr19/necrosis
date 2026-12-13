@@ -22,7 +22,9 @@ fn read_pages(root: &Path) -> String {
         .unwrap();
     fs::read_dir(assets)
         .unwrap()
-        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "html"))
+        .map(|path| fs::read_to_string(path).unwrap())
         .collect()
 }
 
