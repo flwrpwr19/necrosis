@@ -14,14 +14,16 @@ try {
   const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], { cwd: repo }));
   const cli = join(metadata.target_directory, 'debug/necrosis');
   const run = (...args) => execFileSync(cli, args, { cwd: scratch, stdio: 'inherit' });
-  for (const name of ['book-counter.nc', 'book-cultures.nc']) {
+  for (const name of ['book-counter.nc', 'book-capacity.nc', 'book-cultures.nc']) {
     cpSync(join(site, 'src/examples', name), join(scratch, name));
   }
   run('test', 'book-cultures.nc');
-  run('build', '--web', 'book-counter.nc');
   run('doc', 'std');
   mkdirSync(target, { recursive: true });
-  cpSync(join(scratch, 'target/web/index.html'), join(target, 'counter.html'));
+  for (const name of ['counter', 'capacity']) {
+    run('build', '--web', `book-${name}.nc`);
+    cpSync(join(scratch, 'target/web/index.html'), join(target, `${name}.html`));
+  }
   const staged = mkdtempSync(join(target, 'reference-'));
   try {
     // Pathology publishes each local rebuild in a fresh generation. Export

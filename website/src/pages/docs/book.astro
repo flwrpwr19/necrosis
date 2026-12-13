@@ -2,6 +2,7 @@
 import Site from '../../layouts/Site.astro';
 import Sample from '../../components/Sample.astro';
 import language from '../../examples/book-cultures.nc?raw';
+import capacity from '../../examples/book-capacity.nc?raw';
 import counter from '../../examples/book-counter.nc?raw';
 import { sitePath } from '../../lib/paths';
 ---
@@ -18,6 +19,11 @@ import { sitePath } from '../../lib/paths';
     <iframe title="Interactive sample counter" src={sitePath('book/counter.html')} loading="lazy" sandbox="allow-scripts"></iframe>
     <Sample name="book-counter.nc" source={counter} />
     <p>Run <code>necrosis preview --web book-counter.nc</code> to try your own edits. Use <code>necrosis build --web book-counter.nc</code> to save the page in <code>target/web/index.html</code>.</p>
+    <h2>Derive a value from a pulse</h2>
+    <p>The tray holds three samples. Both the slot count and the Add button read from the same pulse. Try filling the tray, then emptying it.</p>
+    <iframe class="capacity" title="Interactive specimen tray" src={sitePath('book/capacity.html')} loading="lazy" sandbox="allow-scripts"></iframe>
+    <p><code>derived remaining</code> calculates how many slots are open. When <code>full</code> becomes true, the button disables and the full-tray message appears. Emptying the tray writes zero to the pulse and updates all three readers.</p>
+    <details><summary>Read the tray source</summary><Sample name="book-capacity.nc" source={capacity} /></details>
     <h2>Explore the standard library</h2>
     <p>Use <code>graft</code> to import a tome or one of its exposed symbols. The <a href={sitePath('book/std/index.html')}>standard library reference</a> includes the declarations the compiler bundles. Generate a local copy with <code>necrosis doc std</code>.</p>
   </article>
@@ -25,4 +31,5 @@ import { sitePath } from '../../lib/paths';
 <style>
   article { max-width: 56rem; padding-block: 3rem; }
   iframe { width: 100%; min-height: 10rem; background: white; border: 0; }
+  .capacity { min-height: 24rem; }
 </style>

@@ -411,6 +411,30 @@ function verifyParityLabel() {
   `);
 }
 
+function verifyBookCapacity() {
+  const html = build("capacity.nc", readFileSync("website/src/examples/book-capacity.nc", "utf8"));
+  verifyPage(html, `
+    const check = setInterval(() => {
+      const [add, empty] = document.querySelectorAll("[data-nc-ready]");
+      if (!empty) return;
+      clearInterval(check);
+      const page = document.querySelector("main");
+      function matches(slots) {
+        return page.innerText.includes("Open slots: " + slots)
+          && page.innerText.includes("The tray is full.") === (slots === 0)
+          && add.disabled === (slots === 0) && empty.disabled === (slots === 3);
+      }
+      let valid = matches(3);
+      for (const slots of [2, 1, 0, 0]) {
+        add.click();
+        valid = matches(slots) && valid;
+      }
+      empty.click();
+      document.querySelector("#result").textContent = valid && matches(3) ? "PASS" : page.innerText;
+    }, 20);
+  `);
+}
+
 function verifyReactiveDisabled() {
   const html = build("disabled.nc", counter.replace(
     'Button("Increment", on_press: rite() { model.count = model.count + 1 })', `
@@ -790,6 +814,7 @@ try {
     buildLibrary();
     verifyIsland();
     verifyBookCounter();
+    verifyBookCapacity();
     verifyIndependentBoot();
     verifyCapturedScalar();
     verifyComputedText();
