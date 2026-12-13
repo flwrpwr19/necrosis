@@ -81,6 +81,19 @@ Text bindings support derived integers, Booleans, and live strings composed
 from literals, conditional expressions, and `fmt::format`. Supported Boolean
 expressions can also update `disabled` on buttons and inputs.
 
+Use the web document widgets to give text a semantic HTML element.
+`Heading` defaults to level 2 and accepts a static `level` from 1 to 6.
+`Paragraph` renders prose and `Link` requires visible text plus a static
+`href` with a relative path, fragment, or HTTP(S) URL.
+
+```necrosis
+surface Chapter {
+    Heading("Language tour", level: 1)
+    Paragraph("A pulse stores a value that a surface can observe.")
+    Link("Standard library", href: "./std/index.html")
+}
+```
+
 Reactive `when` blocks can show or hide child elements in place and toggle
 supported styles on the enclosing element. Hidden inputs retain their values.
 

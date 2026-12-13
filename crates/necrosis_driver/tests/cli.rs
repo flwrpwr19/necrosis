@@ -1577,6 +1577,66 @@ fn web_build_accepts_the_bundled_anatomy_surfaces() {
 }
 
 #[test]
+fn web_build_emits_semantic_prose_without_a_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("chapter.nc"),
+        r#"graft std::ui::Heading;
+        surface Chapter {
+            Heading("The book", level: 1)
+            Heading("First chapter")
+            Paragraph("Use <samples> & compare.")
+            Link("Standard library", href: "../std/index.html?q=one&v=two#types")
+            Link(text: "Home", href: "https://example.com/")
+        }"#,
+    )
+    .unwrap();
+    let output = run(dir.path(), &["build", "--web", "chapter.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    for expected in [
+        "<h1>The book</h1>",
+        "<h2>First chapter</h2>",
+        "<p>Use &lt;samples&gt; &amp; compare.</p>",
+        "<a href=\"../std/index.html?q=one&amp;v=two#types\">Standard library</a>",
+        "<a href=\"https://example.com/\">Home</a>",
+    ] {
+        assert!(html.contains(expected), "{html}");
+    }
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn web_build_rejects_invalid_document_elements() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, expected) in [
+        (
+            r#"Heading("Chapter", level: 7)"#,
+            "invalid static value for `level`",
+        ),
+        (r#"Link("Chapter")"#, "requires an href"),
+        (r##"Link(" ", href: "#chapter")"##, "requires nonempty text"),
+        (
+            r#"Link("Chapter", href: "javascript:alert(1)")"#,
+            "invalid static value for `href`",
+        ),
+        (
+            r#"Link("Chapter", href: "//example.com")"#,
+            "invalid static value for `href`",
+        ),
+    ] {
+        fs::write(
+            dir.path().join("chapter.nc"),
+            format!("surface Chapter {{ {source} }}"),
+        )
+        .unwrap();
+        let output = run(dir.path(), &["build", "--web", "chapter.nc"]);
+        assert!(!output.status.success(), "{source}");
+        assert!(stderr(&output).contains(expected), "{}", stderr(&output));
+    }
+}
+
+#[test]
 fn web_build_emits_typed_transitions_with_reduced_motion() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

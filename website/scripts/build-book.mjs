@@ -14,7 +14,7 @@ try {
   const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], { cwd: repo }));
   const cli = join(metadata.target_directory, 'debug/necrosis');
   const run = (...args) => execFileSync(cli, args, { cwd: scratch, stdio: 'inherit' });
-  for (const name of ['book-counter.nc', 'book-capacity.nc', 'book-cultures.nc']) {
+  for (const name of ['book-counter.nc', 'book-capacity.nc', 'book-cultures.nc', 'book-chapters.nc']) {
     cpSync(join(site, 'src/examples', name), join(scratch, name));
   }
   run('test', 'book-cultures.nc');
@@ -24,6 +24,19 @@ try {
     run('build', '--web', `book-${name}.nc`);
     cpSync(join(scratch, 'target/web/index.html'), join(target, `${name}.html`));
   }
+  const chapters = {};
+  for (const chapter of ['Borrow', 'Counter', 'Capacity', 'Reference']) {
+    run('build', '--web', '--surface', chapter, 'book-chapters.nc');
+    const page = readFileSync(join(scratch, 'target/web/index.html'), 'utf8');
+    const body = /<main>\s*([^]*?)\s*<\/main>/.exec(page)?.[1];
+    // These static fragments inherit the book's styles. Put interactive or
+    // styled surfaces in an iframe with their own generated page and runtime.
+    if (!body || / class=| data-nc-|<script\b/.test(body)) {
+      throw new Error(`Book chapter ${chapter} must compile to unstyled static markup`);
+    }
+    chapters[chapter] = body;
+  }
+  writeFileSync(join(site, 'target/book-chapters.json'), JSON.stringify(chapters));
   const staged = mkdtempSync(join(target, 'reference-'));
   try {
     // Pathology publishes each local rebuild in a fresh generation. Export

@@ -34,6 +34,8 @@ const GRID: &[(&str, Ty)] = &[
     ("rows", Ty::Int),
 ];
 const BUTTON: &[(&str, Ty)] = &[("disabled", Ty::Bool)];
+const HEADING: &[(&str, Ty)] = &[("level", Ty::Int)];
+const LINK: &[(&str, Ty)] = &[("href", Ty::Str)];
 const LIST: &[(&str, Ty)] = &[("ordered", Ty::Bool)];
 const DIALOG: &[(&str, Ty)] = &[("trigger", Ty::Str), ("dismiss", Ty::Str)];
 const INPUT: &[(&str, Ty)] = &[
@@ -62,8 +64,13 @@ impl Widget {
             children: false,
         };
         match name {
-            "Text" => {
+            "Text" | "Paragraph" | "Heading" | "Link" => {
                 widget.required = Some("text");
+                widget.properties = match name {
+                    "Heading" => HEADING,
+                    "Link" => LINK,
+                    _ => &[],
+                };
             }
             "Button" => {
                 widget.properties = BUTTON;
@@ -134,7 +141,7 @@ impl Checker<'_> {
             if let Some(name) = name {
                 if provided.insert(name) {
                     if widget.required == Some(name) {
-                        let actual = if widget.name == "Text" {
+                        let actual = if name == "text" {
                             self.text_argument(value, span)
                         } else {
                             self.expr(value, span, None)

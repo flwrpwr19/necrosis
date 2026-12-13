@@ -671,6 +671,18 @@ impl<'a> Renderer<'a> {
         {
             return Err(WebError::at(span, "a web Button requires a nonempty label"));
         }
+        if node.tag == "a" {
+            if !node.attrs.iter().any(|(name, _)| *name == "href") {
+                return Err(WebError::at(span, "a web Link requires an href"));
+            }
+            if node
+                .text
+                .as_deref()
+                .map_or(true, |text| text.trim().is_empty())
+            {
+                return Err(WebError::at(span, "a web Link requires nonempty text"));
+            }
+        }
         if node.tag == "dialog" {
             return node.dialog_controls(&format!("nc-dialog-{expansion}"), span);
         }
@@ -686,6 +698,9 @@ impl<'a> Renderer<'a> {
     ) -> Result<Node, WebError> {
         let mut node = match name {
             "Text" => Node::new("span"),
+            "Heading" => Node::new("h2"),
+            "Paragraph" => Node::new("p"),
+            "Link" => Node::new("a"),
             "Button" => {
                 let mut node = Node::new("button");
                 node.attrs.push(("type", Some("button".into())));
@@ -734,15 +749,16 @@ impl<'a> Renderer<'a> {
                 ))
             }
         };
+        let text_widget = matches!(name, "Text" | "Heading" | "Paragraph" | "Link");
         let mut computed = BTreeSet::new();
         for arg in args {
             let (key, value) = if let Expr::NamedArgument(name, value) = arg {
                 (name.as_str(), value.as_ref())
             } else {
-                (if name == "Text" { "text" } else { "label" }, arg)
+                (if text_widget { "text" } else { "label" }, arg)
             };
-            if (name == "Text" && key == "text") || (name == "Button" && key == "label") {
-                let text = if let (true, Expr::Str(template)) = (name == "Text", value) {
+            if (text_widget && key == "text") || (name == "Button" && key == "label") {
+                let text = if let (true, Expr::Str(template)) = (text_widget, value) {
                     let (text, origins) = self.live_template(template, scope, span, &mut node)?;
                     computed = origins;
                     text
@@ -931,14 +947,19 @@ impl<'a> Renderer<'a> {
                 span,
                 "event handlers require the web island runtime",
             )),
-            "disabled" | "value" | "placeholder" | "label" | "trigger" | "dismiss" | "ordered" => {
+            "disabled" | "value" | "placeholder" | "label" | "trigger" | "dismiss" | "ordered"
+            | "level" | "href" => {
                 if query.is_some() {
                     return Err(WebError::at(
                         span,
                         "responsive HTML attributes require the web runtime",
                     ));
                 }
-                let initial = evaluate(self.program, value, scope, span)?.snapshot();
+                let value_at_render = evaluate(self.program, value, scope, span)?;
+                let initial = match name {
+                    "level" | "href" => value_at_render,
+                    _ => value_at_render.snapshot(),
+                };
                 if name == "disabled" {
                     if let Some((bytes, inputs)) = node.disabled.take() {
                         self.computed_bytes -= bytes.len() + inputs.len();
@@ -972,6 +993,13 @@ impl<'a> Renderer<'a> {
                     }
                     ("dismiss", Value::String(value)) if !value.trim().is_empty() => {
                         node.attribute("dismiss", Some(value));
+                    }
+                    ("level", Value::Int(level @ 1..=6)) => {
+                        let index = usize::try_from(level - 1).expect("heading level is in range");
+                        node.tag = ["h1", "h2", "h3", "h4", "h5", "h6"][index];
+                    }
+                    ("href", Value::String(value)) if link_destination(&value) => {
+                        node.attribute("href", Some(value));
                     }
                     ("ordered", Value::Bool(value)) => {
                         node.tag = if value { "ol" } else { "ul" };
@@ -1072,4 +1100,17 @@ impl<'a> Renderer<'a> {
         }
         Ok(())
     }
+}
+
+fn link_destination(value: &str) -> bool {
+    if value.is_empty()
+        || value.starts_with("//")
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let first = value.split(['/', '?', '#']).next().unwrap_or_default();
+    !first.contains(':') || value.starts_with("https://") || value.starts_with("http://")
 }
