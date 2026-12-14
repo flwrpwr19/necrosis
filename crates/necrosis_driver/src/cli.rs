@@ -51,7 +51,7 @@ pub(crate) enum Command {
         #[command(flatten)]
         native: NativeArgs,
         /// Emit HTML and CSS, with WASM for supported interactive regions.
-        #[arg(long, conflicts_with_all = ["bin", "release"])]
+        #[arg(long, conflicts_with_all = ["bin", "release", "backend"])]
         web: bool,
         /// Select a zero-argument surface as the web entry point.
         #[arg(long, requires = "web")]
@@ -174,6 +174,12 @@ pub(crate) struct CultureArgs {
     pub(crate) junit: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum NativeBackend {
+    Cranelift,
+    Llvm,
+}
+
 #[derive(clap::Args)]
 pub(crate) struct NativeArgs {
     /// Select a binary target by name.
@@ -182,6 +188,9 @@ pub(crate) struct NativeArgs {
     /// Optimize native code with wrapping signed arithmetic.
     #[arg(long)]
     pub(crate) release: bool,
+    /// Select the native backend. LLVM uses Clang and requires --release.
+    #[arg(long, value_enum)]
+    pub(crate) backend: Option<NativeBackend>,
 }
 
 #[derive(Subcommand)]

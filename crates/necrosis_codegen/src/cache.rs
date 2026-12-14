@@ -8,7 +8,7 @@ use necrosis_diags::FileId;
 use necrosis_ir::{Callee, Function, InstructionKind, Program};
 use necrosis_resolve::SymbolId;
 
-use crate::{CodegenError, Options};
+use crate::{llvm, Backend, CodegenError, Options};
 
 pub(crate) use identities::canonicalize;
 
@@ -20,7 +20,10 @@ pub(crate) fn objects(
     mut compile: impl FnMut(FileId) -> Result<Vec<u8>, CodegenError>,
 ) -> Result<Vec<Vec<u8>>, CodegenError> {
     fs::create_dir_all(directory)?;
-    let configuration = format!("{} {entry:?} {options:?}", compiler_identity()?);
+    let mut configuration = format!("{} {entry:?} {options:?}", compiler_identity()?);
+    if options.backend == Backend::Llvm {
+        configuration.push_str(&llvm::identity()?);
+    }
     let mut tomes = BTreeMap::<u32, Vec<&Function>>::new();
     for function in &program.functions {
         tomes

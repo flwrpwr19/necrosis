@@ -1,6 +1,8 @@
 //! Native object emission and runtime linking for verified Necrosis MIR.
 
+mod abi;
 mod cache;
+mod llvm;
 mod native;
 
 use std::collections::BTreeSet;
@@ -10,7 +12,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use necrosis_diags::SourceMap;
+use necrosis_diags::{FileId, SourceMap};
 use necrosis_ir::{Program, Scalar, VerifyError};
 use necrosis_resolve::SymbolId;
 
@@ -26,17 +28,28 @@ const RUNTIME: &str = concat!(
     include_str!("runtime_records.c")
 );
 
+/// Native object emitter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backend {
+    #[default]
+    Cranelift,
+    Llvm,
+}
+
 /// Profile options for native code generation.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// Report signed integer overflow as lesion E299.
     pub checked_arithmetic: bool,
+    /// Object emitter for this build.
+    pub backend: Backend,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             checked_arithmetic: true,
+            backend: Backend::default(),
         }
     }
 }
@@ -160,7 +173,7 @@ pub fn emit_incremental_with_options(
     let startup = verify_entry(program, entry)?;
     let (program, entry) = cache::canonicalize(program, entry, sources);
     let mut objects = cache::objects(&program, entry, options, directory, |file| {
-        native::emit(&program, entry, options, &[], Some(file))
+        emit_object(&program, entry, options, &[], Some(file))
     })?;
     objects.push(cache::runtime(directory, startup, || {
         compile_runtime(directory, startup)
@@ -201,8 +214,21 @@ pub fn emit_executable_with_c(
 ) -> Result<(), CodegenError> {
     let startup = verify_entry(program, entry)?;
     verify_bindings(program, entry, bindings)?;
-    let object = native::emit(program, entry, options, bindings, None)?;
+    let object = emit_object(program, entry, options, bindings, None)?;
     link(destination, &[object], Some(startup), sources)
+}
+
+fn emit_object(
+    program: &Program,
+    entry: SymbolId,
+    options: Options,
+    bindings: &[CBinding<'_>],
+    file: Option<FileId>,
+) -> Result<Vec<u8>, CodegenError> {
+    match options.backend {
+        Backend::Cranelift => native::emit(program, entry, options, bindings, file),
+        Backend::Llvm => llvm::emit(program, entry, options, bindings, file),
+    }
 }
 
 fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, CodegenError> {

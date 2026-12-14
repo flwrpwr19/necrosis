@@ -174,6 +174,13 @@ status. Use `--bin NAME` to select a manifest binary. Build or run with
 `--release` to use wrapping signed arithmetic and write the executable to
 `target/release`. Each profile maintains a separate incremental object cache.
 
+Use `--release --backend llvm` with `build` or `run` to compile native objects
+with Clang's LLVM optimizer. The optional backend uses its own incremental
+object cache. It needs Clang 15 or newer, including Apple Clang with opaque
+pointer support. Set `NECROSIS_CLANG` to select a Clang executable. The system
+C compiler still supplies the linker and compiles the C runtime. Both
+backends use the same release arithmetic and native C ABI.
+
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
 project directory, or beside a single source file.

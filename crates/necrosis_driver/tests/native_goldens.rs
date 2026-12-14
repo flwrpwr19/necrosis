@@ -15,6 +15,9 @@ fn golden(source: &str, expected: &str, release: bool) {
         .args(["run", "main.nc", "--no-color"]);
     if release {
         command.arg("--release");
+        if std::env::var_os("NECROSIS_TEST_LLVM").is_some() {
+            command.args(["--backend", "llvm"]);
+        }
     }
     let output = command.output().unwrap();
     assert!(

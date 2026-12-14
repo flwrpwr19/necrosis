@@ -19,13 +19,16 @@ jobs:
           toolchain: "1.75"
           components: rustfmt, clippy
 
-      - name: Install the Mesa Vulkan software driver and X11 runtime
+      - name: Install Clang and native preview dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0
+          sudo apt-get install -y clang mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0
 
       - name: Run CI checks
         run: ./scripts/ci.sh
+
+      - name: Verify the LLVM release backend
+        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens release
 
       - name: Test native window presentation
         run: |
@@ -54,6 +57,9 @@ jobs:
           toolchain: "1.75"
       - name: Verify native compiler and command-line tools
         run: cargo test --locked -p necrosis_driver --features native-preview
+      - name: Verify the LLVM release backend
+        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens release
+
       - name: Run standard library cultures with a JUnit report
         run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml
       - uses: actions/upload-artifact@v4

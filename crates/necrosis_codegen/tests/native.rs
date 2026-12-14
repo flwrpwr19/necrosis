@@ -136,6 +136,7 @@ fn overflow_reports_a_lesion_or_wraps_by_profile() {
         vec![function()],
         Options {
             checked_arithmetic: false,
+            ..Options::default()
         },
     );
     assert_eq!(wrapping.status.code(), Some(0));
@@ -305,7 +306,10 @@ fn division_by_zero_is_a_runtime_lesion_in_both_profiles() {
                     terminator: Terminator::Return(Some(Value::Temp(TempId(0)))),
                 }],
             }],
-            Options { checked_arithmetic },
+            Options {
+                checked_arithmetic,
+                ..Options::default()
+            },
         );
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"lesion: division by zero\n");

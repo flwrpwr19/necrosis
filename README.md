@@ -22,4 +22,4 @@ cargo build --locked -p necrosis_driver
 | Target | Native UI on an integrated GPU | 120 fps sustained, under 8 ms p95 input-to-pixels, under 16 ms cold window startup |
 | Stretch target | Self-hosted compiler on the largest reference build | Half the peak RAM of Cargo and `rustc` on the matched workload |
 
-[Benchmark notes](docs/perf/phase4.md) · [Performance gates](necrosis-plan-v0.1.md#global-constraints)
+[Web benchmarks](docs/perf/phase4.md) · [Native backend comparison](docs/perf/phase7.md) · [Performance gates](necrosis-plan-v0.1.md#global-constraints)

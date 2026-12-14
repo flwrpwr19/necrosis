@@ -59,7 +59,7 @@ necrosis/
 │   ├── necrosis_match/         # pattern exhaustiveness + usefulness (Maranget)
 │   ├── necrosis_react/         # pulse/derived dependency graph, invalidation masks
 │   ├── necrosis_ir/            # MIR (SSA-like), optimization passes
-│   ├── necrosis_codegen/       # Cranelift backend; runtime startup + panic/lesion unwinding
+│   ├── necrosis_codegen/       # Cranelift and LLVM backends; native runtime startup and lesions
 │   ├── necrosis_web/           # typed surface tree → HTML + CSS; WASM island emitter
 │   ├── necrosis_layout/        # skeleton: property model, `when` conditions, Taffy bridge
 │   ├── necrosis_ui_gpu/        # wgpu renderer: tiles, glyph atlas, damage tracking, widgets
@@ -293,7 +293,8 @@ The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Ph
 - [x] **7.1 LSP.** `necrosis_lsp` on the query system: diagnostics, hover (types + token values), completions (props from tables, tokens from scope, graft methods), go-to-def/references, rename (surfaces, tokens, vessels), code actions (`prefix with _`, add missing field, apply contrast fix). Property tables make completions exact — this is a headline feature; market it.
   - `necrosis lsp` now serves live diagnostics, document outlines, and formatting over standard I/O. It checks unsaved buffers together with saved sibling tomes and the bundled standard library. Edits refresh dependent diagnostics in the native, web, and test targets. The editor checks locked Git dependencies from the local cache, including development dependencies for tests. Go-to-definition follows resolved names across open buffers, project tomes, and cached packages. Hover shows inferred binding types, signatures, documentation comments, and declared design token values. Find References follows bindings through imports and unsaved buffers within the active target. Rename validates edits to surfaces, design tokens, and vessels across native, web, and test targets.
   - Completion covers built-in widget properties, visible design tokens, and applicable graft methods. Code actions handle unused vessels, missing record fields with literal defaults, and contrast warnings that can be fixed by editing a color literal.
-- [ ] **7.2 LLVM pass (optional backend).** `--backend llvm` for release builds; A/B benches vs Cranelift recorded; keep Cranelift default for dev (transfusion speed).
+- [x] **7.2 LLVM pass (optional backend).** `--backend llvm` for release builds; A/B benches vs Cranelift recorded; keep Cranelift default for dev (transfusion speed).
+  - Release builds can select the LLVM backend via Clang. Both backends share MIR lowering rules and the native runtime. The release output suite runs against LLVM on macOS ARM64 and Linux x64. [Backend measurements](docs/perf/phase7.md) record build time, runtime and binary size.
 - [ ] **7.3 Cross-compilation.** Target triples per Resolution Log #7; cibuildwheel-style release automation; signed artifacts.
 - [ ] **7.4 Core WASM target.** Non-UI necrosis to WASM for tooling/filters; shared with islands runtime.
 - [ ] **7.5 Graft devirtualization + MIR opts.** Inlining, const-fold, DCE (spec §12.2); bench suite regression-tracked.
