@@ -1,0 +1,68 @@
+name: Package native toolchains
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: "1.75"
+
+      - name: Build and smoke-test the release archive
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --locked --release -p necrosis_driver --features native-preview
+          sh scripts/package-toolchain.sh target/release/necrosis "$TARGET" "$GITHUB_SHA" package
+
+      - name: Sign the archive provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: package/necrosis-${{ matrix.target }}.tar.gz
+
+      - name: Verify the signature and build identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          gh attestation verify "package/necrosis-$TARGET.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/package-toolchain.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --bundle "$BUNDLE"
+          cp "$BUNDLE" "package/necrosis-$TARGET.sigstore.jsonl"
+
+      - name: Upload the signed archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: necrosis-${{ matrix.target }}
+          path: package/necrosis-${{ matrix.target }}.*
+          if-no-files-found: error
+          compression-level: 0

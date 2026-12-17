@@ -100,3 +100,23 @@ that all lexical owner regions were released on normal program exit.
 Build the compiler with `cargo build --locked --release -p necrosis_driver`,
 then run `python3 scripts/phase3-perf.py` to measure executable size, process
 startup, and recompilation after editing one tome in the 10,000-line corpus.
+
+## Native toolchain packages
+
+Dispatch **Package native toolchains** from the Actions tab to build the
+macOS ARM64 and Linux x64 archives for a commit. Each job runs a program
+using the unpacked compiler, signs the archive's build provenance through
+GitHub and Sigstore, and uploads the archive and signature bundle together.
+The qualified-release workflow also requires both packages before it creates
+a tag. See the [qualification procedure](perf/phase5.md#reference-hardware-ci).
+
+Verify a downloaded archive and bundle with the GitHub CLI. Set
+`REVIEWED_SHA` to the full SHA you intend to use.
+
+```sh
+gh attestation verify necrosis-aarch64-apple-darwin.tar.gz \
+  --bundle necrosis-aarch64-apple-darwin.sigstore.jsonl \
+  --repo flwrpwr19/necrosis \
+  --signer-workflow flwrpwr19/necrosis/.github/workflows/package-toolchain.yml \
+  --source-ref refs/heads/main --source-digest "$REVIEWED_SHA"
+```

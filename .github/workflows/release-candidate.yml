@@ -54,8 +54,17 @@ jobs:
     needs: candidate
     uses: ./.github/workflows/reference-hardware.yml
 
+  packages:
+    needs: candidate
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    uses: ./.github/workflows/package-toolchain.yml
+
   tag:
-    needs: [ci, hardware]
+    needs: [ci, hardware, packages]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
