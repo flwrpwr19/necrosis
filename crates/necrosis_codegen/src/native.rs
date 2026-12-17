@@ -35,10 +35,15 @@ pub(crate) fn emit(
         .set("probestack_strategy", "inline")
         .map_err(backend)?;
     // Baseline ISA settings keep executables portable to the same architecture.
-    let isa = cranelift_native::builder_with_options(false)
-        .map_err(backend)?
-        .finish(settings::Flags::new(flags))
-        .map_err(backend)?;
+    let target = options.target()?;
+    let isa = if target.is_host() {
+        cranelift_native::builder_with_options(false).map_err(backend)?
+    } else {
+        let triple = target.triple().parse().map_err(backend)?;
+        cranelift_codegen::isa::lookup(triple).map_err(backend)?
+    }
+    .finish(settings::Flags::new(flags))
+    .map_err(backend)?;
     let mut module = ObjectModule::new(
         ObjectBuilder::new(isa, "necrosis", default_libcall_names()).map_err(backend)?,
     );

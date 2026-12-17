@@ -11,20 +11,7 @@ use necrosis_ir::{
 use necrosis_resolve::SymbolId;
 
 use crate::abi::{symbol, Machine, Visibility};
-use crate::{CBinding, CLinkage, CodegenError, Options};
-
-// Both host choices use 64-bit integer and pointer argument registers.
-const TARGET: &str = if cfg!(target_os = "macos") {
-    "arm64-apple-macosx"
-} else {
-    "x86_64-unknown-linux-gnu"
-};
-
-const STACK_PROBE: &str = if cfg!(target_os = "macos") {
-    "__chkstk_darwin"
-} else {
-    "inline-asm"
-};
+use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
 
 fn clang() -> Command {
     Command::new(std::env::var_os("NECROSIS_CLANG").unwrap_or_else(|| "clang".into()))
@@ -59,35 +46,6 @@ pub(crate) fn identity() -> Result<String, CodegenError> {
     ))
 }
 
-#[cfg(unix)]
-fn executable_stamp(
-    executable: &std::ffi::OsStr,
-) -> Option<(std::path::PathBuf, std::time::SystemTime, u64)> {
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
-
-    let executable = Path::new(executable);
-    let path = if executable.components().count() > 1 {
-        executable.to_owned()
-    } else {
-        let search = std::env::var_os("PATH")?;
-        std::env::split_paths(&search)
-            .map(|dir| dir.join(executable))
-            .find(|path| {
-                fs::metadata(path)
-                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            })?
-    };
-    let path = fs::canonicalize(path).ok()?;
-    let metadata = fs::metadata(&path).ok()?;
-    Some((path, metadata.modified().ok()?, metadata.len()))
-}
-
-#[cfg(not(unix))]
-fn executable_stamp(_: &std::ffi::OsStr) -> Option<()> {
-    None
-}
-
 pub(crate) fn emit(
     program: &Program,
     entry: SymbolId,
@@ -95,6 +53,11 @@ pub(crate) fn emit(
     bindings: &[CBinding<'_>],
     file: Option<FileId>,
 ) -> Result<Vec<u8>, CodegenError> {
+    let target = options.target()?;
+    let triple = match target {
+        Target::MacosArm64 => "arm64-apple-macosx",
+        Target::LinuxX64 => target.triple(),
+    };
     let text = module_text(program, entry, options, bindings, file)?;
     let directory = tempfile::tempdir()?;
     let ir = directory.path().join("tome.ll");
@@ -107,7 +70,7 @@ pub(crate) fn emit(
                 "-fPIC",
                 "-Wno-override-module",
                 "-target",
-                TARGET,
+                triple,
                 "-x",
                 "ir",
                 "-c",
@@ -246,8 +209,12 @@ impl Emitter<'_> {
             .map(|index| format!("i64 %arg{index}"))
             .collect::<Vec<_>>()
             .join(", ");
+        let stack_probe = match self.options.target()? {
+            Target::MacosArm64 => "__chkstk_darwin",
+            Target::LinuxX64 => "inline-asm",
+        };
         self.line(format_args!(
-            "define {linkage}{ret} @{name}({args}) \"probe-stack\"=\"{STACK_PROBE}\" {{\nentry:"
+            "define {linkage}{ret} @{name}({args}) \"probe-stack\"=\"{stack_probe}\" {{\nentry:"
         ));
         // The optimization pipeline promotes frame slots to SSA except for
         // locals whose addresses escape through MIR borrow instructions.

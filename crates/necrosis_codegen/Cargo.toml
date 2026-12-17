@@ -7,7 +7,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
-cranelift-codegen = "=0.104.3"
+cranelift-codegen = { version = "=0.104.3", features = ["arm64", "x86"] }
 cranelift-frontend = "=0.104.3"
 cranelift-module = "=0.104.3"
 cranelift-native = "=0.104.3"

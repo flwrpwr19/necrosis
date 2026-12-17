@@ -8,7 +8,7 @@ mod native;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
 
@@ -36,6 +36,49 @@ pub enum Backend {
     Llvm,
 }
 
+/// Supported 64-bit native ABIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    MacosArm64,
+    LinuxX64,
+}
+
+impl Target {
+    #[must_use]
+    pub const fn host() -> Option<Self> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Some(Self::MacosArm64)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Self::LinuxX64)
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub const fn triple(self) -> &'static str {
+        match self {
+            Self::MacosArm64 => "aarch64-apple-darwin",
+            Self::LinuxX64 => "x86_64-unknown-linux-gnu",
+        }
+    }
+
+    fn is_host(self) -> bool {
+        Some(self) == Self::host()
+    }
+}
+
+impl std::str::FromStr for Target {
+    type Err = &'static str;
+
+    fn from_str(triple: &str) -> Result<Self, Self::Err> {
+        [Self::MacosArm64, Self::LinuxX64]
+            .into_iter()
+            .find(|target| target.triple() == triple)
+            .ok_or("expected aarch64-apple-darwin or x86_64-unknown-linux-gnu")
+    }
+}
+
 /// Profile options for native code generation.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -43,6 +86,8 @@ pub struct Options {
     pub checked_arithmetic: bool,
     /// Object emitter for this build.
     pub backend: Backend,
+    /// Destination ABI. The host is used by default.
+    pub target: Option<Target>,
 }
 
 impl Default for Options {
@@ -50,7 +95,15 @@ impl Default for Options {
         Self {
             checked_arithmetic: true,
             backend: Backend::default(),
+            target: None,
         }
+    }
+}
+
+impl Options {
+    fn target(self) -> Result<Target, CodegenError> {
+        let host = Target::host().ok_or(CodegenError::UnsupportedTarget)?;
+        Ok(self.target.unwrap_or(host))
     }
 }
 
@@ -170,15 +223,21 @@ pub fn emit_incremental_with_options(
     sources: &SourceMap,
     options: Options,
 ) -> Result<(), CodegenError> {
+    let target = options.target()?;
+    let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     let (program, entry) = cache::canonicalize(program, entry, sources);
     let mut objects = cache::objects(&program, entry, options, directory, |file| {
         emit_object(&program, entry, options, &[], Some(file))
     })?;
-    objects.push(cache::runtime(directory, startup, || {
-        compile_runtime(directory, startup)
-    })?);
-    link(destination, &objects, None, &[])
+    objects.push(cache::runtime(
+        directory,
+        startup,
+        target,
+        &compiler,
+        || compile_runtime(directory, startup, &compiler),
+    )?);
+    link(destination, &objects, None, &[], target, &compiler)
 }
 
 /// Direction of a C ABI symbol binding.
@@ -212,10 +271,19 @@ pub fn emit_executable_with_c(
     bindings: &[CBinding<'_>],
     sources: &[&Path],
 ) -> Result<(), CodegenError> {
+    let target = options.target()?;
+    let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     verify_bindings(program, entry, bindings)?;
     let object = emit_object(program, entry, options, bindings, None)?;
-    link(destination, &[object], Some(startup), sources)
+    link(
+        destination,
+        &[object],
+        Some(startup),
+        sources,
+        target,
+        &compiler,
+    )
 }
 
 fn emit_object(
@@ -232,12 +300,6 @@ fn emit_object(
 }
 
 fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, CodegenError> {
-    if !cfg!(any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
-    )) {
-        return Err(CodegenError::UnsupportedTarget);
-    }
     program.verify().map_err(CodegenError::InvalidMir)?;
     let function = program
         .functions
@@ -351,6 +413,8 @@ fn link(
     objects: &[Vec<u8>],
     startup: Option<&str>,
     sources: &[&Path],
+    target: Target,
+    compiler: &std::ffi::OsStr,
 ) -> Result<(), CodegenError> {
     let parent = destination
         .parent()
@@ -374,7 +438,7 @@ fn link(
         .map(fs::canonicalize)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut command = c_compiler();
+    let mut command = Command::new(compiler);
     command.args(object_paths);
     if let Some(startup) = startup {
         fs::write(&runtime, format!("{RUNTIME}\n{startup}"))?;
@@ -384,18 +448,25 @@ fn link(
             .args(sources);
     }
     invoke_c_compiler(command.arg("-o").arg(&executable))?;
+    if !target.is_host() {
+        validate_executable(&executable, target)?;
+    }
     fs::rename(executable, destination)?;
     Ok(())
 }
 
-fn compile_runtime(directory: &Path, startup: &str) -> Result<Vec<u8>, CodegenError> {
+fn compile_runtime(
+    directory: &Path,
+    startup: &str,
+    compiler: &std::ffi::OsStr,
+) -> Result<Vec<u8>, CodegenError> {
     let build = tempfile::tempdir_in(directory)?;
     let build_path = fs::canonicalize(build.path())?;
     let source = build_path.join("runtime.c");
     let output = build_path.join("runtime.o");
     fs::write(&source, format!("{RUNTIME}\n{startup}"))?;
     invoke_c_compiler(
-        c_compiler()
+        Command::new(compiler)
             .args(["-std=c11", "-O2", "-c"])
             .arg(source)
             .arg("-o")
@@ -404,8 +475,42 @@ fn compile_runtime(directory: &Path, startup: &str) -> Result<Vec<u8>, CodegenEr
     Ok(fs::read(output)?)
 }
 
-fn c_compiler() -> Command {
-    Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+fn c_compiler(target: Target) -> Result<std::ffi::OsString, CodegenError> {
+    if target.is_host() {
+        return Ok(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    }
+    std::env::var_os("NECROSIS_TARGET_CC")
+        .filter(|compiler| !compiler.is_empty())
+        .ok_or_else(|| {
+            CodegenError::Link(format!(
+                "set NECROSIS_TARGET_CC to a C compiler driver for {}",
+                target.triple()
+            ))
+        })
+}
+
+fn validate_executable(executable: &Path, target: Target) -> Result<(), CodegenError> {
+    let mut header = [0; 20];
+    let valid = fs::File::open(executable)?.read_exact(&mut header).is_ok()
+        && match target {
+            Target::MacosArm64 => {
+                header[..8] == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]
+                    && header[12..16] == [2, 0, 0, 0]
+            }
+            Target::LinuxX64 => {
+                header[..6] == *b"\x7fELF\x02\x01"
+                    && matches!(header[16..18], [2 | 3, 0])
+                    && header[18..20] == [62, 0]
+            }
+        };
+    if valid {
+        Ok(())
+    } else {
+        Err(CodegenError::Link(format!(
+            "the C compiler driver did not produce a {} executable",
+            target.triple()
+        )))
+    }
 }
 
 fn invoke_c_compiler(command: &mut Command) -> Result<(), CodegenError> {

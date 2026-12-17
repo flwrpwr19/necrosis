@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use necrosis_codegen::{Backend, CBinding, CLinkage, CodegenError, Options};
+use necrosis_codegen::{Backend, CBinding, CLinkage, CodegenError, Options, Target};
 use necrosis_diags::{Lesion, Renderer, Severity, SourceMap, Span};
 use necrosis_ir::Program;
 use necrosis_resolve::{query::SymbolKind, Definition, SymbolId};
@@ -33,6 +33,17 @@ pub(crate) fn compile(
 }
 
 pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<ExitCode> {
+    if let Some(target) = native.target {
+        if Some(target) != Target::host() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} is a foreign target. Use build to generate the executable.",
+                    target.triple()
+                ),
+            ));
+        }
+    }
     let Some(artifact) = build(path, native, color, false, true)? else {
         return Ok(ExitCode::FAILURE);
     };
@@ -116,7 +127,10 @@ fn build(
     let Some(program) = lower(&verified, &sources, color) else {
         return Ok(None);
     };
-    let target = root_path(path).join("target");
+    let mut target = root_path(path).join("target");
+    if let Some(triple) = native.target {
+        target.push(triple.triple());
+    }
     let profile = if native.release { "release" } else { "debug" };
     let output = target.join(profile);
     let destination = executable_path(path, binary.name.as_deref(), &output)?;
@@ -181,6 +195,7 @@ fn native_settings(native: &NativeArgs) -> io::Result<(Options, &'static str)> {
     let options = Options {
         checked_arithmetic: !native.release,
         backend,
+        target: native.target,
     };
     Ok((options, cache))
 }

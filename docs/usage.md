@@ -181,6 +181,18 @@ pointer support. Set `NECROSIS_CLANG` to select a Clang executable. The system
 C compiler still supplies the linker and compiles the C runtime. Both
 backends use the same release arithmetic and native C ABI.
 
+Use `--target aarch64-apple-darwin` or `--target x86_64-unknown-linux-gnu`
+to select an ABI explicitly. These builds write to
+`target/<triple>/<profile>/` and keep their object cache under `target/<triple>/`.
+For a foreign target, set `NECROSIS_TARGET_CC` to a C compiler driver or
+wrapper with the destination's C headers, libraries, and linker available.
+`build` writes the executable for the destination system. `run` accepts
+the host target.
+
+```sh
+NECROSIS_TARGET_CC=/path/to/linux-x64-cc necrosis build --release --target x86_64-unknown-linux-gnu
+```
+
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
 project directory, or beside a single source file.

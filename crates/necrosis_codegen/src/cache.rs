@@ -8,7 +8,7 @@ use necrosis_diags::FileId;
 use necrosis_ir::{Callee, Function, InstructionKind, Program};
 use necrosis_resolve::SymbolId;
 
-use crate::{llvm, Backend, CodegenError, Options};
+use crate::{llvm, Backend, CodegenError, Options, Target};
 
 pub(crate) use identities::canonicalize;
 
@@ -88,6 +88,8 @@ fn linked_tomes(
 pub(crate) fn runtime(
     directory: &Path,
     startup: &str,
+    target: Target,
+    compiler: &std::ffi::OsStr,
     compile: impl FnOnce() -> Result<Vec<u8>, CodegenError>,
 ) -> Result<Vec<u8>, CodegenError> {
     let environment = [
@@ -98,8 +100,40 @@ pub(crate) fn runtime(
         "DEVELOPER_DIR",
     ];
     let values = environment.map(env::var_os);
-    let key = format!("{} {values:?} {startup:?}\0", compiler_identity()?);
+    let stamp = executable_stamp(compiler);
+    let key = format!(
+        "{} {target:?} {compiler:?} {stamp:?} {values:?} {startup:?}\0",
+        compiler_identity()?
+    );
     cached_object(&directory.join("runtime.object"), key.as_bytes(), compile)
+}
+
+#[cfg(unix)]
+pub(crate) fn executable_stamp(
+    executable: &std::ffi::OsStr,
+) -> Option<(std::path::PathBuf, std::time::SystemTime, u64)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let executable = Path::new(executable);
+    let path = if executable.components().count() > 1 {
+        executable.to_owned()
+    } else {
+        let search = std::env::var_os("PATH")?;
+        std::env::split_paths(&search)
+            .map(|dir| dir.join(executable))
+            .find(|path| {
+                fs::metadata(path)
+                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            })?
+    };
+    let path = fs::canonicalize(path).ok()?;
+    let metadata = fs::metadata(&path).ok()?;
+    Some((path, metadata.modified().ok()?, metadata.len()))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn executable_stamp(_: &std::ffi::OsStr) -> Option<()> {
+    None
 }
 
 fn compiler_identity() -> io::Result<String> {

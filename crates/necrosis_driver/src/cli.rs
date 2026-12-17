@@ -51,7 +51,7 @@ pub(crate) enum Command {
         #[command(flatten)]
         native: NativeArgs,
         /// Emit HTML and CSS, with WASM for supported interactive regions.
-        #[arg(long, conflicts_with_all = ["bin", "release", "backend"])]
+        #[arg(long, conflicts_with_all = ["bin", "release", "backend", "target"])]
         web: bool,
         /// Select a zero-argument surface as the web entry point.
         #[arg(long, requires = "web")]
@@ -191,6 +191,9 @@ pub(crate) struct NativeArgs {
     /// Select the native backend. LLVM uses Clang and requires --release.
     #[arg(long, value_enum)]
     pub(crate) backend: Option<NativeBackend>,
+    /// Select aarch64-apple-darwin or x86_64-unknown-linux-gnu.
+    #[arg(long, value_name = "TRIPLE")]
+    pub(crate) target: Option<necrosis_codegen::Target>,
 }
 
 #[derive(Subcommand)]
