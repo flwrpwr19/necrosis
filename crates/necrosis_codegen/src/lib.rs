@@ -235,7 +235,7 @@ pub fn emit_incremental_with_options(
         startup,
         target,
         &compiler,
-        || compile_runtime(directory, startup, &compiler),
+        || compile_runtime(directory, startup, target, &compiler),
     )?);
     link(destination, &objects, None, &[], target, &compiler)
 }
@@ -458,6 +458,7 @@ fn link(
 fn compile_runtime(
     directory: &Path,
     startup: &str,
+    target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
     let build = tempfile::tempdir_in(directory)?;
@@ -472,7 +473,14 @@ fn compile_runtime(
             .arg("-o")
             .arg(&output),
     )?;
-    Ok(fs::read(output)?)
+    let object = fs::read(output)?;
+    if !target.is_host() && !matches_native_header(&object, target, false) {
+        return Err(CodegenError::Link(format!(
+            "the C compiler driver did not produce a {} runtime object",
+            target.triple()
+        )));
+    }
+    Ok(object)
 }
 
 fn c_compiler(target: Target) -> Result<std::ffi::OsString, CodegenError> {
@@ -492,17 +500,7 @@ fn c_compiler(target: Target) -> Result<std::ffi::OsString, CodegenError> {
 fn validate_executable(executable: &Path, target: Target) -> Result<(), CodegenError> {
     let mut header = [0; 20];
     let valid = fs::File::open(executable)?.read_exact(&mut header).is_ok()
-        && match target {
-            Target::MacosArm64 => {
-                header[..8] == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]
-                    && header[12..16] == [2, 0, 0, 0]
-            }
-            Target::LinuxX64 => {
-                header[..6] == *b"\x7fELF\x02\x01"
-                    && matches!(header[16..18], [2 | 3, 0])
-                    && header[18..20] == [62, 0]
-            }
-        };
+        && matches_native_header(&header, target, true);
     if valid {
         Ok(())
     } else {
@@ -510,6 +508,27 @@ fn validate_executable(executable: &Path, target: Target) -> Result<(), CodegenE
             "the C compiler driver did not produce a {} executable",
             target.triple()
         )))
+    }
+}
+
+fn matches_native_header(header: &[u8], target: Target, executable: bool) -> bool {
+    if header.len() < 20 {
+        return false;
+    }
+    match target {
+        Target::MacosArm64 => {
+            let file_type = if executable { 2 } else { 1 };
+            header[..8] == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]
+                && header[12..16] == [file_type, 0, 0, 0]
+        }
+        Target::LinuxX64 => {
+            let file_type = if executable {
+                matches!(header[16..18], [2 | 3, 0])
+            } else {
+                header[16..18] == [1, 0]
+            };
+            header[..6] == *b"\x7fELF\x02\x01" && file_type && header[18..20] == [62, 0]
+        }
     }
 }
 

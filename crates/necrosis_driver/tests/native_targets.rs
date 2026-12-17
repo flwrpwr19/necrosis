@@ -104,3 +104,40 @@ fn wrong_architecture_from_cross_linker_preserves_the_previous_artifact() {
     );
     assert_eq!(fs::read(artifact).unwrap(), b"previous executable");
 }
+
+#[test]
+fn wrong_architecture_runtime_is_rejected_before_it_reaches_the_cache() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("main.nc"), "rite main() {}").unwrap();
+    let target = if cfg!(target_os = "macos") {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "aarch64-apple-darwin"
+    };
+    let wrapper = root.join("wrong-target-cc");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor argument do output=\"$argument\"; done\nprintf 'wrong target object' > \"$output\"\n",
+    ).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .env("NECROSIS_TARGET_CC", &wrapper)
+        .current_dir(root)
+        .args(["build", "main.nc", "--target", target])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("runtime object"),
+        "{result:?}"
+    );
+    assert!(!root
+        .join("target")
+        .join(target)
+        .join(".necrosis/main/runtime.object")
+        .exists());
+}
