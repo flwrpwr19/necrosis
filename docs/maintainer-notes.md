@@ -107,6 +107,8 @@ Dispatch **Package native toolchains** from the Actions tab to build the
 macOS ARM64 and Linux x64 archives for a commit. Each job runs a program
 using the unpacked compiler, signs the archive's build provenance through
 GitHub and Sigstore, and uploads the archive and signature bundle together.
+Download both files from the workflow run’s Artifacts section. Packaging
+is smoke-tested on macOS 15 and Ubuntu 24.04.
 The qualified-release workflow also requires both packages before it creates
 a tag. See the [qualification procedure](perf/phase5.md#reference-hardware-ci).
 
