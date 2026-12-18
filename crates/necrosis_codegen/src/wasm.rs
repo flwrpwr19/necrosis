@@ -1,10 +1,10 @@
-//! Standalone WebAssembly for verified scalar MIR.
+//! Standalone WebAssembly for verified core MIR.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::Span;
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, Program, Scalar, Terminator, Unary, Value,
+    Binary, Callee, Function, InstructionKind, Intrinsic, Program, Scalar, Terminator, Unary, Value,
 };
 use necrosis_resolve::SymbolId;
 use necrosis_wasm::{section, signature, signed, unsigned};
@@ -18,7 +18,7 @@ pub struct Error {
 /// Emit a standalone module that exports the selected rite as `main`.
 ///
 /// # Errors
-/// Reports invalid MIR and operations outside the scalar Wasm subset.
+/// Reports invalid MIR and operations outside the supported Wasm subset.
 pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
     program.verify().map_err(|error| Error {
         span: error.span,
@@ -35,8 +35,86 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
             message: "no WebAssembly entry rite was lowered".into(),
         });
     };
+    let functions = reachable_rites(first, &by_id);
+    if first.locals[..first.parameters].contains(&Scalar::Str)
+        || first.return_type == Some(Scalar::Str)
+    {
+        return Err(unsupported(
+            first.span,
+            "a string in the exported main signature",
+        ));
+    }
+    let resources = Resources::collect(&functions)?;
+    let import_count = resources.imports.len();
+    let indices = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.symbol.0, i + import_count))
+        .collect();
+    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+    let mut types = Vec::new();
+    let mut declarations = Vec::new();
+    let mut code = Vec::new();
+    unsigned(&mut types, functions.len() + import_count);
+    let imports = resources.encode_imports(&mut types);
+    for section in [&mut declarations, &mut code] {
+        unsigned(section, functions.len());
+    }
+    for (index, function) in functions.into_iter().enumerate() {
+        if function
+            .locals
+            .iter()
+            .chain(&function.temporaries)
+            .chain(&function.return_type)
+            .any(|ty| !matches!(ty, Scalar::Int | Scalar::Bool | Scalar::Str))
+        {
+            return Err(unsupported(function.span, "a runtime-backed tissue"));
+        }
+        signature(
+            &mut types,
+            function.parameters,
+            usize::from(function.return_type.is_some()),
+        );
+        unsigned(&mut declarations, index + import_count);
+        let body = Body::new(function, &indices, &resources).emit()?;
+        unsigned(&mut code, body.len());
+        code.extend(body);
+    }
+    section(&mut bytes, 1, &types);
+    if import_count != 0 {
+        section(&mut bytes, 2, &imports);
+    }
+    section(&mut bytes, 3, &declarations);
+    let has_memory = resources.imports.contains_key(&Host::WriteLine);
+    if has_memory {
+        let size = resources.data.len().div_ceil(65_536);
+        let mut memory = vec![1, 1]; // One memory with equal minimum and maximum.
+        unsigned(&mut memory, size);
+        unsigned(&mut memory, size);
+        section(&mut bytes, 5, &memory);
+    }
+    let mut exports = vec![if has_memory { 2 } else { 1 }, 4, b'm', b'a', b'i', b'n', 0];
+    unsigned(&mut exports, import_count);
+    if has_memory {
+        exports.extend(b"\x06memory\x02\x00");
+    }
+    section(&mut bytes, 7, &exports);
+    section(&mut bytes, 10, &code);
+    if has_memory && !resources.data.is_empty() {
+        let mut data = vec![1, 0, 0x41, 0, 0x0b]; // One active segment at offset zero.
+        unsigned(&mut data, resources.data.len());
+        data.extend(resources.data);
+        section(&mut bytes, 11, &data);
+    }
+    Ok(bytes)
+}
+
+fn reachable_rites<'a>(
+    first: &'a Function,
+    by_id: &BTreeMap<usize, &'a Function>,
+) -> Vec<&'a Function> {
     let mut seen = BTreeSet::new();
-    let mut pending = vec![*first];
+    let mut pending = vec![first];
     let mut functions = Vec::new();
     while let Some(function) = pending.pop() {
         if !seen.insert(function.symbol.0) {
@@ -53,66 +131,132 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
             }
         }
     }
-    let indices = functions
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.symbol.0, i))
-        .collect();
-    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-    let mut types = Vec::new();
-    let mut declarations = Vec::new();
-    let mut code = Vec::new();
-    for section in [&mut types, &mut declarations, &mut code] {
-        unsigned(section, functions.len());
-    }
-    for (index, function) in functions.into_iter().enumerate() {
-        if function
-            .locals
-            .iter()
-            .chain(&function.temporaries)
-            .chain(&function.return_type)
-            .any(|ty| !matches!(ty, Scalar::Int | Scalar::Bool))
-        {
-            return Err(unsupported(function.span, "non-scalar tissue"));
-        }
-        signature(
-            &mut types,
-            function.parameters,
-            usize::from(function.return_type.is_some()),
-        );
-        unsigned(&mut declarations, index);
-        let body = Body::new(function, &indices).emit()?;
-        unsigned(&mut code, body.len());
-        code.extend(body);
-    }
-    section(&mut bytes, 1, &types);
-    section(&mut bytes, 3, &declarations);
-    section(&mut bytes, 7, b"\x01\x04main\x00\x00");
-    section(&mut bytes, 10, &code);
-    Ok(bytes)
+    functions
 }
 
 fn unsupported(span: Span, operation: &str) -> Error {
     Error {
         span,
-        message: format!(
-            "{operation} is unsupported in standalone WebAssembly. Use integer and boolean rites."
-        ),
+        message: format!("{operation} is unsupported in standalone WebAssembly."),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Host {
+    PrintInt,
+    PrintBool,
+    WriteLine,
+}
+
+fn host_output(function: &Function, intrinsic: Intrinsic, value: Option<Value>) -> Option<Host> {
+    match intrinsic {
+        Intrinsic::Println => Some(match value.expect("verified println takes one argument") {
+            Value::Int(_) => Host::PrintInt,
+            Value::Bool(_) => Host::PrintBool,
+            Value::Temp(id) => match function.temporaries.get(id.0) {
+                Some(Scalar::Int) => Host::PrintInt,
+                Some(Scalar::Bool) => Host::PrintBool,
+                Some(Scalar::Str) => Host::WriteLine,
+                _ => unreachable!("verified println tissue"),
+            },
+        }),
+        Intrinsic::Eprintln => Some(Host::WriteLine),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct Resources<'a> {
+    imports: BTreeMap<Host, usize>,
+    strings: BTreeMap<&'a str, i64>,
+    data: Vec<u8>,
+}
+
+impl<'a> Resources<'a> {
+    fn collect(functions: &[&'a Function]) -> Result<Self, Error> {
+        let mut resources = Self::default();
+        for function in functions {
+            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+                match &instruction.kind {
+                    InstructionKind::String { value, .. } => {
+                        resources.intern(value, instruction.span)?;
+                    }
+                    InstructionKind::Call {
+                        callee: Callee::Intrinsic(intrinsic),
+                        args,
+                        ..
+                    } => {
+                        if let Some(host) = host_output(function, *intrinsic, args.first().copied())
+                        {
+                            let index = resources.imports.len();
+                            resources.imports.entry(host).or_insert(index);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(resources)
+    }
+
+    fn intern(&mut self, value: &'a str, span: Span) -> Result<(), Error> {
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.strings.entry(value) {
+            let too_large = || unsupported(span, "a string pool larger than Wasm memory");
+            let offset = u32::try_from(self.data.len()).map_err(|_| too_large())?;
+            let length = u32::try_from(value.len()).map_err(|_| too_large())?;
+            offset.checked_add(length).ok_or_else(too_large)?;
+            // Interning means byte-equal literals have identical packed values.
+            let packed = (u64::from(length) << 32) | u64::from(offset);
+            entry.insert(i64::from_le_bytes(packed.to_le_bytes()));
+            self.data.extend_from_slice(value.as_bytes());
+        }
+        Ok(())
+    }
+
+    fn encode_imports(&self, types: &mut Vec<u8>) -> Vec<u8> {
+        let mut imports = Vec::new();
+        unsigned(&mut imports, self.imports.len());
+        let mut hosts: Vec<_> = self.imports.iter().collect();
+        hosts.sort_unstable_by_key(|(_, index)| *index);
+        for (&host, &index) in hosts {
+            let name: &[u8] = match host {
+                Host::PrintInt => b"print_int",
+                Host::PrintBool => b"print_bool",
+                Host::WriteLine => b"write_line",
+            };
+            if host == Host::WriteLine {
+                types.extend([0x60, 3, 0x7f, 0x7f, 0x7f, 0]);
+            } else {
+                signature(types, 1, 0);
+            }
+            imports.extend(b"\x08necrosis");
+            unsigned(&mut imports, name.len());
+            imports.extend(name);
+            imports.push(0); // Function import.
+            unsigned(&mut imports, index);
+        }
+        imports
     }
 }
 
 struct Body<'a> {
     function: &'a Function,
     indices: &'a BTreeMap<usize, usize>,
+    resources: &'a Resources<'a>,
     pc: usize,
     bytes: Vec<u8>,
 }
 
 impl<'a> Body<'a> {
-    fn new(function: &'a Function, indices: &'a BTreeMap<usize, usize>) -> Self {
+    fn new(
+        function: &'a Function,
+        indices: &'a BTreeMap<usize, usize>,
+        resources: &'a Resources<'a>,
+    ) -> Self {
         Self {
             function,
             indices,
+            resources,
             pc: function.locals.len() + function.temporaries.len(),
             bytes: Vec::new(),
         }
@@ -178,6 +322,10 @@ impl<'a> Body<'a> {
 
     fn instruction(&mut self, kind: &InstructionKind, span: Span) -> Result<(), Error> {
         let out = match *kind {
+            InstructionKind::String { out, ref value } => {
+                self.constant(self.resources.strings[value.as_str()]);
+                out
+            }
             InstructionKind::Load { out, local } => {
                 self.indexed(0x20, local.0);
                 out
@@ -222,10 +370,48 @@ impl<'a> Body<'a> {
                 let Some(out) = out else { return Ok(()) };
                 out
             }
+            InstructionKind::Call {
+                out,
+                callee: Callee::Intrinsic(intrinsic),
+                ref args,
+            } => {
+                let argument = args.first().copied();
+                if let Some(host) = host_output(self.function, intrinsic, argument) {
+                    self.output(host, intrinsic, args[0]);
+                    return Ok(());
+                }
+                if intrinsic == Intrinsic::StrLen {
+                    self.value(args[0]);
+                    self.constant(32);
+                    self.bytes.push(0x88); // i64.shr_u
+                    out.expect("verified string length returns an integer")
+                } else {
+                    return Err(unsupported(span, "a native runtime operation"));
+                }
+            }
             _ => return Err(unsupported(span, "a native runtime operation")),
         };
         self.indexed(0x21, self.function.locals.len() + out.0);
         Ok(())
+    }
+
+    fn output(&mut self, host: Host, intrinsic: Intrinsic, value: Value) {
+        if host == Host::WriteLine {
+            let stream = if intrinsic == Intrinsic::Eprintln {
+                2
+            } else {
+                1
+            };
+            self.bytes.extend([0x41, stream]); // i32.const
+            self.value(value);
+            self.bytes.push(0xa7); // i32.wrap_i64
+            self.value(value);
+            self.constant(32);
+            self.bytes.extend([0x88, 0xa7]); // i64.shr_u, i32.wrap_i64
+        } else {
+            self.value(value);
+        }
+        self.indexed(0x10, self.resources.imports[&host]);
     }
 
     fn binary(&mut self, op: Binary, left: Value, right: Value) {

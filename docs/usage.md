@@ -201,11 +201,28 @@ Integer and boolean parameters and results use Wasm `i64`. Pass
 JavaScript BigInts and represent booleans as `0n` or `1n`. A void
 `main` has no result.
 
-The standalone target supports scalar locals, calls, loops, branches,
-and integer matches. Arithmetic wraps like native release builds.
-Division and remainder by zero trap. The project must pass verified MIR
-lowering. Native I/O, C imports, and runtime-backed values need a different
-target.
+The standalone target supports calls, loops, branches, and integer matches.
+Arithmetic wraps like native release builds. Division and remainder by zero
+trap. String literals can pass between helper rites, compare for equality,
+and return their UTF-8 byte length through `.len()`.
+
+Programs that call `io::println` or `io::eprintln` require the corresponding
+functions in the host's `necrosis` import namespace:
+
+| Import | Arguments | Output |
+| --- | --- | --- |
+| `print_int` | An `i64` integer | One line on standard output |
+| `print_bool` | An `i64` boolean | One line on standard output |
+| `write_line` | Three `i32` values: stream, offset, and length | One UTF-8 line on stream 1 (stdout) or 2 (stderr) |
+
+For `write_line`, read the given byte range from the module's exported
+`memory` and append the line ending in the host. Treat that range as read-only.
+JavaScript hosts can interpret offset and length as unsigned with `>>> 0`.
+Modules only import the callbacks they use. Pure filters require no imports.
+
+The project must pass verified MIR lowering. String arguments and results at
+the `main` boundary, allocating string operations, input, C imports, and
+owned collections are outside the current standalone ABI.
 
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
