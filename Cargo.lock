@@ -1360,6 +1360,7 @@ dependencies = [
  "necrosis_diags",
  "necrosis_ir",
  "necrosis_resolve",
+ "necrosis_wasm",
  "tempfile",
 ]
 
@@ -1522,6 +1523,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "necrosis_wasm"
+version = "0.1.0"
+
+[[package]]
 name = "necrosis_web"
 version = "0.1.0"
 dependencies = [
@@ -1529,6 +1534,7 @@ dependencies = [
  "necrosis_react",
  "necrosis_resolve",
  "necrosis_syntax",
+ "necrosis_wasm",
 ]
 
 [[package]]

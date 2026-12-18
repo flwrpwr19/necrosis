@@ -193,6 +193,20 @@ the host target.
 NECROSIS_TARGET_CC=/path/to/linux-x64-cc necrosis build --release --target x86_64-unknown-linux-gnu
 ```
 
+### Standalone WebAssembly
+
+`necrosis build filter.nc --wasm` writes `target/wasm/filter.wasm`. The
+module exports `main` and can call scalar helper rites in the same project.
+Integer and boolean parameters and results use Wasm `i64`. Pass
+JavaScript BigInts and represent booleans as `0n` or `1n`. A void
+`main` has no result.
+
+The standalone target supports scalar locals, calls, loops, branches,
+and integer matches. Arithmetic wraps like native release builds.
+Division and remainder by zero trap. The project must pass verified MIR
+lowering. Native I/O, C imports, and runtime-backed values need a different
+target.
+
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
 project directory, or beside a single source file.

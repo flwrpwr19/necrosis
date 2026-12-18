@@ -39,6 +39,7 @@ impl Target {
             Self::Native | Self::Test => Mode::Verify {
                 integration: self == Self::Test,
                 test: self == Self::Test,
+                link_c: true,
                 entry: None,
             },
             Self::Web => Mode::Web,

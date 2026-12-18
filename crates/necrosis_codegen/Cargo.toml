@@ -16,3 +16,4 @@ necrosis_ir = { path = "../necrosis_ir" }
 necrosis_resolve = { path = "../necrosis_resolve" }
 necrosis_diags = { path = "../necrosis_diags" }
 tempfile = "=3.8.1"
+necrosis_wasm = { path = "../necrosis_wasm" }

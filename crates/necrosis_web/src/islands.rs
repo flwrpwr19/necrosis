@@ -1,5 +1,6 @@
 //! Lower integer pulse button handlers to small, independent Wasm modules.
 
+use necrosis_wasm::{section, signature, signed, unsigned};
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -595,12 +596,9 @@ fn module(cache: &Modules, mut code: Code, result_count: usize) -> Function {
 
 fn module_bytes(key: &ModuleKey) -> Rc<str> {
     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-    let mut signature = vec![1, 0x60];
-    unsigned(&mut signature, key.inputs);
-    signature.resize(signature.len() + key.inputs, 0x7e);
-    unsigned(&mut signature, key.results);
-    signature.resize(signature.len() + key.results, 0x7e);
-    section(&mut bytes, 1, &signature);
+    let mut types = vec![1];
+    signature(&mut types, key.inputs, key.results);
+    section(&mut bytes, 1, &types);
     section(&mut bytes, 3, &[1, 0]);
     section(&mut bytes, 7, b"\x01\x03run\x00\x00");
     let mut bodies = vec![1];
@@ -667,30 +665,4 @@ fn input_index(inputs: &mut Vec<Pulse>, cell: &Pulse) -> usize {
     }
     inputs.push(cell.clone());
     inputs.len() - 1
-}
-
-fn section(module: &mut Vec<u8>, tag: u8, bytes: &[u8]) {
-    module.push(tag);
-    unsigned(module, bytes.len());
-    module.extend_from_slice(bytes);
-}
-
-fn unsigned(bytes: &mut Vec<u8>, mut value: usize) {
-    while value >= 0x80 {
-        bytes.push(u8::try_from(value & 0x7f).expect("LEB128 digit") | 0x80);
-        value >>= 7;
-    }
-    bytes.push(u8::try_from(value).expect("LEB128 digit"));
-}
-
-fn signed(bytes: &mut Vec<u8>, mut value: i64) {
-    loop {
-        let digit = u8::try_from(value & 0x7f).expect("LEB128 digit");
-        value >>= 7;
-        if (value == 0 && digit & 0x40 == 0) || (value == -1 && digit & 0x40 != 0) {
-            bytes.push(digit);
-            break;
-        }
-        bytes.push(digit | 0x80);
-    }
 }

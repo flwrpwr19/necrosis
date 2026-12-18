@@ -15,6 +15,7 @@ members = [
     "crates/necrosis_motion",
     "crates/necrosis_react",
     "crates/necrosis_web",
+    "crates/necrosis_wasm",
     "crates/necrosis_layout",
     "crates/necrosis_ui_gpu",
     "crates/necrosis_driver",

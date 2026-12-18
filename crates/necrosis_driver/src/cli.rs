@@ -44,7 +44,7 @@ pub(crate) enum Command {
         strict: bool,
     },
 
-    /// Compile a native executable or a web document.
+    /// Compile a native executable, a WebAssembly module, or a web document.
     Build {
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -53,6 +53,9 @@ pub(crate) enum Command {
         /// Emit HTML and CSS, with WASM for supported interactive regions.
         #[arg(long, conflicts_with_all = ["bin", "release", "backend", "target"])]
         web: bool,
+        /// Emit a standalone module with a scalar or void main export.
+        #[arg(long, conflicts_with_all = ["web", "release", "backend", "target"])]
+        wasm: bool,
         /// Select a zero-argument surface as the web entry point.
         #[arg(long, requires = "web")]
         surface: Option<String>,

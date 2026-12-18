@@ -23,8 +23,10 @@ pub(crate) fn compile(
     native: &NativeArgs,
     color: bool,
     dump_mir: bool,
+    wasm: bool,
 ) -> io::Result<bool> {
-    if let Some(artifact) = build(path, native, color, dump_mir, false)? {
+    let output = if wasm { Output::Wasm } else { Output::Native };
+    if let Some(artifact) = build(path, native, color, dump_mir, output)? {
         println!("Built {}", artifact.destination.display());
         Ok(true)
     } else {
@@ -44,7 +46,7 @@ pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<E
             ));
         }
     }
-    let Some(artifact) = build(path, native, color, false, true)? else {
+    let Some(artifact) = build(path, native, color, false, Output::Run)? else {
         return Ok(ExitCode::FAILURE);
     };
     let executable = artifact.private_path();
@@ -81,52 +83,57 @@ impl Artifact {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Output {
+    Native,
+    Run,
+    Wasm,
+}
+
 fn build(
     path: &Path,
     native: &NativeArgs,
     color: bool,
     dump_mir: bool,
-    run: bool,
+    kind: Output,
 ) -> io::Result<Option<Artifact>> {
     let (options, cache) = native_settings(native)?;
-    let binary = manifest::load(path, native.bin.as_deref())?;
+    let link_c = !matches!(kind, Output::Wasm);
+    let binary = manifest::load(path, native.bin.as_deref(), link_c)?;
     let settings = Mode::Verify {
         integration: false,
         test: false,
+        link_c,
         entry: binary.source.as_deref(),
     };
     let checked = check(path, color, settings)?;
     let Some((verified, sources)) = checked.verified else {
         return Ok(None);
     };
-    let selected = binary.source.as_ref().map(fs::canonicalize).transpose()?;
-    let mut entries = definitions(&verified, SymbolKind::Rite).filter(|(_, def)| {
-        if def.name != "main" || def.span.file.0 as usize >= checked.project_file_count {
-            return false;
-        }
-        if let Some(entry) = &selected {
-            fs::canonicalize(sources.name(def.span.file)).is_ok_and(|source| source == *entry)
-        } else {
-            true
-        }
-    });
-    let Some((entry, definition)) = entries.next() else {
-        eprintln!("ERROR [lesion: E906]\n  expected a rite named main");
+    let Some((entry, definition)) = main_entry(
+        &verified,
+        &sources,
+        color,
+        checked.project_file_count,
+        binary.source.as_deref(),
+    )?
+    else {
         return Ok(None);
     };
-    if let Some((_, conflicting)) = entries.next() {
-        report_mir_error(
-            &sources,
-            color,
-            "E906",
-            conflicting.span,
-            "more than one rite is named main".into(),
-        );
-        return Ok(None);
-    }
     let Some(program) = lower(&verified, &sources, color) else {
         return Ok(None);
     };
+    if matches!(kind, Output::Wasm) {
+        let destination = wasm_path(path, binary.name.as_deref())?;
+        return emit_wasm(
+            &program,
+            entry,
+            &sources,
+            color,
+            destination,
+            dump_mir.then_some(path),
+        );
+    }
     let mut target = root_path(path).join("target");
     if let Some(triple) = native.target {
         target.push(triple.triple());
@@ -137,7 +144,9 @@ fn build(
     let directory = target
         .join(cache)
         .join(destination.file_name().unwrap_or_default());
-    let run_directory = run.then(|| tempfile::tempdir_in(&output)).transpose()?;
+    let run_directory = matches!(kind, Output::Run)
+        .then(|| tempfile::tempdir_in(&output))
+        .transpose()?;
     let artifact = Artifact {
         destination,
         run_directory,
@@ -178,6 +187,77 @@ fn build(
         write_dump(path, &program.to_dot())?;
     }
     Ok(Some(artifact))
+}
+
+fn main_entry<'a>(
+    verified: &'a necrosis_check::VerifiedProgram,
+    sources: &SourceMap,
+    color: bool,
+    project_file_count: usize,
+    source: Option<&Path>,
+) -> io::Result<Option<(SymbolId, &'a Definition)>> {
+    let selected = source.map(fs::canonicalize).transpose()?;
+    let mut entries = definitions(verified, SymbolKind::Rite).filter(|(_, def)| {
+        if def.name != "main" || def.span.file.0 as usize >= project_file_count {
+            return false;
+        }
+        if let Some(entry) = &selected {
+            fs::canonicalize(sources.name(def.span.file)).is_ok_and(|source| source == *entry)
+        } else {
+            true
+        }
+    });
+    let Some((entry, definition)) = entries.next() else {
+        eprintln!("ERROR [lesion: E906]\n  expected a rite named main");
+        return Ok(None);
+    };
+    if let Some((_, conflicting)) = entries.next() {
+        report_mir_error(
+            sources,
+            color,
+            "E906",
+            conflicting.span,
+            "more than one rite is named main".into(),
+        );
+        return Ok(None);
+    }
+    Ok(Some((entry, definition)))
+}
+
+fn wasm_path(path: &Path, configured_name: Option<&OsStr>) -> io::Result<PathBuf> {
+    let output = root_path(path).join("target/wasm");
+    let mut name = executable_path(path, configured_name, &output)?.into_os_string();
+    name.push(".wasm");
+    Ok(name.into())
+}
+
+fn emit_wasm(
+    program: &Program,
+    entry: SymbolId,
+    sources: &SourceMap,
+    color: bool,
+    destination: PathBuf,
+    dump: Option<&Path>,
+) -> io::Result<Option<Artifact>> {
+    let bytes = match necrosis_codegen::emit_wasm(program, entry) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            report_mir_error(sources, color, "E906", error.span, error.message);
+            return Ok(None);
+        }
+    };
+    let mut file = tempfile::NamedTempFile::new_in(
+        destination.parent().expect("WebAssembly output directory"),
+    )?;
+    file.write_all(&bytes)?;
+    file.persist(&destination).map_err(|error| error.error)?;
+    if let Some(path) = dump {
+        write_dump(path, &program.to_dot())?;
+    }
+    Ok(Some(Artifact {
+        destination,
+        run_directory: None,
+    }))
 }
 
 fn native_settings(native: &NativeArgs) -> io::Result<(Options, &'static str)> {

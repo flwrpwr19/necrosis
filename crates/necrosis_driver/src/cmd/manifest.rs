@@ -14,7 +14,7 @@ pub(crate) struct Binary {
     pub(crate) c_sources: Vec<PathBuf>,
 }
 
-pub(crate) fn load(project: &Path, requested: Option<&str>) -> io::Result<Binary> {
+pub(crate) fn load(project: &Path, requested: Option<&str>, link_c: bool) -> io::Result<Binary> {
     if !project.is_dir() {
         if requested.is_some() {
             return Err(invalid(project, "--bin requires a project directory"));
@@ -82,7 +82,11 @@ pub(crate) fn load(project: &Path, requested: Option<&str>) -> io::Result<Binary
         .and_then(|(_, path)| *path)
         .map(|source| source_path(project, &file, source, "nc"))
         .transpose()?;
-    let c_sources = c_sources(project, &file, &manifest)?;
+    let c_sources = if link_c {
+        c_sources(project, &file, &manifest)?
+    } else {
+        Vec::new()
+    };
     Ok(Binary {
         name,
         source,

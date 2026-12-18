@@ -20,6 +20,7 @@ pub(crate) enum Mode<'a> {
     Verify {
         integration: bool,
         test: bool,
+        link_c: bool,
         entry: Option<&'a Path>,
     },
 }
@@ -182,7 +183,7 @@ fn module_inputs(
         }
         .map_err(io::Error::other)?;
         for package in packages {
-            if matches!(mode, Mode::Verify { .. }) {
+            if matches!(mode, Mode::Verify { link_c: true, .. }) {
                 dependency_c_sources.extend(super::manifest::dependency_c_sources(&package.root)?);
             }
             inputs.extend(package_sources(&package)?);

@@ -44,11 +44,14 @@ fn main() -> ExitCode {
             surface,
             ..
         } => cmd::web::compile(&path, surface.as_deref(), color),
-        Command::Build { path, native, .. } => cmd::build::compile(
+        Command::Build {
+            path, native, wasm, ..
+        } => cmd::build::compile(
             &path,
             &native,
             color,
             std::env::var_os("NECROSIS_DUMP_MIR").is_some_and(|value| value == "1"),
+            wasm,
         ),
         Command::Watch {
             path,

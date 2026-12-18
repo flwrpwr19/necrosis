@@ -4,6 +4,9 @@ mod abi;
 mod cache;
 mod llvm;
 mod native;
+mod wasm;
+
+pub use wasm::{emit as emit_wasm, Error as WasmError};
 
 use std::collections::BTreeSet;
 use std::fmt;

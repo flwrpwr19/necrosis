@@ -69,10 +69,11 @@ impl std::fmt::Display for RunError {
 
 fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), RunError> {
     let root = &args.path;
-    let binary = manifest::load(root, None)?;
+    let binary = manifest::load(root, None, true)?;
     let mode = check::Mode::Verify {
         integration: !args.lib,
         test: true,
+        link_c: true,
         entry: binary.source.as_deref(),
     };
     let checked = check::check(root, color, mode)?;
@@ -97,13 +98,10 @@ fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), Run
         }
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    if args.list {
+    if args.list || entries.is_empty() {
         for (name, ..) in entries {
             println!("{name}");
         }
-        return Ok(());
-    }
-    if entries.is_empty() {
         return Ok(());
     }
     let program = build::lower(&verified, &sources, color).ok_or(RunError::Diagnosed(
