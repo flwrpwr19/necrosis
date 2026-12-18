@@ -118,12 +118,9 @@ function motionScenario(reduced, display) {
       if (event.detail.kind === "spring") completed++;
     });
     const frameTimes = [];
-    const start = performance.now();
-    toggle.click();
-    frameTimes.push((await frame()) - start);
-    assert(!branch.hidden && document.activeElement === input, "Tray opens and retains unrelated focus");
-
     if (reduced) {
+      toggle.click();
+      assert(!branch.hidden && document.activeElement === input, "Tray opens and retains unrelated focus");
       assert(translate() === 64 && completed === 1, "Reduced spring jumps to its destination");
       assert(document.getAnimations().length === 0, "Reduced motion starts no animations");
       assert(slides.every(element => getComputedStyle(element).opacity === "1"), "Reduced reveal is immediate");
@@ -133,22 +130,49 @@ function motionScenario(reduced, display) {
       return { reduced };
     }
 
-    const delays = slides.map(element => animation(element, "keyframes")?.effect.getTiming().delay);
-    assert(delays.join(",") === "0,375,750", "Sequential clips use duration plus stagger: " + delays);
-    assert(animation(slides[0], "keyframes").effect.getKeyframes().length === 3, "Reveal has three frames");
-    assert(animation(tail, "layout"), "Layout siblings animate to their new positions");
+    // The spring can reverse before the next display refresh. Sample the
+    // retarget at a fixed 1 ms interval, then test real frames below.
+    const browserFrame = window.requestAnimationFrame;
+    const browserNow = performance.now;
+    let now = performance.now();
+    let pendingFrame;
+    window.requestAnimationFrame = callback => {
+      pendingFrame = callback;
+      return 1;
+    };
+    performance.now = () => now;
+    function advance(ms) {
+      now += ms;
+      const callback = pendingFrame;
+      pendingFrame = undefined;
+      assert(callback, "The spring requests another frame");
+      callback(now);
+    }
+    try {
+      toggle.click();
+      assert(!branch.hidden && document.activeElement === input, "Tray opens and retains unrelated focus");
+      const delays = slides.map(element => animation(element, "keyframes")?.effect.getTiming().delay);
+      assert(delays.join(",") === "0,375,750", "Sequential clips use duration plus stagger: " + delays);
+      assert(animation(slides[0], "keyframes").effect.getKeyframes().length === 3, "Reveal has three frames");
+      assert(animation(tail, "layout"), "Layout siblings animate to their new positions");
 
-    await waitFor(() => translate() > 5);
-    const turning = translate();
-    toggle.click();
-    assert(branch.hidden && Math.abs(translate() - turning) < 0.05, "Spring retarget begins at the rendered position");
-    const ghost = document.querySelector("[data-nc-motion-ghost]");
-    assert(ghost?.inert && ghost.getAttribute("aria-hidden") === "true", "Exiting view uses an inert paint copy");
-    await frame();
-    assert(translate() > turning, "Spring continues in its existing direction immediately after retarget");
-    await waitFor(() => completed === 1);
-    assert(translate() === 0 && !spring.style.translate, "Spring stops at target and relinquishes its inline style");
-    assert(!document.querySelector("[data-nc-motion-ghost]"), "Exit snapshot is collected");
+      advance(30);
+      const turning = translate();
+      assert(turning > 5, "The opening spring has moved");
+      toggle.click();
+      assert(branch.hidden && Math.abs(translate() - turning) < 0.05, "Spring retarget begins at the rendered position");
+      const ghost = document.querySelector("[data-nc-motion-ghost]");
+      assert(ghost?.inert && ghost.getAttribute("aria-hidden") === "true", "Exiting view uses an inert paint copy");
+      advance(1);
+      assert(translate() > turning, "Spring continues in its existing direction immediately after retarget");
+      advance(560);
+      assert(completed === 1 && translate() === 0 && !spring.style.translate,
+        "Spring stops at target and relinquishes its inline style");
+    } finally {
+      window.requestAnimationFrame = browserFrame;
+      performance.now = browserNow;
+    }
+    await waitFor(() => !document.querySelector("[data-nc-motion-ghost]"));
 
     // Frame intervals from an active spring; headless Chromium is display-refresh limited.
     toggle.click();
