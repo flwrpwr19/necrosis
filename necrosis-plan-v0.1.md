@@ -98,7 +98,7 @@ Each release requires its acceptance checks. Start the Rust dependency audit dur
 | 4 · Web UI and motion | Released | `v0.2.0-web` · Ship the web backend, bundled UI library, motion, and live preview. |
 | 5 · Native UI parity | Qualification deferred | `v0.3.0-native-ui` · Run the same showcases natively and pass the GPU, input, and accessibility gates. |
 | 6 · Toolchain | In progress | `v0.4.0-toolchain` · Ship the `.nc` formatter and the package and docs tools. |
-| 7 · Editor tooling and 1.0 | In progress | `v1.0.0-necrosis` · Ship editor support, finish the standard-library port, and pass the app and website conformance checks. |
+| 7 · Editor tooling and 1.0 | Released | `v1.0.0-necrosis` · Editor support, standalone Wasm, MIR optimization, and the Field Notes showcase. |
 | 8 · Self-hosting and Rust retirement | Planned | Rebuild the compiler in Necrosis, remove the remaining Rust dependencies, and pass a clean-room release build. |
 | 9 · Windows x64 | Planned | After Phase 8, bootstrap and ship the self-hosted toolchain and native renderer on Windows x64. |
 | 10 · MacBook Air qualification | Deferred | After Phase 9, qualify the native showcase on a physical MacBook Air and close the outstanding release checks. |
@@ -303,8 +303,8 @@ The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Ph
   - Graft specialization resolves concrete witnesses before MIR emission. The native release and standalone Wasm pipelines inline short scalar rites, fold wrapping arithmetic, and remove unreachable blocks and unused pure values. Tests inspect the optimized graph and preserve divide-by-zero traps. [Backend measurements](docs/perf/phase7.md)
 - [x] **7.6 Dogfood app + site.** Built in-repo under `showcase/`. Measure it on available hardware and use the results to drive the 1.0 work. Run MacBook Air reference qualification in Phase 10. Marketing copy: stop-slop pass.
   - Field Notes ships a Necrosis project site, reactive web app, and generated reference. Chromium tests the packaged app after `debride` resolves and caches a tagged component. The app stays below the whole-page 50 KB gzip budget. [Showcase](showcase/README.md)
-- [ ] **7.7 1.0 gate.** Spec conformance audit (every spec example runs); docs complete; semver stability pledge for surface/token/std APIs; tag `v1.0.0-necrosis`.
-  - CI runs the 14 complete programs in the specification. [Release readiness](docs/release-1.0.md) records the compatibility policy and remaining conformance and release checks.
+- [x] **7.7 1.0 gate.** Spec conformance audit (every spec example runs); docs complete; semver stability pledge for surface/token/std APIs; tag `v1.0.0-necrosis`.
+  - CI passed all 14 complete specification programs. GitHub verified the signed macOS ARM64 and Linux x64 packages and tagged candidate `7d2a6d4`. [Release record](docs/release-1.0.md)
 
 ---
 

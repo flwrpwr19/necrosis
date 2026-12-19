@@ -1,4 +1,4 @@
-# Necrosis 1.0 readiness
+# Necrosis 1.0 release record
 
 The specification conformance suite executes every complete `.nc` program
 printed in the current specification. Console and C examples check their
@@ -34,3 +34,7 @@ scheduled for Phase 10.
 - [x] Document the 1.0 compatibility policy and the current standalone ABI.
 - [x] Resolve the native float conformance gap and rerun the specification
   and standard-library suites.
+
+The [qualification run](https://github.com/flwrpwr19/necrosis/actions/runs/50476352253)
+verified both signed archives and created `v1.0.0-necrosis` at
+`7d2a6d41149fe4dea56438f11b8c9aed0ce57d64`.
