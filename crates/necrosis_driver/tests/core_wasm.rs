@@ -144,3 +144,68 @@ fn standalone_wasm_handles_utf8_and_host_output() {
         Err(error) => panic!("{error}"),
     }
 }
+
+#[test]
+fn wasm_concatenation_grows_and_reuses_scratch_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let repeated = "雪".repeat(14_000);
+    let source = r#"
+        rite join(a: str, b: str) -> str { return a ++ b; }
+        rite main(adjust: int) -> int {
+            vessel left = "雪";
+            vessel right = join("", "é");
+            vessel text = join(left, right);
+            if text != "雪é" || text == "雨é" { return -1; }
+            if join("雪", "é") != text { return -2; }
+            vessel long = join("LONG", "LONG");
+            io::println(long);
+            return long.len() + adjust;
+        }
+    "#
+    .replace("LONG", &repeated);
+    fs::write(dir.path().join("filter.nc"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(dir.path())
+        .args(["build", "filter.nc", "--wasm"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    match Command::new("node")
+        .args(["--input-type=module", "-e", r"
+            import assert from 'node:assert/strict';
+            import { readFileSync } from 'node:fs';
+            const output = [];
+            let memory;
+            let fail = true;
+            const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[1]), {
+                necrosis: {
+                    write_line: (_stream, offset, length) => {
+                        output.push(new TextDecoder().decode(new Uint8Array(memory.buffer, offset, length)));
+                        if (fail) {
+                            fail = false;
+                            throw new Error('host interrupted output');
+                        }
+                    },
+                },
+            });
+            memory = instance.exports.memory;
+            assert.equal(memory.buffer.byteLength, 65_536);
+            assert.throws(() => instance.exports.main(0n), /host interrupted output/);
+            assert.equal(memory.buffer.byteLength, 2 * 65_536);
+            assert.equal(instance.exports.main(7n), 84_007n);
+            assert.equal(memory.buffer.byteLength, 2 * 65_536);
+            assert.deepEqual(output, ['雪'.repeat(28_000), '雪'.repeat(28_000)]);
+        "])
+        .arg(dir.path().join("target/wasm/filter.wasm"))
+        .status()
+    {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}

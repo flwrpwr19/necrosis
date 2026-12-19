@@ -1,5 +1,7 @@
 //! Standalone WebAssembly for verified core MIR.
 
+mod strings;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::Span;
@@ -46,6 +48,10 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
     }
     let resources = Resources::collect(&functions)?;
     let import_count = resources.imports.len();
+    let runtime = resources
+        .concatenates
+        .then(|| strings::Runtime::new(import_count + functions.len()));
+    let function_count = functions.len() + runtime.map_or(0, |_| strings::Runtime::FUNCTION_COUNT);
     let indices = functions
         .iter()
         .enumerate()
@@ -55,10 +61,10 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
     let mut types = Vec::new();
     let mut declarations = Vec::new();
     let mut code = Vec::new();
-    unsigned(&mut types, functions.len() + import_count);
+    unsigned(&mut types, function_count + import_count);
     let imports = resources.encode_imports(&mut types);
     for section in [&mut declarations, &mut code] {
-        unsigned(section, functions.len());
+        unsigned(section, function_count);
     }
     for (index, function) in functions.into_iter().enumerate() {
         if function
@@ -76,36 +82,26 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
             usize::from(function.return_type.is_some()),
         );
         unsigned(&mut declarations, index + import_count);
-        let body = Body::new(function, &indices, &resources).emit()?;
-        unsigned(&mut code, body.len());
-        code.extend(body);
+        let body = Body::new(function, &indices, &resources, runtime).emit()?;
+        strings::append_body(&mut code, &body);
+    }
+    if let Some(runtime) = runtime {
+        runtime.encode(
+            &mut types,
+            &mut declarations,
+            &mut code,
+            first,
+            import_count,
+            resources.data.len(),
+        );
     }
     section(&mut bytes, 1, &types);
     if import_count != 0 {
         section(&mut bytes, 2, &imports);
     }
     section(&mut bytes, 3, &declarations);
-    let has_memory = resources.imports.contains_key(&Host::WriteLine);
-    if has_memory {
-        let size = resources.data.len().div_ceil(65_536);
-        let mut memory = vec![1, 1]; // One memory with equal minimum and maximum.
-        unsigned(&mut memory, size);
-        unsigned(&mut memory, size);
-        section(&mut bytes, 5, &memory);
-    }
-    let mut exports = vec![if has_memory { 2 } else { 1 }, 4, b'm', b'a', b'i', b'n', 0];
-    unsigned(&mut exports, import_count);
-    if has_memory {
-        exports.extend(b"\x06memory\x02\x00");
-    }
-    section(&mut bytes, 7, &exports);
-    section(&mut bytes, 10, &code);
-    if has_memory && !resources.data.is_empty() {
-        let mut data = vec![1, 0, 0x41, 0, 0x0b]; // One active segment at offset zero.
-        unsigned(&mut data, resources.data.len());
-        data.extend(resources.data);
-        section(&mut bytes, 11, &data);
-    }
+    let entry = runtime.map_or(import_count, |runtime| runtime.entry);
+    resources.finish_module(&mut bytes, entry, &code);
     Ok(bytes)
 }
 
@@ -170,6 +166,7 @@ struct Resources<'a> {
     imports: BTreeMap<Host, usize>,
     strings: BTreeMap<&'a str, i64>,
     data: Vec<u8>,
+    concatenates: bool,
 }
 
 impl<'a> Resources<'a> {
@@ -186,6 +183,7 @@ impl<'a> Resources<'a> {
                         args,
                         ..
                     } => {
+                        resources.concatenates |= *intrinsic == Intrinsic::StrConcat;
                         if let Some(host) = host_output(function, *intrinsic, args.first().copied())
                         {
                             let index = resources.imports.len();
@@ -197,6 +195,45 @@ impl<'a> Resources<'a> {
             }
         }
         Ok(resources)
+    }
+
+    fn finish_module(self, bytes: &mut Vec<u8>, entry: usize, code: &[u8]) {
+        let export_memory = self.imports.contains_key(&Host::WriteLine);
+        let has_memory = self.concatenates || export_memory;
+        if has_memory {
+            let size = self.data.len().div_ceil(strings::PAGE_BYTES);
+            let mut memory = vec![1, u8::from(!self.concatenates)];
+            unsigned(&mut memory, size);
+            if !self.concatenates {
+                unsigned(&mut memory, size);
+            }
+            section(bytes, 5, &memory);
+        }
+        if self.concatenates {
+            // One mutable i64 global holding the current arena end.
+            section(bytes, 6, &[1, 0x7e, 1, 0x42, 0, 0x0b]);
+        }
+        let mut exports = vec![
+            if export_memory { 2 } else { 1 },
+            4,
+            b'm',
+            b'a',
+            b'i',
+            b'n',
+            0,
+        ];
+        unsigned(&mut exports, entry);
+        if export_memory {
+            exports.extend(b"\x06memory\x02\x00");
+        }
+        section(bytes, 7, &exports);
+        section(bytes, 10, code);
+        if has_memory && !self.data.is_empty() {
+            let mut data = vec![1, 0, 0x41, 0, 0x0b]; // One active segment at offset zero.
+            unsigned(&mut data, self.data.len());
+            data.extend(self.data);
+            section(bytes, 11, &data);
+        }
     }
 
     fn intern(&mut self, value: &'a str, span: Span) -> Result<(), Error> {
@@ -243,6 +280,7 @@ struct Body<'a> {
     function: &'a Function,
     indices: &'a BTreeMap<usize, usize>,
     resources: &'a Resources<'a>,
+    runtime: Option<strings::Runtime>,
     pc: usize,
     bytes: Vec<u8>,
 }
@@ -252,11 +290,13 @@ impl<'a> Body<'a> {
         function: &'a Function,
         indices: &'a BTreeMap<usize, usize>,
         resources: &'a Resources<'a>,
+        runtime: Option<strings::Runtime>,
     ) -> Self {
         Self {
             function,
             indices,
             resources,
+            runtime,
             pc: function.locals.len() + function.temporaries.len(),
             bytes: Vec::new(),
         }
@@ -380,14 +420,20 @@ impl<'a> Body<'a> {
                     self.output(host, intrinsic, args[0]);
                     return Ok(());
                 }
-                if intrinsic == Intrinsic::StrLen {
-                    self.value(args[0]);
-                    self.constant(32);
-                    self.bytes.push(0x88); // i64.shr_u
-                    out.expect("verified string length returns an integer")
-                } else {
-                    return Err(unsupported(span, "a native runtime operation"));
+                match intrinsic {
+                    Intrinsic::StrLen => {
+                        self.value(args[0]);
+                        self.constant(32);
+                        self.bytes.push(0x88); // i64.shr_u
+                    }
+                    Intrinsic::StrConcat => {
+                        self.value(args[0]);
+                        self.value(args[1]);
+                        self.indexed(0x10, self.runtime.expect("concatenation runtime").concat);
+                    }
+                    _ => return Err(unsupported(span, "a native runtime operation")),
                 }
+                out.expect("verified string operation returns a value")
             }
             _ => return Err(unsupported(span, "a native runtime operation")),
         };
@@ -415,6 +461,17 @@ impl<'a> Body<'a> {
     }
 
     fn binary(&mut self, op: Binary, left: Value, right: Value) {
+        if let (Some(runtime), Value::Temp(id)) = (self.runtime, left) {
+            if self.function.temporaries[id.0] == Scalar::Str {
+                self.value(left);
+                self.value(right);
+                self.indexed(0x10, runtime.equal);
+                if op == Binary::Ne {
+                    self.bytes.extend([0x50, 0xad]); // i64.eqz, i64.extend_i32_u
+                }
+                return;
+            }
+        }
         if op == Binary::Div {
             // Wasm's signed division traps on MIN / -1. Release Necrosis wraps it.
             self.value(left);

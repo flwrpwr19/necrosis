@@ -203,8 +203,11 @@ JavaScript BigInts and represent booleans as `0n` or `1n`. A void
 
 The standalone target supports calls, loops, branches, and integer matches.
 Arithmetic wraps like native release builds. Division and remainder by zero
-trap. String literals can pass between helper rites, compare for equality,
-and return their UTF-8 byte length through `.len()`.
+trap. Strings can pass between helper rites, concatenate with `++`, compare
+by UTF-8 byte content, and return their byte length through `.len()`.
+Concatenation grows linear memory on demand. Each call to the exported
+`main` reuses the scratch space. Wasm keeps the pages allocated during
+earlier calls, and a failed memory allocation traps.
 
 Programs that call `io::println` or `io::eprintln` require the corresponding
 functions in the host's `necrosis` import namespace:
@@ -217,11 +220,15 @@ functions in the host's `necrosis` import namespace:
 
 For `write_line`, read the given byte range from the module's exported
 `memory` and append the line ending in the host. Treat that range as read-only.
-JavaScript hosts can interpret offset and length as unsigned with `>>> 0`.
+Read the current `memory.buffer` on each callback because growth can
+replace the buffer. Copy any bytes you need to keep after the callback.
+For modules that concatenate strings, callbacks must return before invoking
+`main` again on the same instance. JavaScript hosts can interpret offset and
+length as unsigned with `>>> 0`.
 Modules only import the callbacks they use. Pure filters require no imports.
 
 The project must pass verified MIR lowering. String arguments and results at
-the `main` boundary, allocating string operations, input, C imports, and
+the `main` boundary, other string transformations, input, C imports, and
 owned collections are outside the current standalone ABI.
 
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
