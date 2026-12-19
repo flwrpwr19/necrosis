@@ -17,6 +17,7 @@ fn complete_programs_run_as_printed() {
     let expectations = [
         ("ownership", "hello\n"),
         ("copy", "2\n3\n"),
+        ("floating-point Result", "2\n0\n"),
         ("string parser", "42\n"),
         ("formatting", "{count: 42}\n"),
         ("counter surface", "data-nc-press="),

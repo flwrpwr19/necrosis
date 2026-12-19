@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 #include <stdint.h>
@@ -17,6 +18,87 @@ void necrosis_rt_print_int(int64_t value) {
 
 void necrosis_rt_print_bool(int64_t value) {
     puts(value ? "true" : "false");
+}
+
+/* Native rite slots and aggregate payloads carry binary64 as integer bits.
+ * memcpy keeps conversion defined without using type-punned pointers. */
+static double float_from_bits(uint64_t bits) {
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static uint64_t float_to_bits(double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+#define FLOAT_BINARY(name, op) \
+    uint64_t necrosis_rt_float_##name(uint64_t left, uint64_t right) { \
+        return float_to_bits(float_from_bits(left) op float_from_bits(right)); \
+    }
+FLOAT_BINARY(add, +)
+FLOAT_BINARY(sub, -)
+FLOAT_BINARY(mul, *)
+FLOAT_BINARY(div, /)
+#undef FLOAT_BINARY
+
+#define FLOAT_COMPARE(name, op) \
+    int64_t necrosis_rt_float_##name(uint64_t left, uint64_t right) { \
+        return float_from_bits(left) op float_from_bits(right); \
+    }
+FLOAT_COMPARE(eq, ==)
+FLOAT_COMPARE(ne, !=)
+FLOAT_COMPARE(lt, <)
+FLOAT_COMPARE(le, <=)
+FLOAT_COMPARE(gt, >)
+FLOAT_COMPARE(ge, >=)
+#undef FLOAT_COMPARE
+
+uint64_t necrosis_rt_float_neg(uint64_t bits) {
+    return bits ^ (UINT64_C(1) << 63);
+}
+
+uint64_t necrosis_rt_float_rem(uint64_t left, uint64_t right) {
+    return float_to_bits(fmod(float_from_bits(left), float_from_bits(right)));
+}
+
+void necrosis_rt_print_float(uint64_t bits) {
+    printf("%.17g\n", float_from_bits(bits));
+}
+
+void necrosis_rt_assert_eq_float(uint64_t actual, uint64_t expected) {
+    if (float_from_bits(actual) != float_from_bits(expected)) {
+        char message[128];
+        snprintf(message, sizeof(message), "lesion: assert_eq failed (got %.17g, expected %.17g)",
+                 float_from_bits(actual), float_from_bits(expected));
+        necrosis_rt_lesion_exit(message);
+    }
+}
+
+static size_t encode_char(uint64_t input, unsigned char bytes[4]) {
+    // Verified native char values are Unicode scalars.
+    uint32_t value = (uint32_t)input;
+    if (value <= 0x7f) {
+        bytes[0] = (unsigned char)value;
+        return 1;
+    }
+    size_t length = value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;
+    for (size_t index = length - 1; index > 0; --index) {
+        bytes[index] = (unsigned char)(0x80 | (value & 0x3f));
+        value >>= 6;
+    }
+    static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
+    bytes[0] = (unsigned char)(lead[length] | value);
+    return length;
+}
+
+void necrosis_rt_print_char(uint64_t value) {
+    unsigned char bytes[4];
+    size_t length = encode_char(value, bytes);
+    fwrite(bytes, 1, length, stdout);
+    fputc('\n', stdout);
 }
 
 static _Noreturn void overflow(void) {

@@ -280,6 +280,16 @@ fn unowned_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
 
 fn simple_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
     match word {
+        "float" => Ok(Scalar::Float),
+        "mut_float_ref" => Ok(Scalar::MutFloatRef),
+        "owned_float" => Ok(Scalar::OwnedFloat),
+        "float_vec" => Ok(Scalar::Vector(crate::VectorElement::Float)),
+        "owned_float_vec" => Ok(Scalar::OwnedTypedVec(crate::VectorElement::Float)),
+        "char" => Ok(Scalar::Char),
+        "mut_char_ref" => Ok(Scalar::MutCharRef),
+        "owned_char" => Ok(Scalar::OwnedChar),
+        "char_vec" => Ok(Scalar::Vector(crate::VectorElement::Char)),
+        "owned_char_vec" => Ok(Scalar::OwnedTypedVec(crate::VectorElement::Char)),
         "int" => Ok(Scalar::Int),
         "bool" => Ok(Scalar::Bool),
         "mut_int_ref" => Ok(Scalar::MutIntRef),
@@ -319,6 +329,18 @@ fn simple_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
 fn value(word: &str, line: Line<'_>) -> Result<Value, TextError> {
     if let Some(temp) = word.strip_prefix('%') {
         return Ok(Value::Temp(TempId(number(temp, line, "temporary")?)));
+    }
+    if let Some(bits) = word.strip_prefix("f64:") {
+        return u64::from_str_radix(bits, 16)
+            .map(Value::Float)
+            .map_err(|_| line.error("invalid float operand bits"));
+    }
+    if let Some(code) = word.strip_prefix("char:") {
+        return u32::from_str_radix(code, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .map(Value::Char)
+            .ok_or_else(|| line.error("invalid Unicode scalar operand"));
     }
     match word {
         "true" => Ok(Value::Bool(true)),

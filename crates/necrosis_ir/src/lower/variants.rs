@@ -21,7 +21,13 @@ impl Builder<'_> {
             Ty::Named(..) if !self.context.inferred.is_enum(&ty) => {
                 self.record_fields(&ty, span)?;
             }
-            Ty::Named(..) | Ty::Option(_) | Ty::Result(..) | Ty::Tuple(_) => {}
+            Ty::Named(..)
+            | Ty::Option(_)
+            | Ty::Result(..)
+            | Ty::Tuple(_)
+            | Ty::Float
+            | Ty::Char
+            | Ty::Str => {}
             _ => {
                 return Err(unsupported(
                     span,

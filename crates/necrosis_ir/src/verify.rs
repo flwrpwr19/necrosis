@@ -95,6 +95,8 @@ impl<'a> Location<'a> {
     fn value(self, value: Value, available: &Availability) -> Result<Scalar, VerifyError> {
         match value {
             Value::Int(_) => Ok(Scalar::Int),
+            Value::Float(_) => Ok(Scalar::Float),
+            Value::Char(_) => Ok(Scalar::Char),
             Value::Bool(_) => Ok(Scalar::Bool),
             Value::Temp(id) => {
                 let ty = self
@@ -283,12 +285,12 @@ fn verify_instruction(
             arg,
         } => verify_owned_vector(location, *out, *place, *op, *arg, available),
         InstructionKind::Unary { out, op, input } => {
-            let ty = match op {
-                Unary::Neg => Scalar::Int,
-                Unary::Not => Scalar::Bool,
-            };
+            let ty = location.value(*input, available)?;
             location.require(
-                location.value(*input, available)? == ty,
+                matches!(
+                    (op, ty),
+                    (Unary::Neg, Scalar::Int | Scalar::Float) | (Unary::Not, Scalar::Bool)
+                ),
                 "unary operand has the wrong tissue",
             )?;
             location.output(*out, ty, "unary result has the wrong tissue")
@@ -356,21 +358,19 @@ fn verify_binary(
 ) -> Result<(), VerifyError> {
     let left = location.value(left, available)?;
     let right = location.value(right, available)?;
-    let (inputs, result) = match op {
-        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => {
-            (Scalar::Int, Scalar::Int)
+    let numeric = matches!(left, Scalar::Int | Scalar::Float);
+    let (supported, result) = match op {
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => (numeric, left),
+        Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
+            (numeric || left == Scalar::Char, Scalar::Bool)
         }
-        Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => (Scalar::Int, Scalar::Bool),
-        Binary::Eq | Binary::Ne => {
-            location.require(
-                matches!(left, Scalar::Int | Scalar::Bool | Scalar::Str),
-                "equality operands have an unsupported tissue",
-            )?;
-            (left, Scalar::Bool)
-        }
+        Binary::Eq | Binary::Ne => (
+            numeric || matches!(left, Scalar::Bool | Scalar::Char | Scalar::Str),
+            Scalar::Bool,
+        ),
     };
     location.require(
-        left == inputs && right == inputs,
+        supported && left == right,
         "binary operands have the wrong tissue",
     )?;
     location.output(out, result, "binary result has the wrong tissue")
@@ -479,8 +479,11 @@ fn verify_call(
             let left = location.value(*left, available)?;
             let right = location.value(*right, available)?;
             location.require(
-                matches!(left, Scalar::Int | Scalar::Bool | Scalar::Str) && left == right,
-                "assert_eq requires matching int, bool, or str operands",
+                matches!(
+                    left,
+                    Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool | Scalar::Str
+                ) && left == right,
+                "assert_eq requires matching int, float, char, bool, or str operands",
             )?;
             None
         }
@@ -571,7 +574,7 @@ fn verify_display(
     location.require(
         matches!(
             location.value(*argument, available)?,
-            Scalar::Int | Scalar::Bool | Scalar::Str
+            Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool | Scalar::Str
         ),
         "print or display argument has an unsupported tissue",
     )?;
@@ -606,7 +609,10 @@ fn verify_owner_allocation(
 fn payload_matches_allocator(op: Intrinsic, tissue: Scalar) -> bool {
     match op {
         Intrinsic::OwnVector => tissue.vector_element().is_some(),
-        Intrinsic::OwnBits => matches!(tissue, Scalar::Int | Scalar::Bool),
+        Intrinsic::OwnBits => matches!(
+            tissue,
+            Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool
+        ),
         Intrinsic::OwnAggregate => {
             matches!(tissue, Scalar::Record | Scalar::Option | Scalar::Result)
         }

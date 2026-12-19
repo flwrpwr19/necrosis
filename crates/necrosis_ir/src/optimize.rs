@@ -259,7 +259,7 @@ fn fold_branch(terminator: &mut Terminator) {
             let key = match input {
                 Value::Int(value) => value,
                 Value::Bool(value) => i64::from(value),
-                Value::Temp(_) => return,
+                Value::Temp(_) | Value::Float(_) | Value::Char(_) => return,
             };
             cases
                 .iter()

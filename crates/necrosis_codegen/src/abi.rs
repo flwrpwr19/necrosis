@@ -51,6 +51,22 @@ pub(crate) fn symbol(
     (format!("necrosis_rite_{}", function.symbol.0), linkage)
 }
 
+fn text_runtime(intrinsic: Intrinsic, tissue: Scalar) -> &'static str {
+    match (intrinsic, tissue) {
+        (Intrinsic::Println, Scalar::Int) => "necrosis_rt_print_int",
+        (Intrinsic::Println, Scalar::Float) => "necrosis_rt_print_float",
+        (Intrinsic::Println, Scalar::Char) => "necrosis_rt_print_char",
+        (Intrinsic::Println, Scalar::Bool) => "necrosis_rt_print_bool",
+        (Intrinsic::Println, Scalar::Str) => "necrosis_rt_print_str",
+        (Intrinsic::Display, Scalar::Int) => "necrosis_rt_display_int",
+        (Intrinsic::Display, Scalar::Float) => "necrosis_rt_display_float",
+        (Intrinsic::Display, Scalar::Char) => "necrosis_rt_display_char",
+        (Intrinsic::Display, Scalar::Bool) => "necrosis_rt_display_bool",
+        (Intrinsic::Display, Scalar::Str) => "necrosis_rt_display_str",
+        _ => unreachable!("MIR verified intrinsic types"),
+    }
+}
+
 pub(crate) trait Machine {
     type Value: Copy;
 
@@ -79,14 +95,20 @@ pub(crate) trait Machine {
     fn value(&mut self, value: MirValue) -> Self::Value {
         match value {
             MirValue::Int(value) => self.constant(value),
+            MirValue::Float(bits) => self.constant(i64::from_ne_bytes(bits.to_ne_bytes())),
+            MirValue::Char(value) => self.constant(i64::from(u32::from(value))),
             MirValue::Bool(value) => self.constant(i64::from(value)),
             MirValue::Temp(id) => self.read_slot(OwnerSlot::Temp(id)),
         }
     }
 
     fn unary(&mut self, op: Unary, input: MirValue) -> Result<Self::Value, CodegenError> {
-        let zero = self.constant(0);
+        let tissue = self.scalar(input);
         let input = self.value(input);
+        if tissue == Scalar::Float {
+            return Ok(self.runtime("necrosis_rt_float_neg", &[input], Some(tissue))?[0]);
+        }
+        let zero = self.constant(0);
         match op {
             Unary::Neg => self.binary(Binary::Sub, zero, input),
             Unary::Not => Ok(self.integer_binary(Binary::Eq, input, zero)),
@@ -102,6 +124,22 @@ pub(crate) trait Machine {
         let tissue = self.scalar(left);
         let left = self.value(left);
         let right = self.value(right);
+        if tissue == Scalar::Float {
+            let (runtime, result) = match op {
+                Binary::Add => ("necrosis_rt_float_add", Scalar::Float),
+                Binary::Sub => ("necrosis_rt_float_sub", Scalar::Float),
+                Binary::Mul => ("necrosis_rt_float_mul", Scalar::Float),
+                Binary::Div => ("necrosis_rt_float_div", Scalar::Float),
+                Binary::Rem => ("necrosis_rt_float_rem", Scalar::Float),
+                Binary::Eq => ("necrosis_rt_float_eq", Scalar::Bool),
+                Binary::Ne => ("necrosis_rt_float_ne", Scalar::Bool),
+                Binary::Lt => ("necrosis_rt_float_lt", Scalar::Bool),
+                Binary::Le => ("necrosis_rt_float_le", Scalar::Bool),
+                Binary::Gt => ("necrosis_rt_float_gt", Scalar::Bool),
+                Binary::Ge => ("necrosis_rt_float_ge", Scalar::Bool),
+            };
+            return Ok(self.runtime(runtime, &[left, right], Some(result))?[0]);
+        }
         if tissue == Scalar::Str {
             let equal =
                 self.runtime("necrosis_rt_str_equal", &[left, right], Some(Scalar::Bool))?[0];
@@ -280,7 +318,9 @@ pub(crate) trait Machine {
         let handle = self.read_slot(place);
         let tissue = self.owner_payload_tissue(place);
         let runtime = match tissue {
-            Scalar::Int | Scalar::Bool => "necrosis_rt_read_owned_bits",
+            Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool => {
+                "necrosis_rt_read_owned_bits"
+            }
             Scalar::Str => "necrosis_rt_read_owned_str",
             Scalar::Map | Scalar::TypedMap(..) | Scalar::Set | Scalar::TypedSet(_) => {
                 "necrosis_rt_read_owned_map"
@@ -371,21 +411,13 @@ pub(crate) trait Machine {
                 return self.record_access(intrinsic, arguments, values, out);
             }
             Intrinsic::RecordNew => "necrosis_rt_record_new",
-            Intrinsic::Println => match self.scalar(arguments[0]) {
-                Scalar::Int => "necrosis_rt_print_int",
-                Scalar::Bool => "necrosis_rt_print_bool",
-                Scalar::Str => "necrosis_rt_print_str",
-                _ => unreachable!("MIR verified intrinsic types"),
-            },
+            Intrinsic::Println | Intrinsic::Display => {
+                text_runtime(intrinsic, self.scalar(arguments[0]))
+            }
             Intrinsic::AssertEq => match self.scalar(arguments[0]) {
                 Scalar::Str => "necrosis_rt_assert_eq_str",
+                Scalar::Float => "necrosis_rt_assert_eq_float",
                 _ => "necrosis_rt_assert_eq",
-            },
-            Intrinsic::Display => match self.scalar(arguments[0]) {
-                Scalar::Int => "necrosis_rt_display_int",
-                Scalar::Bool => "necrosis_rt_display_bool",
-                Scalar::Str => "necrosis_rt_display_str",
-                _ => unreachable!("MIR verified intrinsic types"),
             },
             Intrinsic::VecNew | Intrinsic::StrVecNew | Intrinsic::TypedVecNew => {
                 "necrosis_rt_vec_new"
@@ -650,6 +682,10 @@ pub(crate) trait Machine {
             Scalar::MutBoolRef => 8,
             Scalar::MutStrRef => 9,
             Scalar::MutRecordRef => 10,
+            Scalar::Float => 11,
+            Scalar::MutFloatRef => 12,
+            Scalar::Char => 13,
+            Scalar::MutCharRef => 14,
             _ => unreachable!("verified native payload tissue"),
         };
         self.constant(tag)
@@ -658,6 +694,8 @@ pub(crate) trait Machine {
     fn scalar(&self, value: MirValue) -> Scalar {
         match value {
             MirValue::Int(_) => Scalar::Int,
+            MirValue::Float(_) => Scalar::Float,
+            MirValue::Char(_) => Scalar::Char,
             MirValue::Bool(_) => Scalar::Bool,
             MirValue::Temp(id) => self.function().temporaries[id.0],
         }

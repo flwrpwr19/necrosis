@@ -642,3 +642,12 @@ fn rejects_reversed_source_spans_and_extra_operands() {
         .unwrap_err();
     assert!(error.to_string().contains("unexpected token"), "{error}");
 }
+
+#[test]
+fn float_operands_round_trip_without_losing_signed_zero() {
+    let program = mir("rite current() -> float { return -0.0; }
+        rite main() { io::println(current() + 1.25); }");
+    let text = program.to_string();
+    assert!(text.contains("f64:3ff4000000000000"));
+    assert_eq!(text.parse::<Program>().unwrap(), program);
+}

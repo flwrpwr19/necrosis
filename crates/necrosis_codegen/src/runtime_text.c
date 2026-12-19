@@ -230,6 +230,20 @@ const void *necrosis_rt_display_int(int64_t value) {
     return string_copy(bytes);
 }
 
+const void *necrosis_rt_display_float(uint64_t bits) {
+    char bytes[32];
+    snprintf(bytes, sizeof(bytes), "%.17g", float_from_bits(bits));
+    return string_copy(bytes);
+}
+
+const void *necrosis_rt_display_char(uint64_t value) {
+    unsigned char bytes[4];
+    size_t length = encode_char(value, bytes);
+    String *text = string_alloc(length);
+    memcpy(text->bytes, bytes, length);
+    return text;
+}
+
 const void *necrosis_rt_display_bool(int64_t value) {
     return string_copy(value ? "true" : "false");
 }

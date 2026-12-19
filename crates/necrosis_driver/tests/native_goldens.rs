@@ -359,3 +359,85 @@ programs! {
         }
     ") => "2\n10\ntrue\n";
 }
+
+programs! {
+    native_float_records_preserve_copy_arithmetic_and_results(r#"
+        tissue Point { x: float, y: float, }
+        derive Copy for Point;
+        fossil OFFSET: float = -0.5;
+        rite divide(a: float, b: float) -> Result[float, str] {
+            if b == 0.0 { return Err("division by zero"); }
+            return Ok(a / b);
+        }
+        rite compute(p: Point) -> Result[float, str] {
+            vessel ratio = divide(p.x + OFFSET, p.y)?;
+            return Ok(ratio % 2.0);
+        }
+        rite main() {
+            vessel point = Point { x: 7.0, y: 2.0 };
+            vessel copy = point;
+            io::println(point.x);
+            match compute(copy) {
+                Ok(value) => io::println(value),
+                Err(error) => io::println(error),
+            }
+            match divide(1.0, -0.0) {
+                Ok(value) => io::println(value),
+                Err(error) => io::println(error),
+            }
+        }
+    "#) => "7\n1.25\ndivision by zero\n";
+    native_float_vectors_and_mutable_references(r#"
+        graft std::collections::Vec;
+        rite double(value: &mut float) { *value = *value * 2.0; }
+        rite main() {
+            vessel mut scalar = 3.25;
+            double(&mut scalar);
+            vessel mut samples: Vec[float] = Vec::new();
+            samples.push(scalar);
+            samples.push(-1.25);
+            io::println(samples[0]);
+            match samples.pop() { Some(sample) => io::println(sample), None => io::println("empty"), }
+            vessel owned = ~scalar;
+            io::println(*owned);
+        }
+    "#) => "6.5\n-1.25\n6.5\n";
+}
+
+bodies! {
+    native_float_ieee_comparisons("vessel nan = 0.0 / 0.0; assert_eq(0.0, -0.0); io::println(nan == nan); io::println(nan != nan); io::println(nan < 1.0); io::println(3.5 >= 2.5); io::println(-0.0);") => "false\ntrue\nfalse\ntrue\n-0\n";
+}
+
+programs! {
+    native_char_records_collections_and_patterns(r#"
+        graft std::collections::Vec;
+        tissue Sample { glyph: char, }
+        fossil A: char = 'A';
+        rite main() {
+            vessel sample = Sample { glyph: '🔥' };
+            vessel mut glyphs: Vec[char] = Vec::new();
+            glyphs.push(A);
+            glyphs.push(sample.glyph);
+            match glyphs[0] {
+                'A' => io::println(sample.glyph),
+                _ => io::println("wrong"),
+            }
+            io::println('é');
+            io::println('雪');
+            io::println('a' < 'é');
+            io::println('\0');
+        }
+    "#) => "🔥\né\n雪\ntrue\n\0\n";
+    native_float_and_string_literal_matches(r#"
+        rite main() {
+            match -1.25 {
+                -1.25 => io::println("matched float"),
+                _ => io::println("wrong"),
+            }
+            match "é" {
+                "é" => io::println("matched string"),
+                _ => io::println("wrong"),
+            }
+        }
+    "#) => "matched float\nmatched string\n";
+}

@@ -266,6 +266,8 @@ fn index_value(index: usize, span: Span) -> Result<i64, LowerError> {
 fn field_tissue(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
     match ty {
         Ty::Int | Ty::Parameter { .. } => Ok(Scalar::Int),
+        Ty::Float => Ok(Scalar::Float),
+        Ty::Char => Ok(Scalar::Char),
         Ty::Bool => Ok(Scalar::Bool),
         Ty::Str => Ok(Scalar::Str),
         Ty::Named(..) => Ok(Scalar::Record),

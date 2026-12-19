@@ -57,6 +57,16 @@ impl fmt::Display for Tissue {
             return f.write_str("void");
         };
         let name = match ty {
+            Scalar::Float => "float",
+            Scalar::MutFloatRef => "mut_float_ref",
+            Scalar::OwnedFloat => "owned_float",
+            Scalar::Vector(crate::VectorElement::Float) => "float_vec",
+            Scalar::OwnedTypedVec(crate::VectorElement::Float) => "owned_float_vec",
+            Scalar::Char => "char",
+            Scalar::MutCharRef => "mut_char_ref",
+            Scalar::OwnedChar => "owned_char",
+            Scalar::Vector(crate::VectorElement::Char) => "char_vec",
+            Scalar::OwnedTypedVec(crate::VectorElement::Char) => "owned_char_vec",
             Scalar::Int => "int",
             Scalar::Bool => "bool",
             Scalar::MutIntRef => "mut_int_ref",
@@ -270,6 +280,8 @@ impl fmt::Display for Operand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Value::Int(value) => write!(f, "{value}"),
+            Value::Float(bits) => write!(f, "f64:{bits:016x}"),
+            Value::Char(value) => write!(f, "char:{:x}", u32::from(value)),
             Value::Bool(value) => write!(f, "{value}"),
             Value::Temp(id) => write!(f, "%{}", id.0),
         }

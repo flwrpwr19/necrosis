@@ -22,14 +22,20 @@ pub struct LowerError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
     Int,
+    Float,
+    Char,
     Bool,
     MutIntRef,
+    MutFloatRef,
+    MutCharRef,
     MutBoolRef,
     MutStrRef,
     MutRecordRef,
     Str,
     OwnedStr,
     OwnedInt,
+    OwnedFloat,
+    OwnedChar,
     OwnedBool,
     OwnedIntVec,
     OwnedStrVec,
@@ -61,6 +67,7 @@ pub enum Scalar {
 pub enum HashKey {
     Int,
     Bool,
+    Char,
     Str,
 }
 
@@ -69,6 +76,7 @@ impl HashKey {
         match tissue {
             Scalar::Int => Some(Self::Int),
             Scalar::Bool => Some(Self::Bool),
+            Scalar::Char => Some(Self::Char),
             Scalar::Str => Some(Self::Str),
             _ => None,
         }
@@ -78,6 +86,7 @@ impl HashKey {
         match self {
             Self::Int => Scalar::Int,
             Self::Bool => Scalar::Bool,
+            Self::Char => Scalar::Char,
             Self::Str => Scalar::Str,
         }
     }
@@ -96,6 +105,8 @@ impl MapValue {
             Scalar::Int => Self::Int,
             Scalar::Str => Self::Str,
             Scalar::Bool => Self::Other(VectorElement::Bool),
+            Scalar::Float => Self::Other(VectorElement::Float),
+            Scalar::Char => Self::Other(VectorElement::Char),
             Scalar::Record => Self::Other(VectorElement::Record),
             Scalar::Option => Self::Other(VectorElement::Option),
             Scalar::Result => Self::Other(VectorElement::Result),
@@ -117,6 +128,8 @@ impl MapValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VectorElement {
     Bool,
+    Float,
+    Char,
     Record,
     Option,
     Result,
@@ -127,6 +140,8 @@ impl VectorElement {
     pub const fn tissue(self) -> Scalar {
         match self {
             Self::Bool => Scalar::Bool,
+            Self::Float => Scalar::Float,
+            Self::Char => Scalar::Char,
             Self::Record => Scalar::Record,
             Self::Option => Scalar::Option,
             Self::Result => Scalar::Result,
@@ -144,6 +159,8 @@ impl Scalar {
         match self {
             Self::OwnedStr => Some(Self::Str),
             Self::OwnedInt => Some(Self::Int),
+            Self::OwnedFloat => Some(Self::Float),
+            Self::OwnedChar => Some(Self::Char),
             Self::OwnedBool => Some(Self::Bool),
             Self::OwnedIntVec => Some(Self::Handle),
             Self::OwnedStrVec => Some(Self::StrVec),
@@ -165,6 +182,8 @@ impl Scalar {
         match self {
             Self::Str => Some(Self::OwnedStr),
             Self::Int => Some(Self::OwnedInt),
+            Self::Float => Some(Self::OwnedFloat),
+            Self::Char => Some(Self::OwnedChar),
             Self::Bool => Some(Self::OwnedBool),
             Self::Handle => Some(Self::OwnedIntVec),
             Self::StrVec => Some(Self::OwnedStrVec),
@@ -196,6 +215,8 @@ impl Scalar {
     pub const fn referent(self) -> Option<Self> {
         match self {
             Self::MutIntRef => Some(Self::Int),
+            Self::MutFloatRef => Some(Self::Float),
+            Self::MutCharRef => Some(Self::Char),
             Self::MutBoolRef => Some(Self::Bool),
             Self::MutStrRef => Some(Self::Str),
             Self::MutRecordRef => Some(Self::Record),
@@ -206,6 +227,8 @@ impl Scalar {
     const fn mutable_reference(self) -> Option<Self> {
         match self {
             Self::Int => Some(Self::MutIntRef),
+            Self::Float => Some(Self::MutFloatRef),
+            Self::Char => Some(Self::MutCharRef),
             Self::Bool => Some(Self::MutBoolRef),
             Self::Str => Some(Self::MutStrRef),
             Self::Record => Some(Self::MutRecordRef),
@@ -267,7 +290,14 @@ impl Scalar {
     pub const fn is_native_payload(self) -> bool {
         matches!(
             self,
-            Self::Int | Self::Bool | Self::Str | Self::Record | Self::Option | Self::Result
+            Self::Int
+                | Self::Float
+                | Self::Char
+                | Self::Bool
+                | Self::Str
+                | Self::Record
+                | Self::Option
+                | Self::Result
         )
     }
 }
@@ -284,6 +314,9 @@ pub struct BlockId(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     Int(i64),
+    /// IEEE 754 binary64 bits, including signed zero and NaN payloads.
+    Float(u64),
+    Char(char),
     Bool(bool),
     Temp(TempId),
 }

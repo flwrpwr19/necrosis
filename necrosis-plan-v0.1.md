@@ -304,7 +304,7 @@ The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Ph
 - [x] **7.6 Dogfood app + site.** Built in-repo under `showcase/`. Measure it on available hardware and use the results to drive the 1.0 work. Run MacBook Air reference qualification in Phase 10. Marketing copy: stop-slop pass.
   - Field Notes ships a Necrosis project site, reactive web app, and generated reference. Chromium tests the packaged app after `debride` resolves and caches a tagged component. The app stays below the whole-page 50 KB gzip budget. [Showcase](showcase/README.md)
 - [ ] **7.7 1.0 gate.** Spec conformance audit (every spec example runs); docs complete; semver stability pledge for surface/token/std APIs; tag `v1.0.0-necrosis`.
-  - CI runs the 13 complete programs in the specification. [Release readiness](docs/release-1.0.md) records the compatibility policy and remaining conformance and release checks.
+  - CI runs the 14 complete programs in the specification. [Release readiness](docs/release-1.0.md) records the compatibility policy and remaining conformance and release checks.
 
 ---
 

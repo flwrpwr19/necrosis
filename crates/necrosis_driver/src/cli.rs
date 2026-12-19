@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(about = "The Necrosis language toolchain")]
+#[command(name = "necrosis", version, about = "The Necrosis language toolchain")]
 pub(crate) struct Cli {
     /// Disable color in pathology reports.
     #[arg(long, global = true)]

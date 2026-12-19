@@ -159,16 +159,19 @@ enum Host {
 
 fn host_output(function: &Function, intrinsic: Intrinsic, value: Option<Value>) -> Option<Host> {
     match intrinsic {
-        Intrinsic::Println => Some(match value.expect("verified println takes one argument") {
-            Value::Int(_) => Host::PrintInt,
-            Value::Bool(_) => Host::PrintBool,
+        Intrinsic::Println => match value.expect("verified println takes one argument") {
+            Value::Int(_) => Some(Host::PrintInt),
+            Value::Bool(_) => Some(Host::PrintBool),
+            Value::Float(_) | Value::Char(_) => None,
             Value::Temp(id) => match function.temporaries.get(id.0) {
-                Some(Scalar::Int) => Host::PrintInt,
-                Some(Scalar::Bool) => Host::PrintBool,
-                Some(Scalar::Str) => Host::WriteLine,
+                Some(Scalar::Int) => Some(Host::PrintInt),
+                Some(Scalar::Bool) => Some(Host::PrintBool),
+                Some(Scalar::Str) => Some(Host::WriteLine),
+                // Type support is checked before emitting the function.
+                Some(Scalar::Float | Scalar::Char) => None,
                 _ => unreachable!("verified println tissue"),
             },
-        }),
+        },
         Intrinsic::Eprintln => Some(Host::WriteLine),
         _ => None,
     }
@@ -401,6 +404,9 @@ impl<'a> Body<'a> {
     fn value(&mut self, value: Value) {
         match value {
             Value::Int(n) => self.constant(n),
+            Value::Float(_) | Value::Char(_) => {
+                unreachable!("tissue rejected before Wasm emission")
+            }
             Value::Bool(b) => self.constant(i64::from(b)),
             Value::Temp(id) => self.indexed(0x20, self.function.locals.len() + id.0),
         }
@@ -421,6 +427,19 @@ impl<'a> Body<'a> {
     }
 
     fn instruction(&mut self, kind: &InstructionKind, span: Span) -> Result<(), Error> {
+        // A comparison or output call can contain a float literal even in a
+        // rite with no float locals, parameters, or temporary results.
+        let native_literal = |value: &Value| matches!(value, Value::Float(_) | Value::Char(_));
+        let uses_native_literal = match kind {
+            InstructionKind::Binary { left, right, .. } => {
+                native_literal(left) || native_literal(right)
+            }
+            InstructionKind::Call { args, .. } => args.iter().any(native_literal),
+            _ => false,
+        };
+        if uses_native_literal {
+            return Err(unsupported(span, "float or char operations"));
+        }
         let out = match *kind {
             InstructionKind::String { out, ref value } => {
                 self.constant(self.resources.strings[value.as_str()]);

@@ -123,6 +123,11 @@ impl Builder<'_> {
         match expr {
             Expr::Str(value) => Ok(self.string(value, span)),
             Expr::Bool(value) => Ok(Value::Bool(*value)),
+            Expr::Char(value) => Ok(Value::Char(*value)),
+            Expr::Float(value) => Ok(Value::Float(value.to_bits())),
+            Expr::Unary(UnaryOp::Neg, value) if matches!(value.as_ref(), Expr::Float(_)) => {
+                self.fossil(expr, span)
+            }
             _ => literal(expr).map(Value::Int).ok_or_else(|| {
                 unsupported(span, "native pattern requires an int, bool, or str literal")
             }),

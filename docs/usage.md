@@ -209,6 +209,8 @@ start of scratch space. The host supplies valid UTF-8, for example via
 `TextEncoder`.
 
 The standalone target supports calls, loops, branches, and integer matches.
+Native targets also support `float` and `char` values. The standalone ABI
+currently rejects those tissues.
 Arithmetic wraps like native release builds. Division and remainder by zero
 trap. Strings can pass between helper rites, concatenate with `++`, compare
 by UTF-8 byte content, and return their byte length through `.len()`.
@@ -271,6 +273,17 @@ The compiler bundles standard tomes for console and file I/O, formatting,
 collections, strings, `Option`, `Result`, and `Iterator`. See the
 [standard library reference](../necrosis-spec-v0.3.md#8-standard-library-std)
 for supported operations.
+
+### Native primitive values
+
+Native `float` values use IEEE 754 binary64 for arithmetic, comparison,
+record fields, and rite arguments and results. Floating-point division
+follows IEEE 754 even when the denominator is zero. Integer overflow and
+division rules are described in [Arithmetic](arithmetic.md). A native
+`char` is one Unicode scalar. `io::println` prints floats in decimal and
+characters as UTF-8. Both types can appear in records, vectors, and
+`Option` and `Result` payloads. The C interop ABI accepts integer parameters
+and integer or void results.
 
 ## Preview a native surface
 

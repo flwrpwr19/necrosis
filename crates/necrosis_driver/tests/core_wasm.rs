@@ -435,3 +435,26 @@ fn wasm_integer_vectors_grow_preserve_elements_and_check_bounds() {
         Err(error) => panic!("{error}"),
     }
 }
+
+#[test]
+fn wasm_reports_unsupported_native_scalar_literals() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("filter.nc");
+    for program in [
+        "rite main() { io::println(1.5); }",
+        "rite main() -> bool { return 'a' == 'b'; }",
+    ] {
+        fs::write(&source, program).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .args(["build", "--wasm"])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("E906") && stderr.contains("float or char"),
+            "{stderr}"
+        );
+    }
+}

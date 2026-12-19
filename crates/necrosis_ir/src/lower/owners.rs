@@ -61,7 +61,7 @@ impl Builder<'_> {
             .owned()
             .ok_or_else(|| unsupported(span, "tissue cannot be owned by the native runtime"))?;
         let intrinsic = match tissue {
-            Scalar::Int | Scalar::Bool => Intrinsic::OwnBits,
+            Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool => Intrinsic::OwnBits,
             Scalar::Str => Intrinsic::OwnStr,
             Scalar::Record | Scalar::Option | Scalar::Result => Intrinsic::OwnAggregate,
             _ if tissue.vector_element().is_some() => Intrinsic::OwnVector,

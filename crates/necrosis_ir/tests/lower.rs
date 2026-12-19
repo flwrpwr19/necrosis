@@ -110,9 +110,9 @@ fn lower_specializes_a_generic_rite_for_boolean_arguments() {
 
 #[test]
 fn rejects_unsupported_collection_representation() {
-    let source = "rite main() -> void { vessel _points = [1.0, 2.0]; }";
+    let source = "rite main() -> void { vessel _points = [[1, 2], [3, 4]]; }";
     let error = lower(&project(&[("app", source)])).unwrap_err();
-    assert!(error.message.contains("[float; 2]"));
+    assert!(error.message.contains("outside native MIR"));
 }
 
 #[test]

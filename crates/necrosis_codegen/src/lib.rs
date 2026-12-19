@@ -383,6 +383,7 @@ fn runtime_symbol(name: &str) -> bool {
                 | "fclose"
                 | "ferror"
                 | "fopen"
+                | "fmod"
                 | "fprintf"
                 | "fputc"
                 | "fputs"
@@ -450,7 +451,7 @@ fn link(
             .arg(&runtime)
             .args(sources);
     }
-    invoke_c_compiler(command.arg("-o").arg(&executable))?;
+    invoke_c_compiler(command.arg("-lm").arg("-o").arg(&executable))?;
     if !target.is_host() {
         validate_executable(&executable, target)?;
     }

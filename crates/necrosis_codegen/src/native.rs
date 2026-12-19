@@ -123,8 +123,10 @@ fn backend(error: impl Display) -> CodegenError {
 
 fn machine_type(ty: Scalar, pointer: Type) -> Type {
     match ty {
-        Scalar::Int | Scalar::Bool => types::I64,
+        Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool => types::I64,
         Scalar::MutIntRef
+        | Scalar::MutFloatRef
+        | Scalar::MutCharRef
         | Scalar::MutBoolRef
         | Scalar::MutStrRef
         | Scalar::MutRecordRef
@@ -136,6 +138,8 @@ fn machine_type(ty: Scalar, pointer: Type) -> Type {
         | Scalar::Str
         | Scalar::OwnedStr
         | Scalar::OwnedInt
+        | Scalar::OwnedFloat
+        | Scalar::OwnedChar
         | Scalar::OwnedBool
         | Scalar::OwnedIntVec
         | Scalar::OwnedStrVec

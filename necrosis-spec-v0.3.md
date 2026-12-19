@@ -329,14 +329,14 @@ rite main() -> void {
 
 ```necrosis
 tissue Point {
-    x: int,
-    y: int,
+    x: float,
+    y: float,
 }
 
 derive Copy for Point;
 
 rite main() -> void {
-    vessel p1 = Point { x: 2, y: 3 };
+    vessel p1 = Point { x: 2.0, y: 3.0 };
     vessel p2 = p1; // Copy, not move
     io::println(p1.x);
     io::println(p2.y);
@@ -423,27 +423,29 @@ implementation that could also provide the same method.
 ### 7.1 Result Tissue
 
 ```necrosis
-rite divide(a: float, b: float) -> Result {
+rite divide(a: float, b: float) -> Result[float, str] {
     if b == 0.0 {
         return Err("division by zero");
     }
     return Ok(a / b);
 }
 
-// Propagation with ?
-rite compute() -> Result {
-    vessel a = divide(10.0, 2.0)?; // Unwraps or returns Err early
+rite compute() -> Result[float, str] {
+    vessel a = divide(12.0, 2.0)?;
     vessel b = divide(a, 3.0)?;
     return Ok(b);
 }
 
-// unwrap with default
-vessel val = result.unwrap_or(0.0);
-
-// match
-match divide(10.0, 0.0) {
-    Ok(v) => io::println(v),
-    Err(e) => io::eprintln("Lesion: " ++ e),
+rite main() {
+    match compute() {
+        Ok(value) => io::println(value),
+        Err(error) => io::println(error),
+    }
+    vessel fallback = match divide(12.0, 0.0) {
+        Ok(value) => value,
+        Err(_) => 0.0,
+    };
+    io::println(fallback);
 }
 ```
 

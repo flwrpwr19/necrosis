@@ -14,6 +14,8 @@ impl Builder<'_> {
     ) -> Result<Option<Value>, LowerError> {
         let value = match expr {
             Expr::Int(value) => Value::Int(*value),
+            Expr::Float(value) => Value::Float(value.to_bits()),
+            Expr::Char(value) => Value::Char(*value),
             Expr::Bool(value) => Value::Bool(*value),
             Expr::Str(value) => self.string(value, span),
             Expr::Ident(name) if self.local(name, span).is_ok() => {
@@ -37,12 +39,16 @@ impl Builder<'_> {
                 if matches!(op, Binary::Eq | Binary::Ne)
                     && !matches!(
                         scalar(&self.native_ty(left, span)?, span)?,
-                        crate::Scalar::Int | crate::Scalar::Bool | crate::Scalar::Str
+                        crate::Scalar::Int
+                            | crate::Scalar::Float
+                            | crate::Scalar::Char
+                            | crate::Scalar::Bool
+                            | crate::Scalar::Str
                     )
                 {
                     return Err(unsupported(
                         span,
-                        "native equality requires int, bool, or str operands",
+                        "native equality requires int, float, char, bool, or str operands",
                     ));
                 }
                 let left = self.required(left, span)?;

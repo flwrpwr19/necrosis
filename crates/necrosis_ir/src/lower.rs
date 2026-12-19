@@ -367,6 +367,8 @@ impl<'a> Builder<'a> {
 fn scalar(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
     match ty {
         Ty::Int | Ty::Parameter { .. } => Ok(Scalar::Int),
+        Ty::Float => Ok(Scalar::Float),
+        Ty::Char => Ok(Scalar::Char),
         Ty::Bool => Ok(Scalar::Bool),
         Ty::Str => Ok(Scalar::Str),
         Ty::Owned(inner) => scalar(inner, span)?
@@ -417,6 +419,8 @@ fn scalar(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
             inner,
         } => match scalar(inner, span)? {
             value @ (Scalar::Int
+            | Scalar::Float
+            | Scalar::Char
             | Scalar::Handle
             | Scalar::StrVec
             | Scalar::Vector(_)
@@ -451,7 +455,10 @@ fn vector_tissue(ty: &Ty, item: &Ty, span: Span) -> Result<Scalar, LowerError> {
             mutable: false,
             inner,
         } if matches!(ty, Ty::Array(..) | Ty::Slice(_))
-            && matches!(inner.as_ref(), Ty::Int | Ty::Bool | Ty::Str) =>
+            && matches!(
+                inner.as_ref(),
+                Ty::Int | Ty::Float | Ty::Char | Ty::Bool | Ty::Str
+            ) =>
         {
             inner.as_ref()
         }
@@ -465,6 +472,8 @@ fn vector_tissue(ty: &Ty, item: &Ty, span: Span) -> Result<Scalar, LowerError> {
     };
     match scalar(item, span).ok() {
         Some(Scalar::Int) => Ok(Scalar::Handle),
+        Some(Scalar::Float) => Ok(Scalar::Vector(crate::VectorElement::Float)),
+        Some(Scalar::Char) => Ok(Scalar::Vector(crate::VectorElement::Char)),
         Some(Scalar::Str) => Ok(Scalar::StrVec),
         Some(Scalar::Bool) => Ok(Scalar::Vector(crate::VectorElement::Bool)),
         Some(Scalar::Record) => Ok(Scalar::Vector(crate::VectorElement::Record)),

@@ -23,13 +23,22 @@ archive="necrosis-$target.tar.gz"
 
 mkdir "$work/package" "$work/smoke"
 install -m 0755 "$compiler" "$work/package/necrosis"
-printf 'target=%s\nsource=%s\n' "$target" "$source_sha" > "$work/package/BUILD-INFO"
+toolchain_version=$("$work/package/necrosis" --version)
+printf 'target=%s\nsource=%s\nversion=%s\n' "$target" "$source_sha" "$toolchain_version" > "$work/package/BUILD-INFO"
 COPYFILE_DISABLE=1 tar -czf "$work/$archive" -C "$work/package" necrosis BUILD-INFO
 
 tar -xzf "$work/$archive" -C "$work/smoke"
-printf 'rite main() { io::println("Necrosis toolchain"); }\n' > "$work/smoke/smoke.nc"
+cat > "$work/smoke/smoke.nc" <<'EOF'
+tissue Sample { reading: float, label: char, }
+rite main() {
+    vessel sample = Sample { reading: 2.5, label: 'N' };
+    io::println(sample.reading * 2.0);
+    io::println(sample.label);
+}
+EOF
 actual=$("$work/smoke/necrosis" run "$work/smoke/smoke.nc" --release --target "$target")
-if [ "$actual" != "Necrosis toolchain" ]; then
+expected=$(printf '5\nN')
+if [ "$actual" != "$expected" ]; then
     printf 'Packaged compiler returned unexpected output: %s\n' "$actual" >&2
     exit 1
 fi
