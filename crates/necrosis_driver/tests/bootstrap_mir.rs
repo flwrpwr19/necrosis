@@ -31,6 +31,11 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
         include_str!("../../../bootstrap/src/stream.c"),
     )
     .unwrap();
+    fs::write(
+        bootstrap.join("src/flow.nc"),
+        include_str!("../../../bootstrap/src/flow.nc"),
+    )
+    .unwrap();
     let built = Command::new(DRIVER)
         .args(["build", "--release"])
         .arg(&bootstrap)
@@ -96,7 +101,29 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     agree(root, &reader, &sample, &wide_switch);
 
     verify_calls(root, &reader, &sample);
+    verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
+}
+
+fn verify_flow(root: &Path, reader: &Path, sample: &Path) {
+    let prefix = "mir 1\nrite 0 0 int 0:0:1\nname main\nlocals\ntemps int\n";
+    let out_of_order = format!(
+        "{prefix}block\n  jump 2\nblock\n  return %0\nblock\n  at 0:0:1 add 0 1 2\n  jump 1\nend\n"
+    );
+    agree(root, reader, sample, &out_of_order);
+    let loop_body = format!(
+        "{prefix}block\n  at 0:0:1 add 0 1 2\n  jump 1\nblock\n  branch true 2 3\nblock\n  jump 1\nblock\n  return %0\nend\n"
+    );
+    agree(root, reader, sample, &loop_body);
+    rejects(reader, sample, [
+        (format!("{prefix}block\n  branch true 1 2\nblock\n  at 0:0:1 add 0 1 2\n  jump 3\nblock\n  jump 3\nblock\n  return %0\nend\n"),
+         "not available on every path"),
+        (format!("{prefix}block\n  at 0:0:1 add 0 %0 1\n  return %0\nend\n"),
+         "not available on every path"),
+        (format!("{prefix}block\n  jump 1\nblock\n  branch true 2 3\nblock\n  at 0:0:1 add 0 1 2\n  jump 1\nblock\n  return %0\nend\n"),
+         "not available on every path"),
+        (out_of_order.replace("jump 2", "jump 1"), "unreachable block"),
+    ]);
 }
 
 fn verify_calls(root: &Path, reader: &Path, sample: &Path) {

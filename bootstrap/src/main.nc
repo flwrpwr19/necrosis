@@ -1,4 +1,12 @@
 graft std::io;
+graft flow::reset_flow;
+graft flow::start_block;
+graft flow::record_edge;
+graft flow::record_use;
+graft flow::record_definition;
+graft flow::verify_flow;
+
+extern "C" rite bootstrap_flow_close();
 
 extern "C" rite bootstrap_next_line() -> int;
 extern "C" rite bootstrap_field_count() -> int;
@@ -90,7 +98,10 @@ rite slot(table: int, index: int, line: int) -> int {
 rite operand(field: int, line: int) -> int {
     vessel type_tag = bootstrap_operand(field);
     if type_tag < 0 {
-        return slot(TEMPS_TABLE, bootstrap_integer(), line) % DEFINED;
+        vessel index = bootstrap_integer();
+        vessel declared = slot(TEMPS_TABLE, index, line);
+        record_use(index, line);
+        return declared % DEFINED;
     }
     if type_tag == 0 {
         panic("MIR line {}: invalid operand", line);
@@ -113,6 +124,7 @@ rite define(type_tag: int, line: int, remaining: &mut int) {
     if type_tag != 0 {
         same_tissue(declared, type_tag, line);
     }
+    record_definition(index, line);
     if bootstrap_slot_set(TEMPS_TABLE, index, declared + DEFINED) == 0 {
         panic("MIR line {}: could not record temporary", line);
     } * remaining = *remaining - 1;
@@ -231,6 +243,14 @@ rite verify_call(line: int) -> int {
     return result;
 }
 
+rite note_temp(field: int, line: int) {
+    if bootstrap_operand(field) < 0 {
+        vessel index = bootstrap_integer();
+        vessel _declared = slot(TEMPS_TABLE, index, line);
+        record_use(index, line);
+    }
+}
+
 rite instruction(line: int, remaining: &mut int) {
     vessel size = bootstrap_field_count();
     if size < 3 {
@@ -239,6 +259,7 @@ rite instruction(line: int, remaining: &mut int) {
     span(1, line);
     vessel op = bootstrap_keyword(2);
     if op == DROP_OWNED && size == 4 {
+        // Dropping an uninitialized owner is allowed.
         return;
     }
     if op == STORE && size == 5 {
@@ -271,6 +292,7 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == UNARY_OR_SLOT && size == 5 {
+        note_temp(4, line);
         define(0, line, &mut *remaining);
         return;
     }
@@ -282,6 +304,10 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6) {
+        note_temp(4, line);
+        for field in 6..size {
+            note_temp(field, line);
+        }
         if bootstrap_keyword(3) != UNDERSCORE {
             define(0, line, &mut *remaining);
         }
@@ -298,6 +324,7 @@ rite edge(field: int, line: int, largest: &mut int) {
     if target == 0 {
         panic("MIR line {}: edge enters the entry block", line);
     }
+    record_edge(target);
     if target > *largest {
         *largest = target;
     }
@@ -366,10 +393,12 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
         panic("MIR line {}: expected temps table", *cursor);
     }
     vessel mut remaining = load_slots(TEMPS_TABLE, *cursor);
+    reset_flow(remaining);
     vessel mut blocks = 0;
     vessel mut largest = 0;
     vessel mut kind = required_line(&mut *cursor);
     while kind == BLOCK && bootstrap_field_count() == 1 {
+        start_block();
         blocks = blocks + 1;
         kind = required_line(&mut *cursor);
         while kind == AT {
@@ -388,6 +417,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     if remaining != 0 {
         panic("MIR line {}: temporary has no definition", *cursor);
     }
+    verify_flow(*cursor);
     return blocks;
 }
 
@@ -441,6 +471,7 @@ rite main() {
         rites = rites + 1;
         kind = next_line(&mut cursor);
     }
+    bootstrap_flow_close();
     bootstrap_close_input();
     io::println("MIR structure accepted");
     io::println(rites);

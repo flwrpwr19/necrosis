@@ -327,8 +327,9 @@ using a reusable input buffer. `necrosis mir` emits the handoff format.
 Differential tests check generated MIR, including the reader's own output,
 against the Rust verifier. The new reader checks primitive types and
 temporary definitions with a reusable rite-local slot table. A compact
-signature index resolves direct calls across rites. Full data-flow verification
-and native emission still use the bootstrap toolchain. The [scaling design](docs/compiler-scaling.md)
+signature index resolves direct calls across rites. Rite-local dominance
+checks verify reachability and temporary availability. Local initialization,
+ownership verification, and native emission still use the bootstrap toolchain. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.

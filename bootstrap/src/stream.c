@@ -346,3 +346,47 @@ void bootstrap_close_input(void) {
     free(signatures);
     free(signature_tags);
 }
+
+/* Reusable integer storage. Graph and dominance rules live in flow.nc. */
+enum { FLOW_BUFFERS = 6 };
+static struct {
+    int64_t *items;
+    size_t count;
+    size_t capacity;
+} flow_buffers[FLOW_BUFFERS];
+
+void bootstrap_flow_reset(void) {
+    for (size_t i = 0; i < FLOW_BUFFERS; ++i) flow_buffers[i].count = 0;
+}
+
+int64_t bootstrap_flow_count(int64_t buffer) {
+    if (buffer < 0 || buffer >= FLOW_BUFFERS) abort();
+    return (int64_t)flow_buffers[buffer].count;
+}
+
+int64_t bootstrap_flow_get(int64_t buffer, int64_t index) {
+    if (buffer < 0 || buffer >= FLOW_BUFFERS || index < 0 ||
+        (uint64_t)index >= flow_buffers[buffer].count) abort();
+    return flow_buffers[buffer].items[index];
+}
+
+int64_t bootstrap_flow_put(int64_t buffer, int64_t index, int64_t value) {
+    if (buffer < 0 || buffer >= FLOW_BUFFERS || index < 0 ||
+        (uint64_t)index > flow_buffers[buffer].count) abort();
+    if ((uint64_t)index == flow_buffers[buffer].capacity) {
+        size_t capacity = flow_buffers[buffer].capacity;
+        if (capacity > SIZE_MAX / sizeof(int64_t) / 2) return 0;
+        capacity = capacity ? capacity * 2 : 16;
+        int64_t *items = realloc(flow_buffers[buffer].items, capacity * sizeof(*items));
+        if (!items) return 0;
+        flow_buffers[buffer].items = items;
+        flow_buffers[buffer].capacity = capacity;
+    }
+    flow_buffers[buffer].items[index] = value;
+    if ((uint64_t)index == flow_buffers[buffer].count) ++flow_buffers[buffer].count;
+    return 1;
+}
+
+void bootstrap_flow_close(void) {
+    for (size_t i = 0; i < FLOW_BUFFERS; ++i) free(flow_buffers[i].items);
+}

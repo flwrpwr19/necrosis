@@ -19,9 +19,10 @@ for loads and stores, and primitive arithmetic, comparisons, branches,
 and returns. It checks that every declared temporary has exactly one
 definition. It resolves direct rite calls in either declaration order and
 checks argument count, primitive types, and result shape. Aggregate,
-reference, and owner tissues use a shared opaque category. Rust still
-verifies exact aggregate types, intrinsic signatures, ownership,
-reachability, and use-before-definition along control-flow paths.
+reference, and owner tissues use a shared opaque category. The reader rejects unreachable blocks and uses dominator intervals to
+check that every temporary read follows its definition on all paths.
+Rust still verifies exact aggregate types, intrinsic signatures, local
+initialization, and ownership, including values consumed along a path.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -44,7 +45,7 @@ temporary file, which uses disk space proportional to input size.
 
 ```sh
 target/debug/necrosis build --release bootstrap
-python3 scripts/phase8-mir-perf.py --max-growth-mib 4
+python3 scripts/phase8-mir-perf.py --max-growth-mib 4 --chain-blocks 100000
 ```
 
 The harness verifies output counts and reports wall time, throughput, and
@@ -66,7 +67,13 @@ With the typed checks enabled, the same five-trial workload stayed at
 1.56 MiB peak RSS across all three input sizes. The 100,000-rite workload
 took 134.12 ms median. After adding call verification, the call-bearing
 100,000-rite workload (26,777,786 bytes) took 255.10 ms median at
-4.31 MiB peak RSS on the same host. This measures the reader process
-and includes the signature pass and lookups. The compiler's separate memory
-gate covers clean and incremental builds and combined peak RSS across the
-full process tree. See the [scaling design](../docs/compiler-scaling.md).
+4.31 MiB peak RSS on the same host.
+
+After adding dominance checks, the 100,000-rite workload took 282.41 ms
+median at 4.31 MiB peak RSS. A separate 100,000-block chain within one rite
+took 55.26 ms median at 18.23 MiB peak RSS. The CFG, temporary definitions,
+and uses stay in reusable scratch sized to the largest rite. Iterative
+dominator construction may take additional passes on more complex graphs.
+The compiler's separate memory gate covers clean and incremental builds
+and combined peak RSS across the full process tree. See the
+[scaling design](../docs/compiler-scaling.md).
