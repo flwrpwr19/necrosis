@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::Span;
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, Intrinsic, Program, Scalar, Terminator, Unary, Value,
+    Binary, Callee, Function, InstructionKind, Intrinsic, Program, Scalar, TempId, Terminator,
+    Unary, Value,
 };
 use necrosis_resolve::SymbolId;
 use necrosis_wasm::{section, signature, signed, unsigned};
@@ -48,10 +49,12 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
     }
     let resources = Resources::collect(&functions)?;
     let import_count = resources.imports.len();
-    let runtime = resources
-        .concatenates
-        .then(|| strings::Runtime::new(import_count + functions.len()));
-    let function_count = functions.len() + runtime.map_or(0, |_| strings::Runtime::FUNCTION_COUNT);
+    let runtime = strings::Runtime::new(
+        import_count + functions.len(),
+        resources.concatenates,
+        resources.trims,
+    );
+    let function_count = functions.len() + runtime.map_or(0, strings::Runtime::function_count);
     let indices = functions
         .iter()
         .enumerate()
@@ -100,7 +103,9 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
         section(&mut bytes, 2, &imports);
     }
     section(&mut bytes, 3, &declarations);
-    let entry = runtime.map_or(import_count, |runtime| runtime.entry);
+    let entry = runtime
+        .and_then(|runtime| runtime.entry)
+        .unwrap_or(import_count);
     resources.finish_module(&mut bytes, entry, &code);
     Ok(bytes)
 }
@@ -167,12 +172,20 @@ struct Resources<'a> {
     strings: BTreeMap<&'a str, i64>,
     data: Vec<u8>,
     concatenates: bool,
+    trims: bool,
 }
 
 impl<'a> Resources<'a> {
     fn collect(functions: &[&'a Function]) -> Result<Self, Error> {
         let mut resources = Self::default();
         for function in functions {
+            if function
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator, Terminator::Panic(_)))
+            {
+                resources.add_import(Host::WriteLine);
+            }
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
                 match &instruction.kind {
                     InstructionKind::String { value, .. } => {
@@ -184,10 +197,10 @@ impl<'a> Resources<'a> {
                         ..
                     } => {
                         resources.concatenates |= *intrinsic == Intrinsic::StrConcat;
+                        resources.trims |= *intrinsic == Intrinsic::StrTrim;
                         if let Some(host) = host_output(function, *intrinsic, args.first().copied())
                         {
-                            let index = resources.imports.len();
-                            resources.imports.entry(host).or_insert(index);
+                            resources.add_import(host);
                         }
                     }
                     _ => {}
@@ -197,9 +210,14 @@ impl<'a> Resources<'a> {
         Ok(resources)
     }
 
+    fn add_import(&mut self, host: Host) {
+        let index = self.imports.len();
+        self.imports.entry(host).or_insert(index);
+    }
+
     fn finish_module(self, bytes: &mut Vec<u8>, entry: usize, code: &[u8]) {
         let export_memory = self.imports.contains_key(&Host::WriteLine);
-        let has_memory = self.concatenates || export_memory;
+        let has_memory = self.concatenates || self.trims || export_memory;
         if has_memory {
             let size = self.data.len().div_ceil(strings::PAGE_BYTES);
             let mut memory = vec![1, u8::from(!self.concatenates)];
@@ -415,25 +433,10 @@ impl<'a> Body<'a> {
                 callee: Callee::Intrinsic(intrinsic),
                 ref args,
             } => {
-                let argument = args.first().copied();
-                if let Some(host) = host_output(self.function, intrinsic, argument) {
-                    self.output(host, intrinsic, args[0]);
+                let Some(out) = self.intrinsic(intrinsic, args, span, out)? else {
                     return Ok(());
-                }
-                match intrinsic {
-                    Intrinsic::StrLen => {
-                        self.value(args[0]);
-                        self.constant(32);
-                        self.bytes.push(0x88); // i64.shr_u
-                    }
-                    Intrinsic::StrConcat => {
-                        self.value(args[0]);
-                        self.value(args[1]);
-                        self.indexed(0x10, self.runtime.expect("concatenation runtime").concat);
-                    }
-                    _ => return Err(unsupported(span, "a native runtime operation")),
-                }
-                out.expect("verified string operation returns a value")
+                };
+                out
             }
             _ => return Err(unsupported(span, "a native runtime operation")),
         };
@@ -441,13 +444,60 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    fn output(&mut self, host: Host, intrinsic: Intrinsic, value: Value) {
-        if host == Host::WriteLine {
+    fn intrinsic(
+        &mut self,
+        intrinsic: Intrinsic,
+        args: &[Value],
+        span: Span,
+        out: Option<TempId>,
+    ) -> Result<Option<TempId>, Error> {
+        let argument = args.first().copied();
+        if let Some(host) = host_output(self.function, intrinsic, argument) {
             let stream = if intrinsic == Intrinsic::Eprintln {
                 2
             } else {
                 1
             };
+            self.output(host, stream, args[0]);
+            return Ok(None);
+        }
+        match intrinsic {
+            Intrinsic::StrLen => {
+                self.value(args[0]);
+                self.constant(32);
+                self.bytes.push(0x88); // i64.shr_u
+            }
+            Intrinsic::StrConcat => {
+                self.value(args[0]);
+                self.value(args[1]);
+                self.indexed(
+                    0x10,
+                    self.runtime
+                        .and_then(|runtime| runtime.concat)
+                        .expect("concatenation runtime"),
+                );
+            }
+            Intrinsic::StrTrim => {
+                self.value(args[0]);
+                self.indexed(
+                    0x10,
+                    self.runtime
+                        .and_then(|runtime| runtime.trim)
+                        .expect("trim runtime"),
+                );
+            }
+            Intrinsic::AssertEq => {
+                self.binary(Binary::Eq, args[0], args[1]);
+                self.bytes.extend([0x50, 0x04, 0x40, 0x00, 0x0b]); // Trap if unequal.
+                return Ok(None);
+            }
+            _ => return Err(unsupported(span, "a native runtime operation")),
+        }
+        Ok(out)
+    }
+
+    fn output(&mut self, host: Host, stream: u8, value: Value) {
+        if host == Host::WriteLine {
             self.bytes.extend([0x41, stream]); // i32.const
             self.value(value);
             self.bytes.push(0xa7); // i32.wrap_i64
@@ -539,7 +589,12 @@ impl<'a> Body<'a> {
                 self.bytes.push(0x0f);
                 return Ok(());
             }
-            _ => return Err(unsupported(self.function.span, "an external rite or panic")),
+            Terminator::Panic(message) => {
+                self.output(Host::WriteLine, 2, message);
+                self.bytes.push(0x00); // unreachable
+                return Ok(());
+            }
+            Terminator::Extern => return Err(unsupported(self.function.span, "an external rite")),
         }
         self.indexed(0x0c, depth);
         Ok(())

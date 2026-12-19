@@ -205,6 +205,8 @@ The standalone target supports calls, loops, branches, and integer matches.
 Arithmetic wraps like native release builds. Division and remainder by zero
 trap. Strings can pass between helper rites, concatenate with `++`, compare
 by UTF-8 byte content, and return their byte length through `.len()`.
+`.trim()` removes leading and trailing Unicode whitespace without copying
+the remaining bytes.
 Concatenation grows linear memory on demand. Each call to the exported
 `main` reuses the scratch space. Wasm keeps the pages allocated during
 earlier calls, and a failed memory allocation traps.
@@ -225,7 +227,9 @@ replace the buffer. Copy any bytes you need to keep after the callback.
 For modules that concatenate strings, callbacks must return before invoking
 `main` again on the same instance. JavaScript hosts can interpret offset and
 length as unsigned with `>>> 0`.
-Modules only import the callbacks they use. Pure filters require no imports.
+`panic(message)` calls `write_line` on stderr with the message, then traps.
+`assert_eq` traps when its integer, boolean, or string operands differ.
+Modules only import the callbacks they use.
 
 The project must pass verified MIR lowering. String arguments and results at
 the `main` boundary, other string transformations, input, C imports, and

@@ -7,12 +7,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // The C runtime uses the Rust toolchain's Unicode data without a locale.
     let mut space = String::new();
+    let mut space_rust = String::from("&[");
     let mut uppercase = String::new();
     let mut max_bytes = 0;
     for character in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
         let code = u32::from(character);
         if character.is_whitespace() {
             writeln!(space, "    0x{code:x},").unwrap();
+            write!(space_rust, "0x{code:x},").unwrap();
         }
         let mut mapped = character.to_uppercase();
         let first = mapped.next().expect("uppercase mappings are nonempty");
@@ -36,4 +38,7 @@ fn main() {
     );
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo build output directory"));
     fs::write(output.join("unicode.c"), source).expect("write Unicode runtime tables");
+    space_rust.push(']');
+    fs::write(output.join("unicode_whitespace.rs"), space_rust)
+        .expect("write Wasm whitespace table");
 }

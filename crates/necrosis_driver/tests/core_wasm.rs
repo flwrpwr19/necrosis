@@ -15,7 +15,7 @@ fn standalone_wasm_runs_a_scalar_filter() {
         rite twice(x: int) -> int { return x * 2; }
         rite main(n: int, enabled: bool) -> int {
             if !enabled { return 0; }
-            if n == 0 { return match n { 0 => 15 + "é".len(), _ => 19, }; }
+            if n == 0 { return match n { 0 => 15 + " é　".trim().len(), _ => 19, }; }
             if n < 0 { return -9223372036854775808 / n; }
             vessel mut sum = 0;
             for i in 0..n { if i > 2 { sum = sum + twice(i); } }
@@ -154,7 +154,7 @@ fn wasm_concatenation_grows_and_reuses_scratch_memory() {
         rite main(adjust: int) -> int {
             vessel left = "雪";
             vessel right = join("", "é");
-            vessel text = join(left, right);
+            vessel text = join(" " ++ left, right ++ " ").trim();
             if text != "雪é" || text == "雨é" { return -1; }
             if join("雪", "é") != text { return -2; }
             vessel long = join("LONG", "LONG");
@@ -200,6 +200,71 @@ fn wasm_concatenation_grows_and_reuses_scratch_memory() {
             assert.equal(instance.exports.main(7n), 84_007n);
             assert.equal(memory.buffer.byteLength, 2 * 65_536);
             assert.deepEqual(output, ['雪'.repeat(28_000), '雪'.repeat(28_000)]);
+        "])
+        .arg(dir.path().join("target/wasm/filter.wasm"))
+        .status()
+    {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn wasm_trims_unicode_and_reports_failed_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("filter.nc"),
+        r#"
+        rite main(mode: int) -> int {
+            vessel text = "　".trim();
+            assert_eq(text, "");
+            vessel label = " 雪 é💀 ".trim();
+            assert_eq(label, "雪 é💀");
+            assert_eq("💀".trim(), "💀");
+            assert_eq("ZERO_WIDTH_SPACE".trim(), "ZERO_WIDTH_SPACE");
+            assert_eq("  label	".trim(), "label");
+            if mode == 1 { assert_eq(label, "雨 é💀"); }
+            if mode == 2 { panic("bad input"); }
+            assert_eq(mode, 0);
+            return label.len();
+        }
+        "#
+        .replace("ZERO_WIDTH_SPACE", "\u{200b}"),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(dir.path())
+        .args(["build", "filter.nc", "--wasm"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    match Command::new("node")
+        .args(["--input-type=module", "-e", r"
+            import assert from 'node:assert/strict';
+            import { readFileSync } from 'node:fs';
+            const output = [];
+            let memory;
+            const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[1]), {
+                necrosis: {
+                    write_line: (stream, offset, length) => {
+                        output.push([stream, new TextDecoder().decode(new Uint8Array(memory.buffer, offset, length))]);
+                    },
+                },
+            });
+            memory = instance.exports.memory;
+            assert.equal(instance.exports.main(0n), 10n);
+            assert.throws(() => instance.exports.main(1n), WebAssembly.RuntimeError);
+            assert.throws(() => instance.exports.main(3n), WebAssembly.RuntimeError);
+            assert.deepEqual(output, []);
+            assert.throws(() => instance.exports.main(2n), WebAssembly.RuntimeError);
+            assert.deepEqual(output, [[2, 'bad input']]);
+            assert.equal(instance.exports.main(0n), 10n);
+            assert.equal(memory.buffer.byteLength, 65_536);
         "])
         .arg(dir.path().join("target/wasm/filter.wasm"))
         .status()
