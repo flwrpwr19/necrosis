@@ -1,6 +1,7 @@
 //! Compare the Necrosis-written reader with the Rust MIR boundary.
 
 use std::{
+    fmt::Write as _,
     fs,
     io::Write,
     path::Path,
@@ -23,6 +24,11 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     fs::write(
         bootstrap.join("src/main.nc"),
         include_str!("../../../bootstrap/src/main.nc"),
+    )
+    .unwrap();
+    fs::write(
+        bootstrap.join("src/stream.c"),
+        include_str!("../../../bootstrap/src/stream.c"),
     )
     .unwrap();
     let built = Command::new(DRIVER)
@@ -74,11 +80,33 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     let self_mir = export(&bootstrap);
     agree(root, &reader, &sample, &self_mir);
 
-    let original = export(&root.join("fib.nc"));
+    let long_name = "雪".repeat(8192);
+    let long_line = format!(
+        "mir 1\nrite 0 0 void 0:0:1\nname {long_name}\nlocals\ntemps\nblock\n  return\nend\n"
+    );
+    agree(root, &reader, &sample, &long_line);
+
+    let mut cases = String::new();
+    for key in 0..64 {
+        write!(cases, " {key} 1").unwrap();
+    }
+    let wide_switch = format!(
+        "mir 1\nrite 0 0 void 0:0:1\nname main\nlocals\ntemps\nblock\n  switch 0 1{cases}\nblock\n  return\nend\n"
+    );
+    agree(root, &reader, &sample, &wide_switch);
+
+    reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
+}
+
+fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
     let malformed = [
         (
             original.replacen("mir 1", "mir 2", 1),
             "expected MIR format version 1",
+        ),
+        (
+            original.replacen("mir 1", "mir 1\0", 1),
+            "invalid UTF-8 or NUL byte",
         ),
         (original.trim_end_matches("end\n").into(), "unexpected end"),
         (
@@ -91,14 +119,14 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
         ),
     ];
     for (invalid, expected) in malformed {
-        fs::write(&sample, &invalid).unwrap();
+        fs::write(sample, &invalid).unwrap();
         let verified = Command::new(DRIVER)
             .args(["mir", "--verify"])
-            .arg(&sample)
+            .arg(sample)
             .output()
             .unwrap();
         assert!(!verified.status.success(), "{invalid}");
-        let result = read(&reader, &invalid);
+        let result = read(reader, &invalid);
         assert!(!result.status.success(), "{invalid}");
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(

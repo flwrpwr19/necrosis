@@ -322,12 +322,12 @@ Start the dependency audit during Phase 3. Run the standard-library port, compil
 | **Compiler memory budget** | **Build a RAM-efficient self-hosted toolchain.** Bound parallel work and caches, release pass-local memory promptly, and provide a low-memory build mode. | Compare peak combined RSS of the driver, compiler, linker, and children against pinned Cargo and rustc on paired workloads with matching outputs, optimization, debug settings, and worker counts. The self-hosted toolchain must use less peak RAM on every reference clean and incremental build, with a target of half the Rust baseline on the largest reference build. Record elapsed time and the margin below Rust, and prove the full reference build completes under a published low-memory cap without swap. Set explicit per-workload budgets from the measured Rust baseline before retiring Rust. |
 | **Rust retirement** | **Retire Rust.** Remove the Rust bootstrap from the active tree and ship the first release with no Rust requirement or Rust-built components. | Build from audited non-Rust bootstrap sources on clean runners, without opaque seed binaries or cached Rust artifacts. Verify the compiler, CLI, standard library, runtime, native UI and web builds, editor tooling, and release pipeline. The source and binary dependency manifests account for all shipped components. |
 
-The [bootstrap project](bootstrap/README.md) now checks canonical MIR structure
-in Necrosis. `necrosis mir` emits the handoff format. The differential tests
-check generated MIR, including the reader's own output, against the Rust
-verifier. Typed MIR verification and native emission still use the bootstrap
-toolchain. The reader's first RSS measurements identify retained transient
-text as a memory issue to address during the port.
+The [bootstrap project](bootstrap/README.md) checks MIR structure in Necrosis
+using a reusable input buffer. `necrosis mir` emits the handoff format.
+Differential tests check generated MIR, including the reader's own output,
+against the Rust verifier. Typed verification and native emission still use
+the bootstrap toolchain. The [scaling design](docs/compiler-scaling.md)
+sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 

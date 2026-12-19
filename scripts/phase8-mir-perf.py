@@ -1,0 +1,94 @@
+"""Measure throughput and peak RSS of the standalone MIR structure reader."""
+
+import argparse
+from pathlib import Path
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+RITE = """\
+rite {symbol} 0 int 0:0:1
+name sample
+locals int
+temps int bool int int
+block
+  at 0:0:1 add 0 41 1
+  at 0:0:1 store 0 %0
+  at 0:0:1 eq 1 %0 42
+  branch %1 1 2
+block
+  at 0:0:1 load 2 0
+  return %2
+block
+  at 0:0:1 sub 3 0 %0
+  return %3
+end
+"""
+
+
+def measure(executable, path, rites):
+    with path.open("rb") as source, tempfile.TemporaryFile() as output:
+        started = time.perf_counter()
+        with subprocess.Popen([executable], stdin=source, stdout=output) as child:
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+            elapsed = time.perf_counter() - started
+            if child.returncode:
+                raise RuntimeError(f"{executable} exited with {child.returncode}")
+        output.seek(0)
+        expected = f"MIR structure accepted\n{rites}\n{rites * 3}\n".encode()
+        if output.read() != expected:
+            raise RuntimeError(f"{executable} emitted unexpected MIR counts")
+    rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    return elapsed, rss
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reader", type=Path, nargs="?", default=Path("bootstrap/target/release/mir-reader"))
+    parser.add_argument("--baseline", type=Path, help="Run an older reader on the identical inputs")
+    parser.add_argument("--rites", type=int, nargs="+", default=[1000, 10000, 100000])
+    parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--max-growth-mib", type=float, help="Fail if reader RSS grows by more than this amount")
+    args = parser.parse_args()
+    if args.trials < 1 or min(args.rites) < 1:
+        parser.error("rite counts and trials must be positive")
+    readers = {"reader": args.reader.resolve()}
+    if args.baseline:
+        readers["baseline"] = args.baseline.resolve()
+    sizes = sorted(set(args.rites))
+    peaks = []
+    with tempfile.TemporaryDirectory(prefix="necrosis-mir-perf-") as tmp:
+        path = Path(tmp) / "workload.mir"
+        print("| Reader | Rites | MIR bytes | Median wall | Median MiB/s | Peak RSS |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: |")
+        for rites in sizes:
+            with path.open("w", encoding="ascii", newline="\n") as output:
+                output.write("mir 1\n")
+                for symbol in range(rites):
+                    output.write(RITE.format(symbol=symbol))
+            size = path.stat().st_size
+            samples = {label: [] for label in readers}
+            for trial in range(args.trials):
+                order = list(readers) if trial % 2 == 0 else list(reversed(readers))
+                for label in order:
+                    samples[label].append(measure(readers[label], path, rites))
+            for label, results in samples.items():
+                elapsed = statistics.median(seconds for seconds, _ in results)
+                peak = max(rss for _, rss in results)
+                if label == "reader":
+                    peaks.append(peak)
+                print(f"| {label} | {rites:,} | {size:,} | {elapsed * 1000:.2f} ms | "
+                      f"{size / elapsed / 2**20:.1f} | {peak / 2**20:.2f} MiB |")
+    if args.max_growth_mib is not None:
+        growth = (max(peaks) - peaks[0]) / 2**20
+        if growth > args.max_growth_mib:
+            raise SystemExit(f"Reader RSS grew by {growth:.2f} MiB (budget {args.max_growth_mib:.2f} MiB)")
+
+
+if __name__ == "__main__":
+    main()

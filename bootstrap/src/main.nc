@@ -1,104 +1,116 @@
 graft std::io;
-graft std::collections::Vec;
 
-rite read_line(number: &mut int) -> str {
+extern "C" rite bootstrap_next_line() -> int;
+extern "C" rite bootstrap_field_count() -> int;
+extern "C" rite bootstrap_keyword(index: int) -> int;
+extern "C" rite bootstrap_colons(index: int) -> int;
+extern "C" rite bootstrap_parse_int(index: int, component: int) -> int;
+extern "C" rite bootstrap_integer() -> int;
+
+// Lexical categories shared with stream.c. Arity and structural rules live here.
+fossil MIR: int = 1;
+fossil RITE: int = 2;
+fossil NAME: int = 3;
+fossil LOCALS: int = 4;
+fossil TEMPS: int = 5;
+fossil BLOCK: int = 6;
+fossil END: int = 7;
+fossil AT: int = 8;
+fossil EXTERN: int = 9;
+fossil PANIC: int = 10;
+fossil RETURN: int = 11;
+fossil JUMP: int = 12;
+fossil BRANCH: int = 13;
+fossil SWITCH: int = 14;
+fossil DROP_OWNED: int = 15;
+fossil UNARY_OR_SLOT: int = 16;
+fossil BINARY: int = 17;
+fossil OWNED_VEC: int = 18;
+fossil CALL: int = 19;
+fossil OWNED_COLLECTION: int = 20;
+fossil ONE: int = 21;
+
+rite next_line(number: &mut int) -> int {
     while true {
-        match io::read_line() {
-            Ok(raw) => {
-                if raw == "" {
-                    return "";
-                } * number = *number + 1;
-                vessel line = raw.trim();
-                if line != "" {
-                    return line;
-                }
-            },
-            Err(error) => panic("MIR input: {}", error),
+        vessel status = bootstrap_next_line();
+        if status == 0 {
+            return 0;
+        } * number = *number + 1;
+        if status == -2 {
+            panic("MIR line {}: invalid UTF-8 or NUL byte", *number);
+        }
+        if status < 0 {
+            panic("MIR line {}: could not read input", *number);
+        }
+        if bootstrap_field_count() != 0 {
+            return bootstrap_keyword(0);
         }
     }
-    return "";
+    return 0;
 }
 
-rite integer(word: str, line: int) -> int {
-    match word.parse() {
-        Some(number) => return number,
-        None => panic("MIR line {}: invalid integer", line),
+rite required_line(cursor: &mut int) -> int {
+    vessel kind = next_line(&mut *cursor);
+    if bootstrap_field_count() == 0 {
+        panic("MIR line {}: unexpected end of MIR", *cursor + 1);
     }
+    return kind;
 }
 
-rite natural(word: str, line: int) -> int {
-    vessel number = integer(word, line);
+rite integer(field: int, component: int, line: int) -> int {
+    if bootstrap_parse_int(field, component) == 0 {
+        panic("MIR line {}: invalid integer", line);
+    }
+    return bootstrap_integer();
+}
+
+rite natural(field: int, component: int, line: int) -> int {
+    vessel number = integer(field, component, line);
     if number < 0 {
         panic("MIR line {}: expected a nonnegative integer", line);
     }
     return number;
 }
 
-rite span(word: str, line: int) {
-    vessel positions = word.split(":");
-    if positions.len() != 3 {
+rite span(field: int, line: int) {
+    if bootstrap_colons(field) != 2 {
         panic("MIR line {}: expected file:start:end", line);
     }
-    vessel file = natural(positions[0], line);
-    vessel first = natural(positions[1], line);
-    vessel last = natural(positions[2], line);
+    vessel file = natural(field, 0, line);
+    vessel first = natural(field, 1, line);
+    vessel last = natural(field, 2, line);
     if file > 4294967295 || first > last || last > 4294967295 {
         panic("MIR line {}: invalid source span", line);
     }
 }
 
-rite heading(line: str, number: int) -> int {
-    vessel words = line.split(" ");
-    if words.len() != 5 || words[0] != "rite" || words[3] == "" {
-        panic("MIR line {}: expected rite header", number);
+rite heading(kind: int, line: int) -> int {
+    if kind != RITE || bootstrap_field_count() != 5 {
+        panic("MIR line {}: expected rite header", line);
     }
-    vessel _symbol = natural(words[1], number);
-    span(words[4], number);
-    return natural(words[2], number);
+    vessel _symbol = natural(1, -1, line);
+    span(4, line);
+    return natural(2, -1, line);
 }
 
-rite instruction(words: &Vec[str], line: int) {
-    if words.len() < 3 {
+rite instruction(line: int) {
+    vessel size = bootstrap_field_count();
+    if size < 3 {
         panic("MIR line {}: missing instruction", line);
     }
-    span(words[1], line);
-    vessel op = words[2];
-    vessel size = words.len();
-    vessel arity = match op {
-        "drop_owned" => 4,
-        "string" => 5,
-        "load" => 5,
-        "store" => 5,
-        "borrow_local" => 5,
-        "load_ref" => 5,
-        "store_ref" => 5,
-        "take_owned" => 5,
-        "read_owned" => 5,
-        "neg" => 5,
-        "not" => 5,
-        "add" => 6,
-        "sub" => 6,
-        "mul" => 6,
-        "div" => 6,
-        "rem" => 6,
-        "eq" => 6,
-        "ne" => 6,
-        "lt" => 6,
-        "le" => 6,
-        "gt" => 6,
-        "ge" => 6,
-        "owned_vec" => 7,
-        "call" => -5,
-        "owned_collection" => -6,
-        _ => panic("MIR line {}: unknown instruction {}", line, op),
-    };
-    if (arity > 0 && size != arity) || (arity < 0 && size < -arity) {
-        panic("MIR line {}: wrong instruction arity", line);
+    span(1, line);
+    vessel op = bootstrap_keyword(2);
+    if (op == DROP_OWNED && size == 4) || (op == UNARY_OR_SLOT && size == 5) || (op == BINARY && size == 6) || (op == OWNED_VEC && size == 7) || (op == CALL && size >= 5) || (op == OWNED_COLLECTION && size >= 6) {
+        return;
     }
+    if op < DROP_OWNED || op > OWNED_COLLECTION {
+        panic("MIR line {}: unknown instruction", line);
+    }
+    panic("MIR line {}: wrong instruction arity", line);
 }
 
-rite edge(word: str, line: int, largest: &mut int) {
-    vessel target = natural(word, line);
+rite edge(field: int, line: int, largest: &mut int) {
+    vessel target = natural(field, -1, line);
     if target == 0 {
         panic("MIR line {}: edge enters the entry block", line);
     }
@@ -107,96 +119,60 @@ rite edge(word: str, line: int, largest: &mut int) {
     }
 }
 
-rite terminator(words: &Vec[str], line: int, largest: &mut int) {
-    vessel op = words[0];
-    vessel size = words.len();
-    match op {
-        "extern" => {
-            if size == 1 {
-                return;
-            }
-        },
-        "panic" => {
-            if size == 2 {
-                return;
-            }
-        },
-        "return" => {
-            if size == 1 || size == 2 {
-                return;
-            }
-        },
-        "jump" => {
-            if size == 2 {
-                edge(words[1], line, &mut *largest);
-                return;
-            }
-        },
-        "branch" => {
-            if size == 4 {
-                edge(words[2], line, &mut *largest);
-                edge(words[3], line, &mut *largest);
-                return;
-            }
-        },
-        "switch" => {
-            if size >= 3 && size % 2 == 1 {
-                edge(words[2], line, &mut *largest);
-                vessel mut index = 3;
-                while index < size {
-                    vessel _key = integer(words[index], line);
-                    edge(words[index + 1], line, &mut *largest);
-                    index = index + 2;
-                }
-                return;
-            }
-        },
-        _ => panic("MIR line {}: unknown terminator {}", line, op),
+rite terminator(op: int, line: int, largest: &mut int) {
+    vessel size = bootstrap_field_count();
+    if (op == EXTERN && size == 1) || (op == PANIC && size == 2) || (op == RETURN && (size == 1 || size == 2)) {
+        return;
+    }
+    if op == JUMP && size == 2 {
+        edge(1, line, &mut *largest);
+        return;
+    }
+    if op == BRANCH && size == 4 {
+        edge(2, line, &mut *largest);
+        edge(3, line, &mut *largest);
+        return;
+    }
+    if op == SWITCH && size >= 3 && size % 2 == 1 {
+        edge(2, line, &mut *largest);
+        vessel mut index = 3;
+        while index < size {
+            vessel _key = integer(index, -1, line);
+            edge(index + 1, line, &mut *largest);
+            index = index + 2;
+        }
+        return;
+    }
+    if op < EXTERN || op > SWITCH {
+        panic("MIR line {}: unknown terminator", line);
     }
     panic("MIR line {}: wrong terminator arity", line);
 }
 
-rite required_line(cursor: &mut int) -> str {
-    vessel line = read_line(&mut *cursor);
-    if line == "" {
-        panic("MIR line {}: unexpected end of MIR", *cursor + 1);
-    }
-    return line;
-}
-
 rite read_rite(parameters: int, cursor: &mut int) -> int {
-    vessel name = required_line(&mut *cursor);
-    match name.slice(0, 5) {
-        Some(prefix) => {
-            if prefix != "name " {
-                panic("MIR line {}: expected rite name", *cursor);
-            }
-        },
-        None => panic("MIR line {}: expected rite name", *cursor),
+    if required_line(&mut *cursor) != NAME || bootstrap_field_count() < 2 {
+        panic("MIR line {}: expected rite name", *cursor);
     }
-    vessel locals = required_line(&mut *cursor).split(" ");
-    if locals[0] != "locals" || locals.len() - 1 < parameters {
+    if required_line(&mut *cursor) != LOCALS || bootstrap_field_count() - 1 < parameters {
         panic("MIR line {}: invalid locals table", *cursor);
     }
-    vessel temps = required_line(&mut *cursor).split(" ");
-    if temps[0] != "temps" {
+    if required_line(&mut *cursor) != TEMPS {
         panic("MIR line {}: expected temps table", *cursor);
     }
-
     vessel mut blocks = 0;
     vessel mut largest = 0;
-    vessel mut line = required_line(&mut *cursor);
-    while line == "block" {
+    vessel mut kind = required_line(&mut *cursor);
+    while kind == BLOCK && bootstrap_field_count() == 1 {
         blocks = blocks + 1;
-        vessel mut words = required_line(&mut *cursor).split(" ");
-        while words[0] == "at" {
-            instruction(&words, *cursor);
-            words = required_line(&mut *cursor).split(" ");
+        kind = required_line(&mut *cursor);
+        while kind == AT {
+            instruction(*cursor);
+            kind = required_line(&mut *cursor);
         }
-        terminator(&words, *cursor, &mut largest);
-        line = required_line(&mut *cursor);
+        terminator(kind, *cursor, &mut largest);
+        kind = required_line(&mut *cursor);
     }
-    if line != "end" || blocks == 0 {
+    if kind != END || bootstrap_field_count() != 1 || blocks == 0 {
         panic("MIR line {}: expected block or end", *cursor);
     }
     if largest >= blocks {
@@ -207,17 +183,17 @@ rite read_rite(parameters: int, cursor: &mut int) -> int {
 
 rite main() {
     vessel mut cursor = 0;
-    if required_line(&mut cursor) != "mir 1" {
+    if required_line(&mut cursor) != MIR || bootstrap_field_count() != 2 || bootstrap_keyword(1) != ONE {
         panic("MIR line {}: expected MIR format version 1", cursor);
     }
-    vessel mut line = read_line(&mut cursor);
+    vessel mut kind = next_line(&mut cursor);
     vessel mut rites = 0;
     vessel mut blocks = 0;
-    while line != "" {
-        vessel parameters = heading(line, cursor);
+    while bootstrap_field_count() != 0 {
+        vessel parameters = heading(kind, cursor);
         blocks = blocks + read_rite(parameters, &mut cursor);
         rites = rites + 1;
-        line = read_line(&mut cursor);
+        kind = next_line(&mut cursor);
     }
     io::println("MIR structure accepted");
     io::println(rites);
