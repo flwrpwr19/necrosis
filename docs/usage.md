@@ -199,17 +199,27 @@ NECROSIS_TARGET_CC=/path/to/linux-x64-cc necrosis build --release --target x86_6
 module exports `main` and can call scalar helper rites in the same project.
 Integer and boolean parameters and results use Wasm `i64`. Pass
 JavaScript BigInts and represent booleans as `0n` or `1n`. A void
-`main` has no result.
+`main` has no result. A `str` parameter accepts a packed UTF-8 byte range
+from the host. Write the bytes at or above the exported `input_base` and
+pass `(BigInt(byteLength) << 32n) | BigInt(byteOffset)`. Grow the exported
+`memory` before writing if needed, then obtain a fresh `memory.buffer`.
+For multiple strings, put their ranges after the static data before calling
+`main`. The module checks the ranges and uses the highest endpoint as the
+start of scratch space. The host supplies valid UTF-8, for example via
+`TextEncoder`.
 
 The standalone target supports calls, loops, branches, and integer matches.
 Arithmetic wraps like native release builds. Division and remainder by zero
 trap. Strings can pass between helper rites, concatenate with `++`, compare
 by UTF-8 byte content, and return their byte length through `.len()`.
 `.trim()` removes leading and trailing Unicode whitespace without copying
-the remaining bytes.
-Concatenation grows linear memory on demand. Each call to the exported
-`main` reuses the scratch space. Wasm keeps the pages allocated during
-earlier calls, and a failed memory allocation traps.
+the remaining bytes. `.slice(start, end)` returns an `Option[str]` view
+and rejects negative, reversed, out-of-range, or mid-code-point offsets.
+Integer vectors support construction, `.push()`, `.len()`, iteration,
+and checked indexing. Vector storage and concatenation grow linear memory
+on demand. Each call to the exported `main` reuses the scratch space.
+Wasm keeps the pages allocated during earlier calls, and a failed
+memory allocation traps.
 
 Programs that call `io::println` or `io::eprintln` require the corresponding
 functions in the host's `necrosis` import namespace:
@@ -224,20 +234,25 @@ For `write_line`, read the given byte range from the module's exported
 `memory` and append the line ending in the host. Treat that range as read-only.
 Read the current `memory.buffer` on each callback because growth can
 replace the buffer. Copy any bytes you need to keep after the callback.
-For modules that concatenate strings, callbacks must return before invoking
-`main` again on the same instance. JavaScript hosts can interpret offset and
-length as unsigned with `>>> 0`.
+Callbacks must return before invoking `main` again on the same instance
+when the program uses a scratch arena or host-supplied strings. In
+JavaScript, use `>>> 0` for unsigned offsets and lengths.
 `panic(message)` calls `write_line` on stderr with the message, then traps.
 `assert_eq` traps when its integer, boolean, or string operands differ.
 Modules only import the callbacks they use.
 
-The project must pass verified MIR lowering. String arguments and results at
-the `main` boundary, other string transformations, input, C imports, and
-owned collections are outside the current standalone ABI.
+The project must pass verified MIR lowering. String results at the
+`main` boundary, allocating string transforms other than concatenation,
+stream and file I/O, C imports, vector `.get()` and `.pop()`, and other
+collection and ownership types are outside the current standalone target.
 
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
-project directory, or beside a single source file.
+project directory, or beside a single source file. Native release and
+standalone Wasm builds show the optimized graph. The scalar pass inlines
+short arithmetic rites, folds wrapping constants, and removes dead values
+and unreachable blocks. Debug builds retain checked arithmetic and the
+original graph.
 
 Run `necrosis test` to execute `culture` blocks in the project and its
 `tests/` directory. Use `necrosis test --lib` for cultures in the application

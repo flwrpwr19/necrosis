@@ -274,3 +274,164 @@ fn wasm_trims_unicode_and_reports_failed_checks() {
         Err(error) => panic!("{error}"),
     }
 }
+
+#[test]
+fn wasm_slices_at_utf8_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("filter.nc");
+    fs::write(
+        &source,
+        r#"
+        rite main(start: int, end: int) -> int {
+            vessel part = "Aé💀Z".slice(start, end);
+            match part {
+                Some(text) => return if text == "é💀" { 42 } else { text.len() },
+                _ => return -1,
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .args(["build", "--wasm"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    match Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r"
+            import assert from 'node:assert/strict';
+            import { readFileSync } from 'node:fs';
+            const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[1]));
+            assert.deepEqual(Object.keys(instance.exports), ['main']);
+            for (const [start, end, result] of [
+                [1n, 7n, 42n], [8n, 8n, 0n], [0n, 1n, 1n], [2n, 7n, -1n],
+                [1n, 6n, -1n], [-1n, 7n, -1n], [7n, 1n, -1n], [0n, 9n, -1n],
+            ]) {
+                assert.equal(instance.exports.main(start, end), result);
+            }
+        ",
+        ])
+        .arg(dir.path().join("target/wasm/filter.wasm"))
+        .status()
+    {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn wasm_filters_host_supplied_text_without_overwriting_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("filter.nc");
+    fs::write(
+        &source,
+        r#"
+        rite main(input: str, limit: int, suffix: str) -> int {
+            vessel filtered = input.trim() ++ suffix;
+            if filtered == "雪!" { return limit; }
+            return filtered.len();
+        }
+        "#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .args(["build", "--wasm"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    match Command::new("node")
+        .args(["--input-type=module", "-e", r"
+            import assert from 'node:assert/strict';
+            import { readFileSync } from 'node:fs';
+            const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[1]));
+            const { main, memory, input_base } = instance.exports;
+            const base = Number(input_base.value);
+            const encoder = new TextEncoder();
+            const pack = (offset, length) => (BigInt(length) << 32n) | BigInt(offset);
+            const input = encoder.encode('　雪 ');
+            const suffixOffset = base + input.length;
+            new Uint8Array(memory.buffer).set(input, base);
+            new Uint8Array(memory.buffer)[suffixOffset] = 33;
+            const args = [pack(base, input.length), 15n, pack(suffixOffset, 1)];
+            assert.equal(main(...args), 15n);
+            assert.equal(main(...args), 15n);
+            assert.deepEqual(new Uint8Array(memory.buffer, base, input.length), input);
+            assert.throws(() => main(pack(base - 1, 1), 0n, args[2]), WebAssembly.RuntimeError);
+            assert.throws(() => main(pack(memory.buffer.byteLength, 1), 0n, args[2]), WebAssembly.RuntimeError);
+            assert.equal(main(...args), 15n);
+        "])
+        .arg(dir.path().join("target/wasm/filter.wasm"))
+        .status()
+    {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn wasm_integer_vectors_grow_preserve_elements_and_check_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("filter.nc");
+    fs::write(
+        &source,
+        r"
+        graft std::collections::Vec;
+        rite main(index: int) -> int {
+            vessel mut items: Vec[int] = Vec::new();
+            for i in 0..20_000 { items.push(1 - i); }
+            assert_eq(items.len(), 20_000);
+            return items[index];
+        }
+    ",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .args(["build", "--wasm"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    match Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r"
+            import assert from 'node:assert/strict';
+            import { readFileSync } from 'node:fs';
+            const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[1]));
+            const { main } = instance.exports;
+            assert.equal(main(0n), 1n);
+            assert.equal(main(19_999n), -19_998n);
+            assert.throws(() => main(-1n), WebAssembly.RuntimeError);
+            assert.throws(() => main(20_000n), WebAssembly.RuntimeError);
+            assert.equal(main(1n), 0n);
+        ",
+        ])
+        .arg(dir.path().join("target/wasm/filter.wasm"))
+        .status()
+    {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}

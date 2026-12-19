@@ -24,6 +24,19 @@ try {
     run('build', '--web', `book-${name}.nc`);
     cpSync(join(scratch, 'target/web/index.html'), join(target, `${name}.html`));
   }
+  const showcase = join(scratch, 'showcase');
+  mkdirSync(showcase);
+  cpSync(join(repo, 'showcase', 'Necrosis.toml'), join(showcase, 'Necrosis.toml'));
+  cpSync(join(repo, 'showcase', 'src'), join(showcase, 'src'), { recursive: true });
+  run('build', '--web', showcase);
+  const publicShowcase = join(site, 'target/public/showcase');
+  mkdirSync(publicShowcase, { recursive: true });
+  cpSync(join(showcase, 'target/web/index.html'), join(publicShowcase, 'app.html'));
+  run('build', '--web', '--surface', 'ShowcaseHome', showcase);
+  cpSync(join(showcase, 'target/web/index.html'), join(publicShowcase, 'index.html'));
+  run('doc', showcase);
+  publishReference(join(showcase, 'target/doc'), join(publicShowcase, 'reference'));
+
   const chapters = {};
   for (const chapter of ['Borrow', 'Counter', 'Capacity', 'Reference']) {
     run('build', '--web', '--surface', chapter, 'book-chapters.nc');
@@ -37,22 +50,25 @@ try {
     chapters[chapter] = body;
   }
   writeFileSync(join(site, 'target/book-chapters.json'), JSON.stringify(chapters));
-  const staged = mkdtempSync(join(target, 'reference-'));
+  publishReference(join(scratch, 'target/doc'), join(target, 'std'));
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+function publishReference(docs, destination) {
+  const staged = mkdtempSync(`${destination}-`);
   try {
     // Pathology publishes each local rebuild in a fresh generation. Export
     // those assets at a stable URL so directory names survive site rebuilds.
-    const docs = join(scratch, 'target/doc');
     const index = readFileSync(join(docs, 'index.html'), 'utf8');
     const marker = /^<!--necrosis-doc (pages-[a-zA-Z0-9]{6})-->/.exec(index);
     if (!marker) throw new Error('Missing published documentation generation');
     cpSync(join(docs, marker[1]), join(staged, 'pages'), { recursive: true });
     const publicIndex = index.slice(marker[0].length).replaceAll(`href='${marker[1]}/`, "href='pages/");
     writeFileSync(join(staged, 'index.html'), publicIndex);
-    rmSync(join(target, 'std'), { recursive: true, force: true });
-    renameSync(staged, join(target, 'std'));
+    rmSync(destination, { recursive: true, force: true });
+    renameSync(staged, destination);
   } finally {
     rmSync(staged, { recursive: true, force: true });
   }
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
 }

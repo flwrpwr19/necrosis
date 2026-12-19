@@ -297,11 +297,14 @@ The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Ph
   - Release builds can select the LLVM backend via Clang. Both backends share MIR lowering rules and the native runtime. The release output suite runs against LLVM on macOS ARM64 and Linux x64. [Backend measurements](docs/perf/phase7.md) record build time, runtime and binary size.
 - [x] **7.3 Cross-compilation.** Target triples per Resolution Log #7; cibuildwheel-style release automation; signed artifacts.
   - Native builds accept the macOS ARM64 and Linux x64 triples. Both backends can emit objects for either destination, and cross-linking takes a target C compiler driver. Target-specific caches and output directories keep builds separate. The packaging workflow builds, smoke-tests, and signs a toolchain archive for each target. Hosted macOS and Linux jobs verified both signed archives. Release qualification requires the two packages before tagging.
-- [ ] **7.4 Core WASM target.** Non-UI necrosis to WASM for tooling/filters; shared with islands runtime.
-  - Standalone WebAssembly builds export `main` with integer and boolean parameters and scalar or void results. Calls and control flow lower from verified MIR, with the binary encoder shared by browser islands. Modules support UTF-8 literals, concatenation, Unicode trimming, byte equality and lengths, assertions, and panic messages through the line output callback. Concatenation grows linear memory on demand and reuses it across calls. Other string transformations, collections, and host input remain open.
-- [ ] **7.5 Graft devirtualization + MIR opts.** Inlining, const-fold, DCE (spec §12.2); bench suite regression-tracked.
-- [ ] **7.6 Dogfood app + site.** Built in-repo under `showcase/`. Measure it on available hardware and use the results to drive the 1.0 work. Run MacBook Air reference qualification in Phase 10. Marketing copy: stop-slop pass.
+- [x] **7.4 Core WASM target.** Non-UI necrosis to WASM for tooling/filters; shared with islands runtime.
+  - Standalone filters accept scalar and UTF-8 input, slice at checked byte boundaries, and use arena-backed integer vectors. The binary encoder is shared with browser islands. The supported standalone ABI is documented in [Usage](docs/usage.md#standalone-webassembly).
+- [x] **7.5 Graft devirtualization + MIR opts.** Inlining, const-fold, DCE (spec §12.2); bench suite regression-tracked.
+  - Graft specialization resolves concrete witnesses before MIR emission. The native release and standalone Wasm pipelines inline short scalar rites, fold wrapping arithmetic, and remove unreachable blocks and unused pure values. Tests inspect the optimized graph and preserve divide-by-zero traps. [Backend measurements](docs/perf/phase7.md)
+- [x] **7.6 Dogfood app + site.** Built in-repo under `showcase/`. Measure it on available hardware and use the results to drive the 1.0 work. Run MacBook Air reference qualification in Phase 10. Marketing copy: stop-slop pass.
+  - Field Notes ships a Necrosis project site, reactive web app, and generated reference. Chromium tests the packaged app after `debride` resolves and caches a tagged component. The app stays below the whole-page 50 KB gzip budget. [Showcase](showcase/README.md)
 - [ ] **7.7 1.0 gate.** Spec conformance audit (every spec example runs); docs complete; semver stability pledge for surface/token/std APIs; tag `v1.0.0-necrosis`.
+  - CI runs the 13 complete programs in the specification. [Release readiness](docs/release-1.0.md) records the compatibility policy and remaining conformance and release checks.
 
 ---
 

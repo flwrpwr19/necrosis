@@ -1,6 +1,7 @@
 //! Standalone WebAssembly for verified core MIR.
 
 mod strings;
+mod vectors;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,7 @@ use necrosis_ir::{
 };
 use necrosis_resolve::SymbolId;
 use necrosis_wasm::{section, signature, signed, unsigned};
+use strings::Feature;
 
 /// Unsupported standalone WebAssembly operation and its source location.
 pub struct Error {
@@ -39,21 +41,22 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
         });
     };
     let functions = reachable_rites(first, &by_id);
-    if first.locals[..first.parameters].contains(&Scalar::Str)
-        || first.return_type == Some(Scalar::Str)
+    let parameters = &first.locals[..first.parameters];
+    if parameters
+        .iter()
+        .any(|ty| !matches!(ty, Scalar::Int | Scalar::Bool | Scalar::Str))
+        || first
+            .return_type
+            .is_some_and(|ty| !matches!(ty, Scalar::Int | Scalar::Bool))
     {
-        return Err(unsupported(
-            first.span,
-            "a string in the exported main signature",
-        ));
+        return Err(unsupported(first.span, "the exported main signature"));
     }
-    let resources = Resources::collect(&functions)?;
+    let mut resources = Resources::collect(&functions)?;
+    if parameters.contains(&Scalar::Str) {
+        resources.features.insert(Feature::Input);
+    }
     let import_count = resources.imports.len();
-    let runtime = strings::Runtime::new(
-        import_count + functions.len(),
-        resources.concatenates,
-        resources.trims,
-    );
+    let runtime = strings::Runtime::new(import_count + functions.len(), &resources.features);
     let function_count = functions.len() + runtime.map_or(0, strings::Runtime::function_count);
     let indices = functions
         .iter()
@@ -75,7 +78,12 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
             .iter()
             .chain(&function.temporaries)
             .chain(&function.return_type)
-            .any(|ty| !matches!(ty, Scalar::Int | Scalar::Bool | Scalar::Str))
+            .any(|ty| {
+                !matches!(
+                    ty,
+                    Scalar::Int | Scalar::Bool | Scalar::Str | Scalar::Option | Scalar::Handle
+                )
+            })
         {
             return Err(unsupported(function.span, "a runtime-backed tissue"));
         }
@@ -171,8 +179,7 @@ struct Resources<'a> {
     imports: BTreeMap<Host, usize>,
     strings: BTreeMap<&'a str, i64>,
     data: Vec<u8>,
-    concatenates: bool,
-    trims: bool,
+    features: BTreeSet<Feature>,
 }
 
 impl<'a> Resources<'a> {
@@ -196,8 +203,24 @@ impl<'a> Resources<'a> {
                         args,
                         ..
                     } => {
-                        resources.concatenates |= *intrinsic == Intrinsic::StrConcat;
-                        resources.trims |= *intrinsic == Intrinsic::StrTrim;
+                        match intrinsic {
+                            Intrinsic::StrConcat => {
+                                resources.features.insert(Feature::Concat);
+                            }
+                            Intrinsic::StrTrim => {
+                                resources.features.insert(Feature::Trim);
+                            }
+                            Intrinsic::StrSlice => {
+                                resources.features.insert(Feature::Slice);
+                            }
+                            Intrinsic::VecNew
+                            | Intrinsic::VecPush
+                            | Intrinsic::Len
+                            | Intrinsic::Index => {
+                                resources.features.insert(Feature::Vector);
+                            }
+                            _ => {}
+                        }
                         if let Some(host) = host_output(function, *intrinsic, args.first().copied())
                         {
                             resources.add_import(host);
@@ -216,23 +239,38 @@ impl<'a> Resources<'a> {
     }
 
     fn finish_module(self, bytes: &mut Vec<u8>, entry: usize, code: &[u8]) {
-        let export_memory = self.imports.contains_key(&Host::WriteLine);
-        let has_memory = self.concatenates || self.trims || export_memory;
+        let input = self.features.contains(&Feature::Input);
+        let allocates =
+            self.features.contains(&Feature::Concat) || self.features.contains(&Feature::Vector);
+        let export_memory = input || self.imports.contains_key(&Host::WriteLine);
+        let grows = input || allocates;
+        let has_memory = !self.features.is_empty() || export_memory;
         if has_memory {
             let size = self.data.len().div_ceil(strings::PAGE_BYTES);
-            let mut memory = vec![1, u8::from(!self.concatenates)];
+            let mut memory = vec![1, u8::from(!grows)];
             unsigned(&mut memory, size);
-            if !self.concatenates {
+            if !grows {
                 unsigned(&mut memory, size);
             }
             section(bytes, 5, &memory);
         }
-        if self.concatenates {
-            // One mutable i64 global holding the current arena end.
-            section(bytes, 6, &[1, 0x7e, 1, 0x42, 0, 0x0b]);
+        let mut globals = vec![u8::from(allocates) + u8::from(input)];
+        if allocates {
+            globals.extend([0x7e, 1, 0x42, 0, 0x0b]); // Mutable arena end.
+        }
+        if input {
+            globals.extend([0x7e, 0, 0x42]); // Read-only base of host input.
+            signed(
+                &mut globals,
+                i64::try_from(self.data.len()).expect("string pool fits memory32"),
+            );
+            globals.push(0x0b);
+        }
+        if globals[0] > 0 {
+            section(bytes, 6, &globals);
         }
         let mut exports = vec![
-            if export_memory { 2 } else { 1 },
+            1 + u8::from(export_memory) + u8::from(input),
             4,
             b'm',
             b'a',
@@ -243,6 +281,10 @@ impl<'a> Resources<'a> {
         unsigned(&mut exports, entry);
         if export_memory {
             exports.extend(b"\x06memory\x02\x00");
+        }
+        if input {
+            exports.extend(b"\x0ainput_base\x03");
+            exports.push(u8::from(allocates));
         }
         section(bytes, 7, &exports);
         section(bytes, 10, code);
@@ -486,6 +528,40 @@ impl<'a> Body<'a> {
                         .expect("trim runtime"),
                 );
             }
+            Intrinsic::StrSlice => {
+                for &argument in args {
+                    self.value(argument);
+                }
+                self.indexed(
+                    0x10,
+                    self.runtime
+                        .and_then(|runtime| runtime.slice)
+                        .expect("slice runtime"),
+                );
+            }
+            Intrinsic::VecNew | Intrinsic::VecPush | Intrinsic::Len | Intrinsic::Index => {
+                for &argument in args {
+                    self.value(argument);
+                }
+                let base = self
+                    .runtime
+                    .and_then(|runtime| runtime.vector)
+                    .expect("integer vector runtime");
+                self.indexed(0x10, base + vectors::offset(intrinsic));
+            }
+            Intrinsic::OptionNone => self.constant(-1),
+            Intrinsic::OptionSome if self.is_string(args[0]) => self.value(args[0]),
+            Intrinsic::OptionIsSome => {
+                self.value(args[0]);
+                self.constant(-1);
+                self.bytes.extend([0x52, 0xad]); // i64.ne, i64.extend_i32_u
+            }
+            Intrinsic::OptionPayload if out.is_some_and(|id| self.is_string(Value::Temp(id))) => {
+                self.value(args[0]);
+                self.constant(-1);
+                self.bytes.extend([0x51, 0x04, 0x40, 0x00, 0x0b]); // Trap on None.
+                self.value(args[0]);
+            }
             Intrinsic::AssertEq => {
                 self.binary(Binary::Eq, args[0], args[1]);
                 self.bytes.extend([0x50, 0x04, 0x40, 0x00, 0x0b]); // Trap if unequal.
@@ -510,17 +586,19 @@ impl<'a> Body<'a> {
         self.indexed(0x10, self.resources.imports[&host]);
     }
 
+    fn is_string(&self, value: Value) -> bool {
+        matches!(value, Value::Temp(id) if self.function.temporaries[id.0] == Scalar::Str)
+    }
+
     fn binary(&mut self, op: Binary, left: Value, right: Value) {
-        if let (Some(runtime), Value::Temp(id)) = (self.runtime, left) {
-            if self.function.temporaries[id.0] == Scalar::Str {
-                self.value(left);
-                self.value(right);
-                self.indexed(0x10, runtime.equal);
-                if op == Binary::Ne {
-                    self.bytes.extend([0x50, 0xad]); // i64.eqz, i64.extend_i32_u
-                }
-                return;
+        if let Some(runtime) = self.runtime.filter(|_| self.is_string(left)) {
+            self.value(left);
+            self.value(right);
+            self.indexed(0x10, runtime.equal);
+            if op == Binary::Ne {
+                self.bytes.extend([0x50, 0xad]); // i64.eqz, i64.extend_i32_u
             }
+            return;
         }
         if op == Binary::Div {
             // Wasm's signed division traps on MIN / -1. Release Necrosis wraps it.

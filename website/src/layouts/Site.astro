@@ -25,6 +25,7 @@ const { title, current = '' } = Astro.props;
         <nav aria-label="Main navigation">
           <a href={sitePath('docs/specification.html')} aria-current={current === 'docs' ? 'page' : undefined}>Docs</a>
           <a href={sitePath('docs/roadmap.html')} aria-current={current === 'roadmap' ? 'page' : undefined}>Roadmap</a>
+          <a href={sitePath('showcase/index.html')}>Showcase</a>
           <a href="https://github.com/flwrpwr19/necrosis">GitHub</a>
         </nav>
       </div>

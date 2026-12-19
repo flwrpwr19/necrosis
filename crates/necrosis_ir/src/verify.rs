@@ -948,7 +948,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
     }
 }
 
-fn definition(kind: &InstructionKind) -> Option<TempId> {
+pub(crate) fn definition(kind: &InstructionKind) -> Option<TempId> {
     match kind {
         InstructionKind::String { out, .. }
         | InstructionKind::Load { out, .. }
@@ -967,7 +967,7 @@ fn definition(kind: &InstructionKind) -> Option<TempId> {
     }
 }
 
-fn successors(terminator: &Terminator) -> impl Iterator<Item = BlockId> + '_ {
+pub(crate) fn successors(terminator: &Terminator) -> impl Iterator<Item = BlockId> + '_ {
     let (direct, cases) = match *terminator {
         Terminator::Jump(to) => ([Some(to), None], &[][..]),
         Terminator::Branch { yes, no, .. } => ([Some(yes), Some(no)], &[][..]),

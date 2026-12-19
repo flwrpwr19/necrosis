@@ -329,16 +329,17 @@ rite main() -> void {
 
 ```necrosis
 tissue Point {
-    x: float,
-    y: float,
+    x: int,
+    y: int,
 }
 
 derive Copy for Point;
 
 rite main() -> void {
-    vessel p1 = Point { x: 0.0, y: 0.0 };
+    vessel p1 = Point { x: 2, y: 3 };
     vessel p2 = p1; // Copy, not move
-    io::println(p1.x); // OK
+    io::println(p1.x);
+    io::println(p2.y);
 }
 ```
 

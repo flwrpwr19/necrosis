@@ -120,7 +120,7 @@ fn build(
     else {
         return Ok(None);
     };
-    let Some(program) = lower(&verified, &sources, color) else {
+    let Some(program) = lower_build(&verified, &sources, color, native.release || !link_c) else {
         return Ok(None);
     };
     if matches!(kind, Output::Wasm) {
@@ -321,6 +321,19 @@ pub(super) fn c_bindings(verified: &necrosis_check::VerifiedProgram) -> Vec<CBin
         }
     }
     bindings
+}
+
+fn lower_build(
+    verified: &necrosis_check::VerifiedProgram,
+    sources: &SourceMap,
+    color: bool,
+    optimize: bool,
+) -> Option<Program> {
+    let mut program = lower(verified, sources, color)?;
+    if optimize {
+        necrosis_ir::optimize_wrapping(&mut program);
+    }
+    Some(program)
 }
 
 pub(super) fn lower(

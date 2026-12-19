@@ -43,6 +43,7 @@ jobs:
           cargo test --locked -p necrosis_driver --features native-preview --test cli native_preview_mounts_the_shared_motion_showcase
           cargo test --locked -p necrosis_driver --features native-preview --test cli combined_preview
           cargo test --locked -p necrosis_driver --features native-preview --bin necrosis native_preview::tests
+          cargo run --locked -q -p necrosis_driver --features native-preview -- preview --native --no-open --surface FieldNotes showcase
           timeout 45s xvfb-run -a python3 scripts/native-watch-smoke.py target/debug/necrosis
 
   macos-toolchain:

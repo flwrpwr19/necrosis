@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
@@ -165,6 +166,71 @@ function verifyIsland() {
         output.textContent === "2" && document.querySelector("main") === original ? "PASS" : "wrong patch";
     }, 20);
   `);
+}
+
+function verifyShowcase() {
+  const project = join(work, "showcase");
+  mkdirSync(project);
+  cpSync("showcase/Necrosis.toml", join(project, "Necrosis.toml"));
+  cpSync("showcase/src", join(project, "src"), { recursive: true });
+  const buildProject = () => execFileSync("cargo", [
+    "run", "--locked", "-q", "-p", "necrosis_driver", "--", "build", "--web", project,
+  ]);
+  buildProject(); // Keep compiler startup and Rust rebuilds out of the sample.
+  const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"]));
+  const cli = join(metadata.target_directory, "debug/necrosis");
+  const samples = Array.from({ length: 5 }, () => {
+    const start = performance.now();
+    execFileSync(cli, ["build", "--web", project]);
+    return performance.now() - start;
+  }).sort((a, b) => a - b);
+  const library = join(work, "field_notes");
+  const consumer = join(work, "field-notes-consumer");
+  const published = join(library, "src");
+  mkdirSync(published, { recursive: true });
+  mkdirSync(join(consumer, "src"), { recursive: true });
+  cpSync(join(project, "src/field_notes.nc"), join(published, "lib.nc"));
+  cpSync(join(project, "src/main.nc"), join(consumer, "src/main.nc"));
+  cpSync(join(project, "Necrosis.toml"), join(consumer, "Necrosis.toml"));
+  writeFileSync(join(library, "Necrosis.toml"), '[project]\nname = "field_notes"\nversion = "0.1.0"\n');
+  const git = (...args) => execFileSync("git", ["-C", library, ...args]);
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "user.name=Necrosis CI", "-c", "user.email=ci@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "-qm", "Publish Field Notes");
+  git("-c", "tag.gpgSign=false", "tag", "v0.1.0");
+  const revision = git("rev-parse", "HEAD").toString().trim();
+  execFileSync(cli, ["debride", "add", "../field_notes", "--version", "^0.1"], { cwd: consumer });
+  assert.ok(readFileSync(join(consumer, "Necrosis.lock"), "utf8").includes(revision));
+  renameSync(library, join(work, "field_notes-offline"));
+  execFileSync(cli, ["build", "--web", consumer]);
+  const packaged = readFileSync(join(consumer, "target/web/index.html"), "utf8");
+  assert.ok(packaged.includes("Observation log") && packaged.includes("Record flagged"));
+  const html = readFileSync(join(project, "target/web/index.html"), "utf8");
+  const gzipBytes = gzipSync(html).length;
+  checkIslandBudget(html);
+  assert.ok(gzipBytes < 50_000, "Field Notes exceeds the whole-document gzip budget");
+  verifyPage(packaged, `
+    const check = setInterval(() => {
+      const buttons = [...document.querySelectorAll("[data-nc-ready]")];
+      if (buttons.length !== 3) return;
+      clearInterval(check);
+      const click = label => buttons.find(button => button.textContent === label).click();
+      const field = document.querySelector('input[aria-label="Session name"]');
+      const text = () => document.querySelector("main").textContent;
+      const review = document.querySelector("[data-nc-when]");
+      const initial = text().includes("Observations: 0") && review.hidden;
+      field.value = "Morning survey";
+      click("Record clear");
+      click("Record flagged");
+      const counted = text().includes("Observations: 2") && text().includes("Flagged: 1")
+        && text().includes("Clear: 1") && !review.hidden && field.value === "Morning survey";
+      click("Reset tally");
+      const reset = text().includes("Observations: 0") && text().includes("Flagged: 0") && review.hidden;
+      document.querySelector("#result").textContent = initial && counted && reset ? "PASS" : text();
+    }, 20);
+  `);
+  console.log(`Field Notes: ${gzipBytes} B gzip, median warm build ${samples[2].toFixed(1)} ms (5 runs)`);
 }
 
 function verifyBookCounter() {
@@ -813,6 +879,7 @@ try {
     verifyAnatomy();
     buildLibrary();
     verifyIsland();
+    verifyShowcase();
     verifyBookCounter();
     verifyBookCapacity();
     verifyIndependentBoot();

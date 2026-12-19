@@ -30,3 +30,21 @@ LLVM produced the same executable sizes and similar runtimes on these
 workloads. LLVM builds took 22–43 ms longer with a cold cache and about
 7–9 ms longer with a warm cache. These measurements cover one macOS host
 and two integer workloads.
+
+## Scalar MIR optimization
+
+After enabling the shared release MIR pass, a local Apple Silicon run with
+the debug compiler and five trials produced the following medians. These
+numbers compare the two source forms on the same run. The earlier table
+used a release compiler and separate measurement conditions.
+
+| Workload | Backend | Cold build | Warm build | Executable runtime | Executable size |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Inline arithmetic | Cranelift | 206.7 ms | 45.4 ms | 74.92 ms | 95,448 B |
+| Helper call | Cranelift | 202.0 ms | 44.5 ms | 75.18 ms | 95,496 B |
+| Inline arithmetic | LLVM | 256.4 ms | 58.4 ms | 74.45 ms | 95,448 B |
+| Helper call | LLVM | 249.3 ms | 58.1 ms | 74.64 ms | 95,496 B |
+
+All four executions returned the same recurrence result. The CI regression
+checks the optimized MIR for surviving calls and dead branches and verifies
+that unused division by zero still traps.

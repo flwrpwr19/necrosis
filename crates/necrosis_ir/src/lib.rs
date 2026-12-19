@@ -2,6 +2,7 @@
 
 mod dot;
 mod lower;
+mod optimize;
 mod text;
 mod verify;
 
@@ -9,6 +10,7 @@ use necrosis_diags::Span;
 use necrosis_resolve::SymbolId;
 
 pub use lower::lower;
+pub use optimize::wrapping as optimize_wrapping;
 
 /// A source construct the MIR lowering cannot represent yet.
 #[derive(Debug, PartialEq, Eq)]
