@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     num::NonZeroU32,
     time::Duration,
@@ -115,12 +116,28 @@ impl<'a> Lowering<'a> {
         body: &SurfaceBody,
         scope: &Scope<'a, '_>,
     ) -> Result<(), Failure> {
+        let mut derived = Cow::Borrowed(scope.env.derived);
         for item in &body.items {
+            let scope = Scope {
+                plan: scope.plan,
+                instance: scope.instance,
+                env: Environment {
+                    derived: &derived,
+                    ..scope.env
+                },
+                handlers: scope.handlers,
+            };
             match &item.node {
                 SurfaceItem::Element(element) => {
-                    self.element(tree, parent, element, item.span, scope)?;
+                    self.element(tree, parent, element, item.span, &scope)?;
                 }
                 SurfaceItem::Property(_) => {}
+                SurfaceItem::Derived(binding) => {
+                    let value = ValueExpr::compile(&binding.value, scope.env, None)?;
+                    derived
+                        .to_mut()
+                        .insert(binding.name.clone(), Arc::new(value));
+                }
                 SurfaceItem::When(when) => {
                     if when
                         .body
@@ -151,7 +168,7 @@ impl<'a> Lowering<'a> {
                         .entry((scope.instance, region))
                         .or_default()
                         .push(EffectBinding::Visible(node, predicate));
-                    self.body(tree, node, &when.body, scope)?;
+                    self.body(tree, node, &when.body, &scope)?;
                 }
                 _ => {
                     return Err(
@@ -317,6 +334,7 @@ impl<'a> Lowering<'a> {
             env: Environment {
                 paths: &paths,
                 constants: &constants,
+                derived: &HashMap::new(),
             },
             handlers: &handlers,
         };

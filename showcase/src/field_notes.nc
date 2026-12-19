@@ -10,7 +10,6 @@ token notes.margin: length = 24px;
 expose tissue Notebook {
     observations: pulse[int],
     flagged: pulse[int],
-    cleared: pulse[int],
 }
 
 /// A field log for tallying observations during a session.
@@ -19,17 +18,18 @@ expose surface FieldNotes(log: Notebook) {
     color: token.ink;
     padding: token.notes.margin;
 
+    derived cleared: int = log.observations - log.flagged;
+
     Column(spacing: token.notes.spacing) {
         Text("Field notes") style type.heading
         Cavity("Observation log", "Keep a tally of observations and flag entries for a second look.")
         Field("Session name", "Untitled session")
         Text("Observations: {log.observations}")
         Text("Flagged: {log.flagged}")
-        Text("Clear: {log.cleared}")
+        Text("Clear: {cleared}")
         Row(spacing: token.notes.spacing) {
             Button("Record clear", on_press: rite () {
-                log.observations = log.observations + 1;
-                log.cleared = log.cleared + 1
+                log.observations = log.observations + 1
             })
             Button("Record flagged", on_press: rite () {
                 log.observations = log.observations + 1;
@@ -41,8 +41,7 @@ expose surface FieldNotes(log: Notebook) {
         }
         Button("Reset tally", on_press: rite () {
             log.observations = 0;
-            log.flagged = 0;
-            log.cleared = 0
+            log.flagged = 0
         })
     }
 }

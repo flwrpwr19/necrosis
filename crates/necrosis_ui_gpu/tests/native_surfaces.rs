@@ -1134,3 +1134,46 @@ mod checked_accessibility {
         assert_eq!(view.node("Mirror").value.as_deref(), Some("Ada"));
     }
 }
+
+#[test]
+fn native_derived_values_refresh_transitive_readers_once() {
+    let mut db = Database::default();
+    let file = FileId(0);
+    db.set_source(
+        file,
+        r#"
+        surface View(good: pulse[int], flagged: pulse[int]) {
+            derived total: int = good + flagged;
+            derived remaining: int = 10 - total;
+            Text("Remaining: {remaining}")
+            Text("Unchanged")
+        }
+    "#,
+    );
+    let checked = necrosis_check::analyze(&mut db, &[Module::new(file, ["test"])]).unwrap();
+    let program = NativeProgram::lower(&checked, "View").unwrap();
+    let mut view = program
+        .mount([
+            ("good", PulseValue::Int(2)),
+            ("flagged", PulseValue::Int(1)),
+        ])
+        .unwrap();
+    let mut fonts = TextSystem::from_fonts(
+        "en",
+        [include_bytes!("fonts/noto-sans-hebrew-subset.ttf").to_vec()],
+    );
+    view.render(VIEWPORT, &mut fonts, STYLE).unwrap().unwrap();
+    let shows = |view: &necrosis_ui_gpu::NativeSurface, expected: &str| {
+        view.accessibility()
+            .nodes
+            .iter()
+            .any(|node| node.label.as_deref() == Some(expected))
+    };
+    assert!(shows(&view, "Remaining: 7"));
+    view.set_pulse("good", PulseValue::Int(3)).unwrap();
+    view.set_pulse("flagged", PulseValue::Int(2)).unwrap();
+    let update = view.render(VIEWPORT, &mut fonts, STYLE).unwrap().unwrap();
+    assert!(shows(&view, "Remaining: 5"));
+    assert_eq!(update.refreshed_widgets, 1);
+    assert!(view.render(VIEWPORT, &mut fonts, STYLE).unwrap().is_none());
+}

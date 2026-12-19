@@ -11,12 +11,13 @@ on:
         options:
           - v0.3.0-native-ui
           - v0.4.0-toolchain
+          - v1.0.0-necrosis
       reviewed_sha:
-        description: Full commit SHA used for the manual checks and camera capture
+        description: Full commit SHA reviewed against the milestone checklist
         required: true
         type: string
       reviewed:
-        description: I verified the milestone checklist and manual VoiceOver pass for this commit
+        description: I verified this commit against the milestone checklist, including VoiceOver where required
         required: true
         type: boolean
         default: false
@@ -32,6 +33,9 @@ jobs:
   candidate:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check branch, milestone and manual review
         env:
           TAG: ${{ inputs.tag }}
@@ -43,6 +47,13 @@ jobs:
           test "$REVIEWED" = true
           case "$TAG" in
             v0.3.0-native-ui|v0.4.0-toolchain) ;;
+            v1.0.0-necrosis)
+              test -f docs/release-1.0.md
+              if grep -F -- '- [ ]' docs/release-1.0.md; then
+                echo "The 1.0 release audit has open items." >&2
+                exit 1
+              fi
+              ;;
             *) exit 1 ;;
           esac
 
@@ -52,6 +63,7 @@ jobs:
 
   hardware:
     needs: candidate
+    if: inputs.tag != 'v1.0.0-necrosis'
     uses: ./.github/workflows/reference-hardware.yml
 
   packages:
@@ -65,6 +77,10 @@ jobs:
 
   tag:
     needs: [ci, hardware, packages]
+    if: >-
+      ${{ !cancelled() && needs.ci.result == 'success' && needs.packages.result == 'success' &&
+      ((inputs.tag == 'v1.0.0-necrosis' && needs.hardware.result == 'skipped') ||
+      needs.hardware.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

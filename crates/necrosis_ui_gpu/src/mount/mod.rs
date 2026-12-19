@@ -104,6 +104,7 @@ impl<'a> NativeProgram<'a> {
             env: Environment {
                 paths: &paths,
                 constants: &constants,
+                derived: &HashMap::new(),
             },
             handlers: &handlers,
         };

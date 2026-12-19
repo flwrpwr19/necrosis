@@ -27,7 +27,7 @@ script publishes the same Field Notes component to a temporary tagged Git
 repo, installs it with `debride`, verifies the pinned revision, and exercises
 the rebuilt app after the package source goes offline.
 
-On the local Apple Silicon host, the app weighed 6,907 bytes gzipped. The
-median of five warm web builds was 9.5 ms. The timings measure compiler
+On the local Apple Silicon host, the app weighed 6,899 bytes gzipped. The
+median of five warm web builds was 8.3 ms. The timings measure compiler
 invocation and page generation. Reference hardware qualification remains
 scheduled for Phase 10.

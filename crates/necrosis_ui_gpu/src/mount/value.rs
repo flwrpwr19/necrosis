@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use necrosis_react::PulseId;
 use necrosis_syntax::{text_template, BinOp, Block, Expr, IfExpr, Stmt, UnaryOp};
@@ -8,16 +11,20 @@ use super::{Failure, PulseValue};
 pub(super) type Values = BTreeMap<PulseId, PulseValue>;
 pub(super) type Paths = HashMap<String, PulseId>;
 pub(super) type Constants = HashMap<String, PulseValue>;
+pub(super) type Derived = HashMap<String, Arc<ValueExpr>>;
 
 #[derive(Clone, Copy)]
 pub(super) struct Environment<'a> {
     pub paths: &'a Paths,
     pub constants: &'a Constants,
+    pub derived: &'a Derived,
 }
 
 impl Environment<'_> {
     fn read(self, name: &str) -> Result<ValueExpr, Failure> {
-        if let Some(&cell) = self.paths.get(name) {
+        if let Some(value) = self.derived.get(name) {
+            Ok(ValueExpr::Derived(Arc::clone(value)))
+        } else if let Some(&cell) = self.paths.get(name) {
             Ok(ValueExpr::Pulse(cell))
         } else if let Some(value) = self.constants.get(name) {
             Ok(ValueExpr::Literal(value.clone()))
@@ -31,7 +38,9 @@ impl Environment<'_> {
             Expr::Int(value) => Some(PulseValue::Int(*value)),
             Expr::Bool(value) => Some(PulseValue::Bool(*value)),
             Expr::Str(value) => Some(PulseValue::Text(value.clone())),
-            Expr::Ident(name) => self.constants.get(name).cloned(),
+            Expr::Ident(name) if !self.derived.contains_key(name) => {
+                self.constants.get(name).cloned()
+            }
             _ => None,
         }
     }
@@ -40,6 +49,7 @@ impl Environment<'_> {
 pub(super) enum ValueExpr {
     Literal(PulseValue),
     Pulse(PulseId),
+    Derived(Arc<Self>),
     Argument,
     Binary(BinOp, Box<Self>, Box<Self>),
     Unary(UnaryOp, Box<Self>),
@@ -79,6 +89,7 @@ impl ValueExpr {
     ) -> Result<PulseValue, Failure> {
         match self {
             Self::Literal(value) => Ok(value.clone()),
+            Self::Derived(value) => value.evaluate(values, staged, argument),
             Self::Pulse(id) => staged
                 .get(id)
                 .or_else(|| values.get(id))
