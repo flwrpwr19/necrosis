@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         Command::Autopsy { path, strict } => {
             check(&path, color, Mode::Autopsy { strict }).map(|checked| checked.success)
         }
+        Command::Mir { path, verify, bin } => cmd::build::mir(&path, verify, bin.as_deref(), color),
         Command::Build {
             path,
             web: true,

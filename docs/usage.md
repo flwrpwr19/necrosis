@@ -248,6 +248,11 @@ The project must pass verified MIR lowering. String results at the
 stream and file I/O, C imports, vector `.get()` and `.pop()`, and other
 collection and ownership types are outside the current standalone target.
 
+Run `necrosis mir <path>` to emit canonical textual MIR without generating
+machine code. Use `necrosis mir --verify <file>` to verify that text.
+The [bootstrap reader](../bootstrap/README.md) consumes the same text during
+self-hosting development.
+
 To inspect the intermediate representation, set `NECROSIS_DUMP_MIR=1` when running
 `necrosis build <path>`. The driver writes `target/mir.dot` under the
 project directory, or beside a single source file. Native release and

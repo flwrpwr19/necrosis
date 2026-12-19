@@ -34,6 +34,36 @@ pub(crate) fn compile(
     }
 }
 
+pub(crate) fn mir(path: &Path, verify: bool, bin: Option<&str>, color: bool) -> io::Result<bool> {
+    if verify {
+        let input = fs::read_to_string(path).map_err(|error| at_path(path, &error))?;
+        return match input.parse::<Program>() {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                eprintln!("{}: {error}", path.display());
+                Ok(false)
+            }
+        };
+    }
+
+    let binary = manifest::load(path, bin, false)?;
+    let settings = Mode::Verify {
+        integration: false,
+        test: false,
+        link_c: false,
+        entry: binary.source.as_deref(),
+    };
+    let checked = check(path, color, settings)?;
+    let Some((verified, sources)) = checked.verified else {
+        return Ok(false);
+    };
+    let Some(program) = lower(&verified, &sources, color) else {
+        return Ok(false);
+    };
+    write!(io::stdout().lock(), "{program}")?;
+    Ok(true)
+}
+
 pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<ExitCode> {
     if let Some(target) = native.target {
         if Some(target) != Target::host() {

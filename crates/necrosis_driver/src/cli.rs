@@ -44,6 +44,18 @@ pub(crate) enum Command {
         strict: bool,
     },
 
+    /// Emit or verify the versioned textual MIR used during bootstrap.
+    Mir {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Verify a textual MIR file instead of compiling Necrosis source.
+        #[arg(long, conflicts_with = "bin")]
+        verify: bool,
+        /// Select a binary target when compiling a project.
+        #[arg(long)]
+        bin: Option<String>,
+    },
+
     /// Compile a native executable, a WebAssembly module, or a web document.
     Build {
         #[arg(default_value = ".")]

@@ -1,0 +1,162 @@
+//! Compare the Necrosis-written reader with the Rust MIR boundary.
+
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+const DRIVER: &str = env!("CARGO_BIN_EXE_necrosis");
+
+#[test]
+fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let bootstrap = root.join("bootstrap");
+    fs::create_dir_all(bootstrap.join("src")).unwrap();
+    fs::write(
+        bootstrap.join("Necrosis.toml"),
+        include_str!("../../../bootstrap/Necrosis.toml"),
+    )
+    .unwrap();
+    fs::write(
+        bootstrap.join("src/main.nc"),
+        include_str!("../../../bootstrap/src/main.nc"),
+    )
+    .unwrap();
+    let built = Command::new(DRIVER)
+        .args(["build", "--release"])
+        .arg(&bootstrap)
+        .output()
+        .unwrap();
+    success(&built);
+    let reader = bootstrap.join("target/release/mir-reader");
+
+    let cases = [
+        (
+            "fib",
+            include_str!("../../necrosis_syntax/tests/cases/positive/fib.nc"),
+        ),
+        (
+            "filter",
+            include_str!("../../necrosis_syntax/tests/cases/positive/filter.nc"),
+        ),
+        (
+            "result",
+            include_str!("../../necrosis_syntax/tests/cases/positive/result.nc"),
+        ),
+        (
+            "native",
+            r#"
+            graft std::collections::Vec;
+            extern "C" rite external(n: int) -> int;
+            rite revise(value: &mut int) { *value = *value + 1; }
+            rite main() {
+                vessel mut n = 4;
+                revise(&mut n);
+                vessel mut values: ~Vec[int] = ~Vec::new();
+                values.push(n);
+                vessel copy = values[0];
+                if copy > 0 { io::println("雪"); }
+                match copy { 0 => io::println(0), _ => io::println(external(copy)), }
+            }
+            "#,
+        ),
+    ];
+    let sample = root.join("sample.mir");
+    for (name, source) in cases {
+        let path = root.join(format!("{name}.nc"));
+        fs::write(&path, source).unwrap();
+        let mir = export(&path);
+        agree(root, &reader, &sample, &mir);
+    }
+    let self_mir = export(&bootstrap);
+    agree(root, &reader, &sample, &self_mir);
+
+    let original = export(&root.join("fib.nc"));
+    let malformed = [
+        (
+            original.replacen("mir 1", "mir 2", 1),
+            "expected MIR format version 1",
+        ),
+        (original.trim_end_matches("end\n").into(), "unexpected end"),
+        (
+            original.replacen("load ", "missing_opcode ", 1),
+            "unknown instruction",
+        ),
+        (
+            "mir 1\nrite 0 0 void 0:0:1\nname main\nlocals\ntemps\nblock\n  jump 9\nend\n".into(),
+            "block target out of range",
+        ),
+    ];
+    for (invalid, expected) in malformed {
+        fs::write(&sample, &invalid).unwrap();
+        let verified = Command::new(DRIVER)
+            .args(["mir", "--verify"])
+            .arg(&sample)
+            .output()
+            .unwrap();
+        assert!(!verified.status.success(), "{invalid}");
+        let result = read(&reader, &invalid);
+        assert!(!result.status.success(), "{invalid}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("MIR line") && stderr.contains(expected),
+            "{stderr}"
+        );
+    }
+}
+
+fn export(path: &Path) -> String {
+    let output = Command::new(DRIVER).arg("mir").arg(path).output().unwrap();
+    success(&output);
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn agree(root: &Path, reader: &Path, sample: &Path, mir: &str) {
+    assert!(
+        !root.join("target").exists(),
+        "MIR export must not build an executable"
+    );
+    fs::write(sample, mir).unwrap();
+    success(
+        &Command::new(DRIVER)
+            .args(["mir", "--verify"])
+            .arg(sample)
+            .output()
+            .unwrap(),
+    );
+    let checked = read(reader, mir);
+    success(&checked);
+    let rites = mir.lines().filter(|line| line.starts_with("rite ")).count();
+    let blocks = mir.lines().filter(|line| *line == "block").count();
+    assert_eq!(
+        checked.stdout,
+        format!("MIR structure accepted\n{rites}\n{blocks}\n").as_bytes()
+    );
+}
+
+fn read(reader: &Path, mir: &str) -> Output {
+    let mut child = Command::new(reader)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(mir.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn success(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
