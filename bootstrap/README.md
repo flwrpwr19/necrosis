@@ -17,10 +17,11 @@ bootstrap/target/release/mir-reader < /tmp/necrosis-bootstrap.mir
 The reader verifies primitive operand syntax and types, local slot bounds
 for loads and stores, and primitive arithmetic, comparisons, branches,
 and returns. It checks that every declared temporary has exactly one
-definition. The typed checks classify aggregate, reference, and owner
-tissues as opaque. Rust still verifies exact aggregate types, call
-signatures, ownership, reachability, and use-before-definition along
-control-flow paths.
+definition. It resolves direct rite calls in either declaration order and
+checks argument count, primitive types, and result shape. Aggregate,
+reference, and owner tissues use a shared opaque category. Rust still
+verifies exact aggregate types, intrinsic signatures, ownership,
+reachability, and use-before-definition along control-flow paths.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -35,13 +36,19 @@ with the widest input line and largest rite slot table. The table uses
 one byte per local or temporary and is reused across rites. The reader does
 not retain a typed program.
 
+The first pass indexes signatures. The second checks bodies and calls.
+Each signature has a 16-byte descriptor and one byte per parameter and
+return tissue. Lookup uses sorted symbol IDs, so sparse IDs do not grow
+the table. Regular files are rewound. Pipes are replayed from an anonymous
+temporary file, which uses disk space proportional to input size.
+
 ```sh
 target/debug/necrosis build --release bootstrap
 python3 scripts/phase8-mir-perf.py --max-growth-mib 4
 ```
 
 The harness verifies output counts and reports wall time, throughput, and
-peak RSS at three input sizes. Linux CI runs the scaling check. It allows
+peak RSS at three input sizes. Each rite makes one direct call. Linux CI runs the scaling check. It allows
 4 MiB of RSS growth above the smallest workload.
 
 A local macOS ARM64 run alternated the original and current readers on
@@ -57,6 +64,9 @@ median including process startup. RSS is the maximum of the trials.
 
 With the typed checks enabled, the same five-trial workload stayed at
 1.56 MiB peak RSS across all three input sizes. The 100,000-rite workload
-took 134.12 ms median. These measurements cover the reader process. The compiler's separate memory
+took 134.12 ms median. After adding call verification, the call-bearing
+100,000-rite workload (26,777,786 bytes) took 255.10 ms median at
+4.31 MiB peak RSS on the same host. This measures the reader process
+and includes the signature pass and lookups. The compiler's separate memory
 gate covers clean and incremental builds and combined peak RSS across the
 full process tree. See the [scaling design](../docs/compiler-scaling.md).

@@ -13,6 +13,15 @@ extern "C" rite bootstrap_slot_set(table: int, index: int, value: int) -> int;
 extern "C" rite bootstrap_tissue(index: int) -> int;
 extern "C" rite bootstrap_operand(index: int) -> int;
 
+extern "C" rite bootstrap_prepare_input() -> int;
+extern "C" rite bootstrap_replay_input() -> int;
+extern "C" rite bootstrap_close_input();
+extern "C" rite bootstrap_add_signature(symbol: int, parameters: int, result: int) -> int;
+extern "C" rite bootstrap_sort_signatures() -> int;
+extern "C" rite bootstrap_rite_callee(field: int) -> int;
+extern "C" rite bootstrap_select_signature(symbol: int) -> int;
+extern "C" rite bootstrap_signature_tag(index: int) -> int;
+
 // Lexical categories shared with stream.c. Arity and structural rules live here.
 fossil MIR: int = 1;
 fossil RITE: int = 2;
@@ -191,6 +200,37 @@ rite heading(kind: int, line: int) -> int {
     return natural(2, -1, line);
 }
 
+rite verify_call(line: int) -> int {
+    vessel callee = bootstrap_rite_callee(4);
+    if callee == -2 {
+        panic("MIR line {}: invalid rite symbol", line);
+    }
+    vessel count = bootstrap_field_count() - 5;
+    if callee == -1 {
+        for index in 0..count {
+            vessel _arg = operand(index + 5, line);
+        }
+        return 0;
+    }
+    vessel parameters = bootstrap_select_signature(callee);
+    if parameters < 0 {
+        panic("MIR line {}: call targets unknown rite {}", line, callee);
+    }
+    if parameters != count {
+        panic("MIR line {}: wrong rite argument count", line);
+    }
+    for index in 0..count {
+        if operand(index + 5, line) != bootstrap_signature_tag(index + 1) {
+            panic("MIR line {}: rite argument tissue mismatch", line);
+        }
+    }
+    vessel result = bootstrap_signature_tag(0);
+    if (bootstrap_keyword(3) == UNDERSCORE) != (result == VOID) {
+        panic("MIR line {}: call result does not match rite signature", line);
+    }
+    return result;
+}
+
 rite instruction(line: int, remaining: &mut int) {
     vessel size = bootstrap_field_count();
     if size < 3 {
@@ -234,7 +274,14 @@ rite instruction(line: int, remaining: &mut int) {
         define(0, line, &mut *remaining);
         return;
     }
-    if (op == OWNED_VEC && size == 7) || (op == CALL && size >= 5) || (op == OWNED_COLLECTION && size >= 6) {
+    if op == CALL && size >= 5 {
+        vessel result = verify_call(line);
+        if bootstrap_keyword(3) != UNDERSCORE {
+            define(result, line, &mut *remaining);
+        }
+        return;
+    }
+    if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6) {
         if bootstrap_keyword(3) != UNDERSCORE {
             define(0, line, &mut *remaining);
         }
@@ -303,7 +350,7 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
     panic("MIR line {}: wrong terminator arity", line);
 }
 
-rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
+rite read_locals(parameters: int, cursor: &mut int) {
     if required_line(&mut *cursor) != NAME || bootstrap_field_count() < 2 {
         panic("MIR line {}: expected rite name", *cursor);
     }
@@ -311,6 +358,10 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
         panic("MIR line {}: invalid locals table", *cursor);
     }
     vessel _locals = load_slots(LOCALS_TABLE, *cursor);
+}
+
+rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
+    read_locals(parameters, &mut *cursor);
     if required_line(&mut *cursor) != TEMPS {
         panic("MIR line {}: expected temps table", *cursor);
     }
@@ -340,11 +391,46 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     return blocks;
 }
 
-rite main() {
-    vessel mut cursor = 0;
-    if required_line(&mut cursor) != MIR || bootstrap_field_count() != 2 || bootstrap_keyword(1) != ONE {
-        panic("MIR line {}: expected MIR format version 1", cursor);
+rite header(cursor: &mut int) {
+    if required_line(&mut *cursor) != MIR || bootstrap_field_count() != 2 || bootstrap_keyword(1) != ONE {
+        panic("MIR line {}: expected MIR format version 1", *cursor);
     }
+}
+
+rite index_signatures() {
+    vessel mut cursor = 0;
+    header(&mut cursor);
+    vessel mut kind = next_line(&mut cursor);
+    while bootstrap_field_count() != 0 {
+        vessel parameters = heading(kind, cursor);
+        vessel symbol = natural(1, -1, cursor);
+        vessel result = bootstrap_tissue(3);
+        read_locals(parameters, &mut cursor);
+        if bootstrap_add_signature(symbol, parameters, result) == 0 {
+            panic("MIR line {}: could not store rite signature", cursor);
+        }
+        kind = required_line(&mut cursor);
+        while kind != END || bootstrap_field_count() != 1 {
+            kind = required_line(&mut cursor);
+        }
+        kind = next_line(&mut cursor);
+    }
+    vessel duplicate = bootstrap_sort_signatures();
+    if duplicate >= 0 {
+        panic("MIR line {}: duplicate rite symbol {}", cursor, duplicate);
+    }
+}
+
+rite main() {
+    if bootstrap_prepare_input() == 0 {
+        panic("MIR input: could not open replay buffer");
+    }
+    index_signatures();
+    if bootstrap_replay_input() == 0 {
+        panic("MIR input: could not replay stream");
+    }
+    vessel mut cursor = 0;
+    header(&mut cursor);
     vessel mut kind = next_line(&mut cursor);
     vessel mut rites = 0;
     vessel mut blocks = 0;
@@ -355,6 +441,7 @@ rite main() {
         rites = rites + 1;
         kind = next_line(&mut cursor);
     }
+    bootstrap_close_input();
     io::println("MIR structure accepted");
     io::println(rites);
     io::println(blocks);

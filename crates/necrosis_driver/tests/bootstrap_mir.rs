@@ -95,7 +95,46 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     );
     agree(root, &reader, &sample, &wide_switch);
 
+    verify_calls(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
+}
+
+fn verify_calls(root: &Path, reader: &Path, sample: &Path) {
+    let forward = "mir 1\nrite 10 0 int 0:0:1\nname main\nlocals\ntemps int\nblock\n  at 0:0:1 call 0 @9000000000 7\n  return %0\nend\nrite 9000000000 1 int 0:0:1\nname target\nlocals int\ntemps int\nblock\n  at 0:0:1 call 0 @10\n  return %0\nend\n";
+    agree(root, reader, sample, forward);
+    let file = Command::new(reader)
+        .stdin(fs::File::open(sample).unwrap())
+        .output()
+        .unwrap();
+    success(&file);
+    assert_eq!(file.stdout, b"MIR structure accepted\n2\n2\n");
+    let calls = [
+        (
+            forward.replace("@9000000000 7", "@9000000001 7"),
+            "unknown rite",
+        ),
+        (
+            forward.replace("@9000000000 7", "@9000000000"),
+            "wrong rite argument count",
+        ),
+        (
+            forward.replace("@9000000000 7", "@9000000000 true"),
+            "argument tissue mismatch",
+        ),
+        (
+            forward.replace("call 0 @9000000000", "call _ @9000000000"),
+            "call result",
+        ),
+        (
+            forward.replacen("temps int", "temps bool", 1),
+            "tissue mismatch",
+        ),
+        (
+            forward.replace("rite 9000000000 1", "rite 10 1"),
+            "duplicate rite symbol",
+        ),
+    ];
+    rejects(reader, sample, calls);
 }
 
 fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
@@ -153,7 +192,11 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
             "invalid operand",
         ),
     ];
-    for (invalid, expected) in malformed.into_iter().chain(typed) {
+    rejects(reader, sample, malformed.into_iter().chain(typed));
+}
+
+fn rejects<'a>(reader: &Path, sample: &Path, cases: impl IntoIterator<Item = (String, &'a str)>) {
+    for (invalid, expected) in cases {
         fs::write(sample, &invalid).unwrap();
         let verified = Command::new(DRIVER)
             .args(["mir", "--verify"])
@@ -166,7 +209,7 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
             stderr.contains("MIR line") && stderr.contains(expected),
-            "{stderr}"
+            "expected {expected}, got {stderr} for {invalid}"
         );
     }
 }

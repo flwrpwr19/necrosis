@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 /*
  * Bootstrap transport. One mutable line buffer and one array of field offsets
@@ -20,6 +21,29 @@ static int64_t number;
 static uint8_t *slots[2];
 static size_t slot_capacity[2];
 static size_t slot_count[2];
+
+/* Seekable inputs are replayed in place. Pipes use an anonymous spool. */
+static FILE *input;
+static FILE *spool;
+static off_t start;
+
+int64_t bootstrap_prepare_input(void) {
+    input = stdin;
+    start = ftello(stdin);
+    if (start >= 0) return 1;
+    clearerr(stdin);
+    spool = tmpfile();
+    return spool != NULL;
+}
+
+int64_t bootstrap_replay_input(void) {
+    if (spool) {
+        if (fflush(spool) != 0) return 0;
+        input = spool;
+        start = 0;
+    }
+    return fseeko(input, start, SEEK_SET) == 0;
+}
 
 static bool utf8(const unsigned char *input, size_t length) {
     for (size_t i = 0; i < length;) {
@@ -48,23 +72,10 @@ static bool whitespace(char byte) {
 
 int64_t bootstrap_next_line(void) {
     field_count = 0;
-    ssize_t length = getline(&line, &line_capacity, stdin);
-    if (length < 0) {
-        int64_t status = feof(stdin) && !ferror(stdin) ? 0 : -1;
-        free(line);
-        free(fields);
-        for (size_t i = 0; i < 2; ++i) {
-            free(slots[i]);
-            slots[i] = NULL;
-            slot_capacity[i] = 0;
-            slot_count[i] = 0;
-        }
-        line = NULL;
-        fields = NULL;
-        line_capacity = 0;
-        field_capacity = 0;
-        return status;
-    }
+    ssize_t length = getline(&line, &line_capacity, input);
+    if (length < 0) return feof(input) && !ferror(input) ? 0 : -1;
+    if (spool && input == stdin &&
+        fwrite(line, 1, (size_t)length, spool) != (size_t)length) return -1;
     if (!utf8((const unsigned char *)line, (size_t)length)) return -2;
     for (size_t offset = 0; offset < (size_t)length;) {
         if (whitespace(line[offset])) {
@@ -238,4 +249,100 @@ int64_t bootstrap_operand(int64_t index) {
         return CHAR;
     }
     return bootstrap_parse_int(index, -1) ? INT : 0;
+}
+
+/* Sorted descriptors plus a packed byte vector of return and parameter tags. */
+struct signature {
+    int64_t symbol;
+    uint32_t offset;
+    uint32_t parameters;
+};
+
+static struct signature *signatures;
+static size_t signature_count;
+static size_t signature_capacity;
+static uint8_t *signature_tags;
+static size_t tag_count;
+static size_t tag_capacity;
+static const struct signature *selected;
+
+int64_t bootstrap_add_signature(int64_t symbol, int64_t parameters, int64_t result) {
+    if (symbol < 0 || parameters < 0 || (uint64_t)parameters > slot_count[0] ||
+        result < 1 || result > UINT8_MAX ||
+        (uint64_t)parameters + 1 > UINT32_MAX - tag_count) return 0;
+    if (signature_count == signature_capacity) {
+        if (signature_capacity > SIZE_MAX / sizeof(*signatures) / 2) return 0;
+        size_t capacity = signature_capacity ? signature_capacity * 2 : 64;
+        struct signature *expanded = realloc(signatures, capacity * sizeof(*signatures));
+        if (!expanded) return 0;
+        signatures = expanded;
+        signature_capacity = capacity;
+    }
+    size_t needed = tag_count + (size_t)parameters + 1;
+    if (needed > tag_capacity) {
+        size_t capacity = tag_capacity ? tag_capacity : 64;
+        while (capacity < needed) {
+            if (capacity > SIZE_MAX / 2) return 0;
+            capacity *= 2;
+        }
+        uint8_t *expanded = realloc(signature_tags, capacity);
+        if (!expanded) return 0;
+        signature_tags = expanded;
+        tag_capacity = capacity;
+    }
+    signatures[signature_count++] = (struct signature){symbol, (uint32_t)tag_count, (uint32_t)parameters};
+    signature_tags[tag_count++] = (uint8_t)result;
+    if (parameters) memcpy(signature_tags + tag_count, slots[0], (size_t)parameters);
+    tag_count = needed;
+    return 1;
+}
+
+static int compare_signatures(const void *left, const void *right) {
+    int64_t a = ((const struct signature *)left)->symbol;
+    int64_t b = ((const struct signature *)right)->symbol;
+    return (a > b) - (a < b);
+}
+
+int64_t bootstrap_sort_signatures(void) {
+    if (signature_count > 1) {
+        qsort(signatures, signature_count, sizeof(*signatures), compare_signatures);
+    }
+    for (size_t i = 1; i < signature_count; ++i) {
+        if (signatures[i - 1].symbol == signatures[i].symbol) return signatures[i].symbol;
+    }
+    return -1;
+}
+
+int64_t bootstrap_rite_callee(int64_t index) {
+    const char *word = field(index);
+    if (*word != '@') return -1; /* Intrinsic spelling. */
+    ++word;
+    if (*word < '0' || *word > '9') return -2;
+    errno = 0;
+    char *end;
+    intmax_t parsed = strtoimax(word, &end, 10);
+    if (errno == ERANGE || *end || parsed > INT64_MAX) return -2;
+    return (int64_t)parsed;
+}
+
+int64_t bootstrap_select_signature(int64_t symbol) {
+    struct signature key = {.symbol = symbol};
+    selected = signature_count
+        ? bsearch(&key, signatures, signature_count, sizeof(*signatures), compare_signatures)
+        : NULL;
+    return selected ? (int64_t)selected->parameters : -1;
+}
+
+int64_t bootstrap_signature_tag(int64_t index) {
+    if (!selected || index < 0 || (uint64_t)index > selected->parameters) return 0;
+    return signature_tags[(size_t)selected->offset + (size_t)index];
+}
+
+void bootstrap_close_input(void) {
+    if (spool) fclose(spool);
+    free(line);
+    free(fields);
+    for (size_t i = 0; i < 2; ++i) free(slots[i]);
+    free(signatures);
+    free(signature_tags);
 }

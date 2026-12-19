@@ -14,13 +14,14 @@ RITE = """\
 rite {symbol} 0 int 0:0:1
 name sample
 locals int
-temps int bool int int
+temps int bool int int int
 block
   at 0:0:1 add 0 41 1
   at 0:0:1 store 0 %0
   at 0:0:1 eq 1 %0 42
   branch %1 1 2
 block
+  at 0:0:1 call 4 @{callee}
   at 0:0:1 load 2 0
   return %2
 block
@@ -70,7 +71,7 @@ def main():
             with path.open("w", encoding="ascii", newline="\n") as output:
                 output.write("mir 1\n")
                 for symbol in range(rites):
-                    output.write(RITE.format(symbol=symbol))
+                    output.write(RITE.format(symbol=symbol, callee=(symbol + 1) % rites))
             size = path.stat().st_size
             samples = {label: [] for label in readers}
             for trial in range(args.trials):
