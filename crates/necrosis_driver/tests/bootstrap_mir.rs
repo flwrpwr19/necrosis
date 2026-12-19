@@ -118,7 +118,42 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
             "block target out of range",
         ),
     ];
-    for (invalid, expected) in malformed {
+    let template = "mir 1\nrite 0 0 int 0:0:1\nname main\nlocals\ntemps int\nblock\n  at 0:0:1 add 0 1 2\n  return %0\nend\n";
+    let typed = [
+        (
+            template.replace("add 0 1 2", "add 0 true 2"),
+            "tissue mismatch",
+        ),
+        (
+            template.replace("add 0 1 2", "add 0 1 true"),
+            "tissue mismatch",
+        ),
+        (
+            template.replace("return %0", "return false"),
+            "tissue mismatch",
+        ),
+        (
+            template.replace("return %0", "return %9"),
+            "slot index out of range",
+        ),
+        (
+            template.replace("return %0", "at 0:0:1 add 0 1 2\n  return %0"),
+            "defined more than once",
+        ),
+        (
+            template.replace("  at 0:0:1 add 0 1 2\n", ""),
+            "temporary has no definition",
+        ),
+        (
+            template.replace("add 0 1 2", "load 0 9"),
+            "slot index out of range",
+        ),
+        (
+            template.replace("add 0 1 2", "add 0 char:d800 2"),
+            "invalid operand",
+        ),
+    ];
+    for (invalid, expected) in malformed.into_iter().chain(typed) {
         fs::write(sample, &invalid).unwrap();
         let verified = Command::new(DRIVER)
             .args(["mir", "--verify"])

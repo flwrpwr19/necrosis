@@ -7,6 +7,12 @@ extern "C" rite bootstrap_colons(index: int) -> int;
 extern "C" rite bootstrap_parse_int(index: int, component: int) -> int;
 extern "C" rite bootstrap_integer() -> int;
 
+extern "C" rite bootstrap_slot_reset(table: int, count: int) -> int;
+extern "C" rite bootstrap_slot_get(table: int, index: int) -> int;
+extern "C" rite bootstrap_slot_set(table: int, index: int, value: int) -> int;
+extern "C" rite bootstrap_tissue(index: int) -> int;
+extern "C" rite bootstrap_operand(index: int) -> int;
+
 // Lexical categories shared with stream.c. Arity and structural rules live here.
 fossil MIR: int = 1;
 fossil RITE: int = 2;
@@ -29,6 +35,98 @@ fossil OWNED_VEC: int = 18;
 fossil CALL: int = 19;
 fossil OWNED_COLLECTION: int = 20;
 fossil ONE: int = 21;
+
+fossil LOAD: int = 22;
+fossil STORE: int = 23;
+fossil STRING: int = 24;
+fossil NEG: int = 25;
+fossil NOT: int = 26;
+fossil RELATIONAL: int = 27;
+fossil EQUALITY: int = 28;
+fossil STORE_REF: int = 29;
+fossil UNDERSCORE: int = 30;
+
+fossil VOID: int = 1;
+fossil INT: int = 2;
+fossil BOOL: int = 3;
+fossil FLOAT: int = 4;
+fossil CHAR: int = 5;
+fossil STR: int = 6;
+fossil LOCALS_TABLE: int = 0;
+fossil TEMPS_TABLE: int = 1;
+fossil DEFINED: int = 128;
+
+rite load_slots(table: int, line: int) -> int {
+    vessel count = bootstrap_field_count() - 1;
+    if bootstrap_slot_reset(table, count) == 0 {
+        panic("MIR line {}: could not allocate slot table", line);
+    }
+    for index in 0..count {
+        vessel type_tag = bootstrap_tissue(index + 1);
+        if type_tag <= VOID || bootstrap_slot_set(table, index, type_tag) == 0 {
+            panic("MIR line {}: invalid slot tissue", line);
+        }
+    }
+    return count;
+}
+
+rite slot(table: int, index: int, line: int) -> int {
+    vessel type_tag = bootstrap_slot_get(table, index);
+    if type_tag < 0 {
+        panic("MIR line {}: slot index out of range", line);
+    }
+    return type_tag;
+}
+
+rite operand(field: int, line: int) -> int {
+    vessel type_tag = bootstrap_operand(field);
+    if type_tag < 0 {
+        return slot(TEMPS_TABLE, bootstrap_integer(), line) % DEFINED;
+    }
+    if type_tag == 0 {
+        panic("MIR line {}: invalid operand", line);
+    }
+    return type_tag;
+}
+
+rite same_tissue(actual: int, expected: int, line: int) {
+    if actual != expected {
+        panic("MIR line {}: operand or slot tissue mismatch", line);
+    }
+}
+
+rite define(type_tag: int, line: int, remaining: &mut int) {
+    vessel index = natural(3, -1, line);
+    vessel declared = slot(TEMPS_TABLE, index, line);
+    if declared >= DEFINED {
+        panic("MIR line {}: temporary defined more than once", line);
+    }
+    if type_tag != 0 {
+        same_tissue(declared, type_tag, line);
+    }
+    if bootstrap_slot_set(TEMPS_TABLE, index, declared + DEFINED) == 0 {
+        panic("MIR line {}: could not record temporary", line);
+    } * remaining = *remaining - 1;
+}
+
+rite numeric(type_tag: int) -> bool {
+    return type_tag == INT || type_tag == FLOAT;
+}
+
+rite binary(op: int, line: int) -> int {
+    vessel left = operand(4, line);
+    same_tissue(left, operand(5, line), line);
+    if op == BINARY && numeric(left) {
+        return left;
+    }
+    if op == RELATIONAL && (numeric(left) || left == CHAR) {
+        return BOOL;
+    }
+    if op == EQUALITY && (numeric(left) || left == CHAR || left == BOOL || left == STR) {
+        return BOOL;
+    }
+    panic("MIR line {}: invalid binary operand tissue", line);
+}
 
 rite next_line(number: &mut int) -> int {
     while true {
@@ -93,17 +191,56 @@ rite heading(kind: int, line: int) -> int {
     return natural(2, -1, line);
 }
 
-rite instruction(line: int) {
+rite instruction(line: int, remaining: &mut int) {
     vessel size = bootstrap_field_count();
     if size < 3 {
         panic("MIR line {}: missing instruction", line);
     }
     span(1, line);
     vessel op = bootstrap_keyword(2);
-    if (op == DROP_OWNED && size == 4) || (op == UNARY_OR_SLOT && size == 5) || (op == BINARY && size == 6) || (op == OWNED_VEC && size == 7) || (op == CALL && size >= 5) || (op == OWNED_COLLECTION && size >= 6) {
+    if op == DROP_OWNED && size == 4 {
         return;
     }
-    if op < DROP_OWNED || op > OWNED_COLLECTION {
+    if op == STORE && size == 5 {
+        same_tissue(operand(4, line), slot(LOCALS_TABLE, natural(3, -1, line), line), line);
+        return;
+    }
+    if op == STORE_REF && size == 5 {
+        vessel _reference = operand(3, line);
+        vessel _value = operand(4, line);
+        return;
+    }
+    if op == LOAD && size == 5 {
+        define(slot(LOCALS_TABLE, natural(4, -1, line), line), line, &mut *remaining);
+        return;
+    }
+    if op == STRING && size == 5 {
+        define(STR, line, &mut *remaining);
+        return;
+    }
+    if (op == NEG || op == NOT) && size == 5 {
+        vessel type_tag = operand(4, line);
+        if (op == NEG && !numeric(type_tag)) || (op == NOT && type_tag != BOOL) {
+            panic("MIR line {}: invalid unary operand tissue", line);
+        }
+        define(type_tag, line, &mut *remaining);
+        return;
+    }
+    if (op == BINARY || op == RELATIONAL || op == EQUALITY) && size == 6 {
+        define(binary(op, line), line, &mut *remaining);
+        return;
+    }
+    if op == UNARY_OR_SLOT && size == 5 {
+        define(0, line, &mut *remaining);
+        return;
+    }
+    if (op == OWNED_VEC && size == 7) || (op == CALL && size >= 5) || (op == OWNED_COLLECTION && size >= 6) {
+        if bootstrap_keyword(3) != UNDERSCORE {
+            define(0, line, &mut *remaining);
+        }
+        return;
+    }
+    if op < DROP_OWNED || op == ONE || op == UNDERSCORE {
         panic("MIR line {}: unknown instruction", line);
     }
     panic("MIR line {}: wrong instruction arity", line);
@@ -119,9 +256,21 @@ rite edge(field: int, line: int, largest: &mut int) {
     }
 }
 
-rite terminator(op: int, line: int, largest: &mut int) {
+rite terminator(op: int, result: int, line: int, largest: &mut int) {
     vessel size = bootstrap_field_count();
-    if (op == EXTERN && size == 1) || (op == PANIC && size == 2) || (op == RETURN && (size == 1 || size == 2)) {
+    if op == EXTERN && size == 1 {
+        return;
+    }
+    if op == PANIC && size == 2 {
+        same_tissue(operand(1, line), STR, line);
+        return;
+    }
+    if op == RETURN && size == 1 {
+        same_tissue(VOID, result, line);
+        return;
+    }
+    if op == RETURN && size == 2 {
+        same_tissue(operand(1, line), result, line);
         return;
     }
     if op == JUMP && size == 2 {
@@ -129,11 +278,16 @@ rite terminator(op: int, line: int, largest: &mut int) {
         return;
     }
     if op == BRANCH && size == 4 {
+        same_tissue(operand(1, line), BOOL, line);
         edge(2, line, &mut *largest);
         edge(3, line, &mut *largest);
         return;
     }
     if op == SWITCH && size >= 3 && size % 2 == 1 {
+        vessel type_tag = operand(1, line);
+        if type_tag != INT && type_tag != BOOL {
+            panic("MIR line {}: invalid switch tissue", line);
+        }
         edge(2, line, &mut *largest);
         vessel mut index = 3;
         while index < size {
@@ -149,16 +303,18 @@ rite terminator(op: int, line: int, largest: &mut int) {
     panic("MIR line {}: wrong terminator arity", line);
 }
 
-rite read_rite(parameters: int, cursor: &mut int) -> int {
+rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     if required_line(&mut *cursor) != NAME || bootstrap_field_count() < 2 {
         panic("MIR line {}: expected rite name", *cursor);
     }
     if required_line(&mut *cursor) != LOCALS || bootstrap_field_count() - 1 < parameters {
         panic("MIR line {}: invalid locals table", *cursor);
     }
+    vessel _locals = load_slots(LOCALS_TABLE, *cursor);
     if required_line(&mut *cursor) != TEMPS {
         panic("MIR line {}: expected temps table", *cursor);
     }
+    vessel mut remaining = load_slots(TEMPS_TABLE, *cursor);
     vessel mut blocks = 0;
     vessel mut largest = 0;
     vessel mut kind = required_line(&mut *cursor);
@@ -166,10 +322,10 @@ rite read_rite(parameters: int, cursor: &mut int) -> int {
         blocks = blocks + 1;
         kind = required_line(&mut *cursor);
         while kind == AT {
-            instruction(*cursor);
+            instruction(*cursor, &mut remaining);
             kind = required_line(&mut *cursor);
         }
-        terminator(kind, *cursor, &mut largest);
+        terminator(kind, result, *cursor, &mut largest);
         kind = required_line(&mut *cursor);
     }
     if kind != END || bootstrap_field_count() != 1 || blocks == 0 {
@@ -177,6 +333,9 @@ rite read_rite(parameters: int, cursor: &mut int) -> int {
     }
     if largest >= blocks {
         panic("MIR line {}: block target out of range", *cursor);
+    }
+    if remaining != 0 {
+        panic("MIR line {}: temporary has no definition", *cursor);
     }
     return blocks;
 }
@@ -191,7 +350,8 @@ rite main() {
     vessel mut blocks = 0;
     while bootstrap_field_count() != 0 {
         vessel parameters = heading(kind, cursor);
-        blocks = blocks + read_rite(parameters, &mut cursor);
+        vessel result = bootstrap_tissue(3);
+        blocks = blocks + read_rite(parameters, result, &mut cursor);
         rites = rites + 1;
         kind = next_line(&mut cursor);
     }

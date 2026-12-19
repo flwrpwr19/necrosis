@@ -17,6 +17,9 @@ static size_t *fields;
 static size_t field_capacity;
 static size_t field_count;
 static int64_t number;
+static uint8_t *slots[2];
+static size_t slot_capacity[2];
+static size_t slot_count[2];
 
 static bool utf8(const unsigned char *input, size_t length) {
     for (size_t i = 0; i < length;) {
@@ -50,6 +53,12 @@ int64_t bootstrap_next_line(void) {
         int64_t status = feof(stdin) && !ferror(stdin) ? 0 : -1;
         free(line);
         free(fields);
+        for (size_t i = 0; i < 2; ++i) {
+            free(slots[i]);
+            slots[i] = NULL;
+            slot_capacity[i] = 0;
+            slot_count[i] = 0;
+        }
         line = NULL;
         fields = NULL;
         line_capacity = 0;
@@ -90,23 +99,24 @@ static const char *field(int64_t index) {
 enum keyword {
     MIR = 1, RITE, NAME, LOCALS, TEMPS, BLOCK, END, AT,
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
-    DROP_OWNED, UNARY_OR_SLOT, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE
+    DROP_OWNED, UNARY_OR_SLOT, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
+    STORE_REF, UNDERSCORE
 };
 
 int64_t bootstrap_keyword(int64_t index) {
     static const struct { const char *word; enum keyword kind; } keywords[] = {
-        {"at", AT}, {"return", RETURN}, {"load", UNARY_OR_SLOT}, {"store", UNARY_OR_SLOT},
+        {"at", AT}, {"return", RETURN}, {"load", LOAD}, {"store", STORE},
         {"call", CALL}, {"block", BLOCK}, {"end", END}, {"rite", RITE},
         {"name", NAME}, {"locals", LOCALS}, {"temps", TEMPS}, {"mir", MIR}, {"1", ONE},
         {"extern", EXTERN}, {"panic", PANIC}, {"jump", JUMP}, {"branch", BRANCH},
-        {"switch", SWITCH}, {"drop_owned", DROP_OWNED}, {"string", UNARY_OR_SLOT},
+        {"switch", SWITCH}, {"drop_owned", DROP_OWNED}, {"string", STRING},
         {"borrow_local", UNARY_OR_SLOT}, {"load_ref", UNARY_OR_SLOT},
-        {"store_ref", UNARY_OR_SLOT}, {"take_owned", UNARY_OR_SLOT},
-        {"read_owned", UNARY_OR_SLOT}, {"neg", UNARY_OR_SLOT}, {"not", UNARY_OR_SLOT},
+        {"store_ref", STORE_REF}, {"take_owned", UNARY_OR_SLOT},
+        {"read_owned", UNARY_OR_SLOT}, {"neg", NEG}, {"not", NOT},
         {"add", BINARY}, {"sub", BINARY}, {"mul", BINARY}, {"div", BINARY},
-        {"rem", BINARY}, {"eq", BINARY}, {"ne", BINARY}, {"lt", BINARY},
-        {"le", BINARY}, {"gt", BINARY}, {"ge", BINARY},
-        {"owned_vec", OWNED_VEC}, {"owned_collection", OWNED_COLLECTION}
+        {"rem", BINARY}, {"eq", EQUALITY}, {"ne", EQUALITY}, {"lt", RELATIONAL},
+        {"le", RELATIONAL}, {"gt", RELATIONAL}, {"ge", RELATIONAL},
+        {"owned_vec", OWNED_VEC}, {"owned_collection", OWNED_COLLECTION}, {"_", UNDERSCORE}
     };
     const char *word = field(index);
     for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); ++i) {
@@ -142,4 +152,90 @@ int64_t bootstrap_parse_int(int64_t index, int64_t component) {
 
 int64_t bootstrap_integer(void) {
     return number;
+}
+
+/* Compact storage for the current rite. The high bit is set by the verifier. */
+int64_t bootstrap_slot_reset(int64_t table, int64_t count) {
+    if (table < 0 || table > 1 || count < 0 || (uint64_t)count > SIZE_MAX) return 0;
+    size_t capacity = slot_capacity[table];
+    if (capacity < (size_t)count) {
+        capacity = capacity ? capacity : 16;
+        while (capacity < (size_t)count) {
+            if (capacity > SIZE_MAX / 2) return 0;
+            capacity *= 2;
+        }
+        uint8_t *expanded = realloc(slots[table], capacity);
+        if (!expanded) return 0;
+        slots[table] = expanded;
+        slot_capacity[table] = capacity;
+    }
+    slot_count[table] = (size_t)count;
+    return 1;
+}
+
+int64_t bootstrap_slot_get(int64_t table, int64_t index) {
+    if (table < 0 || table > 1 || index < 0 || (uint64_t)index >= slot_count[table]) return -1;
+    return slots[table][index];
+}
+
+int64_t bootstrap_slot_set(int64_t table, int64_t index, int64_t value) {
+    if (table < 0 || table > 1 || index < 0 || (uint64_t)index >= slot_count[table] ||
+        value < 0 || value > UINT8_MAX) return 0;
+    slots[table][index] = (uint8_t)value;
+    return 1;
+}
+
+enum tissue { VOID = 1, INT, BOOL, FLOAT, CHAR, STR, OPAQUE };
+
+int64_t bootstrap_tissue(int64_t index) {
+    const char *word = field(index);
+    if (!*word) return 0;
+    if (strcmp(word, "void") == 0) return VOID;
+    if (strcmp(word, "int") == 0) return INT;
+    if (strcmp(word, "bool") == 0) return BOOL;
+    if (strcmp(word, "float") == 0) return FLOAT;
+    if (strcmp(word, "char") == 0) return CHAR;
+    if (strcmp(word, "str") == 0) return STR;
+    return OPAQUE;
+}
+
+static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
+    size_t digits = 0;
+    uint32_t value = 0;
+    while (*word) {
+        char byte = *word++;
+        unsigned digit;
+        if (byte >= '0' && byte <= '9') digit = (unsigned)(byte - '0');
+        else if (byte >= 'a' && byte <= 'f') digit = (unsigned)(byte - 'a') + 10;
+        else if (byte >= 'A' && byte <= 'F') digit = (unsigned)(byte - 'A') + 10;
+        else return false;
+        if (++digits > max_digits) return false;
+        if (scalar) value = value * 16 + digit;
+    }
+    if (scalar) *scalar = value;
+    return digits != 0;
+}
+
+/* Negative tags distinguish temporary references from literal tissues. */
+int64_t bootstrap_operand(int64_t index) {
+    const char *word = field(index);
+    if (*word == '%') {
+        ++word;
+        if (*word < '0' || *word > '9') return 0;
+        errno = 0;
+        char *end;
+        intmax_t parsed = strtoimax(word, &end, 10);
+        if (errno == ERANGE || *end || parsed >= INT64_MAX) return 0;
+        number = (int64_t)parsed;
+        return -1;
+    }
+    if (strcmp(word, "true") == 0 || strcmp(word, "false") == 0) return BOOL;
+    if (strncmp(word, "f64:", 4) == 0) return hex_value(word + 4, 16, NULL) ? FLOAT : 0;
+    if (strncmp(word, "char:", 5) == 0) {
+        uint32_t scalar;
+        if (!hex_value(word + 5, 8, &scalar) || scalar > 0x10ffff ||
+            (scalar >= 0xd800 && scalar <= 0xdfff)) return 0;
+        return CHAR;
+    }
+    return bootstrap_parse_int(index, -1) ? INT : 0;
 }
