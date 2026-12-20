@@ -23,10 +23,12 @@ and throughput results under the
 The Rust verifier's availability analysis retains local and temporary state
 for each reachable block. That storage grows with the product of block and
 slot counts. The bootstrap reader uses dominance for temporary availability
-and records local reads, writes, and clears in a sparse event list. A single
-block table is reused across all locals. Reads of a local with one initializing
-write use dominance. Locals with multiple writes or clears can require a
-backward graph walk per local, reusing visits across reads. Memory grows with
+and records definitions, reads, and clears for locals and owned temporaries
+in a sparse event list. A single block table is reused across slots. Reads
+of a slot with one initializing write and no clears use dominance. Slots
+with multiple writes or clears can require a backward graph walk per slot,
+reusing visits across reads. Memory grows with
 the sum of graph and event sizes, while worst-case work can still grow with
 their product. The large-rite gate includes 10,000 locals read in the final
-block. Consumed temporaries and borrow origins still need a self-hosted pass.
+block and 5,000 owned temporary lifetimes. Borrow origins still need a
+self-hosted pass.

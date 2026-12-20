@@ -22,8 +22,10 @@ order and verifies argument and result types. It also checks reference
 loads and stores, owner and payload types for take, read, and drop, and
 the integer-or-void signature and block shape of external C declarations.
 It verifies that local reads follow initialization on every path, including
-after local owners are taken or dropped. Rust still checks intrinsic
-signatures, borrow origins, and the availability of consumed temporaries.
+after local owners are taken or dropped. It also checks owned temporary
+availability after stores, calls, and drops, and rejects duplicate owner
+arguments in direct calls. Rust still checks intrinsic signatures and
+borrow origins.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -52,9 +54,10 @@ python3 scripts/phase8-mir-perf.py --max-growth-mib 4 --chain-blocks 100000 --ma
 The harness verifies output counts and reports wall time, throughput, and
 peak RSS at three input sizes. Each rite makes one direct call. Linux CI
 permits up to 4 MiB of RSS growth above the smallest workload and caps
-peak RSS for a separate rite with 100,000 blocks, 110,000 temporaries,
+peak RSS for a separate rite with 100,000 blocks, 120,000 temporaries,
 and 10,000 locals at 32 MiB. Each block after the first uses its
-predecessor's temporary. The final block reads every local.
+predecessor's temporary. The final block reads every local. The chain
+also creates, reads, and drops 5,000 owned temporaries.
 
 A local macOS ARM64 run alternated the original and current readers on
 identical MIR over five trials. Each synthetic rite has three blocks with
@@ -87,6 +90,9 @@ The chain with one temporary per block took 59.83 ms and 21.31 MiB.
 With definite local initialization enabled, the 100,000-rite workload
 took 311.70 ms at 3.81 MiB. The larger chain with 10,000 locals took
 63.02 ms at 21.89 MiB across five trials on macOS ARM64.
+After adding owned-temporary checking, the expanded chain took 69.48 ms
+at 24.02 MiB. The 100,000-rite workload remained at 311.70 ms and 3.81 MiB
+in that run.
 
 The compiler's separate memory gate covers clean and incremental builds
 and combined peak RSS across the full process tree. See the

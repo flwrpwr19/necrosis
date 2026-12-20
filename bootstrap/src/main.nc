@@ -8,6 +8,9 @@ graft flow::verify_flow;
 graft flow::read_local;
 graft flow::initialize_local;
 graft flow::clear_local;
+graft flow::read_owner_temp;
+graft flow::initialize_owner_temp;
+graft flow::clear_owner_temp;
 
 extern "C" rite bootstrap_flow_close();
 
@@ -108,9 +111,13 @@ rite operand(field: int, line: int) -> int {
     vessel type_tag = bootstrap_operand(field);
     if type_tag < 0 {
         vessel index = bootstrap_integer();
-        vessel declared = slot(TEMPS_TABLE, index, line);
-        record_use(index, line);
-        return declared % DEFINED;
+        vessel declared = slot(TEMPS_TABLE, index, line) % DEFINED;
+        if declared > STR && bootstrap_owned_payload(declared) != 0 {
+            read_owner_temp(index, line);
+        } else {
+            record_use(index, line);
+        }
+        return declared;
     }
     if type_tag == 0 {
         panic("MIR line {}: invalid operand", line);
@@ -133,7 +140,11 @@ rite define(type_tag: int, line: int, remaining: &mut int) {
     if type_tag != 0 {
         same_tissue(declared, type_tag, line);
     }
-    record_definition(index, line);
+    if declared > STR && bootstrap_owned_payload(declared) != 0 {
+        initialize_owner_temp(index);
+    } else {
+        record_definition(index, line);
+    }
     if bootstrap_slot_set(TEMPS_TABLE, index, declared + DEFINED) == 0 {
         panic("MIR line {}: could not record temporary", line);
     } * remaining = *remaining - 1;
@@ -221,6 +232,24 @@ rite heading(kind: int, line: int) -> int {
     return natural(2, -1, line);
 }
 
+rite consume_operand(field: int, line: int, distinct: bool) {
+    if bootstrap_operand(field) < 0 {
+        vessel index = bootstrap_integer();
+        vessel declared = slot(TEMPS_TABLE, index, line) % DEFINED;
+        if declared > STR && bootstrap_owned_payload(declared) != 0 {
+            clear_owner_temp(index, line, distinct);
+        }
+    }
+}
+
+// All operands are read before the call consumes any owner. Direct rites
+// also reject moving the same owned temporary into multiple parameters.
+rite consume_arguments(count: int, line: int, distinct: bool) {
+    for index in 0..count {
+        consume_operand(index + 5, line, distinct);
+    }
+}
+
 rite verify_call(line: int) -> int {
     vessel callee = bootstrap_rite_callee(4);
     if callee == -2 {
@@ -231,6 +260,7 @@ rite verify_call(line: int) -> int {
         for index in 0..count {
             vessel _arg = operand(index + 5, line);
         }
+        consume_arguments(count, line, false);
         return 0;
     }
     vessel parameters = bootstrap_select_signature(callee);
@@ -245,6 +275,7 @@ rite verify_call(line: int) -> int {
             panic("MIR line {}: rite argument tissue mismatch", line);
         }
     }
+    consume_arguments(count, line, true);
     vessel result = bootstrap_signature_tag(0);
     if (bootstrap_keyword(3) == UNDERSCORE) != (result == VOID) {
         panic("MIR line {}: call result does not match rite signature", line);
@@ -271,11 +302,13 @@ rite owner(field: int, line: int, needs_value: bool) -> int {
     if kind < 0 {
         vessel index = bootstrap_integer();
         vessel declared = slot(TEMPS_TABLE, index, line) % DEFINED;
-        // Drop can clean up a slot whose owner is already gone or not yet live.
+        vessel payload = owned_payload(declared, line);
         if needs_value {
-            record_use(index, line);
+            read_owner_temp(index, line);
+        } else {
+            clear_owner_temp(index, line, false);
         }
-        return owned_payload(declared, line);
+        return payload;
     }
     vessel index = natural(field, -1, line);
     vessel payload = owned_payload(slot(LOCALS_TABLE, index, line), line);
@@ -308,7 +341,11 @@ rite instruction(line: int, remaining: &mut int) {
     }
     if op == STORE && size == 5 {
         vessel index = natural(3, -1, line);
-        same_tissue(operand(4, line), slot(LOCALS_TABLE, index, line), line);
+        vessel type_tag = operand(4, line);
+        same_tissue(type_tag, slot(LOCALS_TABLE, index, line), line);
+        if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
+            consume_operand(4, line, false);
+        }
         initialize_local(index);
         return;
     }
@@ -318,7 +355,7 @@ rite instruction(line: int, remaining: &mut int) {
     }
     if op == LOAD && size == 5 {
         vessel type_tag = local_value(natural(4, -1, line), line);
-        if bootstrap_owned_payload(type_tag) != 0 {
+        if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
             panic("MIR line {}: owned locals require take_owned or read_owned", line);
         }
         define(type_tag, line, &mut *remaining);

@@ -95,10 +95,15 @@ def main():
             blocks = args.chain_blocks
             with path.open("w", encoding="ascii", newline="\n") as output:
                 local_count = (blocks + 9) // 10
+                owner_count = (blocks + 18) // 20
+                owner_base = blocks + local_count
+                payload_base = owner_base + owner_count
                 output.write("mir 1\nrite 0 0 int 0:0:1\nname chain\nlocals")
                 output.write(" int" * local_count)
                 output.write("\ntemps")
-                output.write(" int" * (blocks + local_count))
+                output.write(" int" * owner_base)
+                output.write(" owned_int" * owner_count)
+                output.write(" int" * owner_count)
                 output.write("\n")
                 for block in range(blocks):
                     previous = "40" if block == 0 else f"%{block - 1}"
@@ -106,6 +111,12 @@ def main():
                     local, position = divmod(block, 10)
                     if position == 0:
                         output.write(f"  at 0:0:1 store {local} %{block}\n")
+                    owner, phase = divmod(block, 20)
+                    if phase == 0 and owner < owner_count:
+                        output.write(f"  at 0:0:1 call {owner_base + owner} own_bits %{block}\n")
+                    if phase == 1:
+                        output.write(f"  at 0:0:1 read_owned {payload_base + owner} %{owner_base + owner}\n")
+                        output.write(f"  at 0:0:1 drop_owned %{owner_base + owner}\n")
                     if block + 1 < blocks:
                         output.write(f"  jump {block + 1}\n")
                 for local in range(local_count):

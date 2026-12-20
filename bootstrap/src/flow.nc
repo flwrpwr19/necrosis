@@ -11,8 +11,9 @@ fossil ORDER: int = 3;
 fossil USES: int = 4;
 fossil DEFS: int = 5;
 fossil LOCAL_HEADS: int = 6;
-fossil LOCAL_EVENTS: int = 7;
-fossil LOCAL_BLOCKS: int = 8;
+fossil SLOT_EVENTS: int = 7;
+fossil SLOT_BLOCKS: int = 8;
+fossil OWNER_HEADS: int = 9;
 
 // Values returned by the last transfer in a block.
 fossil INHERIT: int = 0;
@@ -72,71 +73,92 @@ expose rite record_definition(index: int, line: int) {
     put(DEFS, index * 2 + 1, line);
 }
 
-rite local_event(index: int, event: int, line: int) {
-    // Append on demand. The heads are populated only for rites with local events.
-    while bootstrap_flow_count(LOCAL_HEADS) <= index {
-        append(LOCAL_HEADS, -1);
+rite slot_event(heads: int, index: int, event: int, line: int) {
+    // Populate event heads only as needed in the current rite.
+    while bootstrap_flow_count(heads) <= index {
+        append(heads, -1);
     }
-    vessel offset = bootstrap_flow_count(LOCAL_EVENTS);
-    append(LOCAL_EVENTS, current_block());
-    append(LOCAL_EVENTS, event);
-    append(LOCAL_EVENTS, line);
-    append(LOCAL_EVENTS, bootstrap_flow_get(LOCAL_HEADS, index));
-    put(LOCAL_HEADS, index, offset);
+    vessel offset = bootstrap_flow_count(SLOT_EVENTS);
+    append(SLOT_EVENTS, current_block());
+    append(SLOT_EVENTS, event);
+    append(SLOT_EVENTS, line);
+    append(SLOT_EVENTS, bootstrap_flow_get(heads, index));
+    put(heads, index, offset);
 }
 
 expose rite read_local(index: int, line: int) {
-    local_event(index, READ, line);
+    slot_event(LOCAL_HEADS, index, READ, line);
 }
 
 expose rite initialize_local(index: int) {
-    local_event(index, INITIALIZE, 0);
+    slot_event(LOCAL_HEADS, index, INITIALIZE, 0);
 }
 
 expose rite clear_local(index: int) {
-    local_event(index, CLEAR, 0);
+    slot_event(LOCAL_HEADS, index, CLEAR, 0);
 }
 
-rite uninitialized(index: int, line: int) {
-    panic("MIR line {}: local {} is not initialized on every path", line, index);
+expose rite read_owner_temp(index: int, line: int) {
+    slot_event(OWNER_HEADS, index, READ, line);
+}
+
+expose rite initialize_owner_temp(index: int) {
+    slot_event(OWNER_HEADS, index, INITIALIZE, 0);
+}
+
+expose rite clear_owner_temp(index: int, line: int, distinct: bool) {
+    if distinct {
+        vessel prior = bootstrap_flow_get(OWNER_HEADS, index);
+        if bootstrap_flow_get(SLOT_EVENTS, prior + 1) == CLEAR && bootstrap_flow_get(SLOT_EVENTS, prior + 2) == line {
+            panic("MIR line {}: owner is moved more than once in the call", line);
+        }
+    }
+    slot_event(OWNER_HEADS, index, CLEAR, line);
+}
+
+// Locals use their index. Owned temporary IDs use -1 minus their index.
+rite uninitialized(id: int, line: int) {
+    if id < 0 {
+        panic("MIR line {}: owned temporary {} is not available on every path", line, -1 - id);
+    }
+    panic("MIR line {}: local {} is not initialized on every path", line, id);
 }
 
 // Walk backwards from a block entry, stopping at predecessor writes.
-// Entry marks are shared across all queries for this local.
-rite check_local_entry(index: int, root: int, line: int, parameters: int, writer: int) {
+// Entry marks are shared across all queries for this slot.
+rite check_slot_entry(id: int, stamp: int, root: int, line: int, initialized: bool, writer: int) {
     if writer >= 0 {
         vessel rank = bootstrap_flow_get(BLOCKS, root * 4 + 2);
         if root == writer || rank < bootstrap_flow_get(BLOCKS, writer * 4 + 2) || rank >= bootstrap_flow_get(BLOCKS, writer * 4 + 3) {
-            uninitialized(index, line);
+            uninitialized(id, line);
         }
         return;
     }
-    vessel stamp = index + 1;
-    if bootstrap_flow_get(LOCAL_BLOCKS, root * 2 + 1) == stamp {
+    if bootstrap_flow_get(SLOT_BLOCKS, root * 2 + 1) == stamp {
         return;
     }
     vessel mut depth = 1;
     put(STACK, 0, root);
-    put(LOCAL_BLOCKS, root * 2 + 1, stamp);
+    put(SLOT_BLOCKS, root * 2 + 1, stamp);
     while depth > 0 {
         depth = depth - 1;
         vessel node = bootstrap_flow_get(STACK, depth);
-        if node == 0 && index >= parameters {
-            uninitialized(index, line);
+        if node == 0 && !initialized {
+            uninitialized(id, line);
         }
         vessel mut edge = bootstrap_flow_get(BLOCKS, node * 4 + 1);
         while edge >= 0 {
             vessel pred = bootstrap_flow_get(EDGES, edge);
             vessel mut transfer = INHERIT;
-            vessel exit = bootstrap_flow_get(LOCAL_BLOCKS, pred * 2);
+            vessel exit = bootstrap_flow_get(SLOT_BLOCKS, pred * 2);
             if exit / TRANSFER_STRIDE == stamp {
                 transfer = exit % TRANSFER_STRIDE;
             }
             if transfer == CLEAR {
-                uninitialized(index, line);
+                uninitialized(id, line);
             }
-            if transfer == INHERIT && bootstrap_flow_get(LOCAL_BLOCKS, pred * 2 + 1) != stamp {
-                put(LOCAL_BLOCKS, pred * 2 + 1, stamp);
+            if transfer == INHERIT && bootstrap_flow_get(SLOT_BLOCKS, pred * 2 + 1) != stamp {
+                put(SLOT_BLOCKS, pred * 2 + 1, stamp);
                 put(STACK, depth, pred);
                 depth = depth + 1;
             }
@@ -145,11 +167,11 @@ rite check_local_entry(index: int, root: int, line: int, parameters: int, writer
     }
 }
 
-rite check_local(index: int, parameters: int) {
+rite check_slot(event_head: int, id: int, stamp: int, initialized: bool) {
     // Events are in reverse source order. Save each block's last transfer
     // and keep only reads that still need the block's incoming value.
-    vessel exit_base = (index + 1) * TRANSFER_STRIDE;
-    vessel mut event = bootstrap_flow_get(LOCAL_HEADS, index);
+    vessel exit_base = stamp * TRANSFER_STRIDE;
+    vessel mut event = event_head;
     vessel mut block = -1;
     vessel mut read_line = 0;
     vessel mut queries = 0;
@@ -157,7 +179,7 @@ rite check_local(index: int, parameters: int) {
     vessel mut writer = -1;
     vessel mut cleared = false;
     while event >= 0 {
-        vessel node = bootstrap_flow_get(LOCAL_EVENTS, event);
+        vessel node = bootstrap_flow_get(SLOT_EVENTS, event);
         if node != block {
             if read_line != 0 {
                 put(ORDER, queries * 2, block);
@@ -166,54 +188,64 @@ rite check_local(index: int, parameters: int) {
                 read_line = 0;
             }
             block = node;
-            put(LOCAL_BLOCKS, block * 2, exit_base);
+            put(SLOT_BLOCKS, block * 2, exit_base);
         }
-        vessel action = bootstrap_flow_get(LOCAL_EVENTS, event + 1);
+        vessel action = bootstrap_flow_get(SLOT_EVENTS, event + 1);
         if action == READ {
-            read_line = bootstrap_flow_get(LOCAL_EVENTS, event + 2);
+            read_line = bootstrap_flow_get(SLOT_EVENTS, event + 2);
         } else {
             if action == CLEAR {
                 cleared = true;
                 if read_line != 0 {
-                    uninitialized(index, read_line);
+                    uninitialized(id, read_line);
                 }
             } else {
                 writes = writes + 1;
                 writer = block;
             }
             read_line = 0;
-            if bootstrap_flow_get(LOCAL_BLOCKS, block * 2) == exit_base {
-                put(LOCAL_BLOCKS, block * 2, exit_base + action);
+            if bootstrap_flow_get(SLOT_BLOCKS, block * 2) == exit_base {
+                put(SLOT_BLOCKS, block * 2, exit_base + action);
             }
         }
-        event = bootstrap_flow_get(LOCAL_EVENTS, event + 3);
+        event = bootstrap_flow_get(SLOT_EVENTS, event + 3);
     }
-    if !cleared && index < parameters {
+    if !cleared && initialized {
         return;
     }
     if cleared || writes != 1 {
         writer = -1;
     }
     if read_line != 0 {
-        check_local_entry(index, block, read_line, parameters, writer);
+        check_slot_entry(id, stamp, block, read_line, initialized, writer);
     }
     for query in 0..queries {
-        check_local_entry(index, bootstrap_flow_get(ORDER, query * 2), bootstrap_flow_get(ORDER, query * 2 + 1), parameters, writer);
+        check_slot_entry(id, stamp, bootstrap_flow_get(ORDER, query * 2), bootstrap_flow_get(ORDER, query * 2 + 1), initialized, writer);
     }
 }
 
-rite verify_locals(parameters: int) {
-    vessel heads = bootstrap_flow_count(LOCAL_HEADS);
-    if heads == 0 {
+rite verify_slots(parameters: int) {
+    vessel locals = bootstrap_flow_count(LOCAL_HEADS);
+    vessel owners = bootstrap_flow_count(OWNER_HEADS);
+    if locals == 0 && owners == 0 {
         return;
     }
-    // A single reusable block table serves every local. The stamps distinguish
-    // exit transfers and visited entries without clearing the table per local.
+    // A single reusable block table serves all slots. The stamps distinguish
+    // exit transfers and visited entries without clearing the table per slot.
     for _ in 0..(bootstrap_flow_count(BLOCKS) / 4 * 2) {
-        append(LOCAL_BLOCKS, 0);
+        append(SLOT_BLOCKS, 0);
     }
-    for index in 0..heads {
-        check_local(index, parameters);
+    for index in 0..locals {
+        vessel head = bootstrap_flow_get(LOCAL_HEADS, index);
+        if head >= 0 {
+            check_slot(head, index, index + 1, index < parameters);
+        }
+    }
+    for index in 0..owners {
+        vessel head = bootstrap_flow_get(OWNER_HEADS, index);
+        if head >= 0 {
+            check_slot(head, -1 - index, locals + index + 1, false);
+        }
     }
 }
 
@@ -333,7 +365,7 @@ expose rite verify_flow(line: int, parameters: int) {
     postorder(line);
     dominators();
     intervals();
-    verify_locals(parameters);
+    verify_slots(parameters);
     vessel mut entry = 0;
     while entry < bootstrap_flow_count(USES) {
         vessel temp = bootstrap_flow_get(USES, entry);

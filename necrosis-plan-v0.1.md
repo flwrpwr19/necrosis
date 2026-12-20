@@ -330,8 +330,9 @@ temporary definitions with a reusable rite-local slot table. A compact
 signature index resolves direct calls across rites. Rite-local dominance
 checks verify reachability and temporary availability. The reader checks
 reference and owner slot types, C declaration shape, and local initialization
-across control-flow paths. Intrinsic signatures, ownership of consumed
-temporaries, borrow origins, and native emission still use the Rust compiler. The [scaling design](docs/compiler-scaling.md)
+across control-flow paths, including uses of moved or dropped temporary
+owners. Intrinsic signatures, borrow origins, and native emission still
+use the Rust compiler. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.

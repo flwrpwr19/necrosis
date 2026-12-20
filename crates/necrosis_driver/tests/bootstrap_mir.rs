@@ -105,6 +105,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
     verify_local_initialization(root, &reader, &sample);
+    verify_owned_temporaries(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
 }
@@ -438,6 +439,88 @@ end
         (owners.replace("  at 0:0:1 read_owned", "  at 0:0:1 drop_owned 0\n  at 0:0:1 read_owned"), missing),
         ("mir 1\nrite 0 0 void 0:0:1\nname borrow\nlocals int\ntemps mut_int_ref\nblock\n  at 0:0:1 borrow_local 0 0\n  return\nend\n".into(), missing),
     ]);
+}
+
+fn verify_owned_temporaries(root: &Path, reader: &Path, sample: &Path) {
+    let single = "mir 1
+rite 0 0 int 0:0:1
+name main
+locals owned_int
+temps owned_int int
+block
+  at 0:0:1 call 0 own_bits 7
+  at 0:0:1 read_owned 1 %0
+  at 0:0:1 drop_owned %0
+  return %1
+end
+";
+    let sink = "rite 1 2 void 0:0:1
+name sink
+locals owned_int owned_int
+temps
+block
+  at 0:0:1 drop_owned 0
+  at 0:0:1 drop_owned 1
+  return
+end
+";
+    let call = single
+        .replace("temps owned_int int", "temps owned_int int owned_int")
+        .replace(
+            "  at 0:0:1 drop_owned %0",
+            "  at 0:0:1 call 2 own_bits 8\n  at 0:0:1 call _ @1 %0 %2",
+        )
+        + sink;
+    let repeat = single
+        .replace("block\n", "block\n  jump 1\nblock\n")
+        .replace("  return %1", "  branch true 1 2\nblock\n  return %1");
+    let join = single.replace(
+        "  at 0:0:1 read_owned 1 %0",
+        "  branch true 1 2\nblock\n  at 0:0:1 drop_owned %0\n  jump 3\nblock\n  jump 3\nblock\n  at 0:0:1 read_owned 1 %0",
+    );
+    let store = single.replace("drop_owned %0", "store 0 %0");
+    let drop_twice = single.replace("  return %1", "  at 0:0:1 drop_owned %0\n  return %1");
+    for valid in [single, &call, &repeat, &store, &drop_twice] {
+        agree(root, reader, sample, valid);
+    }
+    let moved = "owned temporary 0 is not available on every path";
+    rejects(
+        reader,
+        sample,
+        [
+            (join, moved),
+            (
+                single.replace(
+                    "  at 0:0:1 read_owned 1 %0",
+                    "  at 0:0:1 drop_owned %0\n  at 0:0:1 read_owned 1 %0",
+                ),
+                moved,
+            ),
+            (
+                single.replace(
+                    "  at 0:0:1 read_owned 1 %0",
+                    "  at 0:0:1 store 0 %0\n  at 0:0:1 read_owned 1 %0",
+                ),
+                moved,
+            ),
+            (
+                repeat.replace(
+                    "  jump 1\nblock\n  at 0:0:1 call 0 own_bits 7",
+                    "  at 0:0:1 call 0 own_bits 7\n  jump 1\nblock",
+                ),
+                moved,
+            ),
+            (
+                call.replace("call _ @1 %0 %2", "call _ @1 %0 %0"),
+                "owner is moved more than once",
+            ),
+            (
+                call.replace("  at 0:0:1 read_owned 1 %0\n", "")
+                    .replace("  return %1", "  at 0:0:1 read_owned 1 %0\n  return %1"),
+                moved,
+            ),
+        ],
+    );
 }
 
 fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
