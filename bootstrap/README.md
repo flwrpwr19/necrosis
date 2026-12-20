@@ -21,8 +21,9 @@ dominance of every temporary. It resolves direct calls in either declaration
 order and verifies argument and result types. It also checks reference
 loads and stores, owner and payload types for take, read, and drop, and
 the integer-or-void signature and block shape of external C declarations.
-Rust still checks intrinsic signatures, local initialization, borrow origins,
-and ownership, including values consumed along a path.
+It verifies that local reads follow initialization on every path, including
+after local owners are taken or dropped. Rust still checks intrinsic
+signatures, borrow origins, and the availability of consumed temporaries.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -51,8 +52,9 @@ python3 scripts/phase8-mir-perf.py --max-growth-mib 4 --chain-blocks 100000 --ma
 The harness verifies output counts and reports wall time, throughput, and
 peak RSS at three input sizes. Each rite makes one direct call. Linux CI
 permits up to 4 MiB of RSS growth above the smallest workload and caps
-peak RSS for a separate rite with 100,000 blocks and 100,000 temporaries
-at 32 MiB. Each block after the first uses its predecessor's temporary.
+peak RSS for a separate rite with 100,000 blocks, 110,000 temporaries,
+and 10,000 locals at 32 MiB. Each block after the first uses its
+predecessor's temporary. The final block reads every local.
 
 A local macOS ARM64 run alternated the original and current readers on
 identical MIR over five trials. Each synthetic rite has three blocks with
@@ -81,6 +83,10 @@ With exact tissue IDs and the ordered-signature fast path, the 100,000-rite
 workload took 320.06 ms and 3.81 MiB peak RSS on macOS ARM64. The preceding
 reader took 298.20 ms and 4.31 MiB in the same five-trial comparison.
 The chain with one temporary per block took 59.83 ms and 21.31 MiB.
+
+With definite local initialization enabled, the 100,000-rite workload
+took 311.70 ms at 3.81 MiB. The larger chain with 10,000 locals took
+63.02 ms at 21.89 MiB across five trials on macOS ARM64.
 
 The compiler's separate memory gate covers clean and incremental builds
 and combined peak RSS across the full process tree. See the

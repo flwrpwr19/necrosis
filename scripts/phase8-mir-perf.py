@@ -94,13 +94,23 @@ def main():
         if args.chain_blocks:
             blocks = args.chain_blocks
             with path.open("w", encoding="ascii", newline="\n") as output:
-                output.write("mir 1\nrite 0 0 int 0:0:1\nname chain\nlocals\ntemps")
-                output.write(" int" * blocks)
+                local_count = (blocks + 9) // 10
+                output.write("mir 1\nrite 0 0 int 0:0:1\nname chain\nlocals")
+                output.write(" int" * local_count)
+                output.write("\ntemps")
+                output.write(" int" * (blocks + local_count))
                 output.write("\n")
                 for block in range(blocks):
                     previous = "40" if block == 0 else f"%{block - 1}"
                     output.write(f"block\n  at 0:0:1 add {block} {previous} 1\n")
-                    output.write(f"  jump {block + 1}\n" if block + 1 < blocks else f"  return %{block}\n")
+                    local, position = divmod(block, 10)
+                    if position == 0:
+                        output.write(f"  at 0:0:1 store {local} %{block}\n")
+                    if block + 1 < blocks:
+                        output.write(f"  jump {block + 1}\n")
+                for local in range(local_count):
+                    output.write(f"  at 0:0:1 load {blocks + local} {local}\n")
+                output.write(f"  return %{blocks - 1}\n")
                 output.write("end\n")
             size = path.stat().st_size
             results = [measure(readers["reader"], path, 1, blocks) for _ in range(args.trials)]

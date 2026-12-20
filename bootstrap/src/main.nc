@@ -5,6 +5,9 @@ graft flow::record_edge;
 graft flow::record_use;
 graft flow::record_definition;
 graft flow::verify_flow;
+graft flow::read_local;
+graft flow::initialize_local;
+graft flow::clear_local;
 
 extern "C" rite bootstrap_flow_close();
 
@@ -249,8 +252,10 @@ rite verify_call(line: int) -> int {
     return result;
 }
 
-rite local(field: int, line: int) -> int {
-    return slot(LOCALS_TABLE, natural(field, -1, line), line);
+rite local_value(index: int, line: int) -> int {
+    vessel type_tag = slot(LOCALS_TABLE, index, line);
+    read_local(index, line);
+    return type_tag;
 }
 
 rite owned_payload(type_tag: int, line: int) -> int {
@@ -272,7 +277,14 @@ rite owner(field: int, line: int, needs_value: bool) -> int {
         }
         return owned_payload(declared, line);
     }
-    return owned_payload(local(field, line), line);
+    vessel index = natural(field, -1, line);
+    vessel payload = owned_payload(slot(LOCALS_TABLE, index, line), line);
+    if needs_value {
+        read_local(index, line);
+    } else {
+        clear_local(index);
+    }
+    return payload;
 }
 
 rite referent(field: int, line: int) -> int {
@@ -295,7 +307,9 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == STORE && size == 5 {
-        same_tissue(operand(4, line), local(3, line), line);
+        vessel index = natural(3, -1, line);
+        same_tissue(operand(4, line), slot(LOCALS_TABLE, index, line), line);
+        initialize_local(index);
         return;
     }
     if op == STORE_REF && size == 5 {
@@ -303,7 +317,7 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == LOAD && size == 5 {
-        vessel type_tag = local(4, line);
+        vessel type_tag = local_value(natural(4, -1, line), line);
         if bootstrap_owned_payload(type_tag) != 0 {
             panic("MIR line {}: owned locals require take_owned or read_owned", line);
         }
@@ -327,7 +341,7 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == BORROW_LOCAL && size == 5 {
-        vessel type_tag = bootstrap_reference_for(local(4, line));
+        vessel type_tag = bootstrap_reference_for(local_value(natural(4, -1, line), line));
         if type_tag == 0 {
             panic("MIR line {}: local tissue cannot be mutably borrowed", line);
         }
@@ -339,8 +353,10 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == TAKE_OWNED && size == 5 {
-        vessel type_tag = local(4, line);
+        vessel index = natural(4, -1, line);
+        vessel type_tag = local_value(index, line);
         vessel _payload = owned_payload(type_tag, line);
+        clear_local(index);
         define(type_tag, line, &mut *remaining);
         return;
     }
@@ -485,7 +501,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     if remaining != 0 {
         panic("MIR line {}: temporary has no definition", *cursor);
     }
-    verify_flow(*cursor);
+    verify_flow(*cursor, parameters);
     return blocks;
 }
 

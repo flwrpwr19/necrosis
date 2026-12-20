@@ -104,6 +104,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
+    verify_local_initialization(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
 }
@@ -386,6 +387,57 @@ fn verify_externs(root: &Path, reader: &Path, sample: &Path) {
             ),
         ],
     );
+}
+
+fn verify_local_initialization(root: &Path, reader: &Path, sample: &Path) {
+    let diamond = "mir 1
+rite 0 0 int 0:0:1
+name diamond
+locals int
+temps int
+block
+  branch true 1 2
+block
+  at 0:0:1 store 0 11
+  jump 3
+block
+  at 0:0:1 store 0 22
+  jump 3
+block
+  at 0:0:1 load 0 0
+  return %0
+end
+";
+    let cycle = diamond.replace("  return %0", "  branch false 2 4\nblock\n  return %0");
+    let parameter = diamond
+        .replace("rite 0 0 int", "rite 0 1 int")
+        .replace("  at 0:0:1 store 0 11\n", "");
+    let owners = "mir 1
+rite 0 1 int 0:0:1
+name owners
+locals owned_int
+temps owned_int int
+block
+  at 0:0:1 take_owned 0 0
+  at 0:0:1 store 0 %0
+  at 0:0:1 read_owned 1 0
+  return %1
+end
+";
+    for valid in [diamond, &cycle, &parameter, owners] {
+        agree(root, reader, sample, valid);
+    }
+    let missing = "not initialized on every path";
+    rejects(reader, sample, [
+        (diamond.replace("  at 0:0:1 store 0 22\n", ""), missing),
+        (cycle.replace("  at 0:0:1 store 0 11\n", ""), missing),
+        (diamond.replace("  at 0:0:1 load 0 0", "  at 0:0:1 load 0 0\n  at 0:0:1 store 0 33")
+            .replace("  at 0:0:1 store 0 11\n", "").replace("  at 0:0:1 store 0 22\n", ""), missing),
+        (owners.replace("  at 0:0:1 store 0 %0\n", ""), missing),
+        (owners.replace("  at 0:0:1 store 0 %0\n", "  jump 1\nblock\n"), missing),
+        (owners.replace("  at 0:0:1 read_owned", "  at 0:0:1 drop_owned 0\n  at 0:0:1 read_owned"), missing),
+        ("mir 1\nrite 0 0 void 0:0:1\nname borrow\nlocals int\ntemps mut_int_ref\nblock\n  at 0:0:1 borrow_local 0 0\n  return\nend\n".into(), missing),
+    ]);
 }
 
 fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
