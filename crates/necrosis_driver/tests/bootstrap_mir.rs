@@ -101,6 +101,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     agree(root, &reader, &sample, &wide_switch);
 
     verify_calls(root, &reader, &sample);
+    verify_intrinsics(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -181,6 +182,78 @@ fn verify_calls(root: &Path, reader: &Path, sample: &Path) {
         ),
     ];
     rejects(reader, sample, calls);
+}
+
+fn verify_intrinsics(root: &Path, reader: &Path, sample: &Path) {
+    let calls = "mir 1
+rite 0 0 void 0:0:1
+name intrinsics
+locals int
+temps str int bool_vec bool map:bool:str owned:queue:str option owned_vec record result
+block
+  at 0:0:1 string 0 -6869
+  at 0:0:1 call 1 str_len %0
+  at 0:0:1 call _ assert_eq %1 2
+  at 0:0:1 call 2 typed_vec_new
+  at 0:0:1 call _ typed_vec_push %2 true
+  at 0:0:1 call 3 typed_vec_index %2 0
+  at 0:0:1 call 4 map_new
+  at 0:0:1 call _ map_insert %4 %3 %0
+  at 0:0:1 call 5 own_collection
+  at 0:0:1 owned_collection _ %5 queue_push %0
+  at 0:0:1 owned_collection 6 %5 queue_pop
+  at 0:0:1 call 7 own_vector
+  at 0:0:1 owned_vec _ %7 push %1
+  at 0:0:1 call 8 record_new 1
+  at 0:0:1 call _ record_set %8 0 %6
+  at 0:0:1 call 9 result_ok %6
+  at 0:0:1 drop_owned %5
+  at 0:0:1 drop_owned %7
+  return
+end
+";
+    agree(root, reader, sample, calls);
+    let bad_call = "invalid intrinsic signature";
+    let bad_owner = "invalid owned operation signature";
+    rejects(
+        reader,
+        sample,
+        [
+            (calls.replace("str_len %0", "unknown_builtin %0"), bad_call),
+            (calls.replace("str_len %0", "str_len true"), bad_call),
+            (calls.replace("str_len %0", "str_len %0 0"), bad_call),
+            (calls.replace("call 1 str_len", "call _ str_len"), bad_call),
+            (calls.replace("str_len %0", "str_trim %0"), bad_call),
+            (
+                calls.replace("assert_eq %1 2", "assert_eq %1 true"),
+                bad_call,
+            ),
+            (
+                calls.replace("typed_vec_push %2 true", "typed_vec_push %2 2"),
+                bad_call,
+            ),
+            (
+                calls.replace("map_insert %4 %3 %0", "map_insert %4 %0 %3"),
+                bad_call,
+            ),
+            (
+                calls.replace("own_collection\n", "own_collection %2\n"),
+                bad_call,
+            ),
+            (calls.replace("own_vector\n", "own_vector %4\n"), bad_call),
+            (
+                calls.replace("record_set %8 0 %6", "record_set %8 false %6"),
+                bad_call,
+            ),
+            (calls.replace("result_ok %6", "result_ok %8 2"), bad_call),
+            (calls.replace("queue_push %0", "queue_push 3"), bad_owner),
+            (calls.replace("queue_pop", "map_len"), bad_owner),
+            (calls.replace("queue_pop", "queue_new"), bad_owner),
+            (calls.replace("push %1", "push true"), bad_owner),
+            (calls.replace("push %1", "push _"), bad_owner),
+            (calls.replace("push %1", "pop %1"), bad_owner),
+        ],
+    );
 }
 
 fn verify_tissues(root: &Path, reader: &Path, sample: &Path) {

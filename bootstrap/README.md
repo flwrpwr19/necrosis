@@ -24,8 +24,11 @@ the integer-or-void signature and block shape of external C declarations.
 It verifies that local reads follow initialization on every path, including
 after local owners are taken or dropped. It also checks owned temporary
 availability after stores, calls, and drops, and rejects duplicate owner
-arguments in direct calls. Rust still checks intrinsic signatures and
-borrow origins.
+arguments in direct calls. It checks all 67 intrinsic signatures and the
+owned collection and vector operation signatures, including types derived
+from collection receivers. Rust still checks borrow origins, including
+whether a local record that receives a stack reference was created in
+the current rite.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -33,9 +36,10 @@ shared subset.
 
 ## Reader throughput and memory
 
-The MIR validation rules are in Necrosis. A small C transport reuses a line
-buffer and a field-offset array. The compiler reads field categories and
-numbers by index, with no C pointers escaping into Necrosis. Scratch grows
+Necrosis drives MIR validation. The C support layer reuses a line buffer and
+a field-offset array and holds the intrinsic signature table next to the
+compact tissue encoding. The compiler reads field categories and numbers by
+index, with no C pointers escaping into Necrosis. Scratch grows
 with the widest input line and largest rite slot table. The table uses
 two bytes per local or temporary and is reused across rites. The reader does
 not retain a typed program.
@@ -92,7 +96,8 @@ took 311.70 ms at 3.81 MiB. The larger chain with 10,000 locals took
 63.02 ms at 21.89 MiB across five trials on macOS ARM64.
 After adding owned-temporary checking, the expanded chain took 69.48 ms
 at 24.02 MiB. The 100,000-rite workload remained at 311.70 ms and 3.81 MiB
-in that run.
+in that run. With intrinsic checks enabled, the expanded chain took
+78.81 ms at 27.09 MiB. The 100,000-rite workload took 324.36 ms at 3.81 MiB.
 
 The compiler's separate memory gate covers clean and incremental builds
 and combined peak RSS across the full process tree. See the

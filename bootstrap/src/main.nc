@@ -35,6 +35,7 @@ extern "C" rite bootstrap_replay_input() -> int;
 extern "C" rite bootstrap_close_input();
 extern "C" rite bootstrap_add_signature(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_sort_signatures() -> int;
+extern "C" rite bootstrap_check_intrinsic(form: int, name: int, result: int, first: int, second: int, third: int) -> int;
 extern "C" rite bootstrap_rite_callee(field: int) -> int;
 extern "C" rite bootstrap_select_signature(symbol: int) -> int;
 extern "C" rite bootstrap_signature_tag(index: int) -> int;
@@ -84,6 +85,9 @@ fossil STR: int = 6;
 fossil LOCALS_TABLE: int = 0;
 fossil TEMPS_TABLE: int = 1;
 fossil DEFINED: int = 32768;
+fossil INTRINSIC_CALL: int = 0;
+fossil OWNED_COLLECTION_CALL: int = 1;
+fossil OWNED_VECTOR_CALL: int = 2;
 
 rite load_slots(table: int, line: int) -> int {
     vessel count = bootstrap_field_count() - 1;
@@ -244,10 +248,38 @@ rite consume_operand(field: int, line: int, distinct: bool) {
 
 // All operands are read before the call consumes any owner. Direct rites
 // also reject moving the same owned temporary into multiple parameters.
-rite consume_arguments(count: int, line: int, distinct: bool) {
+rite consume_arguments(count: int, line: int) {
     for index in 0..count {
-        consume_operand(index + 5, line, distinct);
+        consume_operand(index + 5, line, true);
     }
+}
+
+rite result_tissue(line: int) -> int {
+    if bootstrap_keyword(3) == UNDERSCORE {
+        return VOID;
+    }
+    return slot(TEMPS_TABLE, natural(3, -1, line), line) % DEFINED;
+}
+
+rite optional_operand(field: int, line: int) -> int {
+    if field >= bootstrap_field_count() {
+        return VOID;
+    }
+    return operand(field, line);
+}
+
+rite verify_intrinsic(line: int) -> int {
+    if bootstrap_field_count() > 8 {
+        panic("MIR line {}: wrong intrinsic argument count", line);
+    }
+    vessel result = result_tissue(line);
+    vessel first = optional_operand(5, line);
+    vessel second = optional_operand(6, line);
+    vessel third = optional_operand(7, line);
+    if bootstrap_check_intrinsic(INTRINSIC_CALL, 4, result, first, second, third) == 0 {
+        panic("MIR line {}: invalid intrinsic signature", line);
+    }
+    return result;
 }
 
 rite verify_call(line: int) -> int {
@@ -257,11 +289,7 @@ rite verify_call(line: int) -> int {
     }
     vessel count = bootstrap_field_count() - 5;
     if callee == -1 {
-        for index in 0..count {
-            vessel _arg = operand(index + 5, line);
-        }
-        consume_arguments(count, line, false);
-        return 0;
+        return verify_intrinsic(line);
     }
     vessel parameters = bootstrap_select_signature(callee);
     if parameters < 0 {
@@ -275,7 +303,7 @@ rite verify_call(line: int) -> int {
             panic("MIR line {}: rite argument tissue mismatch", line);
         }
     }
-    consume_arguments(count, line, true);
+    consume_arguments(count, line);
     vessel result = bootstrap_signature_tag(0);
     if (bootstrap_keyword(3) == UNDERSCORE) != (result == VOID) {
         panic("MIR line {}: call result does not match rite signature", line);
@@ -408,15 +436,25 @@ rite instruction(line: int, remaining: &mut int) {
         }
         return;
     }
-    if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6) {
-        vessel _payload = owner(4, line, true);
-        for field in 6..size {
-            if op != OWNED_VEC || bootstrap_keyword(field) != UNDERSCORE {
-                vessel _arg = operand(field, line);
+    if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6 && size <= 8) {
+        vessel payload = owner(4, line, true);
+        vessel result = result_tissue(line);
+        vessel mut form = OWNED_COLLECTION_CALL;
+        vessel mut first = VOID;
+        if op == OWNED_VEC {
+            form = OWNED_VECTOR_CALL;
+            if bootstrap_keyword(6) != UNDERSCORE {
+                first = operand(6, line);
             }
+        } else {
+            first = optional_operand(6, line);
         }
-        if bootstrap_keyword(3) != UNDERSCORE {
-            define(0, line, &mut *remaining);
+        vessel second = optional_operand(7, line);
+        if bootstrap_check_intrinsic(form, 5, result, payload, first, second) == 0 {
+            panic("MIR line {}: invalid owned operation signature", line);
+        }
+        if result != VOID {
+            define(result, line, &mut *remaining);
         }
         return;
     }

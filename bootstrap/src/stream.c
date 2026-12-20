@@ -309,6 +309,179 @@ int64_t bootstrap_owned_payload(int64_t tag) {
     return tag >= 0 && (uint64_t)tag < sizeof(payloads) / sizeof(*payloads) ? payloads[tag] : 0;
 }
 
+/* Intrinsic signatures use the same tissue IDs as direct calls. A pattern
+ * above TISSUE_MAX can depend on the receiver or admit a family of tissues. */
+enum pattern {
+    DISPLAYABLE = TISSUE_MAX + 1, SAME, NATIVE_PAYLOAD, RECORD_KIND, RECORD_FIELD,
+    BITS, AGGREGATE, VECTOR_KIND, TYPED_VECTOR_KIND, MAP_KIND, SET_KIND, QUEUE_KIND,
+    COLLECTION_KIND, OWNED_VECTOR_KIND, OWNED_COLLECTION_KIND, OWNER_OF_INPUT,
+    VECTOR_ELEMENT, MAP_KEY, MAP_VALUE, SET_ELEMENT, QUEUE_ELEMENT
+};
+
+enum call_form { INTRINSIC_CALL, OWNED_COLLECTION_CALL, OWNED_VECTOR_CALL };
+
+static int64_t vector_element(int64_t tag) {
+    switch (tag) {
+        case HANDLE: return INT;
+        case STR_VEC: return STR;
+        case BOOL_VEC: return BOOL;
+        case FLOAT_VEC: return FLOAT;
+        case CHAR_VEC: return CHAR;
+        case RECORD_VEC: return RECORD;
+        case OPTION_VEC: return OPTION;
+        case RESULT_VEC: return RESULT;
+        default: return 0;
+    }
+}
+
+static bool map_kind(int64_t tag) {
+    return tag == MAP || (tag >= TYPED_MAP && tag < OWNED_COLLECTION_FLAG);
+}
+
+static bool set_kind(int64_t tag) {
+    return tag == SET || (tag >= TYPED_SET && tag < TYPED_QUEUE);
+}
+
+static bool queue_kind(int64_t tag) {
+    return tag == QUEUE || (tag >= TYPED_QUEUE && tag < TYPED_MAP);
+}
+
+static bool collection_kind(int64_t tag) {
+    return map_kind(tag) || set_kind(tag) || queue_kind(tag);
+}
+
+static bool matches_tissue(int pattern, int64_t tag, int64_t input) {
+    switch (pattern) {
+        case DISPLAYABLE: return tag >= INT && tag <= STR;
+        case SAME: return tag == input;
+        case NATIVE_PAYLOAD: return collection_value(tag);
+        case RECORD_KIND: return tag == RECORD || tag == LOCAL_RECORD;
+        case RECORD_FIELD:
+            return collection_value(tag) || (input == LOCAL_RECORD && bootstrap_referent(tag));
+        case BITS: return tag >= INT && tag < STR;
+        case AGGREGATE: return tag == RECORD || tag == OPTION || tag == RESULT;
+        case VECTOR_KIND: return vector_element(tag) != 0;
+        case TYPED_VECTOR_KIND: return tag >= BOOL_VEC && tag <= RESULT_VEC;
+        case MAP_KIND: return map_kind(tag);
+        case SET_KIND: return set_kind(tag);
+        case QUEUE_KIND: return queue_kind(tag);
+        case COLLECTION_KIND: return collection_kind(tag);
+        case OWNED_VECTOR_KIND: return vector_element(bootstrap_owned_payload(tag)) != 0;
+        case OWNED_COLLECTION_KIND: return collection_kind(bootstrap_owned_payload(tag));
+        case OWNER_OF_INPUT: return bootstrap_owned_payload(tag) == input;
+        case VECTOR_ELEMENT: return tag == vector_element(input);
+        case MAP_KEY: return tag == (input == MAP ? STR : (input - TYPED_MAP) / TISSUE_STRIDE);
+        case MAP_VALUE: return tag == (input == MAP ? INT : input % TISSUE_STRIDE);
+        case SET_ELEMENT: return tag == (input == SET ? INT : input - TYPED_SET);
+        case QUEUE_ELEMENT: return tag == (input == QUEUE ? INT : input - TYPED_QUEUE);
+        default: return pattern == tag;
+    }
+}
+
+int64_t bootstrap_check_intrinsic(int64_t form, int64_t field_index, int64_t result,
+                                  int64_t first, int64_t second, int64_t third) {
+    /* A row spells result, then up to three inputs. VOID is an absent slot.
+     * Collection operations are shared by ordinary and owned receivers. */
+    static const struct {
+        const char *name;
+        uint8_t forms;
+        uint16_t result, first, second, third;
+    } signatures[] = {
+#define CALL_ONLY (1 << INTRINSIC_CALL)
+#define COLLECTION (CALL_ONLY | (1 << OWNED_COLLECTION_CALL))
+#define VECTOR (1 << OWNED_VECTOR_CALL)
+#define SIG(name, result, first, second, third) {name, CALL_ONLY, result, first, second, third}
+        SIG("println", VOID, DISPLAYABLE, VOID, VOID),
+        SIG("eprintln", VOID, STR, VOID, VOID),
+        SIG("display", STR, DISPLAYABLE, VOID, VOID),
+        SIG("assert_eq", VOID, DISPLAYABLE, SAME, VOID),
+        SIG("str_concat", STR, STR, STR, VOID),
+        SIG("str_uppercase", STR, STR, VOID, VOID),
+        SIG("str_len", INT, STR, VOID, VOID),
+        SIG("str_trim", STR, STR, VOID, VOID),
+        SIG("str_slice", OPTION, STR, INT, INT),
+        SIG("str_parse", OPTION, STR, VOID, VOID),
+        SIG("str_split", STR_VEC, STR, STR, VOID),
+        SIG("format_join", STR, STR_VEC, VOID, VOID),
+        SIG("result_ok", RESULT, NATIVE_PAYLOAD, VOID, VOID),
+        SIG("result_ok_str", RESULT, STR, VOID, VOID),
+        SIG("result_err", RESULT, STR, VOID, VOID),
+        SIG("result_is_ok", BOOL, RESULT, VOID, VOID),
+        SIG("result_int", INT, RESULT, VOID, VOID),
+        SIG("result_payload", NATIVE_PAYLOAD, RESULT, VOID, VOID),
+        SIG("result_str", STR, RESULT, VOID, VOID),
+        SIG("result_error", STR, RESULT, VOID, VOID),
+        SIG("read_to_string", RESULT, STR, VOID, VOID),
+        SIG("read_line", RESULT, VOID, VOID, VOID),
+        SIG("write", RESULT, STR, STR, VOID),
+        SIG("own_str", OWNED_STR, STR, VOID, VOID),
+        SIG("own_vector", OWNER_OF_INPUT, VECTOR_KIND, VOID, VOID),
+        SIG("own_vector", OWNED_VECTOR_KIND, VOID, VOID, VOID),
+        SIG("own_collection", OWNER_OF_INPUT, COLLECTION_KIND, VOID, VOID),
+        SIG("own_collection", OWNED_COLLECTION_KIND, VOID, VOID, VOID),
+        SIG("own_aggregate", OWNER_OF_INPUT, AGGREGATE, VOID, VOID),
+        SIG("own_bits", OWNER_OF_INPUT, BITS, VOID, VOID),
+        SIG("vec_new", HANDLE, VOID, VOID, VOID),
+        SIG("vec_push", VOID, HANDLE, INT, VOID),
+        SIG("vec_get", OPTION, HANDLE, INT, VOID),
+        SIG("vec_pop", OPTION, HANDLE, VOID, VOID),
+        SIG("len", INT, HANDLE, VOID, VOID),
+        SIG("index", INT, HANDLE, INT, VOID),
+        SIG("str_vec_new", STR_VEC, VOID, VOID, VOID),
+        SIG("str_vec_push", VOID, STR_VEC, STR, VOID),
+        SIG("str_vec_get", OPTION, STR_VEC, INT, VOID),
+        SIG("str_vec_pop", OPTION, STR_VEC, VOID, VOID),
+        SIG("str_vec_len", INT, STR_VEC, VOID, VOID),
+        SIG("str_vec_index", STR, STR_VEC, INT, VOID),
+        SIG("typed_vec_new", TYPED_VECTOR_KIND, VOID, VOID, VOID),
+        SIG("typed_vec_push", VOID, TYPED_VECTOR_KIND, VECTOR_ELEMENT, VOID),
+        SIG("typed_vec_get", OPTION, TYPED_VECTOR_KIND, INT, VOID),
+        SIG("typed_vec_pop", OPTION, TYPED_VECTOR_KIND, VOID, VOID),
+        SIG("typed_vec_len", INT, TYPED_VECTOR_KIND, VOID, VOID),
+        SIG("typed_vec_index", VECTOR_ELEMENT, TYPED_VECTOR_KIND, INT, VOID),
+        SIG("record_new", RECORD_KIND, INT, VOID, VOID),
+        SIG("record_set", VOID, RECORD_KIND, INT, RECORD_FIELD),
+        SIG("record_get", RECORD_FIELD, RECORD_KIND, INT, VOID),
+        SIG("map_new", MAP_KIND, VOID, VOID, VOID),
+        {"map_insert", COLLECTION, VOID, MAP_KIND, MAP_KEY, MAP_VALUE},
+        {"map_get", COLLECTION, OPTION, MAP_KIND, MAP_KEY, VOID},
+        {"map_len", COLLECTION, INT, MAP_KIND, VOID, VOID},
+        SIG("set_new", SET_KIND, VOID, VOID, VOID),
+        {"set_insert", COLLECTION, BOOL, SET_KIND, SET_ELEMENT, VOID},
+        {"set_contains", COLLECTION, BOOL, SET_KIND, SET_ELEMENT, VOID},
+        {"set_len", COLLECTION, INT, SET_KIND, VOID, VOID},
+        SIG("queue_new", QUEUE_KIND, VOID, VOID, VOID),
+        {"queue_push", COLLECTION, VOID, QUEUE_KIND, QUEUE_ELEMENT, VOID},
+        {"queue_pop", COLLECTION, OPTION, QUEUE_KIND, VOID, VOID},
+        {"queue_peek", COLLECTION, OPTION, QUEUE_KIND, VOID, VOID},
+        {"queue_len", COLLECTION, INT, QUEUE_KIND, VOID, VOID},
+        SIG("option_some", OPTION, NATIVE_PAYLOAD, VOID, VOID),
+        SIG("option_none", OPTION, VOID, VOID, VOID),
+        SIG("option_is_some", BOOL, OPTION, VOID, VOID),
+        SIG("option_int", INT, OPTION, VOID, VOID),
+        SIG("option_payload", NATIVE_PAYLOAD, OPTION, VOID, VOID),
+        {"len", VECTOR, INT, VECTOR_KIND, VOID, VOID},
+        {"index", VECTOR, VECTOR_ELEMENT, VECTOR_KIND, INT, VOID},
+        {"get", VECTOR, OPTION, VECTOR_KIND, INT, VOID},
+        {"push", VECTOR, VOID, VECTOR_KIND, VECTOR_ELEMENT, VOID},
+        {"pop", VECTOR, OPTION, VECTOR_KIND, VOID, VOID},
+#undef SIG
+#undef VECTOR
+#undef COLLECTION
+#undef CALL_ONLY
+    };
+    if (form < INTRINSIC_CALL || form > OWNED_VECTOR_CALL) return 0;
+    const char *name = field(field_index);
+    for (size_t i = 0; i < sizeof(signatures) / sizeof(*signatures); ++i) {
+        if ((signatures[i].forms & (1 << form)) && strcmp(name, signatures[i].name) == 0 &&
+            matches_tissue(signatures[i].first, first, first) &&
+            matches_tissue(signatures[i].second, second, first) &&
+            matches_tissue(signatures[i].third, third, first) &&
+            matches_tissue(signatures[i].result, result, first)) return 1;
+    }
+    return 0;
+}
+
 static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
     size_t digits = 0;
     uint32_t value = 0;
