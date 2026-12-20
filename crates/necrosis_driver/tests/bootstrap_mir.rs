@@ -101,6 +101,9 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     agree(root, &reader, &sample, &wide_switch);
 
     verify_calls(root, &reader, &sample);
+    verify_tissues(root, &reader, &sample);
+    verify_references_and_owners(root, &reader, &sample);
+    verify_externs(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
 }
@@ -129,6 +132,20 @@ fn verify_flow(root: &Path, reader: &Path, sample: &Path) {
 fn verify_calls(root: &Path, reader: &Path, sample: &Path) {
     let forward = "mir 1\nrite 10 0 int 0:0:1\nname main\nlocals\ntemps int\nblock\n  at 0:0:1 call 0 @9000000000 7\n  return %0\nend\nrite 9000000000 1 int 0:0:1\nname target\nlocals int\ntemps int\nblock\n  at 0:0:1 call 0 @10\n  return %0\nend\n";
     agree(root, reader, sample, forward);
+    let (entry, target) = forward
+        .strip_prefix("mir 1\n")
+        .unwrap()
+        .split_once("rite 9000000000")
+        .unwrap();
+    let unsorted = format!("mir 1\nrite 9000000000{target}{entry}");
+    agree(root, reader, sample, &unsorted);
+    let unsorted_duplicate = format!("{unsorted}{entry}");
+    rejects(
+        reader,
+        sample,
+        [(unsorted_duplicate, "duplicate rite symbol")],
+    );
+    fs::write(sample, forward).unwrap();
     let file = Command::new(reader)
         .stdin(fs::File::open(sample).unwrap())
         .output()
@@ -162,6 +179,213 @@ fn verify_calls(root: &Path, reader: &Path, sample: &Path) {
         ),
     ];
     rejects(reader, sample, calls);
+}
+
+fn verify_tissues(root: &Path, reader: &Path, sample: &Path) {
+    let signature = "mir 1
+rite 0 1 map:bool:str 0:0:1
+name caller
+locals map:bool:str
+temps map:bool:str map:bool:str
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 call 1 @1 %0
+  return %1
+end
+rite 1 1 map:bool:str 0:0:1
+name callee
+locals map:bool:str
+temps map:bool:str
+block
+  at 0:0:1 load 0 0
+  return %0
+end
+";
+    agree(root, reader, sample, signature);
+    // Only queue:int aliases its bare counterpart in the MIR reader.
+    let alias = signature.replace("map:bool:str", "queue").replacen(
+        "temps queue queue",
+        "temps queue:int queue",
+        1,
+    );
+    agree(root, reader, sample, &alias);
+
+    // Cover the finite composite grammar without creating or retaining runtime collections.
+    let mut slots = String::from("mir 1\nrite 0 0 void 0:0:1\nname grammar\nlocals");
+    let keys = ["int", "bool", "char", "str"];
+    let values = [
+        "int", "str", "bool", "float", "char", "record", "option", "result",
+    ];
+    for key in keys {
+        write!(slots, " set:{key} owned:set:{key}").unwrap();
+        for value in values {
+            write!(slots, " map:{key}:{value} owned:map:{key}:{value}").unwrap();
+        }
+    }
+    for value in values {
+        write!(slots, " queue:{value} owned:queue:{value}").unwrap();
+    }
+    slots.push_str("\ntemps\nblock\n  return\nend\n");
+    agree(root, reader, sample, &slots);
+
+    let mut bad = vec![
+        (
+            signature.replacen(
+                "temps map:bool:str map:bool:str",
+                "temps map:bool:str map:bool:int",
+                1,
+            ),
+            "tissue mismatch",
+        ),
+        (
+            signature.replacen("rite 0 1 map:bool:str", "rite 0 1 map:char:str", 1),
+            "tissue mismatch",
+        ),
+        (
+            signature.replacen("rite 0 1 map:bool:str", "rite 0 1 mistyped", 1),
+            "invalid return tissue",
+        ),
+    ];
+    for spelling in [
+        "opaque",
+        "map:int",
+        "map:float:int",
+        "map:int:void",
+        "set:record",
+        "queue:handle",
+        "owned:record",
+        "owned:owned:queue",
+        "map:bool:str:int",
+    ] {
+        bad.push((
+            signature.replacen("locals map:bool:str", &format!("locals {spelling}"), 1),
+            "invalid slot tissue",
+        ));
+    }
+    for (original, other) in [
+        ("map:str:int", "map"),
+        ("set:int", "set"),
+        ("queue:bool", "queue:int"),
+    ] {
+        let (entry, target) = signature.split_once("rite 1 1").unwrap();
+        let entry = entry.replace("map:bool:str", original);
+        let target = target.replace("map:bool:str", other);
+        bad.push((
+            format!("{entry}rite 1 1{target}"),
+            "argument tissue mismatch",
+        ));
+    }
+    rejects(reader, sample, bad);
+}
+
+fn verify_references_and_owners(root: &Path, reader: &Path, sample: &Path) {
+    let references = "mir 1
+rite 0 1 int 0:0:1
+name refs
+locals int
+temps mut_int_ref int
+block
+  at 0:0:1 borrow_local 0 0
+  at 0:0:1 store_ref %0 12
+  at 0:0:1 load_ref 1 %0
+  return %1
+end
+";
+    let owners = "mir 1
+rite 0 1 queue:bool 0:0:1
+name owners
+locals owned:queue:bool
+temps owned:queue:bool queue:bool
+block
+  at 0:0:1 take_owned 0 0
+  at 0:0:1 read_owned 1 %0
+  at 0:0:1 drop_owned %0
+  at 0:0:1 drop_owned 0
+  return %1
+end
+";
+    agree(root, reader, sample, references);
+    agree(root, reader, sample, owners);
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                references.replace("borrow_local 0 0", "borrow_local 0 9"),
+                "slot index out of range",
+            ),
+            (
+                references.replace("temps mut_int_ref int", "temps mut_bool_ref int"),
+                "tissue mismatch",
+            ),
+            (
+                references.replace("store_ref %0 12", "store_ref %0 false"),
+                "tissue mismatch",
+            ),
+            (
+                references.replace("load_ref 1 %0", "load_ref 1 12"),
+                "requires a mutable reference",
+            ),
+            (
+                owners.replace("take_owned 0 0", "load 0 0"),
+                "owned locals require",
+            ),
+            (
+                owners.replace("read_owned 1 %0", "read_owned 1 %bad"),
+                "invalid integer",
+            ),
+            (
+                owners.replace("drop_owned %0", "drop_owned %1"),
+                "requires an owned slot",
+            ),
+            (
+                owners.replace(
+                    "temps owned:queue:bool queue:bool",
+                    "temps owned:queue:bool queue:int",
+                ),
+                "tissue mismatch",
+            ),
+            (
+                owners.replace(
+                    "  at 0:0:1 take_owned 0 0\n  at 0:0:1 read_owned 1 %0",
+                    "  at 0:0:1 read_owned 1 %0\n  at 0:0:1 take_owned 0 0",
+                ),
+                "not available on every path",
+            ),
+        ],
+    );
+}
+
+fn verify_externs(root: &Path, reader: &Path, sample: &Path) {
+    let external =
+        "mir 1\nrite 0 1 int 0:0:1\nname external\nlocals int\ntemps\nblock\n  extern\nend\n";
+    agree(root, reader, sample, external);
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                external.replace("locals int", "locals bool"),
+                "tissue mismatch",
+            ),
+            (
+                external.replace("locals int", "locals int int"),
+                "external C rite requires",
+            ),
+            (
+                external.replace("temps", "temps int"),
+                "external C rite requires",
+            ),
+            (
+                external.replace("  extern", "  at 0:0:1 store 0 1\n  extern"),
+                "external C rite requires",
+            ),
+            (
+                external.replace("  extern", "  extern\nblock\n  return %0"),
+                "cannot have more blocks",
+            ),
+        ],
+    );
 }
 
 fn reject_malformed(reader: &Path, sample: &Path, original: &str) {

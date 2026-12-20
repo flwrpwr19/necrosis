@@ -18,7 +18,7 @@ static size_t *fields;
 static size_t field_capacity;
 static size_t field_count;
 static int64_t number;
-static uint8_t *slots[2];
+static uint16_t *slots[2];
 static size_t slot_capacity[2];
 static size_t slot_count[2];
 
@@ -110,8 +110,8 @@ static const char *field(int64_t index) {
 enum keyword {
     MIR = 1, RITE, NAME, LOCALS, TEMPS, BLOCK, END, AT,
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
-    DROP_OWNED, UNARY_OR_SLOT, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
-    STORE_REF, UNDERSCORE
+    DROP_OWNED, BORROW_LOCAL, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
+    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED
 };
 
 int64_t bootstrap_keyword(int64_t index) {
@@ -121,9 +121,9 @@ int64_t bootstrap_keyword(int64_t index) {
         {"name", NAME}, {"locals", LOCALS}, {"temps", TEMPS}, {"mir", MIR}, {"1", ONE},
         {"extern", EXTERN}, {"panic", PANIC}, {"jump", JUMP}, {"branch", BRANCH},
         {"switch", SWITCH}, {"drop_owned", DROP_OWNED}, {"string", STRING},
-        {"borrow_local", UNARY_OR_SLOT}, {"load_ref", UNARY_OR_SLOT},
-        {"store_ref", STORE_REF}, {"take_owned", UNARY_OR_SLOT},
-        {"read_owned", UNARY_OR_SLOT}, {"neg", NEG}, {"not", NOT},
+        {"borrow_local", BORROW_LOCAL}, {"load_ref", LOAD_REF},
+        {"store_ref", STORE_REF}, {"take_owned", TAKE_OWNED},
+        {"read_owned", READ_OWNED}, {"neg", NEG}, {"not", NOT},
         {"add", BINARY}, {"sub", BINARY}, {"mul", BINARY}, {"div", BINARY},
         {"rem", BINARY}, {"eq", EQUALITY}, {"ne", EQUALITY}, {"lt", RELATIONAL},
         {"le", RELATIONAL}, {"gt", RELATIONAL}, {"ge", RELATIONAL},
@@ -165,17 +165,17 @@ int64_t bootstrap_integer(void) {
     return number;
 }
 
-/* Compact storage for the current rite. The high bit is set by the verifier. */
+/* Compact storage for the current rite. The high bit records a definition. */
 int64_t bootstrap_slot_reset(int64_t table, int64_t count) {
     if (table < 0 || table > 1 || count < 0 || (uint64_t)count > SIZE_MAX) return 0;
     size_t capacity = slot_capacity[table];
     if (capacity < (size_t)count) {
         capacity = capacity ? capacity : 16;
         while (capacity < (size_t)count) {
-            if (capacity > SIZE_MAX / 2) return 0;
+            if (capacity > SIZE_MAX / sizeof(*slots[table]) / 2) return 0;
             capacity *= 2;
         }
-        uint8_t *expanded = realloc(slots[table], capacity);
+        uint16_t *expanded = realloc(slots[table], capacity * sizeof(*expanded));
         if (!expanded) return 0;
         slots[table] = expanded;
         slot_capacity[table] = capacity;
@@ -191,23 +191,122 @@ int64_t bootstrap_slot_get(int64_t table, int64_t index) {
 
 int64_t bootstrap_slot_set(int64_t table, int64_t index, int64_t value) {
     if (table < 0 || table > 1 || index < 0 || (uint64_t)index >= slot_count[table] ||
-        value < 0 || value > UINT8_MAX) return 0;
-    slots[table][index] = (uint8_t)value;
+        value < 0 || value > UINT16_MAX) return 0;
+    slots[table][index] = (uint16_t)value;
     return 1;
 }
 
-enum tissue { VOID = 1, INT, BOOL, FLOAT, CHAR, STR, OPAQUE };
+/* MIR v1 has a finite tissue grammar. Encode its identity without interning
+ * input strings. The first six values are also used by main.nc. */
+enum tissue {
+    VOID = 1, INT, BOOL, FLOAT, CHAR, STR, RECORD, LOCAL_RECORD, OPTION, RESULT,
+    HANDLE, STR_VEC, BOOL_VEC, FLOAT_VEC, CHAR_VEC, RECORD_VEC, OPTION_VEC, RESULT_VEC,
+    MAP, SET, QUEUE,
+    MUT_INT_REF, MUT_BOOL_REF, MUT_FLOAT_REF, MUT_CHAR_REF, MUT_STR_REF, MUT_RECORD_REF,
+    OWNED_INT, OWNED_BOOL, OWNED_FLOAT, OWNED_CHAR, OWNED_STR, OWNED_RECORD,
+    OWNED_OPTION, OWNED_RESULT, OWNED_VEC_TAG, OWNED_STR_VEC, OWNED_BOOL_VEC,
+    OWNED_FLOAT_VEC, OWNED_CHAR_VEC, OWNED_RECORD_VEC, OWNED_OPTION_VEC, OWNED_RESULT_VEC,
+    TISSUE_STRIDE = 64, TYPED_SET = 64, TYPED_QUEUE = 128, TYPED_MAP = 192,
+    OWNED_COLLECTION_FLAG = 1024,
+    TISSUE_MAX = OWNED_COLLECTION_FLAG + TYPED_MAP + STR * TISSUE_STRIDE + RESULT
+};
+
+_Static_assert(OWNED_RESULT_VEC < TISSUE_STRIDE, "simple tags must fit the tissue stride");
+_Static_assert(TISSUE_MAX < (UINT16_MAX / 2 + 1), "reserve the high bit for definitions");
+
+static enum tissue simple_tissue(const char *word, size_t length) {
+    static const char *const names[] = {
+        [VOID] = "void", [INT] = "int", [BOOL] = "bool", [FLOAT] = "float",
+        [CHAR] = "char", [STR] = "str", [RECORD] = "record", [LOCAL_RECORD] = "local_record",
+        [OPTION] = "option", [RESULT] = "result", [HANDLE] = "handle",
+        [STR_VEC] = "str_vec", [BOOL_VEC] = "bool_vec", [FLOAT_VEC] = "float_vec",
+        [CHAR_VEC] = "char_vec", [RECORD_VEC] = "record_vec", [OPTION_VEC] = "option_vec",
+        [RESULT_VEC] = "result_vec", [MAP] = "map", [SET] = "set", [QUEUE] = "queue",
+        [MUT_INT_REF] = "mut_int_ref", [MUT_BOOL_REF] = "mut_bool_ref",
+        [MUT_FLOAT_REF] = "mut_float_ref", [MUT_CHAR_REF] = "mut_char_ref",
+        [MUT_STR_REF] = "mut_str_ref", [MUT_RECORD_REF] = "mut_record_ref",
+        [OWNED_INT] = "owned_int", [OWNED_BOOL] = "owned_bool", [OWNED_FLOAT] = "owned_float",
+        [OWNED_CHAR] = "owned_char", [OWNED_STR] = "owned_str", [OWNED_RECORD] = "owned_record",
+        [OWNED_OPTION] = "owned_option", [OWNED_RESULT] = "owned_result",
+        [OWNED_VEC_TAG] = "owned_vec", [OWNED_STR_VEC] = "owned_str_vec",
+        [OWNED_BOOL_VEC] = "owned_bool_vec", [OWNED_FLOAT_VEC] = "owned_float_vec",
+        [OWNED_CHAR_VEC] = "owned_char_vec", [OWNED_RECORD_VEC] = "owned_record_vec",
+        [OWNED_OPTION_VEC] = "owned_option_vec", [OWNED_RESULT_VEC] = "owned_result_vec"
+    };
+    for (size_t i = VOID; i < sizeof(names) / sizeof(*names); ++i) {
+        if (strncmp(names[i], word, length) == 0 && names[i][length] == '\0') return (enum tissue)i;
+    }
+    return 0;
+}
+
+static bool hash_key(enum tissue tag) {
+    return tag == INT || tag == BOOL || tag == CHAR || tag == STR;
+}
+
+static bool collection_value(enum tissue tag) {
+    return hash_key(tag) || tag == FLOAT || tag == RECORD || tag == OPTION || tag == RESULT;
+}
+
+static int tissue_tag(const char *word) {
+    if (strncmp(word, "map:", 4) == 0) {
+        const char *key = word + 4;
+        const char *value = strchr(key, ':');
+        if (!value) return 0;
+        enum tissue key_tag = simple_tissue(key, (size_t)(value - key));
+        enum tissue value_tag = simple_tissue(value + 1, strlen(value + 1));
+        return hash_key(key_tag) && collection_value(value_tag)
+            ? TYPED_MAP + key_tag * TISSUE_STRIDE + value_tag : 0;
+    }
+    if (strncmp(word, "set:", 4) == 0) {
+        enum tissue key = simple_tissue(word + 4, strlen(word + 4));
+        return hash_key(key) ? TYPED_SET + key : 0;
+    }
+    if (strncmp(word, "queue:", 6) == 0) {
+        enum tissue value = simple_tissue(word + 6, strlen(word + 6));
+        if (value == INT) return QUEUE;
+        return collection_value(value) ? TYPED_QUEUE + value : 0;
+    }
+    return simple_tissue(word, strlen(word));
+}
 
 int64_t bootstrap_tissue(int64_t index) {
     const char *word = field(index);
-    if (!*word) return 0;
-    if (strcmp(word, "void") == 0) return VOID;
-    if (strcmp(word, "int") == 0) return INT;
-    if (strcmp(word, "bool") == 0) return BOOL;
-    if (strcmp(word, "float") == 0) return FLOAT;
-    if (strcmp(word, "char") == 0) return CHAR;
-    if (strcmp(word, "str") == 0) return STR;
-    return OPAQUE;
+    if (strncmp(word, "owned:", 6) == 0) {
+        int payload = tissue_tag(word + 6);
+        if (payload == MAP || payload == SET || payload == QUEUE || payload >= TYPED_SET) {
+            return payload + OWNED_COLLECTION_FLAG;
+        }
+        return 0;
+    }
+    return tissue_tag(word);
+}
+
+static const uint16_t referents[] = {
+    [MUT_INT_REF] = INT, [MUT_BOOL_REF] = BOOL, [MUT_FLOAT_REF] = FLOAT,
+    [MUT_CHAR_REF] = CHAR, [MUT_STR_REF] = STR, [MUT_RECORD_REF] = RECORD
+};
+
+int64_t bootstrap_referent(int64_t tag) {
+    return tag >= 0 && (uint64_t)tag < sizeof(referents) / sizeof(*referents) ? referents[tag] : 0;
+}
+
+int64_t bootstrap_reference_for(int64_t tag) {
+    for (int i = MUT_INT_REF; i <= MUT_RECORD_REF; ++i) {
+        if (referents[i] == tag) return i;
+    }
+    return 0;
+}
+
+int64_t bootstrap_owned_payload(int64_t tag) {
+    static const uint16_t payloads[] = {
+        [OWNED_INT] = INT, [OWNED_BOOL] = BOOL, [OWNED_FLOAT] = FLOAT, [OWNED_CHAR] = CHAR,
+        [OWNED_STR] = STR, [OWNED_RECORD] = RECORD, [OWNED_OPTION] = OPTION, [OWNED_RESULT] = RESULT,
+        [OWNED_VEC_TAG] = HANDLE, [OWNED_STR_VEC] = STR_VEC, [OWNED_BOOL_VEC] = BOOL_VEC,
+        [OWNED_FLOAT_VEC] = FLOAT_VEC, [OWNED_CHAR_VEC] = CHAR_VEC, [OWNED_RECORD_VEC] = RECORD_VEC,
+        [OWNED_OPTION_VEC] = OPTION_VEC, [OWNED_RESULT_VEC] = RESULT_VEC
+    };
+    if (tag >= OWNED_COLLECTION_FLAG) return tag - OWNED_COLLECTION_FLAG;
+    return tag >= 0 && (uint64_t)tag < sizeof(payloads) / sizeof(*payloads) ? payloads[tag] : 0;
 }
 
 static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
@@ -251,7 +350,7 @@ int64_t bootstrap_operand(int64_t index) {
     return bootstrap_parse_int(index, -1) ? INT : 0;
 }
 
-/* Sorted descriptors plus a packed byte vector of return and parameter tags. */
+/* Sorted descriptors plus a packed vector of return and parameter tags. */
 struct signature {
     int64_t symbol;
     uint32_t offset;
@@ -261,14 +360,14 @@ struct signature {
 static struct signature *signatures;
 static size_t signature_count;
 static size_t signature_capacity;
-static uint8_t *signature_tags;
+static uint16_t *signature_tags;
 static size_t tag_count;
 static size_t tag_capacity;
 static const struct signature *selected;
 
 int64_t bootstrap_add_signature(int64_t symbol, int64_t parameters, int64_t result) {
     if (symbol < 0 || parameters < 0 || (uint64_t)parameters > slot_count[0] ||
-        result < 1 || result > UINT8_MAX ||
+        result < 1 || result > TISSUE_MAX ||
         (uint64_t)parameters + 1 > UINT32_MAX - tag_count) return 0;
     if (signature_count == signature_capacity) {
         if (signature_capacity > SIZE_MAX / sizeof(*signatures) / 2) return 0;
@@ -282,17 +381,17 @@ int64_t bootstrap_add_signature(int64_t symbol, int64_t parameters, int64_t resu
     if (needed > tag_capacity) {
         size_t capacity = tag_capacity ? tag_capacity : 64;
         while (capacity < needed) {
-            if (capacity > SIZE_MAX / 2) return 0;
+            if (capacity > SIZE_MAX / sizeof(*signature_tags) / 2) return 0;
             capacity *= 2;
         }
-        uint8_t *expanded = realloc(signature_tags, capacity);
+        uint16_t *expanded = realloc(signature_tags, capacity * sizeof(*expanded));
         if (!expanded) return 0;
         signature_tags = expanded;
         tag_capacity = capacity;
     }
     signatures[signature_count++] = (struct signature){symbol, (uint32_t)tag_count, (uint32_t)parameters};
-    signature_tags[tag_count++] = (uint8_t)result;
-    if (parameters) memcpy(signature_tags + tag_count, slots[0], (size_t)parameters);
+    signature_tags[tag_count++] = (uint16_t)result;
+    if (parameters) memcpy(signature_tags + tag_count, slots[0], (size_t)parameters * sizeof(*signature_tags));
     tag_count = needed;
     return 1;
 }
@@ -304,10 +403,16 @@ static int compare_signatures(const void *left, const void *right) {
 }
 
 int64_t bootstrap_sort_signatures(void) {
-    if (signature_count > 1) {
-        qsort(signatures, signature_count, sizeof(*signatures), compare_signatures);
+    /* Ordered input needs no sort or libc sort scratch. */
+    size_t i = 1;
+    for (; i < signature_count; ++i) {
+        if (signatures[i - 1].symbol == signatures[i].symbol) return signatures[i].symbol;
+        if (signatures[i - 1].symbol > signatures[i].symbol) break;
     }
-    for (size_t i = 1; i < signature_count; ++i) {
+    if (i >= signature_count) return -1;
+
+    qsort(signatures, signature_count, sizeof(*signatures), compare_signatures);
+    for (i = 1; i < signature_count; ++i) {
         if (signatures[i - 1].symbol == signatures[i].symbol) return signatures[i].symbol;
     }
     return -1;

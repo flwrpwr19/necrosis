@@ -19,6 +19,9 @@ extern "C" rite bootstrap_slot_reset(table: int, count: int) -> int;
 extern "C" rite bootstrap_slot_get(table: int, index: int) -> int;
 extern "C" rite bootstrap_slot_set(table: int, index: int, value: int) -> int;
 extern "C" rite bootstrap_tissue(index: int) -> int;
+extern "C" rite bootstrap_referent(tag: int) -> int;
+extern "C" rite bootstrap_reference_for(tag: int) -> int;
+extern "C" rite bootstrap_owned_payload(tag: int) -> int;
 extern "C" rite bootstrap_operand(index: int) -> int;
 
 extern "C" rite bootstrap_prepare_input() -> int;
@@ -46,7 +49,7 @@ fossil JUMP: int = 12;
 fossil BRANCH: int = 13;
 fossil SWITCH: int = 14;
 fossil DROP_OWNED: int = 15;
-fossil UNARY_OR_SLOT: int = 16;
+fossil BORROW_LOCAL: int = 16;
 fossil BINARY: int = 17;
 fossil OWNED_VEC: int = 18;
 fossil CALL: int = 19;
@@ -62,6 +65,9 @@ fossil RELATIONAL: int = 27;
 fossil EQUALITY: int = 28;
 fossil STORE_REF: int = 29;
 fossil UNDERSCORE: int = 30;
+fossil LOAD_REF: int = 31;
+fossil TAKE_OWNED: int = 32;
+fossil READ_OWNED: int = 33;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -71,7 +77,7 @@ fossil CHAR: int = 5;
 fossil STR: int = 6;
 fossil LOCALS_TABLE: int = 0;
 fossil TEMPS_TABLE: int = 1;
-fossil DEFINED: int = 128;
+fossil DEFINED: int = 32768;
 
 rite load_slots(table: int, line: int) -> int {
     vessel count = bootstrap_field_count() - 1;
@@ -243,12 +249,38 @@ rite verify_call(line: int) -> int {
     return result;
 }
 
-rite note_temp(field: int, line: int) {
-    if bootstrap_operand(field) < 0 {
-        vessel index = bootstrap_integer();
-        vessel _declared = slot(TEMPS_TABLE, index, line);
-        record_use(index, line);
+rite local(field: int, line: int) -> int {
+    return slot(LOCALS_TABLE, natural(field, -1, line), line);
+}
+
+rite owned_payload(type_tag: int, line: int) -> int {
+    vessel payload = bootstrap_owned_payload(type_tag);
+    if payload == 0 {
+        panic("MIR line {}: operation requires an owned slot", line);
     }
+    return payload;
+}
+
+rite owner(field: int, line: int, needs_value: bool) -> int {
+    vessel kind = bootstrap_operand(field);
+    if kind < 0 {
+        vessel index = bootstrap_integer();
+        vessel declared = slot(TEMPS_TABLE, index, line) % DEFINED;
+        // Drop can clean up a slot whose owner is already gone or not yet live.
+        if needs_value {
+            record_use(index, line);
+        }
+        return owned_payload(declared, line);
+    }
+    return owned_payload(local(field, line), line);
+}
+
+rite referent(field: int, line: int) -> int {
+    vessel type_tag = bootstrap_referent(operand(field, line));
+    if type_tag == 0 {
+        panic("MIR line {}: operation requires a mutable reference", line);
+    }
+    return type_tag;
 }
 
 rite instruction(line: int, remaining: &mut int) {
@@ -259,20 +291,23 @@ rite instruction(line: int, remaining: &mut int) {
     span(1, line);
     vessel op = bootstrap_keyword(2);
     if op == DROP_OWNED && size == 4 {
-        // Dropping an uninitialized owner is allowed.
+        vessel _payload = owner(3, line, false);
         return;
     }
     if op == STORE && size == 5 {
-        same_tissue(operand(4, line), slot(LOCALS_TABLE, natural(3, -1, line), line), line);
+        same_tissue(operand(4, line), local(3, line), line);
         return;
     }
     if op == STORE_REF && size == 5 {
-        vessel _reference = operand(3, line);
-        vessel _value = operand(4, line);
+        same_tissue(operand(4, line), referent(3, line), line);
         return;
     }
     if op == LOAD && size == 5 {
-        define(slot(LOCALS_TABLE, natural(4, -1, line), line), line, &mut *remaining);
+        vessel type_tag = local(4, line);
+        if bootstrap_owned_payload(type_tag) != 0 {
+            panic("MIR line {}: owned locals require take_owned or read_owned", line);
+        }
+        define(type_tag, line, &mut *remaining);
         return;
     }
     if op == STRING && size == 5 {
@@ -291,9 +326,26 @@ rite instruction(line: int, remaining: &mut int) {
         define(binary(op, line), line, &mut *remaining);
         return;
     }
-    if op == UNARY_OR_SLOT && size == 5 {
-        note_temp(4, line);
-        define(0, line, &mut *remaining);
+    if op == BORROW_LOCAL && size == 5 {
+        vessel type_tag = bootstrap_reference_for(local(4, line));
+        if type_tag == 0 {
+            panic("MIR line {}: local tissue cannot be mutably borrowed", line);
+        }
+        define(type_tag, line, &mut *remaining);
+        return;
+    }
+    if op == LOAD_REF && size == 5 {
+        define(referent(4, line), line, &mut *remaining);
+        return;
+    }
+    if op == TAKE_OWNED && size == 5 {
+        vessel type_tag = local(4, line);
+        vessel _payload = owned_payload(type_tag, line);
+        define(type_tag, line, &mut *remaining);
+        return;
+    }
+    if op == READ_OWNED && size == 5 {
+        define(owner(4, line, true), line, &mut *remaining);
         return;
     }
     if op == CALL && size >= 5 {
@@ -304,9 +356,11 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6) {
-        note_temp(4, line);
+        vessel _payload = owner(4, line, true);
         for field in 6..size {
-            note_temp(field, line);
+            if op != OWNED_VEC || bootstrap_keyword(field) != UNDERSCORE {
+                vessel _arg = operand(field, line);
+            }
         }
         if bootstrap_keyword(3) != UNDERSCORE {
             define(0, line, &mut *remaining);
@@ -377,22 +431,23 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
     panic("MIR line {}: wrong terminator arity", line);
 }
 
-rite read_locals(parameters: int, cursor: &mut int) {
+rite read_locals(parameters: int, cursor: &mut int) -> int {
     if required_line(&mut *cursor) != NAME || bootstrap_field_count() < 2 {
         panic("MIR line {}: expected rite name", *cursor);
     }
     if required_line(&mut *cursor) != LOCALS || bootstrap_field_count() - 1 < parameters {
         panic("MIR line {}: invalid locals table", *cursor);
     }
-    vessel _locals = load_slots(LOCALS_TABLE, *cursor);
+    return load_slots(LOCALS_TABLE, *cursor);
 }
 
 rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
-    read_locals(parameters, &mut *cursor);
+    vessel locals_count = read_locals(parameters, &mut *cursor);
     if required_line(&mut *cursor) != TEMPS {
         panic("MIR line {}: expected temps table", *cursor);
     }
-    vessel mut remaining = load_slots(TEMPS_TABLE, *cursor);
+    vessel temporaries = load_slots(TEMPS_TABLE, *cursor);
+    vessel mut remaining = temporaries;
     reset_flow(remaining);
     vessel mut blocks = 0;
     vessel mut largest = 0;
@@ -401,12 +456,25 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
         start_block();
         blocks = blocks + 1;
         kind = required_line(&mut *cursor);
+        vessel body_start = *cursor;
         while kind == AT {
             instruction(*cursor, &mut remaining);
             kind = required_line(&mut *cursor);
         }
+        vessel external = kind == EXTERN;
+        if external {
+            if blocks != 1 || body_start != *cursor || temporaries != 0 || locals_count != parameters || (result != INT && result != VOID) {
+                panic("MIR line {}: external C rite requires an integer/void signature and no body", *cursor);
+            }
+            for index in 0..parameters {
+                same_tissue(slot(LOCALS_TABLE, index, *cursor), INT, *cursor);
+            }
+        }
         terminator(kind, result, *cursor, &mut largest);
         kind = required_line(&mut *cursor);
+        if external && kind != END {
+            panic("MIR line {}: external C rite cannot have more blocks", *cursor);
+        }
     }
     if kind != END || bootstrap_field_count() != 1 || blocks == 0 {
         panic("MIR line {}: expected block or end", *cursor);
@@ -435,7 +503,10 @@ rite index_signatures() {
         vessel parameters = heading(kind, cursor);
         vessel symbol = natural(1, -1, cursor);
         vessel result = bootstrap_tissue(3);
-        read_locals(parameters, &mut cursor);
+        if result == 0 {
+            panic("MIR line {}: invalid return tissue", cursor);
+        }
+        vessel _locals = read_locals(parameters, &mut cursor);
         if bootstrap_add_signature(symbol, parameters, result) == 0 {
             panic("MIR line {}: could not store rite signature", cursor);
         }

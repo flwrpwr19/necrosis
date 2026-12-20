@@ -13,9 +13,17 @@ the same workload passes conformance and produces equivalent output.
 | Generated applications | Preserve fast default builds. Give release builds explicit budgets for inlining and whole-program optimization. Validate optimization against the same program outputs on both backends during migration. | Track executable size, startup, and representative CPU workloads. Track web payload and browser responsiveness and desktop frame and input latency on their own workloads. |
 
 The first implementation is the [bootstrap MIR reader](../bootstrap/README.md).
-It proves line-local scratch can stay bounded on many-rite inputs. Its
-structure scan does not exercise type checking, optimization, linking, or
-incremental work. The next verification stage can process rite-local data
-with compact IDs and retain a separate index for cross-rite signatures and
-references. The full compiler has to earn its own memory and throughput
-results under the [Phase 8 gate](../necrosis-plan-v0.1.md#phase-8--self-hosting-and-rust-retirement).
+It reuses line and rite scratch, represents MIR v1 tissues as fixed-width IDs,
+and retains a sorted index for cross-rite signatures. It measures both
+many small rites and one large control-flow graph. Those workloads cover
+the MIR reader and verifier. The full compiler has to earn its own memory
+and throughput results under the
+[Phase 8 gate](../necrosis-plan-v0.1.md#phase-8--self-hosting-and-rust-retirement).
+
+The Rust verifier's availability analysis retains local and temporary state
+for each reachable block. That storage grows with the product of block and
+slot counts. Reuse the bootstrap reader's dominance information for
+non-consuming temporary uses. Before porting availability, check that
+initialization and ownership state is limited to facts that cross block
+boundaries, and measure it on a rite whose block and slot counts grow
+together.

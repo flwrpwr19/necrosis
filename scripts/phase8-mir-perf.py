@@ -56,11 +56,14 @@ def main():
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--chain-blocks", type=int, default=0, help="Also time one rite with this many chained blocks")
     parser.add_argument("--max-growth-mib", type=float, help="Fail if reader RSS grows by more than this amount")
+    parser.add_argument("--max-chain-rss-mib", type=float, help="Fail if peak RSS of the chained-block workload exceeds this amount")
     args = parser.parse_args()
     if args.trials < 1 or min(args.rites) < 1:
         parser.error("rite counts and trials must be positive")
     if args.chain_blocks < 0:
         parser.error("chain length cannot be negative")
+    if args.max_chain_rss_mib is not None and not args.chain_blocks:
+        parser.error("--max-chain-rss-mib requires --chain-blocks")
     readers = {"reader": args.reader.resolve()}
     if args.baseline:
         readers["baseline"] = args.baseline.resolve()
@@ -91,20 +94,26 @@ def main():
         if args.chain_blocks:
             blocks = args.chain_blocks
             with path.open("w", encoding="ascii", newline="\n") as output:
-                output.write("mir 1\nrite 0 0 int 0:0:1\nname chain\nlocals\ntemps int\n")
+                output.write("mir 1\nrite 0 0 int 0:0:1\nname chain\nlocals\ntemps")
+                output.write(" int" * blocks)
+                output.write("\n")
                 for block in range(blocks):
-                    output.write("block\n")
-                    if block == 0:
-                        output.write("  at 0:0:1 add 0 40 2\n")
-                    output.write("  at 0:0:1 call _ println %0\n")
-                    output.write(f"  jump {block + 1}\n" if block + 1 < blocks else "  return %0\n")
+                    previous = "40" if block == 0 else f"%{block - 1}"
+                    output.write(f"block\n  at 0:0:1 add {block} {previous} 1\n")
+                    output.write(f"  jump {block + 1}\n" if block + 1 < blocks else f"  return %{block}\n")
                 output.write("end\n")
             size = path.stat().st_size
             results = [measure(readers["reader"], path, 1, blocks) for _ in range(args.trials)]
             elapsed = statistics.median(seconds for seconds, _ in results)
             peak = max(rss for _, rss in results)
+            chain_rss_mib = peak / 2**20
             print(f"| reader chain ({blocks:,} blocks) | 1 | {size:,} | {elapsed * 1000:.2f} ms | "
-                  f"{size / elapsed / 2**20:.1f} | {peak / 2**20:.2f} MiB |")
+                  f"{size / elapsed / 2**20:.1f} | {chain_rss_mib:.2f} MiB |")
+            if args.max_chain_rss_mib is not None and chain_rss_mib > args.max_chain_rss_mib:
+                raise SystemExit(
+                    f"Reader chain peak RSS was {chain_rss_mib:.2f} MiB "
+                    f"(budget {args.max_chain_rss_mib:.2f} MiB)"
+                )
     if args.max_growth_mib is not None:
         growth = (max(peaks) - peaks[0]) / 2**20
         if growth > args.max_growth_mib:

@@ -31,7 +31,8 @@ jobs:
       - name: Check bootstrap reader memory growth
         run: |
           target/debug/necrosis build --release bootstrap
-          python3 scripts/phase8-mir-perf.py --trials 3 --max-growth-mib 4
+          python3 scripts/phase8-mir-perf.py --trials 3 --max-growth-mib 4 \
+            --chain-blocks 100000 --max-chain-rss-mib 32
 
       - name: Verify the LLVM release backend
         run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens release
