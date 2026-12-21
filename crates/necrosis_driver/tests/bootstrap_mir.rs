@@ -103,6 +103,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_calls(root, &reader, &sample);
     verify_intrinsics(root, &reader, &sample);
     verify_frame_borrow_returns(root, &reader, &sample);
+    verify_borrow_calls(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -248,6 +249,88 @@ end
             (backedge, escape),
             (copies, escape),
         ],
+    );
+}
+
+fn verify_borrow_calls(root: &Path, reader: &Path, sample: &Path) {
+    let entry = "rite 0 2 mut_int_ref 0:0:1
+name entry
+locals mut_int_ref int
+temps mut_int_ref mut_int_ref mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 borrow_local 1 1
+  at 0:0:1 call 2 @9000000000 %0 %1
+  return %2
+end
+";
+    let relay = "rite 9000000000 2 mut_int_ref 0:0:1
+name relay
+locals mut_int_ref mut_int_ref
+temps mut_int_ref mut_int_ref mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 load 1 1
+  at 0:0:1 call 2 @2 %1 %0
+  return %2
+end
+";
+    let recur = "rite 2 2 mut_int_ref 0:0:1
+name recur
+locals mut_int_ref mut_int_ref mut_int_ref
+temps mut_int_ref mut_int_ref mut_int_ref mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 load 1 1
+  branch true 1 2
+block
+  at 0:0:1 store 2 %1
+  jump 3
+block
+  at 0:0:1 call 2 @9000000000 %1 %0
+  at 0:0:1 store 2 %2
+  jump 3
+block
+  at 0:0:1 load 3 2
+  return %3
+end
+";
+    let forward = format!("mir 1\n{entry}{relay}{recur}");
+    let reverse = format!("mir 1\n{recur}{relay}{entry}");
+    let cyclic_only = recur
+        .replace("at 0:0:1 store 2 %1", "jump 2")
+        .replace("  jump 2\n  jump 3", "  jump 2");
+    let no_base = format!("mir 1\n{entry}{relay}{cyclic_only}").replace("%0 %1", "%1 %0");
+    for valid in [&forward, &reverse, &no_base] {
+        agree(root, reader, sample, valid);
+    }
+
+    let unsafe_forward = forward.replace("@9000000000 %0 %1", "@9000000000 %1 %0");
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                unsafe_forward.clone(),
+                "return value borrows a local in the current frame",
+            ),
+            (
+                forward.replace("store 2 %1", "store 2 %0"),
+                "return value borrows a local in the current frame",
+            ),
+        ],
+    );
+    // Regular-file replay must honor a nonzero starting offset and retain the
+    // original return-line location when the caller is verified a second time.
+    fs::write(sample, format!("prefix\n{unsafe_forward}")).unwrap();
+    let mut input = fs::File::open(sample).unwrap();
+    std::io::Seek::seek(&mut input, std::io::SeekFrom::Start(7)).unwrap();
+    let result = Command::new(reader).stdin(input).output().unwrap();
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("MIR line 10: return value borrows a local"),
+        "{stderr}"
     );
 }
 

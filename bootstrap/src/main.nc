@@ -8,12 +8,19 @@ graft flow::verify_flow;
 graft flow::record_frame_borrow;
 graft flow::record_borrow_local;
 graft flow::record_borrow_return;
+graft flow::record_borrow_argument;
 graft flow::read_local;
 graft flow::initialize_local;
 graft flow::clear_local;
 graft flow::read_owner_temp;
 graft flow::initialize_owner_temp;
 graft flow::clear_owner_temp;
+
+extern "C" rite bootstrap_borrow_index() -> int;
+extern "C" rite bootstrap_borrow_begin(symbol: int, line: int) -> int;
+extern "C" rite bootstrap_borrow_call(symbol: int) -> int;
+extern "C" rite bootstrap_borrow_argument(parameter: int) -> int;
+extern "C" rite bootstrap_borrow_next() -> int;
 
 extern "C" rite bootstrap_flow_close();
 
@@ -285,7 +292,7 @@ rite verify_intrinsic(line: int) -> int {
     return result;
 }
 
-rite verify_call(line: int) -> int {
+rite verify_call(line: int, check_borrows: bool) -> int {
     vessel callee = bootstrap_rite_callee(4);
     if callee == -2 {
         panic("MIR line {}: invalid rite symbol", line);
@@ -310,6 +317,17 @@ rite verify_call(line: int) -> int {
     vessel result = bootstrap_signature_tag(0);
     if (bootstrap_keyword(3) == UNDERSCORE) != (result == VOID) {
         panic("MIR line {}: call result does not match rite signature", line);
+    }
+    if check_borrows && result > STR && bootstrap_referent(result) != 0 {
+        if bootstrap_borrow_call(callee) == 0 {
+            panic("MIR line {}: could not track borrowed call result", line);
+        }
+        vessel output = natural(3, -1, line);
+        for index in 0..count {
+            if bootstrap_borrow_argument(index) != 0 {
+                record_borrow_argument(output, reference_temp(index + 5, line));
+            }
+        }
     }
     return result;
 }
@@ -450,7 +468,7 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         return;
     }
     if op == CALL && size >= 5 {
-        vessel result = verify_call(line);
+        vessel result = verify_call(line, check_borrows);
         if bootstrap_keyword(3) != UNDERSCORE {
             define(result, line, &mut *remaining);
         }
@@ -635,6 +653,24 @@ rite index_signatures() {
     if duplicate >= 0 {
         panic("MIR line {}: duplicate rite symbol {}", cursor, duplicate);
     }
+    if bootstrap_borrow_index() == 0 {
+        panic("MIR: could not allocate borrow summaries");
+    }
+}
+
+rite settle_borrows() {
+    vessel mut source_line = bootstrap_borrow_next();
+    while source_line > 0 {
+        vessel mut cursor = source_line - 1;
+        vessel kind = required_line(&mut cursor);
+        vessel parameters = heading(kind, cursor);
+        vessel result = bootstrap_tissue(3);
+        vessel _blocks = read_rite(parameters, result, &mut cursor);
+        source_line = bootstrap_borrow_next();
+    }
+    if source_line < 0 {
+        panic("MIR input: could not replay borrowed rite");
+    }
 }
 
 rite main() {
@@ -653,10 +689,16 @@ rite main() {
     while bootstrap_field_count() != 0 {
         vessel parameters = heading(kind, cursor);
         vessel result = bootstrap_tissue(3);
+        if result > STR && bootstrap_referent(result) != 0 {
+            if bootstrap_borrow_begin(natural(1, -1, cursor), cursor) == 0 {
+                panic("MIR line {}: could not track borrowed rite", cursor);
+            }
+        }
         blocks = blocks + read_rite(parameters, result, &mut cursor);
         rites = rites + 1;
         kind = next_line(&mut cursor);
     }
+    settle_borrows();
     bootstrap_flow_close();
     bootstrap_close_input();
     io::println("MIR structure accepted");

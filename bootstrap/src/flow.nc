@@ -1,5 +1,6 @@
 // Compact, rite-local CFG and temporary-use records.
 extern "C" rite bootstrap_flow_reset();
+extern "C" rite bootstrap_borrow_add_origin(parameter: int);
 extern "C" rite bootstrap_flow_count(buffer: int) -> int;
 extern "C" rite bootstrap_flow_get(buffer: int, index: int) -> int;
 extern "C" rite bootstrap_flow_put(buffer: int, index: int, value: int) -> int;
@@ -387,6 +388,12 @@ expose rite record_frame_borrow(temp: int) {
     borrow_dependency(temp + 1, 0);
 }
 
+expose rite record_borrow_argument(result: int, argument: int) {
+    ensure_borrow_node(result + 1);
+    ensure_borrow_node(argument + 1);
+    borrow_dependency(result + 1, argument + 1);
+}
+
 expose rite record_borrow_return(temp: int, line: int) {
     ensure_borrow_node(temp + 1);
     append(BORROW_RETURNS, temp + 1);
@@ -432,7 +439,7 @@ rite borrow_entry(block: int, depth: &mut int) -> int {
     return node;
 }
 
-rite connect_borrow_local(head: int, stamp: int) {
+rite connect_borrow_local(head: int, local: int, parameters: int) {
     vessel mut event = head;
     vessel mut block = -1;
     vessel mut pending = -1;
@@ -447,7 +454,7 @@ rite connect_borrow_local(head: int, stamp: int) {
                 pending = -1;
             }
             block = next;
-            touch_borrow_block(block, stamp);
+            touch_borrow_block(block, local + 1);
         }
         vessel temp = bootstrap_flow_get(BORROW_EVENTS, event + 1);
         if temp >= 0 {
@@ -478,10 +485,13 @@ rite connect_borrow_local(head: int, stamp: int) {
         depth = depth - 1;
         vessel target = bootstrap_flow_get(STACK, depth);
         vessel node = bootstrap_flow_get(BORROW_BLOCKS, target * 3 + 2);
+        if target == 0 && local < parameters {
+            borrow_dependency(node, -1 - local);
+        }
         vessel mut edge = bootstrap_flow_get(BLOCKS, target * 4 + 1);
         while edge >= 0 {
             vessel pred = bootstrap_flow_get(EDGES, edge);
-            touch_borrow_block(pred, stamp);
+            touch_borrow_block(pred, local + 1);
             vessel mut source = bootstrap_flow_get(BORROW_BLOCKS, pred * 3 + 1);
             if source < 0 {
                 source = borrow_entry(pred, &mut depth);
@@ -496,6 +506,10 @@ rite visit_borrow(node: int, line: int, depth: &mut int) {
     if node == 0 {
         panic("MIR line {}: return value borrows a local in the current frame", line);
     }
+    if node < 0 {
+        bootstrap_borrow_add_origin(-1 - node);
+        return;
+    }
     vessel edge = bootstrap_flow_get(BORROW_NODES, node);
     if edge >= 0 {
         put(BORROW_NODES, node, -2);
@@ -504,8 +518,8 @@ rite visit_borrow(node: int, line: int, depth: &mut int) {
     }
 }
 
-rite verify_borrow_returns() {
-    if bootstrap_flow_count(BORROW_RETURNS) == 0 || bootstrap_flow_count(BORROW_EDGES) == 0 {
+rite verify_borrow_returns(parameters: int) {
+    if bootstrap_flow_count(BORROW_RETURNS) == 0 {
         return;
     }
     if bootstrap_flow_count(BORROW_HEADS) != 0 {
@@ -515,7 +529,7 @@ rite verify_borrow_returns() {
         for local in 0..bootstrap_flow_count(BORROW_HEADS) {
             vessel head = bootstrap_flow_get(BORROW_HEADS, local);
             if head >= 0 {
-                connect_borrow_local(head, local + 1);
+                connect_borrow_local(head, local, parameters);
             }
         }
     }
@@ -554,5 +568,5 @@ expose rite verify_flow(line: int, parameters: int) {
         }
         entry = entry + 3;
     }
-    verify_borrow_returns();
+    verify_borrow_returns(parameters);
 }

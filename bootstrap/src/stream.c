@@ -26,6 +26,7 @@ static size_t slot_count[2];
 static FILE *input;
 static FILE *spool;
 static off_t start;
+static int64_t line_offset, next_offset;
 
 int64_t bootstrap_prepare_input(void) {
     input = stdin;
@@ -42,6 +43,7 @@ int64_t bootstrap_replay_input(void) {
         input = spool;
         start = 0;
     }
+    next_offset = start;
     return fseeko(input, start, SEEK_SET) == 0;
 }
 
@@ -74,6 +76,9 @@ int64_t bootstrap_next_line(void) {
     field_count = 0;
     ssize_t length = getline(&line, &line_capacity, input);
     if (length < 0) return feof(input) && !ferror(input) ? 0 : -1;
+    if (length > INT64_MAX - next_offset) return -1;
+    line_offset = next_offset;
+    next_offset += length;
     if (spool && input == stdin &&
         fwrite(line, 1, (size_t)length, spool) != (size_t)length) return -1;
     if (!utf8((const unsigned char *)line, (size_t)length)) return -2;
@@ -616,7 +621,139 @@ int64_t bootstrap_signature_tag(int64_t index) {
     return signature_tags[(size_t)selected->offset + (size_t)index];
 }
 
+/* Keep only parameter-origin bits, reverse call edges, and source positions.
+ * The caller worklist replays one rite at a time when a callee gains a fact. */
+struct borrow_rite {
+    int64_t symbol;
+    int64_t line, offset;
+    size_t callers, next;
+    uint32_t parameters;
+    bool queued;
+    unsigned char *origins;
+};
+
+struct borrow_caller {
+    size_t rite, next;
+};
+
+static struct borrow_rite *borrow_rites;
+static unsigned char *borrow_origins;
+static size_t borrow_count;
+static struct borrow_caller *borrow_callers;
+static size_t caller_count, caller_capacity;
+static size_t borrow_current, borrow_callee;
+static size_t borrow_head = SIZE_MAX, borrow_tail = SIZE_MAX;
+static bool borrow_replaying;
+
+int64_t bootstrap_borrow_index(void) {
+    size_t origin_bytes = 0;
+    for (size_t i = 0; i < signature_count; ++i) {
+        if (!bootstrap_referent(signature_tags[signatures[i].offset])) continue;
+        ++borrow_count;
+        origin_bytes += ((uint64_t)signatures[i].parameters + 7) / 8;
+    }
+    if (!borrow_count) return 1;
+    borrow_rites = calloc(borrow_count, sizeof(*borrow_rites));
+    if (!borrow_rites) return 0;
+    if (origin_bytes) {
+        borrow_origins = calloc(origin_bytes, 1);
+        if (!borrow_origins) return 0;
+    }
+    size_t index = 0, origin_offset = 0;
+    for (size_t i = 0; i < signature_count; ++i) {
+        const struct signature *signature = &signatures[i];
+        if (!bootstrap_referent(signature_tags[signature->offset])) continue;
+        struct borrow_rite *rite = &borrow_rites[index++];
+        rite->symbol = signature->symbol;
+        rite->parameters = signature->parameters;
+        rite->callers = SIZE_MAX;
+        if (rite->parameters) {
+            rite->origins = borrow_origins + origin_offset;
+            origin_offset += ((uint64_t)rite->parameters + 7) / 8;
+        }
+    }
+    return 1;
+}
+
+static size_t borrow_lookup(int64_t symbol) {
+    size_t low = 0, high = borrow_count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (borrow_rites[mid].symbol < symbol) low = mid + 1;
+        else high = mid;
+    }
+    return low < borrow_count && borrow_rites[low].symbol == symbol ? low : SIZE_MAX;
+}
+
+int64_t bootstrap_borrow_begin(int64_t symbol, int64_t source_line) {
+    borrow_current = borrow_lookup(symbol);
+    if (borrow_current == SIZE_MAX) return 0;
+    struct borrow_rite *rite = &borrow_rites[borrow_current];
+    rite->line = source_line;
+    rite->offset = line_offset;
+    return 1;
+}
+
+int64_t bootstrap_borrow_call(int64_t symbol) {
+    borrow_callee = borrow_lookup(symbol);
+    if (borrow_callee == SIZE_MAX) return 0;
+    if (borrow_replaying) return 1;
+    struct borrow_rite *callee = &borrow_rites[borrow_callee];
+    if (callee->callers != SIZE_MAX && borrow_callers[callee->callers].rite == borrow_current) return 1;
+    if (caller_count == caller_capacity) {
+        if (caller_capacity > SIZE_MAX / sizeof(*borrow_callers) / 2) return 0;
+        size_t capacity = caller_capacity ? caller_capacity * 2 : 64;
+        struct borrow_caller *expanded = realloc(borrow_callers, capacity * sizeof(*expanded));
+        if (!expanded) return 0;
+        borrow_callers = expanded;
+        caller_capacity = capacity;
+    }
+    borrow_callers[caller_count] = (struct borrow_caller){borrow_current, callee->callers};
+    callee->callers = caller_count++;
+    return 1;
+}
+
+int64_t bootstrap_borrow_argument(int64_t parameter) {
+    const struct borrow_rite *rite = &borrow_rites[borrow_callee];
+    return parameter >= 0 && (uint64_t)parameter < rite->parameters &&
+           (rite->origins[parameter / 8] & (1u << (parameter % 8)));
+}
+
+void bootstrap_borrow_add_origin(int64_t parameter) {
+    struct borrow_rite *rite = &borrow_rites[borrow_current];
+    if (parameter < 0 || (uint64_t)parameter >= rite->parameters) abort();
+    unsigned char mask = (unsigned char)(1u << (parameter % 8));
+    if (rite->origins[parameter / 8] & mask) return;
+    rite->origins[parameter / 8] |= mask;
+    for (size_t i = rite->callers; i != SIZE_MAX; i = borrow_callers[i].next) {
+        size_t index = borrow_callers[i].rite;
+        struct borrow_rite *caller = &borrow_rites[index];
+        if (caller->queued) continue;
+        caller->queued = true;
+        caller->next = SIZE_MAX;
+        if (borrow_tail == SIZE_MAX) borrow_head = index;
+        else borrow_rites[borrow_tail].next = index;
+        borrow_tail = index;
+    }
+}
+
+int64_t bootstrap_borrow_next(void) {
+    borrow_replaying = true;
+    if (borrow_head == SIZE_MAX) return 0;
+    borrow_current = borrow_head;
+    struct borrow_rite *rite = &borrow_rites[borrow_current];
+    borrow_head = rite->next;
+    if (borrow_head == SIZE_MAX) borrow_tail = SIZE_MAX;
+    rite->queued = false;
+    if (fseeko(input, rite->offset, SEEK_SET) != 0) return -1;
+    next_offset = rite->offset;
+    return rite->line;
+}
+
 void bootstrap_close_input(void) {
+    free(borrow_origins);
+    free(borrow_rites);
+    free(borrow_callers);
     if (spool) fclose(spool);
     free(line);
     free(fields);

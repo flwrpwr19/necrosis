@@ -35,6 +35,8 @@ block and 5,000 owned temporary lifetimes.
 Reference returns use a rite-local dependency graph. Loads trace back to
 reaching stores, with one shared entry node per visited block and reference
 local. Definite initialization is checked first. Graph nodes are allocated
-on demand, and this pass runs only in rites that return a mutable reference
-and contain a frame borrow. Interprocedural summaries and record-field
-origins still need a self-hosted pass.
+on demand in rites that return a mutable reference. Each such rite retains
+a bitset of possible returned parameters. New bits queue only direct callers
+for replay from their recorded source offsets. The worklist converges for
+recursive calls because bits only accumulate. At most one rite body graph
+is live. Record-field origins still need a self-hosted pass.

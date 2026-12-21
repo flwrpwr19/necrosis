@@ -28,9 +28,10 @@ arguments in direct calls. It checks all 67 intrinsic signatures and the
 owned collection and vector operation signatures, including types derived
 from collection receivers. The reader detects returns of references to the
 current frame, including references copied through local slots or joined
-across branches and loops. Rust still traces borrows through calls and
-record fields and checks that records receiving stack references were
-created in the current rite.
+across branches and loops. Direct calls use return-origin summaries, including
+for recursive calls. Rust still traces borrows carried by record fields and
+checks that records receiving stack references were created in the current
+rite.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -104,3 +105,7 @@ in that run. With intrinsic checks enabled, the expanded chain took
 The compiler's separate memory gate covers clean and incremental builds
 and combined peak RSS across the full process tree. See the
 [scaling design](../docs/compiler-scaling.md).
+
+A separate 30,000-rite forward call chain, in which each rite returns a
+reference from the next, took 96.80 ms median and 4.78 MiB peak RSS over
+five runs on macOS ARM64.
