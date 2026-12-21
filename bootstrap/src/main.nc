@@ -5,6 +5,9 @@ graft flow::record_edge;
 graft flow::record_use;
 graft flow::record_definition;
 graft flow::verify_flow;
+graft flow::record_frame_borrow;
+graft flow::record_borrow_local;
+graft flow::record_borrow_return;
 graft flow::read_local;
 graft flow::initialize_local;
 graft flow::clear_local;
@@ -356,7 +359,14 @@ rite referent(field: int, line: int) -> int {
     return type_tag;
 }
 
-rite instruction(line: int, remaining: &mut int) {
+rite reference_temp(field: int, line: int) -> int {
+    if bootstrap_operand(field) >= 0 {
+        panic("MIR line {}: mutable reference must be a temporary", line);
+    }
+    return bootstrap_integer();
+}
+
+rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
     vessel size = bootstrap_field_count();
     if size < 3 {
         panic("MIR line {}: missing instruction", line);
@@ -374,6 +384,9 @@ rite instruction(line: int, remaining: &mut int) {
         if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
             consume_operand(4, line, false);
         }
+        if check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0 {
+            record_borrow_local(index, reference_temp(4, line), true);
+        }
         initialize_local(index);
         return;
     }
@@ -382,11 +395,15 @@ rite instruction(line: int, remaining: &mut int) {
         return;
     }
     if op == LOAD && size == 5 {
-        vessel type_tag = local_value(natural(4, -1, line), line);
+        vessel index = natural(4, -1, line);
+        vessel type_tag = local_value(index, line);
         if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
             panic("MIR line {}: owned locals require take_owned or read_owned", line);
         }
         define(type_tag, line, &mut *remaining);
+        if check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0 {
+            record_borrow_local(index, natural(3, -1, line), false);
+        }
         return;
     }
     if op == STRING && size == 5 {
@@ -411,6 +428,9 @@ rite instruction(line: int, remaining: &mut int) {
             panic("MIR line {}: local tissue cannot be mutably borrowed", line);
         }
         define(type_tag, line, &mut *remaining);
+        if check_borrows {
+            record_frame_borrow(natural(3, -1, line));
+        }
         return;
     }
     if op == LOAD_REF && size == 5 {
@@ -490,6 +510,9 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
     }
     if op == RETURN && size == 2 {
         same_tissue(operand(1, line), result, line);
+        if result > STR && bootstrap_referent(result) != 0 {
+            record_borrow_return(reference_temp(1, line), line);
+        }
         return;
     }
     if op == JUMP && size == 2 {
@@ -539,6 +562,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     }
     vessel temporaries = load_slots(TEMPS_TABLE, *cursor);
     vessel mut remaining = temporaries;
+    vessel check_borrows = result > STR && bootstrap_referent(result) != 0;
     reset_flow(remaining);
     vessel mut blocks = 0;
     vessel mut largest = 0;
@@ -549,7 +573,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
         kind = required_line(&mut *cursor);
         vessel body_start = *cursor;
         while kind == AT {
-            instruction(*cursor, &mut remaining);
+            instruction(*cursor, &mut remaining, check_borrows);
             kind = required_line(&mut *cursor);
         }
         vessel external = kind == EXTERN;

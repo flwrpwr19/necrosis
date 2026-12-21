@@ -26,9 +26,11 @@ after local owners are taken or dropped. It also checks owned temporary
 availability after stores, calls, and drops, and rejects duplicate owner
 arguments in direct calls. It checks all 67 intrinsic signatures and the
 owned collection and vector operation signatures, including types derived
-from collection receivers. Rust still checks borrow origins, including
-whether a local record that receives a stack reference was created in
-the current rite.
+from collection receivers. The reader detects returns of references to the
+current frame, including references copied through local slots or joined
+across branches and loops. Rust still traces borrows through calls and
+record fields and checks that records receiving stack references were
+created in the current rite.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the

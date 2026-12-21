@@ -30,5 +30,11 @@ with multiple writes or clears can require a backward graph walk per slot,
 reusing visits across reads. Memory grows with
 the sum of graph and event sizes, while worst-case work can still grow with
 their product. The large-rite gate includes 10,000 locals read in the final
-block and 5,000 owned temporary lifetimes. Borrow origins still need a
-self-hosted pass.
+block and 5,000 owned temporary lifetimes.
+
+Reference returns use a rite-local dependency graph. Loads trace back to
+reaching stores, with one shared entry node per visited block and reference
+local. Definite initialization is checked first. Graph nodes are allocated
+on demand, and this pass runs only in rites that return a mutable reference
+and contain a frame borrow. Interprocedural summaries and record-field
+origins still need a self-hosted pass.

@@ -102,6 +102,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
 
     verify_calls(root, &reader, &sample);
     verify_intrinsics(root, &reader, &sample);
+    verify_frame_borrow_returns(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -182,6 +183,72 @@ fn verify_calls(root: &Path, reader: &Path, sample: &Path) {
         ),
     ];
     rejects(reader, sample, calls);
+}
+
+fn verify_frame_borrow_returns(root: &Path, reader: &Path, sample: &Path) {
+    let direct = "mir 1
+rite 0 1 mut_int_ref 0:0:1
+name borrow
+locals int
+temps mut_int_ref
+block
+  at 0:0:1 borrow_local 0 0
+  return %0
+end
+";
+    let joins = "mir 1
+rite 0 2 mut_int_ref 0:0:1
+name relay
+locals mut_int_ref int mut_int_ref
+temps mut_int_ref mut_int_ref mut_int_ref
+block
+  at 0:0:1 load 0 0
+  branch true 1 2
+block
+  at 0:0:1 borrow_local 1 1
+  at 0:0:1 store 2 %1
+  at 0:0:1 store 2 %0
+  jump 3
+block
+  at 0:0:1 store 2 %0
+  jump 3
+block
+  at 0:0:1 load 2 2
+  return %2
+end
+";
+    let with_loop = joins.replace("  return %2", "  branch false 1 4\nblock\n  return %2");
+    let bypass = joins.replace(
+        "  at 0:0:1 store 2 %1\n  at 0:0:1 store 2 %0",
+        "  at 0:0:1 store 2 %1",
+    );
+    let backedge = with_loop.replace("branch true 1 2", "jump 2").replace(
+        "  at 0:0:1 store 2 %1\n  at 0:0:1 store 2 %0",
+        "  at 0:0:1 store 2 %1",
+    );
+    let copies = bypass
+        .replace(
+            "temps mut_int_ref mut_int_ref mut_int_ref",
+            "temps mut_int_ref mut_int_ref mut_int_ref mut_int_ref",
+        )
+        .replace(
+            "  return %2",
+            "  at 0:0:1 store 0 %2\n  at 0:0:1 load 3 0\n  return %3",
+        );
+    for valid in [joins, &with_loop] {
+        agree(root, reader, sample, valid);
+    }
+    let escape = "return value borrows a local in the current frame";
+    rejects(
+        reader,
+        sample,
+        [
+            (direct.into(), escape),
+            (bypass, escape),
+            (backedge, escape),
+            (copies, escape),
+        ],
+    );
 }
 
 fn verify_intrinsics(root: &Path, reader: &Path, sample: &Path) {

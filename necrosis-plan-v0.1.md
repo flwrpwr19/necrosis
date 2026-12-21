@@ -331,8 +331,9 @@ signature index resolves direct calls across rites. Rite-local dominance
 checks verify reachability and temporary availability. The reader checks
 reference and owner slot types, C declaration shape, and local initialization
 across control-flow paths, including uses of moved or dropped temporary
-owners. It validates intrinsic and owned-operation signatures. Borrow
-origins and native emission still use the Rust compiler. The [scaling design](docs/compiler-scaling.md)
+owners. It validates intrinsic and owned-operation signatures and tracks
+frame borrows through local slots to reference returns. Borrow origins
+across calls and record fields, and native emission, still use Rust. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
