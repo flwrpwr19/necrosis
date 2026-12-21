@@ -10,6 +10,8 @@ graft flow::record_borrow_local;
 graft flow::record_borrow_return;
 graft flow::record_allocation;
 graft flow::record_reference_write;
+graft flow::record_field_write;
+graft flow::record_field_read;
 graft flow::record_borrow_argument;
 graft flow::read_local;
 graft flow::initialize_local;
@@ -47,7 +49,7 @@ extern "C" rite bootstrap_replay_input() -> int;
 extern "C" rite bootstrap_close_input();
 extern "C" rite bootstrap_add_signature(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_sort_signatures() -> int;
-extern "C" rite bootstrap_is_record_set(index: int) -> int;
+extern "C" rite bootstrap_record_op(index: int) -> int;
 extern "C" rite bootstrap_check_intrinsic(form: int, name: int, result: int, first: int, second: int, third: int) -> int;
 extern "C" rite bootstrap_rite_callee(field: int) -> int;
 extern "C" rite bootstrap_select_signature(symbol: int) -> int;
@@ -282,7 +284,7 @@ rite optional_operand(field: int, line: int) -> int {
     return operand(field, line);
 }
 
-rite verify_intrinsic(line: int) -> int {
+rite verify_intrinsic(line: int, check_borrows: bool) -> int {
     if bootstrap_field_count() > 8 {
         panic("MIR line {}: wrong intrinsic argument count", line);
     }
@@ -297,8 +299,29 @@ rite verify_intrinsic(line: int) -> int {
     if result == LOCAL_RECORD {
         record_allocation(natural(3, -1, line), true);
     }
-    if first == LOCAL_RECORD && third > STR && bootstrap_referent(third) != 0 && bootstrap_is_record_set(4) != 0 {
-        record_reference_write(reference_temp(5, line), line);
+    if first == LOCAL_RECORD {
+        vessel op = bootstrap_record_op(4);
+        if op == 1 && third > STR && bootstrap_referent(third) != 0 {
+            vessel receiver = reference_temp(5, line);
+            record_reference_write(receiver, line);
+            if check_borrows {
+                vessel source = reference_temp(7, line);
+                if bootstrap_parse_int(6, -1) != 0 {
+                    record_field_write(receiver, source, bootstrap_integer(), 0, line);
+                } else {
+                    record_field_write(receiver, source, 0, 1, line);
+                }
+            }
+        }
+        if check_borrows && op == 2 && result > STR && bootstrap_referent(result) != 0 {
+            vessel receiver = reference_temp(5, line);
+            vessel output = natural(3, -1, line);
+            if bootstrap_parse_int(6, -1) != 0 {
+                record_field_read(receiver, output, bootstrap_integer(), 0, line);
+            } else {
+                record_field_read(receiver, output, 0, 1, line);
+            }
+        }
     }
     return result;
 }
@@ -310,7 +333,7 @@ rite verify_call(line: int, check_borrows: bool) -> int {
     }
     vessel count = bootstrap_field_count() - 5;
     if callee == -1 {
-        return verify_intrinsic(line);
+        return verify_intrinsic(line, check_borrows);
     }
     vessel parameters = bootstrap_select_signature(callee);
     if parameters < 0 {
@@ -542,7 +565,9 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
     }
     if op == RETURN && size == 2 {
         same_tissue(operand(1, line), result, line);
-        if result > STR && bootstrap_referent(result) != 0 {
+        if result == LOCAL_RECORD {
+            record_field_read(reference_temp(1, line), -1, 0, 1, line);
+        } else if result > STR && bootstrap_referent(result) != 0 {
             record_borrow_return(reference_temp(1, line), line);
         }
         return;
@@ -594,7 +619,8 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     }
     vessel temporaries = load_slots(TEMPS_TABLE, *cursor);
     vessel mut remaining = temporaries;
-    vessel check_borrows = result > STR && bootstrap_referent(result) != 0;
+    vessel summarize_borrows = result > STR && bootstrap_referent(result) != 0;
+    vessel check_borrows = result == LOCAL_RECORD || summarize_borrows;
     reset_flow(remaining);
     vessel mut blocks = 0;
     vessel mut largest = 0;
@@ -632,7 +658,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     if remaining != 0 {
         panic("MIR line {}: temporary has no definition", *cursor);
     }
-    verify_flow(*cursor, parameters);
+    verify_flow(*cursor, parameters, summarize_borrows);
     return blocks;
 }
 
@@ -703,7 +729,7 @@ rite main() {
     while bootstrap_field_count() != 0 {
         vessel parameters = heading(kind, cursor);
         vessel result = bootstrap_tissue(3);
-        if result > STR && bootstrap_referent(result) != 0 {
+        if result == LOCAL_RECORD || (result > STR && bootstrap_referent(result) != 0) {
             if bootstrap_borrow_begin(natural(1, -1, cursor), cursor) == 0 {
                 panic("MIR line {}: could not track borrowed rite", cursor);
             }

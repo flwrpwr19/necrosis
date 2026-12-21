@@ -30,8 +30,10 @@ from collection receivers. The reader detects returns of references to the
 current frame, including references copied through local slots or joined
 across branches and loops. Direct calls use return-origin summaries, including
 for recursive calls. The reader checks that every possible record receiving
-a stack reference was allocated in the current rite. Rust still traces the
-borrow after it has been stored in a field.
+a stack reference was allocated in the current rite. It follows field writes
+to reference projections and local-record returns, including dynamic indices,
+branches, and loops. Projected references feed the direct-call summaries.
+Rust still tracks borrows when the record itself crosses a call boundary.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the
@@ -113,3 +115,7 @@ five runs on macOS ARM64.
 A separate rite with 50,000 aliases of a local record and one reference
 write through each alias took 54.75 ms median and 23.86 MiB peak RSS over
 five runs on macOS ARM64.
+
+A rite with 10,000 separate local records, each with a reference write and
+projection, took 17.61 ms median and 6.56 MiB peak RSS over five runs on
+macOS ARM64.

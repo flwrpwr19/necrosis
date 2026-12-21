@@ -43,5 +43,10 @@ is live. Record writes reuse the reaching-store graph to check allocation
 origins. Two flags propagate along reversed edges, one for current-rite
 allocations and one for foreign origins. A write requires at least one
 current-rite origin and zero foreign origins. The graph is traversed once
-per flag, so writes through related aliases share work. Tracking references
-after a field write still needs a self-hosted pass.
+per flag, so writes through related aliases share work. Field projections
+index reference writes by allocation site and follow matching writes that
+can reach the projection. Dynamic indices match any field. The verifier
+reuses block marks and traverses predecessors at most once per projection
+that needs them. Memory for field data grows with the indexed writes and
+the dependencies they produce. Borrow summaries for records passed into
+or returned from calls remain in the Rust verifier.

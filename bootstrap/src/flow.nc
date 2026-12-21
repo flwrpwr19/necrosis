@@ -588,12 +588,158 @@ rite verify_record_writes() {
     }
 }
 
-rite visit_borrow(node: int, line: int, depth: &mut int) {
+// Field writes are monotone, matching the MIR oracle: a later store does not
+// erase earlier borrow origins. A dynamic index may refer to any field.
+fossil FIELD_WRITES: int = 19;
+fossil FIELD_QUERIES: int = 20;
+fossil FIELD_ALIAS_MARKS: int = 21;
+fossil FIELD_BLOCK_MARKS: int = 22;
+fossil FIELD_INDEX: int = 23;
+fossil FIELD_LINKS: int = 24;
+
+expose rite record_field_write(receiver: int, source: int, index: int, dynamic: int, line: int) {
+    ensure_borrow_node(source + 1);
+    append(FIELD_WRITES, receiver + 1);
+    append(FIELD_WRITES, source + 1);
+    append(FIELD_WRITES, index);
+    append(FIELD_WRITES, dynamic);
+    append(FIELD_WRITES, current_block());
+    append(FIELD_WRITES, line);
+}
+
+expose rite record_field_read(receiver: int, result: int, index: int, dynamic: int, line: int) {
+    ensure_borrow_node(receiver + 1);
+    ensure_borrow_node(result + 1);
+    append(FIELD_QUERIES, receiver + 1);
+    append(FIELD_QUERIES, result + 1);
+    append(FIELD_QUERIES, index);
+    append(FIELD_QUERIES, dynamic);
+    append(FIELD_QUERIES, current_block());
+    append(FIELD_QUERIES, line);
+}
+
+rite mark_field_alias(node: int, stamp: int, depth: &mut int) {
+    if bootstrap_flow_get(FIELD_ALIAS_MARKS, node) != stamp {
+        put(FIELD_ALIAS_MARKS, node, stamp);
+        put(STACK, *depth, node);
+        *depth = *depth + 1;
+    }
+}
+
+rite field_reach(block: int, stamp: int) {
+    // STACK is already used by the alias walk. ORDER is free after dominance.
+    vessel mut depth = 0;
+    vessel mut node = block;
+    while node >= 0 {
+        vessel mut edge = bootstrap_flow_get(BLOCKS, node * 4 + 1);
+        while edge >= 0 {
+            vessel pred = bootstrap_flow_get(EDGES, edge);
+            if bootstrap_flow_get(FIELD_BLOCK_MARKS, pred) != stamp {
+                put(FIELD_BLOCK_MARKS, pred, stamp);
+                put(ORDER, depth, pred);
+                depth = depth + 1;
+            }
+            edge = bootstrap_flow_get(EDGES, edge + 3);
+        }
+        node = -1;
+        if depth > 0 {
+            depth = depth - 1;
+            node = bootstrap_flow_get(ORDER, depth);
+        }
+    }
+}
+
+rite connect_field_writes(allocation: int, query: int, reached: &mut bool) {
+    vessel receiver_block = bootstrap_flow_get(FIELD_QUERIES, query + 4);
+    vessel query_line = bootstrap_flow_get(FIELD_QUERIES, query + 5);
+    vessel output = bootstrap_flow_get(FIELD_QUERIES, query + 1);
+    vessel mut link = bootstrap_flow_get(FIELD_INDEX, allocation);
+    while link >= 0 {
+        vessel write = bootstrap_flow_get(FIELD_LINKS, link);
+        if bootstrap_flow_get(FIELD_QUERIES, query + 3) != 0 || bootstrap_flow_get(FIELD_WRITES, write + 3) != 0 || bootstrap_flow_get(FIELD_QUERIES, query + 2) == bootstrap_flow_get(FIELD_WRITES, write + 2) {
+            vessel source_block = bootstrap_flow_get(FIELD_WRITES, write + 4);
+            vessel mut available = source_block == receiver_block && bootstrap_flow_get(FIELD_WRITES, write + 5) < query_line;
+            if !available {
+                if !*reached {
+                    field_reach(receiver_block, query + 1);
+                    *reached = true;
+                }
+                available = bootstrap_flow_get(FIELD_BLOCK_MARKS, source_block) == query + 1;
+            }
+            if available {
+                borrow_dependency(output, bootstrap_flow_get(FIELD_WRITES, write + 1));
+            }
+        }
+        link = bootstrap_flow_get(FIELD_LINKS, link + 1);
+    }
+}
+
+rite walk_field_aliases(root: int, offset: int, stamp: int, indexing: bool) {
+    vessel mut depth = 0;
+    vessel mut reached = false;
+    mark_field_alias(root, stamp, &mut depth);
+    while depth > 0 {
+        depth = depth - 1;
+        vessel node = bootstrap_flow_get(STACK, depth);
+        vessel mut edge = bootstrap_flow_get(BORROW_NODES, node);
+        while edge >= 0 {
+            vessel source = bootstrap_flow_get(BORROW_EDGES, edge);
+            if source > 0 {
+                mark_field_alias(source, stamp, &mut depth);
+            }
+            if source == FRESH_RECORD {
+                if indexing {
+                    vessel link = bootstrap_flow_count(FIELD_LINKS);
+                    append(FIELD_LINKS, offset);
+                    append(FIELD_LINKS, bootstrap_flow_get(FIELD_INDEX, node));
+                    put(FIELD_INDEX, node, link);
+                } else {
+                    connect_field_writes(node, offset, &mut reached);
+                }
+            }
+            edge = bootstrap_flow_get(BORROW_EDGES, edge + 1);
+        }
+    }
+}
+
+rite connect_record_fields() {
+    vessel writes = bootstrap_flow_count(FIELD_WRITES);
+    vessel queries = bootstrap_flow_count(FIELD_QUERIES);
+    if writes == 0 || queries == 0 {
+        return;
+    }
+    for _ in 0..bootstrap_flow_count(BORROW_NODES) {
+        append(FIELD_ALIAS_MARKS, 0);
+        append(FIELD_INDEX, -1);
+    }
+    for _ in 0..(bootstrap_flow_count(BLOCKS) / 4) {
+        append(FIELD_BLOCK_MARKS, 0);
+    }
+    for write in 0..(writes / 6) {
+        vessel offset = write * 6;
+        walk_field_aliases(bootstrap_flow_get(FIELD_WRITES, offset), offset, offset + 1, true);
+    }
+    for read in 0..(queries / 6) {
+        vessel offset = read * 6;
+        if bootstrap_flow_get(FIELD_QUERIES, offset + 1) == 0 {
+            vessel node = bootstrap_flow_count(BORROW_NODES);
+            append(BORROW_NODES, -1);
+            put(FIELD_QUERIES, offset + 1, node);
+            append(BORROW_RETURNS, node);
+            append(BORROW_RETURNS, bootstrap_flow_get(FIELD_QUERIES, offset + 5));
+        }
+        walk_field_aliases(bootstrap_flow_get(FIELD_QUERIES, offset), offset, writes + offset + 1, false);
+    }
+}
+
+rite visit_borrow(node: int, line: int, depth: &mut int, summarize: bool) {
     if node == 0 {
         panic("MIR line {}: return value borrows a local in the current frame", line);
     }
     if node < 0 {
-        bootstrap_borrow_add_origin(-1 - node);
+        if summarize {
+            bootstrap_borrow_add_origin(-1 - node);
+        }
         return;
     }
     vessel edge = bootstrap_flow_get(BORROW_NODES, node);
@@ -604,8 +750,8 @@ rite visit_borrow(node: int, line: int, depth: &mut int) {
     }
 }
 
-rite verify_borrow_origins(parameters: int) {
-    if bootstrap_flow_count(BORROW_RETURNS) == 0 && bootstrap_flow_count(RECORD_WRITES) == 0 {
+rite verify_borrow_origins(parameters: int, summarize: bool) {
+    if bootstrap_flow_count(BORROW_RETURNS) == 0 && bootstrap_flow_count(RECORD_WRITES) == 0 && bootstrap_flow_count(FIELD_QUERIES) == 0 {
         return;
     }
     if bootstrap_flow_count(BORROW_HEADS) != 0 {
@@ -620,23 +766,24 @@ rite verify_borrow_origins(parameters: int) {
         }
     }
     verify_record_writes();
+    connect_record_fields();
     for index in 0..(bootstrap_flow_count(BORROW_RETURNS) / 2) {
         vessel mut depth = 0;
         vessel line = bootstrap_flow_get(BORROW_RETURNS, index * 2 + 1);
-        visit_borrow(bootstrap_flow_get(BORROW_RETURNS, index * 2), line, &mut depth);
+        visit_borrow(bootstrap_flow_get(BORROW_RETURNS, index * 2), line, &mut depth, summarize);
         while depth > 0 {
             vessel edge = bootstrap_flow_get(STACK, depth - 1);
             if edge < 0 {
                 depth = depth - 1;
             } else {
                 put(STACK, depth - 1, bootstrap_flow_get(BORROW_EDGES, edge + 1));
-                visit_borrow(bootstrap_flow_get(BORROW_EDGES, edge), line, &mut depth);
+                visit_borrow(bootstrap_flow_get(BORROW_EDGES, edge), line, &mut depth, summarize);
             }
         }
     }
 }
 
-expose rite verify_flow(line: int, parameters: int) {
+expose rite verify_flow(line: int, parameters: int, summarize_borrows: bool) {
     build_predecessors();
     postorder(line);
     dominators();
@@ -655,5 +802,5 @@ expose rite verify_flow(line: int, parameters: int) {
         }
         entry = entry + 3;
     }
-    verify_borrow_origins(parameters);
+    verify_borrow_origins(parameters, summarize_borrows);
 }

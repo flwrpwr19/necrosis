@@ -105,6 +105,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_frame_borrow_returns(root, &reader, &sample);
     verify_borrow_calls(root, &reader, &sample);
     verify_record_reference_writes(root, &reader, &sample);
+    verify_record_field_borrows(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -383,6 +384,86 @@ end
             (writes.replace("record_set %4", "record_set %1"), foreign),
             (looped.replace("store 2 %3", "store 2 %1"), foreign),
             (returned, foreign),
+        ],
+    );
+}
+
+fn verify_record_field_borrows(root: &Path, reader: &Path, sample: &Path) {
+    let projected = "mir 1
+rite 0 3 mut_int_ref 0:0:1
+name project
+locals mut_int_ref int int local_record
+temps mut_int_ref mut_int_ref local_record local_record int mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 borrow_local 1 1
+  at 0:0:1 call 2 record_new 2
+  at 0:0:1 store 3 %2
+  at 0:0:1 load 3 3
+  at 0:0:1 load 4 2
+  at 0:0:1 call _ record_set %2 0 %0
+  at 0:0:1 call _ record_set %3 1 %1
+  at 0:0:1 call 5 record_get %2 0
+  return %5
+end
+";
+    let later = projected.replace(
+        "  at 0:0:1 call _ record_set %3 1 %1\n  at 0:0:1 call 5 record_get %2 0",
+        "  at 0:0:1 call 5 record_get %2 0\n  at 0:0:1 call _ record_set %3 0 %1",
+    );
+    let looped = later
+        .replace(
+            "  at 0:0:1 call 5 record_get %2 0",
+            "  jump 1\nblock\n  at 0:0:1 call 5 record_get %2 0",
+        )
+        .replace("  return %5", "  branch false 1 2\nblock\n  return %5");
+    let branching = projected.replace(
+        "  at 0:0:1 call _ record_set %3 1 %1",
+        "  branch true 1 2\nblock\n  at 0:0:1 call _ record_set %3 0 %1\n  jump 2\nblock",
+    );
+    let returns_record = projected
+        .replace("rite 0 3 mut_int_ref", "rite 0 3 local_record")
+        .replace("return %5", "return %2");
+    let distinct = projected
+        .replace("at 0:0:1 load 3 3", "at 0:0:1 call 3 record_new 2")
+        .replace("record_set %3 1 %1", "record_set %3 0 %1");
+    let safe_record = returns_record.replace("record_set %3 1 %1", "record_set %3 1 %0");
+    let caller = "mir 1
+rite 9 1 mut_int_ref 0:0:1
+name caller
+locals int
+temps mut_int_ref mut_int_ref
+block
+  at 0:0:1 borrow_local 0 0
+  at 0:0:1 call 1 @0 %0 0 0
+  return %1
+end
+";
+    let forwarded = format!("{caller}{}", projected.strip_prefix("mir 1\n").unwrap());
+    let escape = "return value borrows a local in the current frame";
+    for valid in [projected, &later, &distinct, &safe_record] {
+        agree(root, reader, sample, valid);
+    }
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                projected.replace("record_get %2 0", "record_get %2 1"),
+                escape,
+            ),
+            (
+                projected.replace("record_get %2 0", "record_get %2 %4"),
+                escape,
+            ),
+            (
+                projected.replace("record_set %3 1", "record_set %3 %4"),
+                escape,
+            ),
+            (looped, escape),
+            (branching, escape),
+            (returns_record, escape),
+            (forwarded, escape),
         ],
     );
 }

@@ -487,8 +487,11 @@ int64_t bootstrap_check_intrinsic(int64_t form, int64_t field_index, int64_t res
     return 0;
 }
 
-int64_t bootstrap_is_record_set(int64_t index) {
-    return strcmp(field(index), "record_set") == 0;
+int64_t bootstrap_record_op(int64_t index) {
+    const char *word = field(index);
+    if (strcmp(word, "record_set") == 0) return 1;
+    if (strcmp(word, "record_get") == 0) return 2;
+    return 0;
 }
 
 static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
@@ -652,7 +655,8 @@ static bool borrow_replaying;
 int64_t bootstrap_borrow_index(void) {
     size_t origin_bytes = 0;
     for (size_t i = 0; i < signature_count; ++i) {
-        if (!bootstrap_referent(signature_tags[signatures[i].offset])) continue;
+        if (signature_tags[signatures[i].offset] != LOCAL_RECORD &&
+            !bootstrap_referent(signature_tags[signatures[i].offset])) continue;
         ++borrow_count;
         origin_bytes += ((uint64_t)signatures[i].parameters + 7) / 8;
     }
@@ -666,7 +670,8 @@ int64_t bootstrap_borrow_index(void) {
     size_t index = 0, origin_offset = 0;
     for (size_t i = 0; i < signature_count; ++i) {
         const struct signature *signature = &signatures[i];
-        if (!bootstrap_referent(signature_tags[signature->offset])) continue;
+        if (signature_tags[signature->offset] != LOCAL_RECORD &&
+            !bootstrap_referent(signature_tags[signature->offset])) continue;
         struct borrow_rite *rite = &borrow_rites[index++];
         rite->symbol = signature->symbol;
         rite->parameters = signature->parameters;
@@ -767,7 +772,7 @@ void bootstrap_close_input(void) {
 }
 
 /* Reusable integer storage. Graph and dominance rules live in flow.nc. */
-enum { FLOW_BUFFERS = 19 };
+enum { FLOW_BUFFERS = 25 };
 static struct {
     int64_t *items;
     size_t count;
