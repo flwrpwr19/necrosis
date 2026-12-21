@@ -106,6 +106,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_borrow_calls(root, &reader, &sample);
     verify_record_reference_writes(root, &reader, &sample);
     verify_record_field_borrows(root, &reader, &sample);
+    verify_record_borrow_calls(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -464,6 +465,104 @@ end
             (branching, escape),
             (returns_record, escape),
             (forwarded, escape),
+        ],
+    );
+}
+
+fn verify_record_borrow_calls(root: &Path, reader: &Path, sample: &Path) {
+    let caller = "mir 1
+rite 0 2 mut_int_ref 0:0:1
+name caller
+locals mut_int_ref int
+temps mut_int_ref mut_int_ref local_record local_record local_record mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 borrow_local 1 1
+  at 0:0:1 call 2 @1 %0
+  at 0:0:1 call 3 @2 %2
+  at 0:0:1 call 4 @2 %3
+  at 0:0:1 call 5 @3 %4
+  return %5
+end
+";
+    let make = "rite 1 1 local_record 0:0:1
+name make
+locals mut_int_ref
+temps mut_int_ref local_record
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 call 1 record_new 1
+  at 0:0:1 call _ record_set %1 0 %0
+  return %1
+end
+";
+    let relay = "rite 2 1 local_record 0:0:1
+name relay
+locals local_record
+temps local_record
+block
+  at 0:0:1 load 0 0
+  return %0
+end
+";
+    let recursive = relay
+        .replace("temps local_record", "temps local_record local_record")
+        .replace(
+            "  return %0",
+            "  branch true 1 2\nblock\n  return %0\nblock\n  at 0:0:1 call 1 @2 %0\n  return %1",
+        );
+    let project = "rite 3 1 mut_int_ref 0:0:1
+name project
+locals local_record
+temps local_record mut_int_ref
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 call 1 record_get %0 0
+  return %1
+end
+";
+    let forward = format!("{caller}{make}{relay}{project}");
+    let recursive_chain = format!("{caller}{make}{recursive}{project}");
+    let local = caller.replace(
+        "call 2 @1 %0",
+        "call 2 record_new 1\n  at 0:0:1 call _ record_set %2 0 %0",
+    );
+    let local_chain = format!("{local}{relay}{project}");
+    let delayed = local
+        .replace("  at 0:0:1 call _ record_set %2 0 %0\n", "")
+        .replace(
+            "  at 0:0:1 call 3 @2 %2",
+            "  at 0:0:1 call 3 @2 %2\n  at 0:0:1 call _ record_set %2 0 %1",
+        );
+    let delayed_chain = format!("{delayed}{relay}{project}");
+    for valid in [&forward, &local_chain, &delayed_chain, &recursive_chain] {
+        agree(root, reader, sample, valid);
+    }
+    let escape = "return value borrows a local in the current frame";
+    let foreign = "stack references can only initialize a record created in the current rite";
+    rejects(
+        reader,
+        sample,
+        [
+            (forward.replace("@1 %0", "@1 %1"), escape),
+            (recursive_chain.replace("@1 %0", "@1 %1"), escape),
+            (
+                local_chain.replace("record_set %2 0 %0", "record_set %2 0 %1"),
+                escape,
+            ),
+            (
+                forward
+                    .replace("call 5 @3 %4", "call 5 record_get %4 0")
+                    .replace("@1 %0", "@1 %1"),
+                escape,
+            ),
+            (
+                forward.replace(
+                    "  return %5",
+                    "  at 0:0:1 call _ record_set %4 0 %1\n  return %5",
+                ),
+                foreign,
+            ),
         ],
     );
 }

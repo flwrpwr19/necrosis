@@ -12,7 +12,7 @@ graft flow::record_allocation;
 graft flow::record_reference_write;
 graft flow::record_field_write;
 graft flow::record_field_read;
-graft flow::record_borrow_argument;
+graft flow::record_call_loan;
 graft flow::read_local;
 graft flow::initialize_local;
 graft flow::clear_local;
@@ -355,14 +355,15 @@ rite verify_call(line: int, check_borrows: bool) -> int {
     if result == LOCAL_RECORD {
         record_allocation(natural(3, -1, line), false);
     }
-    if check_borrows && result > STR && bootstrap_referent(result) != 0 {
+    if check_borrows && (result == LOCAL_RECORD || (result > STR && bootstrap_referent(result) != 0)) {
         if bootstrap_borrow_call(callee) == 0 {
             panic("MIR line {}: could not track borrowed call result", line);
         }
         vessel output = natural(3, -1, line);
         for index in 0..count {
             if bootstrap_borrow_argument(index) != 0 {
-                record_borrow_argument(output, reference_temp(index + 5, line));
+                vessel input = reference_temp(index + 5, line);
+                record_call_loan(output, input, result == LOCAL_RECORD, bootstrap_signature_tag(index + 1) == LOCAL_RECORD, line);
             }
         }
     }
@@ -619,8 +620,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     }
     vessel temporaries = load_slots(TEMPS_TABLE, *cursor);
     vessel mut remaining = temporaries;
-    vessel summarize_borrows = result > STR && bootstrap_referent(result) != 0;
-    vessel check_borrows = result == LOCAL_RECORD || summarize_borrows;
+    vessel check_borrows = result == LOCAL_RECORD || (result > STR && bootstrap_referent(result) != 0);
     reset_flow(remaining);
     vessel mut blocks = 0;
     vessel mut largest = 0;
@@ -658,7 +658,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
     if remaining != 0 {
         panic("MIR line {}: temporary has no definition", *cursor);
     }
-    verify_flow(*cursor, parameters, summarize_borrows);
+    verify_flow(*cursor, parameters);
     return blocks;
 }
 

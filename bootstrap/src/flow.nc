@@ -596,6 +596,8 @@ fossil FIELD_ALIAS_MARKS: int = 21;
 fossil FIELD_BLOCK_MARKS: int = 22;
 fossil FIELD_INDEX: int = 23;
 fossil FIELD_LINKS: int = 24;
+fossil RECORD_LOANS: int = 25;
+fossil RECORD_TRANSFERS: int = 26;
 
 expose rite record_field_write(receiver: int, source: int, index: int, dynamic: int, line: int) {
     ensure_borrow_node(source + 1);
@@ -607,15 +609,54 @@ expose rite record_field_write(receiver: int, source: int, index: int, dynamic: 
     append(FIELD_WRITES, line);
 }
 
-expose rite record_field_read(receiver: int, result: int, index: int, dynamic: int, line: int) {
-    ensure_borrow_node(receiver + 1);
-    ensure_borrow_node(result + 1);
-    append(FIELD_QUERIES, receiver + 1);
-    append(FIELD_QUERIES, result + 1);
+// Query destinations are positive for reference temporaries, zero for
+// returns, and negative for the separate loan sets of opaque records.
+rite field_query(receiver: int, destination: int, index: int, dynamic: int, line: int) {
+    ensure_borrow_node(receiver);
+    append(FIELD_QUERIES, receiver);
+    append(FIELD_QUERIES, destination);
     append(FIELD_QUERIES, index);
     append(FIELD_QUERIES, dynamic);
     append(FIELD_QUERIES, current_block());
     append(FIELD_QUERIES, line);
+}
+
+expose rite record_field_read(receiver: int, result: int, index: int, dynamic: int, line: int) {
+    ensure_borrow_node(result + 1);
+    field_query(receiver + 1, result + 1, index, dynamic, line);
+}
+
+expose rite record_call_loan(output: int, input: int, record_result: bool, record_input: bool, line: int) {
+    if !record_result && !record_input {
+        record_borrow_argument(output, input);
+        return;
+    }
+    ensure_borrow_node(output + 1);
+    if record_input {
+        vessel mut destination = output + 1;
+        if record_result {
+            destination = -destination;
+        }
+        field_query(input + 1, destination, 0, 1, line);
+    } else {
+        ensure_borrow_node(input + 1);
+        append(RECORD_TRANSFERS, output + 1);
+        append(RECORD_TRANSFERS, input + 1);
+    }
+}
+
+rite loan_node(record: int) -> int {
+    while bootstrap_flow_count(RECORD_LOANS) <= record {
+        append(RECORD_LOANS, -1);
+    }
+    vessel existing = bootstrap_flow_get(RECORD_LOANS, record);
+    if existing >= 0 {
+        return existing;
+    }
+    vessel node = bootstrap_flow_count(BORROW_NODES);
+    append(BORROW_NODES, -1);
+    put(RECORD_LOANS, record, node);
+    return node;
 }
 
 rite mark_field_alias(node: int, stamp: int, depth: &mut int) {
@@ -696,6 +737,17 @@ rite walk_field_aliases(root: int, offset: int, stamp: int, indexing: bool) {
                 } else {
                     connect_field_writes(node, offset, &mut reached);
                 }
+            } else if !indexing && source == FOREIGN_RECORD {
+                if node < bootstrap_flow_count(RECORD_LOANS) {
+                    vessel loan = bootstrap_flow_get(RECORD_LOANS, node);
+                    if loan >= 0 {
+                        borrow_dependency(bootstrap_flow_get(FIELD_QUERIES, offset + 1), loan);
+                    }
+                }
+            } else if !indexing && source < 0 {
+                // MIR summaries conservatively treat a projected parameter
+                // as carrying all the loans supplied by the caller.
+                borrow_dependency(bootstrap_flow_get(FIELD_QUERIES, offset + 1), source);
             }
             edge = bootstrap_flow_get(BORROW_EDGES, edge + 1);
         }
@@ -705,8 +757,26 @@ rite walk_field_aliases(root: int, offset: int, stamp: int, indexing: bool) {
 rite connect_record_fields() {
     vessel writes = bootstrap_flow_count(FIELD_WRITES);
     vessel queries = bootstrap_flow_count(FIELD_QUERIES);
-    if writes == 0 || queries == 0 {
+    if queries == 0 {
         return;
+    }
+    for transfer in 0..(bootstrap_flow_count(RECORD_TRANSFERS) / 2) {
+        vessel target = bootstrap_flow_get(RECORD_TRANSFERS, transfer * 2);
+        vessel source = bootstrap_flow_get(RECORD_TRANSFERS, transfer * 2 + 1);
+        borrow_dependency(loan_node(target), source);
+    }
+    for read in 0..(queries / 6) {
+        vessel offset = read * 6;
+        vessel destination = bootstrap_flow_get(FIELD_QUERIES, offset + 1);
+        if destination < 0 {
+            put(FIELD_QUERIES, offset + 1, loan_node(-destination));
+        } else if destination == 0 {
+            vessel node = bootstrap_flow_count(BORROW_NODES);
+            append(BORROW_NODES, -1);
+            put(FIELD_QUERIES, offset + 1, node);
+            append(BORROW_RETURNS, node);
+            append(BORROW_RETURNS, bootstrap_flow_get(FIELD_QUERIES, offset + 5));
+        }
     }
     for _ in 0..bootstrap_flow_count(BORROW_NODES) {
         append(FIELD_ALIAS_MARKS, 0);
@@ -721,25 +791,16 @@ rite connect_record_fields() {
     }
     for read in 0..(queries / 6) {
         vessel offset = read * 6;
-        if bootstrap_flow_get(FIELD_QUERIES, offset + 1) == 0 {
-            vessel node = bootstrap_flow_count(BORROW_NODES);
-            append(BORROW_NODES, -1);
-            put(FIELD_QUERIES, offset + 1, node);
-            append(BORROW_RETURNS, node);
-            append(BORROW_RETURNS, bootstrap_flow_get(FIELD_QUERIES, offset + 5));
-        }
         walk_field_aliases(bootstrap_flow_get(FIELD_QUERIES, offset), offset, writes + offset + 1, false);
     }
 }
 
-rite visit_borrow(node: int, line: int, depth: &mut int, summarize: bool) {
+rite visit_borrow(node: int, line: int, depth: &mut int) {
     if node == 0 {
         panic("MIR line {}: return value borrows a local in the current frame", line);
     }
     if node < 0 {
-        if summarize {
-            bootstrap_borrow_add_origin(-1 - node);
-        }
+        bootstrap_borrow_add_origin(-1 - node);
         return;
     }
     vessel edge = bootstrap_flow_get(BORROW_NODES, node);
@@ -750,7 +811,7 @@ rite visit_borrow(node: int, line: int, depth: &mut int, summarize: bool) {
     }
 }
 
-rite verify_borrow_origins(parameters: int, summarize: bool) {
+rite verify_borrow_origins(parameters: int) {
     if bootstrap_flow_count(BORROW_RETURNS) == 0 && bootstrap_flow_count(RECORD_WRITES) == 0 && bootstrap_flow_count(FIELD_QUERIES) == 0 {
         return;
     }
@@ -770,20 +831,20 @@ rite verify_borrow_origins(parameters: int, summarize: bool) {
     for index in 0..(bootstrap_flow_count(BORROW_RETURNS) / 2) {
         vessel mut depth = 0;
         vessel line = bootstrap_flow_get(BORROW_RETURNS, index * 2 + 1);
-        visit_borrow(bootstrap_flow_get(BORROW_RETURNS, index * 2), line, &mut depth, summarize);
+        visit_borrow(bootstrap_flow_get(BORROW_RETURNS, index * 2), line, &mut depth);
         while depth > 0 {
             vessel edge = bootstrap_flow_get(STACK, depth - 1);
             if edge < 0 {
                 depth = depth - 1;
             } else {
                 put(STACK, depth - 1, bootstrap_flow_get(BORROW_EDGES, edge + 1));
-                visit_borrow(bootstrap_flow_get(BORROW_EDGES, edge), line, &mut depth, summarize);
+                visit_borrow(bootstrap_flow_get(BORROW_EDGES, edge), line, &mut depth);
             }
         }
     }
 }
 
-expose rite verify_flow(line: int, parameters: int, summarize_borrows: bool) {
+expose rite verify_flow(line: int, parameters: int) {
     build_predecessors();
     postorder(line);
     dominators();
@@ -802,5 +863,5 @@ expose rite verify_flow(line: int, parameters: int, summarize_borrows: bool) {
         }
         entry = entry + 3;
     }
-    verify_borrow_origins(parameters, summarize_borrows);
+    verify_borrow_origins(parameters);
 }

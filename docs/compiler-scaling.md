@@ -35,8 +35,8 @@ block and 5,000 owned temporary lifetimes.
 Reference returns use a rite-local dependency graph. Loads trace back to
 reaching stores, with one shared entry node per visited block and reference
 local. Definite initialization is checked first. Graph nodes are allocated
-on demand in rites that return a mutable reference. Each such rite retains
-a bitset of possible returned parameters. New bits queue only direct callers
+on demand in rites that return a mutable reference or a local record. Each
+such rite retains a bitset of possible returned parameters. New bits queue only direct callers
 for replay from their recorded source offsets. The worklist converges for
 recursive calls because bits only accumulate. At most one rite body graph
 is live. Record writes reuse the reaching-store graph to check allocation
@@ -48,5 +48,8 @@ index reference writes by allocation site and follow matching writes that
 can reach the projection. Dynamic indices match any field. The verifier
 reuses block marks and traverses predecessors at most once per projection
 that needs them. Memory for field data grows with the indexed writes and
-the dependencies they produce. Borrow summaries for records passed into
-or returned from calls remain in the Rust verifier.
+the dependencies they produce. A record argument is queried at the call
+site for all its loans. A returned record keeps its loans in a separate
+graph node so it remains a foreign allocation for reference-write checks.
+The summaries retain parameter origins at the same granularity as the
+Rust verifier.

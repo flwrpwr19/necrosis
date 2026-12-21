@@ -334,9 +334,8 @@ across control-flow paths, including uses of moved or dropped temporary
 owners. It validates intrinsic and owned-operation signatures and tracks
 frame borrows through local slots and direct calls to reference returns.
 It verifies allocation origins before writing references into record fields
-and follows those writes to projections and returns. Borrow propagation
-through records passed into or returned from calls and native emission
-still use Rust. The [scaling design](docs/compiler-scaling.md)
+and follows those writes to projections and returns, including through
+record arguments and results. Native emission still uses Rust. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.

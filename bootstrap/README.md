@@ -32,8 +32,9 @@ across branches and loops. Direct calls use return-origin summaries, including
 for recursive calls. The reader checks that every possible record receiving
 a stack reference was allocated in the current rite. It follows field writes
 to reference projections and local-record returns, including dynamic indices,
-branches, and loops. Projected references feed the direct-call summaries.
-Rust still tracks borrows when the record itself crosses a call boundary.
+branches, and loops. Direct-call summaries carry borrows through reference
+and record parameters and results. A record returned by another rite keeps
+its loans and is still treated as a foreign allocation for reference writes.
 
 Differential tests exercise generated MIR, including the reader's own
 output, and check that both verifiers reject malformed fixtures in the

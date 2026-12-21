@@ -772,7 +772,7 @@ void bootstrap_close_input(void) {
 }
 
 /* Reusable integer storage. Graph and dominance rules live in flow.nc. */
-enum { FLOW_BUFFERS = 25 };
+enum { FLOW_BUFFERS = 27 };
 static struct {
     int64_t *items;
     size_t count;
