@@ -487,6 +487,10 @@ int64_t bootstrap_check_intrinsic(int64_t form, int64_t field_index, int64_t res
     return 0;
 }
 
+int64_t bootstrap_is_record_set(int64_t index) {
+    return strcmp(field(index), "record_set") == 0;
+}
+
 static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
     size_t digits = 0;
     uint32_t value = 0;
@@ -763,7 +767,7 @@ void bootstrap_close_input(void) {
 }
 
 /* Reusable integer storage. Graph and dominance rules live in flow.nc. */
-enum { FLOW_BUFFERS = 16 };
+enum { FLOW_BUFFERS = 19 };
 static struct {
     int64_t *items;
     size_t count;

@@ -39,4 +39,9 @@ on demand in rites that return a mutable reference. Each such rite retains
 a bitset of possible returned parameters. New bits queue only direct callers
 for replay from their recorded source offsets. The worklist converges for
 recursive calls because bits only accumulate. At most one rite body graph
-is live. Record-field origins still need a self-hosted pass.
+is live. Record writes reuse the reaching-store graph to check allocation
+origins. Two flags propagate along reversed edges, one for current-rite
+allocations and one for foreign origins. A write requires at least one
+current-rite origin and zero foreign origins. The graph is traversed once
+per flag, so writes through related aliases share work. Tracking references
+after a field write still needs a self-hosted pass.

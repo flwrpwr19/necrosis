@@ -8,6 +8,8 @@ graft flow::verify_flow;
 graft flow::record_frame_borrow;
 graft flow::record_borrow_local;
 graft flow::record_borrow_return;
+graft flow::record_allocation;
+graft flow::record_reference_write;
 graft flow::record_borrow_argument;
 graft flow::read_local;
 graft flow::initialize_local;
@@ -45,6 +47,7 @@ extern "C" rite bootstrap_replay_input() -> int;
 extern "C" rite bootstrap_close_input();
 extern "C" rite bootstrap_add_signature(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_sort_signatures() -> int;
+extern "C" rite bootstrap_is_record_set(index: int) -> int;
 extern "C" rite bootstrap_check_intrinsic(form: int, name: int, result: int, first: int, second: int, third: int) -> int;
 extern "C" rite bootstrap_rite_callee(field: int) -> int;
 extern "C" rite bootstrap_select_signature(symbol: int) -> int;
@@ -92,6 +95,7 @@ fossil BOOL: int = 3;
 fossil FLOAT: int = 4;
 fossil CHAR: int = 5;
 fossil STR: int = 6;
+fossil LOCAL_RECORD: int = 8;
 fossil LOCALS_TABLE: int = 0;
 fossil TEMPS_TABLE: int = 1;
 fossil DEFINED: int = 32768;
@@ -289,6 +293,13 @@ rite verify_intrinsic(line: int) -> int {
     if bootstrap_check_intrinsic(INTRINSIC_CALL, 4, result, first, second, third) == 0 {
         panic("MIR line {}: invalid intrinsic signature", line);
     }
+    // Of the intrinsics, only record_new can produce a local_record.
+    if result == LOCAL_RECORD {
+        record_allocation(natural(3, -1, line), true);
+    }
+    if first == LOCAL_RECORD && third > STR && bootstrap_referent(third) != 0 && bootstrap_is_record_set(4) != 0 {
+        record_reference_write(reference_temp(5, line), line);
+    }
     return result;
 }
 
@@ -317,6 +328,9 @@ rite verify_call(line: int, check_borrows: bool) -> int {
     vessel result = bootstrap_signature_tag(0);
     if (bootstrap_keyword(3) == UNDERSCORE) != (result == VOID) {
         panic("MIR line {}: call result does not match rite signature", line);
+    }
+    if result == LOCAL_RECORD {
+        record_allocation(natural(3, -1, line), false);
     }
     if check_borrows && result > STR && bootstrap_referent(result) != 0 {
         if bootstrap_borrow_call(callee) == 0 {
@@ -402,7 +416,7 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
             consume_operand(4, line, false);
         }
-        if check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0 {
+        if type_tag == LOCAL_RECORD || (check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0) {
             record_borrow_local(index, reference_temp(4, line), true);
         }
         initialize_local(index);
@@ -419,7 +433,7 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
             panic("MIR line {}: owned locals require take_owned or read_owned", line);
         }
         define(type_tag, line, &mut *remaining);
-        if check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0 {
+        if type_tag == LOCAL_RECORD || (check_borrows && type_tag > STR && bootstrap_referent(type_tag) != 0) {
             record_borrow_local(index, natural(3, -1, line), false);
         }
         return;

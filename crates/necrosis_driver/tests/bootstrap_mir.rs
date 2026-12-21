@@ -104,6 +104,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_intrinsics(root, &reader, &sample);
     verify_frame_borrow_returns(root, &reader, &sample);
     verify_borrow_calls(root, &reader, &sample);
+    verify_record_reference_writes(root, &reader, &sample);
     verify_tissues(root, &reader, &sample);
     verify_references_and_owners(root, &reader, &sample);
     verify_externs(root, &reader, &sample);
@@ -331,6 +332,58 @@ end
     assert!(
         stderr.contains("MIR line 10: return value borrows a local"),
         "{stderr}"
+    );
+}
+
+fn verify_record_reference_writes(root: &Path, reader: &Path, sample: &Path) {
+    let writes = "mir 1
+rite 0 2 void 0:0:1
+name write_refs
+locals local_record int local_record
+temps mut_int_ref local_record local_record local_record local_record
+block
+  at 0:0:1 borrow_local 0 1
+  at 0:0:1 load 1 0
+  branch true 1 2
+block
+  at 0:0:1 call 2 record_new 1
+  at 0:0:1 store 2 %1
+  at 0:0:1 store 2 %2
+  jump 3
+block
+  at 0:0:1 call 3 record_new 1
+  at 0:0:1 store 2 %3
+  jump 3
+block
+  at 0:0:1 load 4 2
+  at 0:0:1 call _ record_set %4 0 %0
+  return
+end
+";
+    let alloc = "rite 1 0 local_record 0:0:1
+name allocate
+locals
+temps local_record
+block
+  at 0:0:1 call 0 record_new 1
+  return %0
+end
+";
+    let looped = writes.replace("  return\nend", "  branch false 2 4\nblock\n  return\nend");
+    for valid in [writes, &looped] {
+        agree(root, reader, sample, valid);
+    }
+    let foreign = "stack references can only initialize a record created in the current rite";
+    let returned = writes.replace("call 3 record_new 1", "call 3 @1") + alloc;
+    rejects(
+        reader,
+        sample,
+        [
+            (writes.replace("  at 0:0:1 store 2 %2\n", ""), foreign),
+            (writes.replace("record_set %4", "record_set %1"), foreign),
+            (looped.replace("store 2 %3", "store 2 %1"), foreign),
+            (returned, foreign),
+        ],
     );
 }
 

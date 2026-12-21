@@ -502,6 +502,92 @@ rite connect_borrow_local(head: int, local: int, parameters: int) {
     }
 }
 
+// Record origins share the local reaching-store graph with reference returns.
+// These sentinels are outside the source range for parameter indices.
+fossil FRESH_RECORD: int = -4294967297;
+fossil FOREIGN_RECORD: int = -4294967298;
+fossil RECORD_WRITES: int = 16;
+fossil RECORD_FLAGS: int = 17;
+fossil RECORD_REVERSE: int = 18;
+fossil CURRENT_ORIGIN: int = 1;
+fossil FOREIGN_ORIGIN: int = 2;
+
+expose rite record_allocation(temp: int, current_frame: bool) {
+    ensure_borrow_node(temp + 1);
+    if current_frame {
+        borrow_dependency(temp + 1, FRESH_RECORD);
+    } else {
+        borrow_dependency(temp + 1, FOREIGN_RECORD);
+    }
+}
+
+expose rite record_reference_write(temp: int, line: int) {
+    ensure_borrow_node(temp + 1);
+    append(RECORD_WRITES, temp + 1);
+    append(RECORD_WRITES, line);
+}
+
+rite mark_record_origin(node: int, flag: int, depth: &mut int) {
+    vessel offset = node * 2;
+    vessel origin = bootstrap_flow_get(RECORD_FLAGS, offset);
+    if origin / flag % 2 == 0 {
+        put(RECORD_FLAGS, offset, origin + flag);
+        put(STACK, *depth, node * 2 + flag - 1);
+        *depth = *depth + 1;
+    }
+}
+
+rite verify_record_writes() {
+    vessel writes = bootstrap_flow_count(RECORD_WRITES);
+    if writes == 0 {
+        return;
+    }
+    vessel nodes = bootstrap_flow_count(BORROW_NODES);
+    for _ in 0..nodes {
+        append(RECORD_FLAGS, 0);
+        append(RECORD_FLAGS, -1);
+    }
+    vessel mut depth = 0;
+    // Propagate each of the two origin flags once per node. Reversing the
+    // dependency edges lets many writes through related aliases share work.
+    for node in 1..nodes {
+        vessel mut edge = bootstrap_flow_get(BORROW_NODES, node);
+        while edge >= 0 {
+            vessel source = bootstrap_flow_get(BORROW_EDGES, edge);
+            if source > 0 {
+                vessel reverse = bootstrap_flow_count(RECORD_REVERSE);
+                append(RECORD_REVERSE, node);
+                append(RECORD_REVERSE, bootstrap_flow_get(RECORD_FLAGS, source * 2 + 1));
+                put(RECORD_FLAGS, source * 2 + 1, reverse);
+            } else {
+                vessel mut flag = FOREIGN_ORIGIN;
+                if source == FRESH_RECORD {
+                    flag = CURRENT_ORIGIN;
+                }
+                mark_record_origin(node, flag, &mut depth);
+            }
+            edge = bootstrap_flow_get(BORROW_EDGES, edge + 1);
+        }
+    }
+    while depth > 0 {
+        depth = depth - 1;
+        vessel item = bootstrap_flow_get(STACK, depth);
+        vessel flag = item % 2 + 1;
+        vessel mut edge = bootstrap_flow_get(RECORD_FLAGS, item / 2 * 2 + 1);
+        while edge >= 0 {
+            mark_record_origin(bootstrap_flow_get(RECORD_REVERSE, edge), flag, &mut depth);
+            edge = bootstrap_flow_get(RECORD_REVERSE, edge + 1);
+        }
+    }
+    for index in 0..(writes / 2) {
+        vessel node = bootstrap_flow_get(RECORD_WRITES, index * 2);
+        if bootstrap_flow_get(RECORD_FLAGS, node * 2) != CURRENT_ORIGIN {
+            vessel line = bootstrap_flow_get(RECORD_WRITES, index * 2 + 1);
+            panic("MIR line {}: stack references can only initialize a record created in the current rite", line);
+        }
+    }
+}
+
 rite visit_borrow(node: int, line: int, depth: &mut int) {
     if node == 0 {
         panic("MIR line {}: return value borrows a local in the current frame", line);
@@ -518,8 +604,8 @@ rite visit_borrow(node: int, line: int, depth: &mut int) {
     }
 }
 
-rite verify_borrow_returns(parameters: int) {
-    if bootstrap_flow_count(BORROW_RETURNS) == 0 {
+rite verify_borrow_origins(parameters: int) {
+    if bootstrap_flow_count(BORROW_RETURNS) == 0 && bootstrap_flow_count(RECORD_WRITES) == 0 {
         return;
     }
     if bootstrap_flow_count(BORROW_HEADS) != 0 {
@@ -533,6 +619,7 @@ rite verify_borrow_returns(parameters: int) {
             }
         }
     }
+    verify_record_writes();
     for index in 0..(bootstrap_flow_count(BORROW_RETURNS) / 2) {
         vessel mut depth = 0;
         vessel line = bootstrap_flow_get(BORROW_RETURNS, index * 2 + 1);
@@ -568,5 +655,5 @@ expose rite verify_flow(line: int, parameters: int) {
         }
         entry = entry + 3;
     }
-    verify_borrow_returns(parameters);
+    verify_borrow_origins(parameters);
 }
