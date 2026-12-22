@@ -28,6 +28,8 @@ extern "C" rite bootstrap_borrow_next() -> int;
 
 extern "C" rite bootstrap_switch_keys(type_tag: int) -> int;
 extern "C" rite bootstrap_string_valid() -> int;
+extern "C" rite bootstrap_emit_mir_requested() -> int;
+extern "C" rite bootstrap_emit_verified_mir() -> int;
 extern "C" rite bootstrap_emit_requested() -> int;
 extern "C" rite bootstrap_emit_begin() -> int;
 extern "C" rite bootstrap_capture_import_name() -> int;
@@ -851,6 +853,16 @@ rite main() {
     }
     settle_borrows();
     bootstrap_flow_close();
+    if bootstrap_emit_requested() != 0 && bootstrap_emit_mir_requested() != 0 {
+        panic("choose one of C or MIR output");
+    }
+    if bootstrap_emit_mir_requested() != 0 {
+        if bootstrap_emit_verified_mir() == 0 {
+            panic("MIR output: could not write stream");
+        }
+        bootstrap_close_input();
+        return;
+    }
     if bootstrap_emit_requested() != 0 {
         emit_c();
         bootstrap_close_input();

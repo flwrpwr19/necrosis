@@ -341,8 +341,10 @@ values to C11. The MIR
 handoff preserves C export metadata and the emitter generates both import
 and export wrappers. Two successive C-built bootstrap executables reproduce
 the seed's emitted C byte for byte from the same MIR and verify a separate
-fixture. Rust still builds the initial seed and translates Necrosis source
-to MIR. The [scaling design](docs/compiler-scaling.md) sets the boundaries
+fixture. A C seed front end now translates a single-file scalar source
+subset into verified MIR and native code, including when run by the
+second-generation compiler. Rust still builds the initial seed and
+translates the compiler's full source into MIR. The [scaling design](docs/compiler-scaling.md) sets the boundaries
 and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.

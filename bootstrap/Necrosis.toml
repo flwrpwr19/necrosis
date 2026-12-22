@@ -3,4 +3,4 @@ name = "mir-reader"
 version = "0.1.0"
 
 [native]
-sources = ["src/stream.c"]
+sources = ["src/stream.c", "src/source.c"]

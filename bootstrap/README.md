@@ -67,6 +67,35 @@ objects needed by the program. The emitter stages C output until lowering
 succeeds. The regular `necrosis build` and `necrosis run` commands use
 the existing backend.
 
+### Compile source with the C seed front end
+
+The seed accepts a single source file with integer, Boolean, and string
+expressions, local variables, direct calls and recursion, explicit returns,
+branches, while loops, and half-open integer ranges. It supports
+short-circuit Boolean expressions, nested comments, loop control, string
+concatenation, scalar output, and integer or void C imports and exports.
+
+```sh
+target/debug/necrosis build --release bootstrap
+NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1 \
+  bootstrap/target/release/mir-reader \
+  < crates/necrosis_syntax/tests/cases/positive/fib.nc > /tmp/necrosis-source-fib.c
+clang -std=c11 -O2 /tmp/necrosis-source-fib.c -lm -o /tmp/necrosis-source-fib
+/tmp/necrosis-source-fib
+```
+
+Set `NECROSIS_BOOTSTRAP_EMIT_MIR=1` in place of C output to inspect the
+verified MIR. The seed indexes rite signatures before lowering bodies and
+uses one scratch file for instruction emission and branch patching.
+Seekable source files replay in place, and pipes use a temporary file.
+The test suite compiles Fibonacci from source with both the initial and
+the second-generation bootstrap executables and compares the emitted C.
+
+The full front end still supplies modules, generic types, aggregates,
+reference and ownership checking, and the rest of the language. On macOS
+ARM64 the seed parsed, verified, and emitted 25,001 rites in 476 ms median
+at 6.47 MiB peak RSS over five runs. That measurement ends at C output.
+
 ### Rebuild the bootstrap executable from MIR
 
 ```sh
@@ -74,6 +103,7 @@ target/debug/necrosis mir bootstrap > /tmp/necrosis-bootstrap.mir
 NECROSIS_BOOTSTRAP_EMIT_C=1 bootstrap/target/release/mir-reader \
   < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap.c
 clang -std=c11 -O2 /tmp/necrosis-bootstrap.c bootstrap/src/stream.c \
+  bootstrap/src/source.c \
   -lm -o /tmp/necrosis-bootstrap
 NECROSIS_BOOTSTRAP_EMIT_C=1 /tmp/necrosis-bootstrap \
   < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap-rebuilt.c
@@ -82,8 +112,8 @@ cmp /tmp/necrosis-bootstrap.c /tmp/necrosis-bootstrap-rebuilt.c
 
 The integration suite builds two generations from the emitted C, compares
 their generated C byte for byte, and verifies a separate MIR fixture with
-the second executable. Rust still generates the MIR from Necrosis source
-and builds the initial seed.
+the second executable. Rust still generates MIR for the bootstrap
+compiler's full source and builds the initial seed executable.
 
 On macOS ARM64, the C-built reader verified 100,000 rites in 321 ms median
 at 3.83 MiB peak RSS across five runs. The 100,000-block workload took

@@ -28,7 +28,18 @@ static FILE *spool;
 static off_t start;
 static int64_t line_offset, next_offset;
 
+FILE *bootstrap_lower_source(FILE *source);
+
+static bool enabled(const char *name) {
+    const char *value = getenv(name);
+    return value && strcmp(value, "1") == 0;
+}
+
 int64_t bootstrap_prepare_input(void) {
+    if (enabled("NECROSIS_BOOTSTRAP_SOURCE")) {
+        input = spool = bootstrap_lower_source(stdin);
+        return spool != NULL;
+    }
     input = stdin;
     start = ftello(stdin);
     if (start >= 0) return 1;
@@ -45,6 +56,23 @@ int64_t bootstrap_replay_input(void) {
     }
     next_offset = start;
     return fseeko(input, start, SEEK_SET) == 0;
+}
+
+int64_t bootstrap_emit_mir_requested(void) {
+    return enabled("NECROSIS_BOOTSTRAP_EMIT_MIR");
+}
+
+static bool copy_to_stdout(FILE *source) {
+    char buffer[8192];
+    size_t count;
+    while ((count = fread(buffer, 1, sizeof(buffer), source)) != 0) {
+        if (fwrite(buffer, 1, count, stdout) != count) return false;
+    }
+    return !ferror(source) && fflush(stdout) == 0;
+}
+
+int64_t bootstrap_emit_verified_mir(void) {
+    return bootstrap_replay_input() && copy_to_stdout(input);
 }
 
 static bool utf8(const unsigned char *input, size_t length, bool allow_nul) {
@@ -821,8 +849,7 @@ static int64_t entry_symbol = -1, entry_result, emit_return_type;
 static bool emit_has_owners;
 
 int64_t bootstrap_emit_requested(void) {
-    const char *value = getenv("NECROSIS_BOOTSTRAP_EMIT_C");
-    return value && strcmp(value, "1") == 0;
+    return enabled("NECROSIS_BOOTSTRAP_EMIT_C");
 }
 
 static bool scalar_c(int64_t tag) {
@@ -1888,12 +1915,7 @@ int64_t bootstrap_emit_finish(void) {
         fprintf(generated, "int main(void) { necrosis_bootstrap_rite_%" PRId64 "(); necrosis_bootstrap_check_owners(); return 0; }\n", entry_symbol);
     }
     if (fflush(generated) != 0 || fseeko(generated, 0, SEEK_SET) != 0) return 0;
-    char buffer[8192];
-    size_t count;
-    while ((count = fread(buffer, 1, sizeof(buffer), generated)) != 0) {
-        if (fwrite(buffer, 1, count, stdout) != count) return 0;
-    }
-    return !ferror(generated) && fflush(stdout) == 0;
+    return copy_to_stdout(generated);
 }
 
 void bootstrap_close_input(void) {

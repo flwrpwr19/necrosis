@@ -73,3 +73,8 @@ Owned slots clear on move, release displaced values, and clean up on return.
 Two successive C-built bootstrap executables reproduce the seed's emitted
 C from the same MIR. The seed and the MIR are built with the Rust toolchain.
 The source front end and whole-toolchain memory gate remain separate work.
+
+The C seed front end indexes function signatures before lowering one body
+at a time. It uses reusable token and slot storage and patches fixed-width
+branch targets in a rite-local spill file. It lowers a scalar source subset
+to the same verified MIR and native emitter used by the bootstrap path.

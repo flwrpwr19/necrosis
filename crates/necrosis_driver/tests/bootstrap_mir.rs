@@ -4,7 +4,7 @@ use std::{
     fmt::Write as _,
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -14,35 +14,7 @@ const DRIVER: &str = env!("CARGO_BIN_EXE_necrosis");
 fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();
-    let bootstrap = root.join("bootstrap");
-    fs::create_dir_all(bootstrap.join("src")).unwrap();
-    for (path, source) in [
-        (
-            "Necrosis.toml",
-            include_str!("../../../bootstrap/Necrosis.toml"),
-        ),
-        (
-            "src/main.nc",
-            include_str!("../../../bootstrap/src/main.nc"),
-        ),
-        (
-            "src/stream.c",
-            include_str!("../../../bootstrap/src/stream.c"),
-        ),
-        (
-            "src/flow.nc",
-            include_str!("../../../bootstrap/src/flow.nc"),
-        ),
-    ] {
-        fs::write(bootstrap.join(path), source).unwrap();
-    }
-    let built = Command::new(DRIVER)
-        .args(["build", "--release"])
-        .arg(&bootstrap)
-        .output()
-        .unwrap();
-    success(&built);
-    let reader = bootstrap.join("target/release/mir-reader");
+    let (bootstrap, reader) = build_bootstrap_reader(root);
 
     let cases = [
         (
@@ -113,6 +85,44 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_c_aggregate_emission(root, &reader);
     verify_c_owner_emission(root, &reader);
     verify_c_self_emission(root, &bootstrap, &reader, &self_mir);
+    verify_source_seed(root, &reader);
+}
+
+fn build_bootstrap_reader(root: &Path) -> (PathBuf, PathBuf) {
+    let bootstrap = root.join("bootstrap");
+    fs::create_dir_all(bootstrap.join("src")).unwrap();
+    for (path, source) in [
+        (
+            "Necrosis.toml",
+            include_str!("../../../bootstrap/Necrosis.toml"),
+        ),
+        (
+            "src/main.nc",
+            include_str!("../../../bootstrap/src/main.nc"),
+        ),
+        (
+            "src/stream.c",
+            include_str!("../../../bootstrap/src/stream.c"),
+        ),
+        (
+            "src/source.c",
+            include_str!("../../../bootstrap/src/source.c"),
+        ),
+        (
+            "src/flow.nc",
+            include_str!("../../../bootstrap/src/flow.nc"),
+        ),
+    ] {
+        fs::write(bootstrap.join(path), source).unwrap();
+    }
+    let built = Command::new(DRIVER)
+        .args(["build", "--release"])
+        .arg(&bootstrap)
+        .output()
+        .unwrap();
+    success(&built);
+    let reader = bootstrap.join("target/release/mir-reader");
+    (bootstrap, reader)
 }
 
 fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
@@ -364,6 +374,16 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
     fs::write(&generated, emitted.stdout).unwrap();
     compile_c(&[&generated, &bridge], &executable);
     let actual = Command::new(executable).output().unwrap();
+    let source_text = fs::read_to_string(&source).unwrap();
+    let seed = run_bootstrap(reader, &source_text, true, true, false);
+    success(&seed);
+    let seed_c = project.join("source-generated.c");
+    let seed_executable = project.join("source-generated");
+    fs::write(&seed_c, seed.stdout).unwrap();
+    compile_c(&[&seed_c, &project.join("bridge.c")], &seed_executable);
+    let seed_output = Command::new(seed_executable).output().unwrap();
+    success(&seed_output);
+    assert_eq!(seed_output.stdout, actual.stdout);
     let rust = Command::new(DRIVER)
         .arg("run")
         .arg("--release")
@@ -502,13 +522,14 @@ fn compile_c(sources: &[&Path], executable: &Path) {
 
 fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str) {
     let support = bootstrap.join("src/stream.c");
+    let frontend = bootstrap.join("src/source.c");
     let c_source = root.join("bootstrap-generated.c");
     let first = root.join("bootstrap-first");
     let second = root.join("bootstrap-second");
     let seed_c = run_reader(seed, mir, true);
     success(&seed_c);
     fs::write(&c_source, &seed_c.stdout).unwrap();
-    compile_c(&[&c_source, &support], &first);
+    compile_c(&[&c_source, &support, &frontend], &first);
 
     let first_c = run_reader(&first, mir, true);
     success(&first_c);
@@ -517,7 +538,7 @@ fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str)
         "first generation changed C output"
     );
     fs::write(&c_source, &first_c.stdout).unwrap();
-    compile_c(&[&c_source, &support], &second);
+    compile_c(&[&c_source, &support, &frontend], &second);
 
     let second_c = run_reader(&second, mir, true);
     success(&second_c);
@@ -531,6 +552,108 @@ fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str)
     success(&seed_check);
     success(&second_check);
     assert_eq!(seed_check.stdout, second_check.stdout);
+    let source = fs::read_to_string(root.join("fib.nc")).unwrap();
+    let seed_c = run_bootstrap(seed, &source, true, true, false);
+    let rebuilt_c = run_bootstrap(&second, &source, true, true, false);
+    success(&seed_c);
+    success(&rebuilt_c);
+    assert!(
+        seed_c.stdout == rebuilt_c.stdout,
+        "rebuilt compiler changed source output"
+    );
+    let c_source = root.join("source-fib.c");
+    fs::write(&c_source, rebuilt_c.stdout).unwrap();
+    let executable = root.join("source-fib");
+    compile_c(&[&c_source], &executable);
+    let ran = Command::new(executable).output().unwrap();
+    success(&ran);
+    assert_eq!(ran.stdout, b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n");
+}
+
+fn verify_source_seed(root: &Path, reader: &Path) {
+    let text = r#"
+        graft std::io;
+        /* A nested /* block */ comment. */
+        rite main() -> int {
+            io::println(false && probe());
+            io::println(true || probe());
+            io::println(true && probe());
+            io::println(false || probe());
+            vessel mut total: int = 0;
+            for n in -2..6 {
+                if n < 0 { continue; }
+                if n == 4 { break; }
+                vessel mut step = 0;
+                while step < 4 {
+                    step = step + 1;
+                    if step == 1 { continue; }
+                    if step == 3 { break; }
+                    total = total + n;
+                }
+            }
+            if total < 4 { io::println(0); }
+            else if total == 6 { io::println(classify(total)); }
+            else { io::println(2); }
+            io::println(-9223372036854775808);
+            return 42;
+        }
+        rite probe() -> bool {
+            io::println("probe");
+            return true;
+        }
+        rite classify(value: int) -> str {
+            if value > 0 { return "é\0" ++ "🦠"; }
+            else { return "no"; }
+        }
+    "#;
+    let path = root.join("source-seed.nc");
+    fs::write(&path, text).unwrap();
+    let mir = run_bootstrap(reader, text, true, false, true);
+    success(&mir);
+    let parsed = String::from_utf8(mir.stdout)
+        .unwrap()
+        .parse::<necrosis_ir::Program>()
+        .unwrap();
+    assert_eq!(parsed.functions.len(), 3);
+
+    let c = run_bootstrap(reader, text, true, true, false);
+    success(&c);
+    let c_file = root.join("source-seed.c");
+    fs::write(&c_file, c.stdout).unwrap();
+    let executable = root.join("source-seed");
+    compile_c(&[&c_file], &executable);
+    let actual = Command::new(executable).output().unwrap();
+    let expected = Command::new(DRIVER)
+        .args(["run", "--release"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert_eq!(actual.status.code(), Some(42));
+    assert_eq!(actual.status.code(), expected.status.code());
+    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.stderr, expected.stderr);
+
+    for (invalid, message) in [
+        ("rite main() { vessel n = 1; n = 2; }", "immutable vessel"),
+        (
+            "rite main() { io::println(missing); }",
+            "unknown local name",
+        ),
+        ("rite main() { io::println(1 + true); }", "tissue mismatch"),
+        ("rite main() { fake(); }", "unknown rite"),
+        ("rite main() { break; }", "outside a loop"),
+        (
+            "rite main() { io::println(9223372036854775808); }",
+            "literal is out of range",
+        ),
+        ("rite main() { /* open", "unterminated block comment"),
+        ("rite main() { io::println(1);", "unterminated rite body"),
+    ] {
+        let rejected = run_bootstrap(reader, invalid, true, true, false);
+        assert!(!rejected.status.success());
+        assert!(rejected.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(message));
+    }
 }
 
 fn verify_flow(root: &Path, reader: &Path, sample: &Path) {
@@ -1507,8 +1630,17 @@ fn read(reader: &Path, mir: &str) -> Output {
 }
 
 fn run_reader(reader: &Path, mir: &str, emit_c: bool) -> Output {
+    run_bootstrap(reader, mir, false, emit_c, false)
+}
+
+fn run_bootstrap(reader: &Path, input: &str, source: bool, emit_c: bool, emit_mir: bool) -> Output {
     let mut child = Command::new(reader)
+        .env("NECROSIS_BOOTSTRAP_SOURCE", if source { "1" } else { "0" })
         .env("NECROSIS_BOOTSTRAP_EMIT_C", if emit_c { "1" } else { "0" })
+        .env(
+            "NECROSIS_BOOTSTRAP_EMIT_MIR",
+            if emit_mir { "1" } else { "0" },
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1518,7 +1650,7 @@ fn run_reader(reader: &Path, mir: &str, emit_c: bool) -> Output {
         .stdin
         .take()
         .unwrap()
-        .write_all(mir.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
 }
