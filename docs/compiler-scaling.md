@@ -70,11 +70,14 @@ arguments and results. The emitted file links against ordinary C objects.
 Tagged payloads carry records and variants. Vectors grow geometrically.
 Owned slots clear on move, release displaced values, and clean up on return.
 
-Two successive C-built bootstrap executables reproduce the seed's emitted
-C from the same MIR. The seed and the MIR are built with the Rust toolchain.
-The source front end and whole-toolchain memory gate remain separate work.
+The bootstrap compiles its full two-module Necrosis source through the C
+seed front end and the native verifier. Two successive C-built generations
+produce identical C from that source. The initial executable still comes
+from the Rust toolchain. The clean-room seed procedure and whole-toolchain
+memory gate remain open.
 
-The C seed front end indexes function signatures before lowering one body
-at a time. It uses reusable token and slot storage and patches fixed-width
-branch targets in a rite-local spill file. It lowers a scalar source subset
-to the same verified MIR and native emitter used by the bootstrap path.
+The seed indexes rite signatures, scalar fossils, and exposed imports
+across the reachable module graph, then lowers one body at a time. It
+reuses token and slot storage, reads one module file at a time, and patches
+fixed-width branch targets in a rite-local spill file. The generated MIR
+goes through the same verifier as MIR input.

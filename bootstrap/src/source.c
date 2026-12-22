@@ -1,6 +1,7 @@
 /* A source seed for the scalar subset. Signatures are indexed before bodies
  * are lowered so forward calls and recursion use the same checked MIR path. */
 #define _POSIX_C_SOURCE 200809L
+#include <float.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -10,25 +11,47 @@
 #include <unistd.h>
 
 enum token {
-    END = 0, IDENT = 256, INTEGER, STRING, ARROW, SCOPE, RANGE,
+    END = 0, IDENT = 256, INTEGER, DECIMAL, CHARACTER, STRING, ARROW, SCOPE, RANGE,
     EQ, NE, LE, GE, AND, OR, CONCAT
 };
-enum tissue { VOID, INT, BOOL, STR };
-static const char *const tissue_name[] = {"void", "int", "bool", "str"};
+enum tissue { VOID, INT, BOOL, STR, FLOAT, CHAR, MUT_INT, MUT_BOOL, MUT_STR, MUT_FLOAT, MUT_CHAR, FORMAT_VECTOR };
+static const char *const tissue_name[] = {
+    "void", "int", "bool", "str", "float", "char",
+    "mut_int_ref", "mut_bool_ref", "mut_str_ref", "mut_float_ref", "mut_char_ref", "str_vec"
+};
+
+static enum tissue referent(enum tissue type) {
+    return type >= MUT_INT && type <= MUT_CHAR ? type - MUT_INT + INT : VOID;
+}
+
+static enum tissue reference_to(enum tissue type) {
+    return type >= INT && type <= CHAR ? type - INT + MUT_INT : VOID;
+}
+_Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
+               DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "binary64 double required");
+
+typedef struct {
+    enum tissue type;
+    bool temporary;
+    union { size_t index; int64_t integer; uint64_t bits; };
+} Value;
 
 typedef struct { uint32_t offset, line, column; } Position;
 
 typedef struct {
     FILE *input;
     off_t base;
+    size_t module;
     Position here, start;
     int byte, token;
     char *text;
     size_t length, capacity;
 } Lexer;
 
+static const char *source_label = "source";
+
 static _Noreturn void source_error(Position at, const char *message) {
-    fprintf(stderr, "source:%" PRIu32 ":%" PRIu32 ": %s\n", at.line, at.column, message);
+    fprintf(stderr, "%s:%" PRIu32 ":%" PRIu32 ": %s\n", source_label, at.line, at.column, message);
     exit(1);
 }
 
@@ -89,7 +112,7 @@ static int escaped(Lexer *lex) {
         case 'n': return '\n';
         case 'r': return '\r';
         case 't': return '\t';
-        case '"': case '\\': return byte;
+        case '\'': case '"': case '\\': return byte;
         default: source_error(lex->here, "unsupported string escape");
     }
 }
@@ -138,15 +161,27 @@ static void next(Lexer *lex) {
             append(lex, lex->byte);
             advance(lex);
         } while (alpha(lex->byte) || digit(lex->byte));
+        if (lex->token == INTEGER && lex->byte == '.') {
+            int lookahead = fgetc(lex->input);
+            if (lookahead != EOF && ungetc(lookahead, lex->input) == EOF) io_error();
+            if (lookahead == EOF && ferror(lex->input)) io_error();
+            if (digit(lookahead)) {
+                lex->token = DECIMAL;
+                do {
+                    append(lex, lex->byte);
+                    advance(lex);
+                } while (alpha(lex->byte) || digit(lex->byte));
+            }
+        }
         append(lex, 0);
         --lex->length;
         return;
     }
     advance(lex);
-    if (byte == '"') {
-        while (lex->byte != '"') {
+    if (byte == '"' || byte == '\'') {
+        while (lex->byte != byte) {
             if (lex->byte == EOF || lex->byte == '\n' || lex->byte == 0)
-                source_error(lex->start, "unterminated string literal");
+                source_error(lex->start, "unterminated quoted literal");
             int value = lex->byte;
             if (value == '\\') {
                 advance(lex);
@@ -156,7 +191,7 @@ static void next(Lexer *lex) {
             advance(lex);
         }
         advance(lex);
-        lex->token = STRING;
+        lex->token = byte == '"' ? STRING : CHARACTER;
         return;
     }
     static const struct { int first, second, token; } pairs[] = {
@@ -171,7 +206,7 @@ static void next(Lexer *lex) {
             return;
         }
     }
-    if (byte <= 0 || !strchr("(){};,:=+-*%!<>", byte))
+    if (byte <= 0 || !strchr("(){};,:=+-*%!<>&", byte))
         source_error(lex->start, "unsupported source character");
     lex->token = byte;
 }
@@ -209,7 +244,7 @@ static char *identifier(Lexer *lex) {
     static const char *const reserved[] = {
         "rite", "return", "vessel", "mut", "if", "else", "while", "for",
         "in", "true", "false", "void", "int", "bool", "str", "graft",
-        "extern", "panic", "io", "break", "continue", "match"
+        "extern", "panic", "io", "fmt", "break", "continue", "match", "float", "char", "fossil", "expose"
     };
     if (lex->token != IDENT) source_error(lex->start, "expected an identifier");
     for (size_t i = 0; i < sizeof(reserved) / sizeof(*reserved); ++i) {
@@ -221,7 +256,7 @@ static char *identifier(Lexer *lex) {
 }
 
 static enum tissue parse_tissue(Lexer *lex, bool allow_void) {
-    for (enum tissue type = allow_void ? VOID : INT; type <= STR; ++type) {
+    for (enum tissue type = allow_void ? VOID : INT; type <= CHAR; ++type) {
         if (accept_word(lex, tissue_name[type])) return type;
     }
     source_error(lex->start, "expected a supported tissue");
@@ -230,27 +265,147 @@ static enum tissue parse_tissue(Lexer *lex, bool allow_void) {
 typedef struct { char *name; enum tissue type; } Parameter;
 typedef struct {
     char *name;
-    size_t symbol;
+    size_t symbol, module;
     enum tissue result;
     Parameter *params;
     size_t count;
     Position declaration, body;
-    bool external, exported;
+    bool external, exported, exposed;
 } Rite;
 typedef struct { Rite *items; size_t count, capacity; } Rites;
 
-static int compare_rites(const void *left, const void *right) {
-    return strcmp(((const Rite *)left)->name, ((const Rite *)right)->name);
+typedef struct {
+    char *name;
+    Value value;
+    char *bytes;
+    size_t length, module;
+    Position declaration;
+    bool exposed;
+} Fossil;
+typedef struct { Fossil *items; size_t count, capacity; } Fossils;
+
+static Value literal(Lexer *lex, bool negative);
+
+typedef struct { char *name; size_t module; Position declaration; } Import;
+typedef struct {
+    char *name;
+    Import *imports;
+    size_t count, capacity;
+} Module;
+typedef struct { Module *items; size_t count, capacity; const char *directory; } Modules;
+
+static int compare_names(size_t left_module, const char *left, size_t right_module, const char *right) {
+    if (left_module != right_module) return left_module < right_module ? -1 : 1;
+    return strcmp(left, right);
 }
 
-static void index_rites(Lexer *lex, Rites *rites) {
-    while (accept_word(lex, "graft")) {
-        if (!accept_word(lex, "std") || !accept(lex, SCOPE) || !accept_word(lex, "io"))
-            source_error(lex->start, "the source seed supports only graft std::io");
+static int compare_imports(const void *left, const void *right) {
+    return strcmp(((const Import *)left)->name, ((const Import *)right)->name);
+}
+
+static size_t module_index(Modules *modules, char *name) {
+    for (size_t i = 1; i < modules->count; ++i) {
+        if (strcmp(modules->items[i].name, name) == 0) {
+            free(name);
+            return i;
+        }
+    }
+    if (modules->count == modules->capacity)
+        modules->items = grow(modules->items, &modules->capacity, sizeof(*modules->items), 8);
+    modules->items[modules->count] = (Module){.name = name};
+    return modules->count++;
+}
+
+static void index_import(Lexer *lex, Modules *modules, Position declaration) {
+    char *module = identifier(lex);
+    expect(lex, SCOPE, "expected '::' after graft module");
+    if (strcmp(module, "std") == 0) {
+        free(module);
+        if (!accept_word(lex, "io") && !accept_word(lex, "fmt"))
+            source_error(lex->start, "expected graft std::io or std::fmt");
         expect(lex, ';', "expected ';' after graft");
+        return;
+    }
+    if (!modules->directory || !*modules->directory)
+        source_error(declaration, "module graft requires NECROSIS_BOOTSTRAP_MODULE_DIR");
+    size_t target = module_index(modules, module);
+    char *name = identifier(lex);
+    expect(lex, ';', "expected ';' after graft");
+    Module *owner = &modules->items[lex->module];
+    if (owner->count == owner->capacity)
+        owner->imports = grow(owner->imports, &owner->capacity, sizeof(*owner->imports), 8);
+    owner->imports[owner->count++] = (Import){name, target, declaration};
+}
+
+static FILE *open_module(const Modules *modules, size_t index) {
+    const char *name = modules->items[index].name;
+    size_t directory = strlen(modules->directory), length = strlen(name);
+    if (directory > SIZE_MAX - length - 5) io_error();
+    char *path = malloc(directory + length + 5);
+    if (!path) io_error();
+    snprintf(path, directory + length + 5, "%s/%s.nc", modules->directory, name);
+    FILE *input = fopen(path, "rb");
+    if (!input) {
+        fprintf(stderr, "source: could not open module %s\n", path);
+        exit(1);
+    }
+    free(path);
+    return input;
+}
+
+static int compare_fossils(const void *left, const void *right) {
+    const Fossil *a = left, *b = right;
+    return compare_names(a->module, a->name, b->module, b->name);
+}
+
+static void index_fossil(Lexer *lex, Fossils *fossils, Position declaration, bool exposed) {
+    Fossil fossil = {
+        .declaration = declaration, .name = identifier(lex), .module = lex->module, .exposed = exposed
+    };
+    expect(lex, ':', "expected ':' before fossil tissue");
+    enum tissue type = parse_tissue(lex, false);
+    expect(lex, '=', "expected '=' before fossil initializer");
+    if (lex->token == STRING) {
+        fossil.value.type = STR;
+        fossil.length = lex->length;
+        if (fossil.length) {
+            fossil.bytes = malloc(fossil.length);
+            if (!fossil.bytes) io_error();
+            memcpy(fossil.bytes, lex->text, fossil.length);
+        }
+        next(lex);
+    } else {
+        bool negative = accept(lex, '-');
+        fossil.value = literal(lex, negative);
+    }
+    if (fossil.value.type != type) source_error(declaration, "fossil tissue mismatch");
+    expect(lex, ';', "expected ';' after fossil initializer");
+    if (fossils->count == fossils->capacity)
+        fossils->items = grow(fossils->items, &fossils->capacity, sizeof(*fossils->items), 16);
+    fossils->items[fossils->count++] = fossil;
+}
+
+static int compare_rites(const void *left, const void *right) {
+    const Rite *a = left, *b = right;
+    return compare_names(a->module, a->name, b->module, b->name);
+}
+
+static void index_rites(Lexer *lex, Modules *modules, Rites *rites, Fossils *fossils) {
+    while (word(lex, "graft")) {
+        Position declaration = lex->start;
+        next(lex);
+        index_import(lex, modules, declaration);
     }
     while (lex->token != END) {
-        Rite rite = {.symbol = rites->count, .declaration = lex->start};
+        Position declaration = lex->start;
+        bool exposed = accept_word(lex, "expose");
+        if (accept_word(lex, "fossil")) {
+            index_fossil(lex, fossils, declaration, exposed);
+            continue;
+        }
+        Rite rite = {
+            .symbol = rites->count, .module = lex->module, .declaration = declaration, .exposed = exposed
+        };
         size_t parameter_capacity = 0;
         bool foreign = accept_word(lex, "extern");
         if (foreign) {
@@ -269,7 +424,10 @@ static void index_rites(Lexer *lex, Rites *rites) {
                         source_error(lex->start, "duplicate parameter");
                 }
                 expect(lex, ':', "expected ':' before parameter tissue");
+                bool borrowed = accept(lex, '&');
+                if (borrowed && !accept_word(lex, "mut")) source_error(lex->start, "expected '&mut' parameter");
                 enum tissue type = parse_tissue(lex, false);
+                if (borrowed) type = reference_to(type);
                 if (foreign && type != INT) source_error(lex->start, "C parameters must be int");
                 if (rite.count == parameter_capacity)
                     rite.params = grow(rite.params, &parameter_capacity, sizeof(*rite.params), 2);
@@ -283,7 +441,7 @@ static void index_rites(Lexer *lex, Rites *rites) {
             source_error(lex->start, "C results must be int or void");
         rite.external = foreign && accept(lex, ';');
         rite.exported = foreign && !rite.external;
-        if (strcmp(rite.name, "main") == 0 &&
+        if (lex->module == 0 && strcmp(rite.name, "main") == 0 &&
             (foreign || rite.count || (rite.result != VOID && rite.result != INT)))
             source_error(rite.declaration, "main must be parameterless and return void or int");
         if (!rite.external) {
@@ -301,20 +459,63 @@ static void index_rites(Lexer *lex, Rites *rites) {
             rites->items = grow(rites->items, &rites->capacity, sizeof(*rites->items), 16);
         rites->items[rites->count++] = rite;
     }
-    if (!rites->count) source_error(lex->start, "expected at least one rite");
+}
+
+static const Rite *find_rite(const Rites *rites, size_t module, char *name) {
+    Rite key = {.module = module, .name = name};
+    return bsearch(&key, rites->items, rites->count, sizeof(key), compare_rites);
+}
+
+static const Fossil *find_fossil(const Fossils *fossils, size_t module, char *name) {
+    Fossil key = {.module = module, .name = name};
+    return fossils->count ? bsearch(&key, fossils->items, fossils->count, sizeof(key), compare_fossils) : NULL;
+}
+
+static const Import *find_import(const Module *module, char *name) {
+    Import key = {.name = name};
+    return module->count ? bsearch(&key, module->imports, module->count, sizeof(key), compare_imports) : NULL;
+}
+
+static void check_index(Modules *modules, Rites *rites, Fossils *fossils, Position end) {
+    source_label = modules->items[0].name;
+    if (!rites->count) source_error(end, "expected at least one rite");
     qsort(rites->items, rites->count, sizeof(*rites->items), compare_rites);
     for (size_t i = 1; i < rites->count; ++i) {
-        if (strcmp(rites->items[i-1].name, rites->items[i].name) == 0)
-            source_error(rites->items[i].declaration, "duplicate rite name");
+        Rite *rite = &rites->items[i];
+        source_label = modules->items[rite->module].name;
+        if (compare_rites(rite - 1, rite) == 0) source_error(rite->declaration, "duplicate rite name");
+    }
+    if (fossils->count) qsort(fossils->items, fossils->count, sizeof(*fossils->items), compare_fossils);
+    for (size_t i = 1; i < fossils->count; ++i) {
+        Fossil *fossil = &fossils->items[i];
+        source_label = modules->items[fossil->module].name;
+        if (compare_fossils(fossil - 1, fossil) == 0)
+            source_error(fossil->declaration, "duplicate fossil name");
+    }
+    for (size_t i = 0; i < modules->count; ++i) {
+        Module *module = &modules->items[i];
+        source_label = module->name;
+        if (module->count) qsort(module->imports, module->count, sizeof(*module->imports), compare_imports);
+        for (size_t j = 0; j < module->count; ++j) {
+            Import *import = &module->imports[j];
+            if (j && compare_imports(import - 1, import) == 0)
+                source_error(import->declaration, "duplicate graft name");
+            if (find_rite(rites, i, import->name) || find_fossil(fossils, i, import->name))
+                source_error(import->declaration, "graft conflicts with a local declaration");
+            const Rite *rite = find_rite(rites, import->module, import->name);
+            const Fossil *fossil = find_fossil(fossils, import->module, import->name);
+            if (!(rite && rite->exposed) && !(fossil && fossil->exposed))
+                source_error(import->declaration, "graft requires an exposed declaration");
+        }
     }
 }
 
 typedef struct { enum tissue *items; size_t count, capacity; } Slots;
 typedef struct { char *name; size_t index; bool mutable; } Local;
 typedef struct { Local *items; size_t count, capacity; } Locals;
-typedef struct { enum tissue type; bool temporary; union { size_t index; int64_t integer; }; } Value;
 
 typedef struct { off_t *items; size_t count, capacity; } Fixups;
+typedef struct { size_t *items; size_t count, capacity; } Loans;
 typedef struct Loop {
     struct Loop *parent;
     Fixups breaks, continues;
@@ -325,10 +526,13 @@ typedef struct Loop {
 typedef struct {
     Lexer *lex;
     const Rites *rites;
+    const Fossils *fossils;
+    const Module *module;
     const Rite *rite;
     FILE *instructions;
     Slots locals, temps;
     Locals active;
+    Loans loans;
     Loop *loop;
     size_t blocks, depth;
 } Parser;
@@ -349,12 +553,18 @@ static size_t bind(Parser *parser, char *name, enum tissue type, bool mutable) {
     return index;
 }
 
-static Local local(Parser *parser, const char *name, Position at) {
+static const Local *find_local(const Parser *parser, const char *name) {
     for (size_t i = parser->active.count; i > 0; --i) {
-        Local item = parser->active.items[i - 1];
-        if (strcmp(item.name, name) == 0) return item;
+        const Local *item = &parser->active.items[i - 1];
+        if (strcmp(item->name, name) == 0) return item;
     }
-    source_error(at, "unknown local name");
+    return NULL;
+}
+
+static Local local(Parser *parser, const char *name, Position at) {
+    const Local *item = find_local(parser, name);
+    if (!item) source_error(at, "unknown local name");
+    return *item;
 }
 
 static void end_scope(Parser *parser, size_t mark) {
@@ -376,12 +586,14 @@ static Value temp(Parser *parser, enum tissue type) {
 static void operand(FILE *out, Value value) {
     if (value.temporary) fprintf(out, "%%%zu", value.index);
     else if (value.type == BOOL) fputs(value.integer ? "true" : "false", out);
+    else if (value.type == FLOAT) fprintf(out, "f64:%016" PRIx64, value.bits);
+    else if (value.type == CHAR) fprintf(out, "char:%" PRIx64, value.bits);
     else fprintf(out, "%" PRId64, value.integer);
 }
 
 static void at(Parser *parser, Position location, const char *op) {
-    fprintf(parser->instructions, "  at 0:%" PRIu32 ":%" PRIu32 " %s",
-            location.offset, parser->lex->start.offset, op);
+    fprintf(parser->instructions, "  at %zu:%" PRIu32 ":%" PRIu32 " %s",
+            parser->lex->module, location.offset, parser->lex->start.offset, op);
 }
 
 static void store(Parser *parser, Position location, size_t index, Value value) {
@@ -391,7 +603,15 @@ static void store(Parser *parser, Position location, size_t index, Value value) 
     fputc('\n', parser->instructions);
 }
 
+static void check_loan(const Parser *parser, Position location, size_t index) {
+    for (size_t i = parser->loans.count; i > 0; --i) {
+        if (parser->loans.items[i - 1] == index)
+            source_error(location, "local is already mutably borrowed by this call");
+    }
+}
+
 static Value load(Parser *parser, Position location, size_t index) {
+    check_loan(parser, location, index);
     Value result = temp(parser, parser->locals.items[index]);
     at(parser, location, "load");
     fprintf(parser->instructions, " %zu %zu\n", result.index, index);
@@ -474,44 +694,86 @@ static Branch branch(Parser *parser, Value condition, Position at) {
 
 static Value expression(Parser *parser, unsigned minimum);
 
-static Value call(Parser *parser, Position location, const char *name, bool builtin) {
+/* References in the seed are scoped to calls. A parameter may be
+ * dereferenced or reborrowed, but cannot be stored or returned. */
+static Value borrow_argument(Parser *parser, enum tissue type) {
     Lexer *lex = parser->lex;
-    const Rite *rite = NULL;
-    if (builtin) {
-        if (strcmp(name, "println") != 0 && strcmp(name, "eprintln") != 0)
-            source_error(location, "unsupported io rite");
+    Position location = lex->start;
+    expect(lex, '&', "expected an explicit '&mut' argument");
+    if (!accept_word(lex, "mut")) source_error(lex->start, "expected 'mut' after '&'");
+    bool reborrow = accept(lex, '*');
+    char *name = identifier(lex);
+    Local place = local(parser, name, location);
+    free(name);
+    check_loan(parser, location, place.index);
+    enum tissue place_type = parser->locals.items[place.index];
+    Value result;
+    if (reborrow) {
+        if (place_type != type) source_error(location, "reference argument tissue mismatch");
+        result = load(parser, location, place.index);
     } else {
-        Rite key = {.name = (char *)name};
-        rite = bsearch(&key, parser->rites->items, parser->rites->count, sizeof(key), compare_rites);
-        if (!rite) source_error(location, "unknown rite");
+        if (!place.mutable) source_error(location, "borrow requires a mutable vessel");
+        if (reference_to(place_type) != type) source_error(location, "reference argument tissue mismatch");
+        result = temp(parser, type);
+        at(parser, location, "borrow_local");
+        fprintf(parser->instructions, " %zu %zu\n", result.index, place.index);
     }
+    Loans *loans = &parser->loans;
+    if (loans->count == loans->capacity)
+        loans->items = grow(loans->items, &loans->capacity, sizeof(*loans->items), 4);
+    loans->items[loans->count++] = place.index;
+    return result;
+}
+
+static Local reference_parameter(Parser *parser, Position location) {
+    char *name = identifier(parser->lex);
+    Local place = local(parser, name, location);
+    free(name);
+    if (!referent(parser->locals.items[place.index]))
+        source_error(location, "dereference requires a mutable reference parameter");
+    return place;
+}
+
+static Value call(Parser *parser, Position location, char *name) {
+    Lexer *lex = parser->lex;
+    const Rite *rite = find_rite(parser->rites, lex->module, name);
+    if (!rite) {
+        const Import *import = find_import(parser->module, name);
+        if (import) {
+            rite = find_rite(parser->rites, import->module, name);
+            if (rite && !rite->exposed) rite = NULL;
+        }
+    }
+    if (!rite) source_error(location, "unknown rite");
     expect(lex, '(', "expected '(' for a call");
-    size_t count = rite ? rite->count : 1;
+    size_t count = rite->count;
     if (count > SIZE_MAX / sizeof(Value)) io_error();
     Value *arguments = count ? malloc(count * sizeof(*arguments)) : NULL;
     if (count && !arguments) io_error();
+    size_t active_loans = parser->loans.count;
     for (size_t i = 0; i < count; ++i) {
         if (i) expect(lex, ',', "expected ',' between arguments");
         if (lex->token == ')') source_error(lex->start, "too few arguments");
-        arguments[i] = expression(parser, 1);
-        if (rite) require_type(arguments[i], rite->params[i].type, location);
-        else if (arguments[i].type == VOID) source_error(location, "io argument must have a value");
-        else if (strcmp(name, "eprintln") == 0) require_type(arguments[i], STR, location);
+        if (referent(rite->params[i].type))
+            arguments[i] = borrow_argument(parser, rite->params[i].type);
+        else
+            arguments[i] = expression(parser, 1);
+        require_type(arguments[i], rite->params[i].type, location);
     }
     if (count) accept(lex, ',');
     expect(lex, ')', "expected ')' after arguments");
-    Value result = !rite || rite->result == VOID ? immediate(VOID, 0) : temp(parser, rite->result);
+    Value result = rite->result == VOID ? immediate(VOID, 0) : temp(parser, rite->result);
     at(parser, location, "call");
     if (result.type == VOID) fputs(" _ ", parser->instructions);
     else fprintf(parser->instructions, " %zu ", result.index);
-    if (rite) fprintf(parser->instructions, "@%zu", rite->symbol);
-    else fputs(name, parser->instructions);
+    fprintf(parser->instructions, "@%zu", rite->symbol);
     for (size_t i = 0; i < count; ++i) {
         fputc(' ', parser->instructions);
         operand(parser->instructions, arguments[i]);
     }
     fputc('\n', parser->instructions);
     free(arguments);
+    parser->loans.count = active_loans;
     return result;
 }
 
@@ -535,19 +797,197 @@ static int64_t integer(Lexer *lex, bool negative) {
     return value == (uint64_t)INT64_MAX + 1 ? INT64_MIN : -(int64_t)value;
 }
 
+static uint64_t decimal(Lexer *lex, bool negative) {
+    size_t length = 0;
+    for (size_t i = 0; i < lex->length; ++i) {
+        char byte = lex->text[i];
+        if (byte == '_') {
+            if (i == 0 || i + 1 == lex->length || !digit(lex->text[i - 1]) || !digit(lex->text[i + 1]))
+                source_error(lex->start, "invalid decimal separator");
+        } else {
+            if (!digit(byte) && byte != '.') source_error(lex->start, "invalid decimal literal");
+            lex->text[length++] = byte;
+        }
+    }
+    lex->text[length] = '\0';
+    char *end;
+    double value = strtod(lex->text, &end);
+    if (end != lex->text + length) source_error(lex->start, "invalid decimal literal");
+    if (negative) value = -value;
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    next(lex);
+    return bits;
+}
+
+static uint32_t character(Lexer *lex) {
+    const unsigned char *bytes = (const unsigned char *)lex->text;
+    if (lex->length == 0) source_error(lex->start, "expected one Unicode scalar");
+    unsigned lead = bytes[0];
+    size_t length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+    if (length != lex->length || (lead >= 0x80 && (lead < 0xc2 || lead > 0xf4)))
+        source_error(lex->start, "expected one Unicode scalar");
+    static const unsigned masks[] = {0, 0x7f, 0x1f, 0x0f, 0x07};
+    static const uint32_t minima[] = {0, 0, 0x80, 0x800, 0x10000};
+    uint32_t scalar = lead & masks[length];
+    for (size_t i = 1; i < length; ++i) {
+        if ((bytes[i] & 0xc0) != 0x80) source_error(lex->start, "invalid character encoding");
+        scalar = (scalar << 6) | (bytes[i] & 0x3f);
+    }
+    if (scalar < minima[length] || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff))
+        source_error(lex->start, "invalid Unicode scalar");
+    next(lex);
+    return scalar;
+}
+
+static Value literal(Lexer *lex, bool negative) {
+    if (lex->token == INTEGER) return immediate(INT, integer(lex, negative));
+    if (lex->token == DECIMAL) return (Value){.type = FLOAT, .bits = decimal(lex, negative)};
+    if (!negative) {
+        if (lex->token == CHARACTER) return (Value){.type = CHAR, .bits = character(lex)};
+        if (accept_word(lex, "true")) return immediate(BOOL, 1);
+        if (accept_word(lex, "false")) return immediate(BOOL, 0);
+    }
+    source_error(lex->start, "expected a scalar literal");
+}
+
+static Value string_value(Parser *parser, Position location, uint32_t end,
+                          const char *bytes, size_t length) {
+    Value result = temp(parser, STR);
+    fprintf(parser->instructions, "  at %zu:%" PRIu32 ":%" PRIu32 " string %zu -",
+            parser->lex->module, location.offset, end, result.index);
+    for (size_t i = 0; i < length; ++i)
+        fprintf(parser->instructions, "%02x", (unsigned char)bytes[i]);
+    fputc('\n', parser->instructions);
+    return result;
+}
+
+static void format_push(Parser *parser, Position location, Value pieces, Value text) {
+    at(parser, location, "call");
+    fprintf(parser->instructions, " _ str_vec_push %%%zu ", pieces.index);
+    operand(parser->instructions, text);
+    fputc('\n', parser->instructions);
+}
+
+static Value formatted_argument(Parser *parser, Position location, bool require_template) {
+    Lexer *lex = parser->lex;
+    if (lex->token != STRING) {
+        if (require_template) source_error(lex->start, "expected a literal format template");
+        return expression(parser, 1);
+    }
+    /* The literal can be an ordinary expression. Only a following comma
+     * selects formatting, in which case the retained bytes are the format. */
+    Position start = lex->start;
+    size_t length = lex->length;
+    char *format = malloc(length ? length : 1);
+    if (!format) io_error();
+    if (length) memcpy(format, lex->text, length);
+    next(lex);
+    bool arguments = lex->token == ',';
+    if (!require_template && !arguments) {
+        free(format);
+        seek_lexer(lex, start);
+        return expression(parser, 1);
+    }
+    Value pieces = {0};
+    if (arguments) {
+        pieces = temp(parser, FORMAT_VECTOR);
+        at(parser, location, "call");
+        fprintf(parser->instructions, " %zu str_vec_new\n", pieces.index);
+    }
+    size_t begin = 0, write = 0;
+    for (size_t i = 0; i < length; ++i) {
+        char byte = format[i];
+        if (byte == '{' || byte == '}') {
+            if (i + 1 == length) source_error(start, "unclosed format brace");
+            if (format[i + 1] == byte) {
+                format[write++] = byte;
+                ++i;
+                continue;
+            }
+            if (byte != '{' || format[i + 1] != '}')
+                source_error(start, "expected '{}' in format literal");
+            if (!arguments) source_error(start, "missing format argument");
+            if (write > begin)
+                format_push(parser, location, pieces, string_value(parser, location,
+                    lex->start.offset, format + begin, write - begin));
+            expect(lex, ',', "missing format argument");
+            Value argument = expression(parser, 1);
+            if (argument.type != INT && argument.type != BOOL && argument.type != STR)
+                source_error(start, "format argument must have tissue int, bool, or str");
+            Value display = temp(parser, STR);
+            at(parser, location, "call");
+            fprintf(parser->instructions, " %zu display ", display.index);
+            operand(parser->instructions, argument);
+            fputc('\n', parser->instructions);
+            format_push(parser, location, pieces, display);
+            begin = write;
+            ++i;
+        } else {
+            format[write++] = byte;
+        }
+    }
+    if (!arguments) {
+        Value result = string_value(parser, location, lex->start.offset, format, write);
+        free(format);
+        return result;
+    }
+    if (write > begin)
+        format_push(parser, location, pieces, string_value(parser, location,
+            lex->start.offset, format + begin, write - begin));
+    if (lex->token == ',') source_error(start, "too many format arguments");
+    free(format);
+    Value result = temp(parser, STR);
+    at(parser, location, "call");
+    fprintf(parser->instructions, " %zu format_join %%%zu\n", result.index, pieces.index);
+    return result;
+}
+
+static Value named_value(Parser *parser, Position location, char *name) {
+    Value result;
+    if (parser->lex->token == '(') {
+        result = call(parser, location, name);
+    } else {
+        const Local *item = find_local(parser, name);
+        if (item) {
+            if (referent(parser->locals.items[item->index]))
+                source_error(location, "reference parameter requires dereference or explicit reborrow");
+            result = load(parser, location, item->index);
+        } else {
+            const Fossil *fossil = find_fossil(parser->fossils, parser->lex->module, name);
+            if (!fossil) {
+                const Import *import = find_import(parser->module, name);
+                if (import) {
+                    fossil = find_fossil(parser->fossils, import->module, name);
+                    if (fossil && !fossil->exposed) fossil = NULL;
+                }
+            }
+            if (!fossil) source_error(location, "unknown local name or fossil");
+            result = fossil->value.type == STR
+                ? string_value(parser, location, parser->lex->start.offset, fossil->bytes, fossil->length)
+                : fossil->value;
+        }
+    }
+    return result;
+}
+
+static Value dereference(Parser *parser, Position location, Local place) {
+    Value reference = load(parser, location, place.index);
+    Value result = temp(parser, referent(reference.type));
+    at(parser, location, "load_ref");
+    fprintf(parser->instructions, " %zu ", result.index);
+    operand(parser->instructions, reference);
+    fputc('\n', parser->instructions);
+    return result;
+}
+
 static Value atom(Parser *parser) {
     Lexer *lex = parser->lex;
     Position location = lex->start;
-    if (lex->token == INTEGER) return immediate(INT, integer(lex, false));
-    if (accept_word(lex, "true")) return immediate(BOOL, 1);
-    if (accept_word(lex, "false")) return immediate(BOOL, 0);
+    if (lex->token == INTEGER || lex->token == DECIMAL || lex->token == CHARACTER ||
+        word(lex, "true") || word(lex, "false")) return literal(lex, false);
     if (lex->token == STRING) {
-        Value result = temp(parser, STR);
-        fprintf(parser->instructions, "  at 0:%" PRIu32 ":%" PRIu32 " string %zu -",
-                location.offset, lex->here.offset, result.index);
-        for (size_t i = 0; i < lex->length; ++i)
-            fprintf(parser->instructions, "%02x", (unsigned char)lex->text[i]);
-        fputc('\n', parser->instructions);
+        Value result = string_value(parser, location, lex->here.offset, lex->text, lex->length);
         next(lex);
         return result;
     }
@@ -556,13 +996,15 @@ static Value atom(Parser *parser) {
         expect(lex, ')', "expected ')'");
         return result;
     }
+    if (accept(lex, '*')) return dereference(parser, location, reference_parameter(parser, location));
     if (lex->token == '-' || lex->token == '!') {
         bool negate = lex->token == '-';
         next(lex);
-        if (negate && lex->token == INTEGER) return immediate(INT, integer(lex, true));
+        if (negate && (lex->token == INTEGER || lex->token == DECIMAL)) return literal(lex, true);
         Value inner = expression(parser, 7);
-        enum tissue type = negate ? INT : BOOL;
-        require_type(inner, type, location);
+        enum tissue type = inner.type;
+        if (negate ? (type != INT && type != FLOAT) : type != BOOL)
+            source_error(location, "tissue mismatch for unary operator");
         Value result = temp(parser, type);
         at(parser, location, negate ? "neg" : "not");
         fprintf(parser->instructions, " %zu ", result.index);
@@ -570,16 +1012,33 @@ static Value atom(Parser *parser) {
         fputc('\n', parser->instructions);
         return result;
     }
+    if (accept_word(lex, "fmt")) {
+        expect(lex, SCOPE, "expected '::' after fmt");
+        if (!accept_word(lex, "format")) source_error(lex->start, "expected fmt::format");
+        expect(lex, '(', "expected '(' after fmt::format");
+        Value result = formatted_argument(parser, location, true);
+        expect(lex, ')', "expected ')' after format arguments");
+        return result;
+    }
     if (accept_word(lex, "io")) {
         expect(lex, SCOPE, "expected '::' after io");
         char *name = identifier(lex);
-        Value result = call(parser, location, name, true);
+        bool error = strcmp(name, "eprintln") == 0;
+        if (!error && strcmp(name, "println") != 0) source_error(location, "unsupported io rite");
+        expect(lex, '(', "expected '(' for io output");
+        Value value = expression(parser, 1);
+        expect(lex, ')', "expected ')' after argument");
+        if (error) require_type(value, STR, location);
+        else if (value.type == VOID) source_error(location, "io argument must have a value");
+        at(parser, location, "call");
+        fprintf(parser->instructions, " _ %s ", name);
+        operand(parser->instructions, value);
+        fputc('\n', parser->instructions);
         free(name);
-        return result;
+        return immediate(VOID, 0);
     }
     char *name = identifier(lex);
-    Value result = lex->token == '(' ? call(parser, location, name, false)
-                                    : load(parser, location, local(parser, name, location).index);
+    Value result = named_value(parser, location, name);
     free(name);
     return result;
 }
@@ -602,15 +1061,13 @@ static Value logical(Parser *parser, Position location, Value left, int op, unsi
     return load(parser, location, result);
 }
 
-static Value expression(Parser *parser, unsigned minimum) {
+static Value expression_rest(Parser *parser, Value left, unsigned minimum) {
     static const struct { int token; unsigned priority; const char *name; } operators[] = {
         {OR, 1, NULL}, {AND, 2, NULL}, {EQ, 3, "eq"}, {NE, 3, "ne"},
         {'<', 4, "lt"}, {LE, 4, "le"}, {'>', 4, "gt"}, {GE, 4, "ge"},
         {'+', 5, "add"}, {'-', 5, "sub"}, {CONCAT, 5, NULL},
         {'*', 6, "mul"}, {'/', 6, "div"}, {'%', 6, "rem"}
     };
-    enter(parser);
-    Value left = atom(parser);
     while (true) {
         size_t index = 0;
         while (index < sizeof(operators) / sizeof(*operators) &&
@@ -625,8 +1082,11 @@ static Value expression(Parser *parser, unsigned minimum) {
             continue;
         }
         Value right = expression(parser, priority + 1);
-        enum tissue input = op == CONCAT ? STR : (priority == 3 ? left.type : INT);
+        enum tissue input = op == CONCAT ? STR : left.type;
         if (input == VOID) source_error(location, "operator requires a value");
+        if (op != CONCAT && priority > 3 && input != INT && input != FLOAT &&
+            !(priority == 4 && input == CHAR))
+            source_error(location, "tissue mismatch for binary operator");
         require_type(left, input, location);
         require_type(right, input, location);
         if (op == CONCAT) {
@@ -639,11 +1099,18 @@ static Value expression(Parser *parser, unsigned minimum) {
             fputc('\n', parser->instructions);
             left = result;
         } else {
-            left = binary(parser, location, operators[index].name, priority <= 4 ? BOOL : INT, left, right);
+            left = binary(parser, location, operators[index].name, priority <= 4 ? BOOL : input, left, right);
         }
     }
-    --parser->depth;
     return left;
+}
+
+static Value expression(Parser *parser, unsigned minimum) {
+    enter(parser);
+    Value left = atom(parser);
+    Value result = expression_rest(parser, left, minimum);
+    --parser->depth;
+    return result;
 }
 
 static bool block(Parser *parser);
@@ -725,6 +1192,16 @@ static void loop(Parser *parser, Position location, bool range) {
     begin_block(parser);
 }
 
+static void return_value(Parser *parser, Position location, Value value) {
+    require_type(value, parser->rite->result, location);
+    fputs("  return", parser->instructions);
+    if (value.type != VOID) {
+        fputc(' ', parser->instructions);
+        operand(parser->instructions, value);
+    }
+    fputc('\n', parser->instructions);
+}
+
 static bool statement(Parser *parser) {
     Lexer *lex = parser->lex;
     Position location = lex->start;
@@ -739,14 +1216,8 @@ static bool statement(Parser *parser) {
         store(parser, location, bind(parser, name, value.type, mutable), value);
     } else if (accept_word(lex, "return")) {
         Value value = lex->token == ';' ? immediate(VOID, 0) : expression(parser, 1);
-        require_type(value, parser->rite->result, location);
-        fputs("  return", parser->instructions);
-        if (value.type != VOID) {
-            fputc(' ', parser->instructions);
-            operand(parser->instructions, value);
-        }
-        fputc('\n', parser->instructions);
         expect(lex, ';', "expected ';' after return");
+        return_value(parser, location, value);
         return false;
     } else if (accept_word(lex, "if")) {
         bool live;
@@ -770,7 +1241,7 @@ static bool statement(Parser *parser) {
         return false;
     } else if (accept_word(lex, "panic")) {
         expect(lex, '(', "expected '(' after panic");
-        Value message = expression(parser, 1);
+        Value message = formatted_argument(parser, location, false);
         require_type(message, STR, location);
         expect(lex, ')', "expected ')' after panic message");
         expect(lex, ';', "expected ';' after panic");
@@ -780,9 +1251,23 @@ static bool statement(Parser *parser) {
         return false;
     } else if (lex->token == '{') {
         return block(parser);
-    } else if (word(lex, "io")) {
-        (void)atom(parser);
-    } else {
+    } else if (accept(lex, '*')) {
+        Local place = reference_parameter(parser, location);
+        if (!accept(lex, '=')) {
+            Value value = dereference(parser, location, place);
+            (void)expression_rest(parser, value, 1);
+        } else {
+            Value value = expression(parser, 1);
+            require_type(value, referent(parser->locals.items[place.index]), location);
+            Value reference = load(parser, location, place.index);
+            at(parser, location, "store_ref ");
+            operand(parser->instructions, reference);
+            fputc(' ', parser->instructions);
+            operand(parser->instructions, value);
+            fputc('\n', parser->instructions);
+        }
+    } else if (lex->token == IDENT && !word(lex, "io") && !word(lex, "fmt") &&
+               !word(lex, "true") && !word(lex, "false")) {
         char *name = identifier(lex);
         if (accept(lex, '=')) {
             Local target = local(parser, name, location);
@@ -790,10 +1275,14 @@ static bool statement(Parser *parser) {
             Value value = expression(parser, 1);
             require_type(value, parser->locals.items[target.index], location);
             store(parser, location, target.index, value);
+            free(name);
         } else {
-            (void)call(parser, location, name, false);
+            Value value = named_value(parser, location, name);
+            free(name);
+            (void)expression_rest(parser, value, 1);
         }
-        free(name);
+    } else {
+        (void)expression(parser, 1);
     }
     expect(lex, ';', "expected ';' after statement");
     return true;
@@ -851,10 +1340,12 @@ static void lower_rite(Parser *parser, const Rite *rite, FILE *out) {
         }
     }
     end_scope(parser, 0);
-    fprintf(out, "rite %zu %zu %s 0:%" PRIu32 ":%" PRIu32 "%s\nname %s\n",
-            rite->symbol, rite->count, tissue_name[rite->result], rite->declaration.offset,
+    fprintf(out, "rite %zu %zu %s %zu:%" PRIu32 ":%" PRIu32 "%s\nname ",
+            rite->symbol, rite->count, tissue_name[rite->result], rite->module, rite->declaration.offset,
             rite->external ? rite->declaration.offset : parser->lex->start.offset,
-            rite->exported ? " c_export" : "", rite->name);
+            rite->exported ? " c_export" : "");
+    if (rite->module && !rite->external && !rite->exported) fprintf(out, "%s::", parser->module->name);
+    fprintf(out, "%s\n", rite->name);
     write_slots(out, "locals", parser->locals);
     write_slots(out, "temps", parser->temps);
     if (fseeko(parser->instructions, 0, SEEK_SET) != 0) io_error();
@@ -876,21 +1367,60 @@ FILE *bootstrap_lower_source(FILE *source) {
     }
     FILE *instructions = tmpfile(), *mir = tmpfile();
     if (!instructions || !mir) io_error();
-    Lexer lex = {.input = input, .base = base};
-    seek_lexer(&lex, (Position){0, 1, 1});
+    Lexer lex = {0};
     Rites rites = {0};
-    index_rites(&lex, &rites);
-    Parser parser = {.lex = &lex, .rites = &rites, .instructions = instructions};
+    Fossils fossils = {0};
+    Modules modules = {.directory = getenv("NECROSIS_BOOTSTRAP_MODULE_DIR")};
+    module_index(&modules, "source");
+    Position root_end = {0};
+    for (size_t i = 0; i < modules.count; ++i) {
+        lex.input = i ? open_module(&modules, i) : input;
+        lex.base = i ? 0 : base;
+        lex.module = i;
+        source_label = modules.items[i].name;
+        seek_lexer(&lex, (Position){0, 1, 1});
+        index_rites(&lex, &modules, &rites, &fossils);
+        if (i) fclose(lex.input);
+        else root_end = lex.start;
+    }
+    check_index(&modules, &rites, &fossils, root_end);
+    Parser parser = {.lex = &lex, .rites = &rites, .fossils = &fossils, .instructions = instructions};
     fputs("mir 1\n", mir);
-    for (size_t i = 0; i < rites.count; ++i) lower_rite(&parser, &rites.items[i], mir);
+    size_t rite_index = 0;
+    for (size_t i = 0; i < modules.count; ++i) {
+        if (rite_index == rites.count || rites.items[rite_index].module != i) continue;
+        lex.input = i ? open_module(&modules, i) : input;
+        lex.base = i ? 0 : base;
+        lex.module = i;
+        parser.module = &modules.items[i];
+        source_label = parser.module->name;
+        do {
+            lower_rite(&parser, &rites.items[rite_index++], mir);
+        } while (rite_index < rites.count && rites.items[rite_index].module == i);
+        if (i) fclose(lex.input);
+    }
+    source_label = "source";
+    for (size_t i = 0; i < modules.count; ++i) {
+        Module *module = &modules.items[i];
+        for (size_t j = 0; j < module->count; ++j) free(module->imports[j].name);
+        free(module->imports);
+        if (i) free(module->name);
+    }
+    free(modules.items);
     for (size_t i = 0; i < rites.count; ++i) {
         Rite *rite = &rites.items[i];
         for (size_t p = 0; p < rite->count; ++p) free(rite->params[p].name);
         free(rite->params);
         free(rite->name);
     }
+    for (size_t i = 0; i < fossils.count; ++i) {
+        free(fossils.items[i].name);
+        free(fossils.items[i].bytes);
+    }
+    free(fossils.items);
     free(rites.items);
     free(parser.active.items);
+    free(parser.loans.items);
     free(parser.locals.items);
     free(parser.temps.items);
     free(lex.text);

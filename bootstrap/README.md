@@ -69,11 +69,11 @@ the existing backend.
 
 ### Compile source with the C seed front end
 
-The seed accepts a single source file with integer, Boolean, and string
-expressions, local variables, direct calls and recursion, explicit returns,
-branches, while loops, and half-open integer ranges. It supports
-short-circuit Boolean expressions, nested comments, loop control, string
-concatenation, scalar output, and integer or void C imports and exports.
+The seed accepts integer, Boolean, string, binary64 float, and Unicode
+character expressions. It supports local variables, scalar fossils, direct
+calls and recursion, explicit returns, control flow, scalar output,
+literal formatting, and integer or void C imports and exports. Mutable
+reference parameters can be dereferenced and reborrowed for a call.
 
 ```sh
 target/debug/necrosis build --release bootstrap
@@ -91,10 +91,47 @@ Seekable source files replay in place, and pipes use a temporary file.
 The test suite compiles Fibonacci from source with both the initial and
 the second-generation bootstrap executables and compares the emitted C.
 
-The full front end still supplies modules, generic types, aggregates,
-reference and ownership checking, and the rest of the language. On macOS
-ARM64 the seed parsed, verified, and emitted 25,001 rites in 476 ms median
-at 6.47 MiB peak RSS over five runs. That measurement ends at C output.
+### Rebuild the bootstrap executable from Necrosis source
+
+Set `NECROSIS_BOOTSTRAP_MODULE_DIR` to resolve flat `graft module::member;`
+imports from sibling `module.nc` files. A graft requires an `expose`
+declaration in its target module. The root source is read from standard
+input, and the seed indexes the reachable graph before lowering bodies.
+
+```sh
+target/debug/necrosis build --release bootstrap
+export NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1
+export NECROSIS_BOOTSTRAP_MODULE_DIR=bootstrap/src
+work=$(mktemp -d)
+bootstrap/target/release/mir-reader < bootstrap/src/main.nc > "$work/stage1.c"
+clang -std=c11 -O2 "$work/stage1.c" bootstrap/src/stream.c \
+  bootstrap/src/source.c -lm -o "$work/stage1"
+"$work/stage1" < bootstrap/src/main.nc > "$work/stage2.c"
+cmp "$work/stage1.c" "$work/stage2.c"
+clang -std=c11 -O2 "$work/stage2.c" bootstrap/src/stream.c \
+  bootstrap/src/source.c -lm -o "$work/stage2"
+"$work/stage2" < bootstrap/src/main.nc > "$work/stage3.c"
+cmp "$work/stage2.c" "$work/stage3.c"
+unset NECROSIS_BOOTSTRAP_SOURCE NECROSIS_BOOTSTRAP_EMIT_C NECROSIS_BOOTSTRAP_MODULE_DIR
+```
+
+The integration suite checks the source-derived MIR with both verifiers,
+requires byte-identical C over the two rebuilds, and compiles and runs
+Fibonacci using the second generation. The first seed executable still
+comes from the Rust toolchain. The seed source subset covers the bootstrap
+compiler's source. General source with higher-level module forms, generics,
+aggregates, and reference or ownership patterns outside call-scoped mutable
+parameters uses the Rust front end.
+
+Measured with a C-built generation on macOS ARM64, using five runs per
+fixture from opening source through verified C output. Peak RSS excludes
+Clang and the linker.
+
+| Source workload | Median wall time | Peak RSS |
+| --- | ---: | ---: |
+| Bootstrap's two modules | 13.94 ms | 1.94 MiB |
+| One file with 25,001 scalar rites | 373.44 ms | 6.61 MiB |
+| Root grafting 2,000 one-rite modules | 80.24 ms | 2.44 MiB |
 
 ### Rebuild the bootstrap executable from MIR
 
@@ -112,8 +149,8 @@ cmp /tmp/necrosis-bootstrap.c /tmp/necrosis-bootstrap-rebuilt.c
 
 The integration suite builds two generations from the emitted C, compares
 their generated C byte for byte, and verifies a separate MIR fixture with
-the second executable. Rust still generates MIR for the bootstrap
-compiler's full source and builds the initial seed executable.
+the second executable. This route uses Rust to generate MIR as an
+independent test of the native reader and emitter.
 
 On macOS ARM64, the C-built reader verified 100,000 rites in 321 ms median
 at 3.83 MiB peak RSS across five runs. The 100,000-block workload took
