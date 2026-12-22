@@ -55,8 +55,9 @@ clang -std=c11 -O2 /tmp/necrosis-fib.c -lm -o /tmp/necrosis-fib
 The prototype covers integers, Booleans, binary64 floats, and Unicode
 characters across slots and direct calls. It implements release integer
 arithmetic, IEEE floating-point operations, scalar comparisons and
-`println`, local loads and stores, and control flow. It requires a
-parameterless void `main`. Link with `-lm` for floating-point remainder.
+`println`, local loads and stores, and control flow. Mutable references to
+these four scalar types use C pointers through local copies, direct
+calls, and returns. The emitter requires a parameterless void `main`. Link with `-lm` for floating-point remainder.
 The emitter stages source in a temporary file and copies it to stdout after
 the entire input has been lowered. Clang compiles and links the generated source. The regular
 `necrosis build` and `necrosis run` commands still use the existing backend.

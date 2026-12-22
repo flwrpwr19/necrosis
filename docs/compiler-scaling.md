@@ -55,7 +55,8 @@ The summaries retain parameter origins at the same granularity as the
 Rust verifier.
 
 The native prototype replays verified MIR and lowers integers, Booleans,
-binary64 floats, and Unicode characters to C11. It emits forward declarations from the signature index and
+binary64 floats, and Unicode characters to C11. Mutable scalar references
+are emitted as C pointers to the original scalar slots. It emits forward declarations from the signature index and
 streams each rite into a temporary output file. This keeps emitted source
 off the heap and lets a whole-program lowering failure leave stdout empty.
 The host C compiler compiles and links the prototype; end-to-end compiler

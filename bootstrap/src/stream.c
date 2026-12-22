@@ -790,7 +790,7 @@ int64_t bootstrap_borrow_next(void) {
 }
 
 
-/* C11 bootstrap backend for the checked scalar subset. Generated source is
+/* C11 bootstrap backend for checked scalars and mutable scalar references. Generated source is
  * staged until every rite has been lowered successfully. */
 static FILE *generated;
 static int64_t entry_symbol = -1;
@@ -804,11 +804,19 @@ static bool scalar_c(int64_t tag) {
     return tag == INT || tag == BOOL || tag == FLOAT || tag == CHAR;
 }
 
-static void emit_parameters(uint32_t parameters, bool named) {
+/* Preserve the bit representation of scalars and the pointer representation
+ * of borrows across local slots, temporary slots, and rite signatures. */
+static const char *c_slot_type(int64_t tag) {
+    if (scalar_c(tag)) return "uint64_t";
+    if (scalar_c(bootstrap_referent(tag))) return "uint64_t *";
+    return NULL;
+}
+
+static void emit_parameters(const uint16_t *types, uint32_t parameters, bool named) {
     if (parameters == 0) fputs("void", generated);
     for (uint32_t i = 0; i < parameters; ++i) {
         if (i) fputs(", ", generated);
-        fputs("uint64_t", generated);
+        fputs(c_slot_type(types[i]), generated);
         if (named) fprintf(generated, " l%u", i);
     }
 }
@@ -817,9 +825,9 @@ int64_t bootstrap_emit_begin(void) {
     for (size_t i = 0; i < signature_count; ++i) {
         const struct signature *sig = &signatures[i];
         uint16_t result = signature_tags[sig->offset];
-        if (!scalar_c(result) && result != VOID) return 0;
+        if (result != VOID && !c_slot_type(result)) return 0;
         for (uint32_t p = 0; p < sig->parameters; ++p) {
-            if (!scalar_c(signature_tags[(size_t)sig->offset + p + 1])) return 0;
+            if (!c_slot_type(signature_tags[(size_t)sig->offset + p + 1])) return 0;
         }
     }
     generated = tmpfile();
@@ -864,8 +872,8 @@ int64_t bootstrap_emit_begin(void) {
     for (size_t i = 0; i < signature_count; ++i) {
         const struct signature *sig = &signatures[i];
         fprintf(generated, "static %s r%" PRId64 "(",
-                signature_tags[sig->offset] == VOID ? "void" : "uint64_t", sig->symbol);
-        emit_parameters(sig->parameters, false);
+                signature_tags[sig->offset] == VOID ? "void" : c_slot_type(signature_tags[sig->offset]), sig->symbol);
+        emit_parameters(signature_tags + (size_t)sig->offset + 1, sig->parameters, false);
         fputs(");\n", generated);
     }
     return !ferror(generated);
@@ -882,16 +890,18 @@ int64_t bootstrap_emit_rite(int64_t symbol, int64_t parameters, int64_t result, 
     }
     for (size_t table = 0; table < 2; ++table) {
         for (size_t i = 0; i < slot_count[table]; ++i) {
-            if (!scalar_c(slots[table][i])) return 0;
+            if (!c_slot_type(slots[table][i])) return 0;
         }
     }
-    fprintf(generated, "static %s r%" PRId64 "(", result == VOID ? "void" : "uint64_t", symbol);
-    emit_parameters((uint32_t)parameters, true);
+    fprintf(generated, "static %s r%" PRId64 "(", result == VOID ? "void" : c_slot_type(result), symbol);
+    emit_parameters(slots[0], (uint32_t)parameters, true);
     fputs(") {\n", generated);
     for (size_t i = (size_t)parameters; i < slot_count[0]; ++i) {
-        fprintf(generated, "  uint64_t l%zu;\n", i);
+        fprintf(generated, "  %s l%zu;\n", c_slot_type(slots[0][i]), i);
     }
-    for (size_t i = 0; i < slot_count[1]; ++i) fprintf(generated, "  uint64_t t%zu;\n", i);
+    for (size_t i = 0; i < slot_count[1]; ++i) {
+        fprintf(generated, "  %s t%zu;\n", c_slot_type(slots[1][i]), i);
+    }
     return !ferror(generated);
 }
 
@@ -941,7 +951,7 @@ static bool emit_call(void) {
         fprintf(generated, "r%" PRId64 "(", callee);
         for (size_t i = 5; i < field_count; ++i) {
             if (i != 5) fputs(", ", generated);
-            if (emit_value((int64_t)i) <= 0) return false;
+            if (!c_slot_type(emit_value((int64_t)i))) return false;
         }
         fputc(')', generated);
         return true;
@@ -1023,15 +1033,26 @@ int64_t bootstrap_emit_instruction(void) {
     if (op == STORE) {
         emit_index("l", 3);
         fputs(" = ", generated);
-        int64_t type = emit_value(4);
-        if (!scalar_c(type)) return 0;
+        if (!c_slot_type(emit_value(4))) return 0;
+    } else if (op == STORE_REF) {
+        fputc('*', generated);
+        int64_t referent = bootstrap_referent(emit_value(3));
+        if (!scalar_c(referent)) return 0;
+        fputs(" = ", generated);
+        if (emit_value(4) != referent) return 0;
     } else if (op == CALL) {
         if (!emit_call()) return 0;
-    } else if (op == LOAD || op == NEG || op == NOT || op == BINARY || op == EQUALITY || op == RELATIONAL) {
+    } else if (op == LOAD || op == BORROW_LOCAL || op == LOAD_REF || op == NEG ||
+               op == NOT || op == BINARY || op == EQUALITY || op == RELATIONAL) {
         emit_index("t", 3);
         fputs(" = ", generated);
         if (op == LOAD) {
             emit_index("l", 4);
+        } else if (op == BORROW_LOCAL) {
+            emit_index("&l", 4);
+        } else if (op == LOAD_REF) {
+            fputc('*', generated);
+            if (!scalar_c(bootstrap_referent(emit_value(4)))) return 0;
         } else if (op == NEG || op == NOT) {
             int64_t type = emit_operand_type(4);
             if (op == NEG && type == FLOAT) {
@@ -1056,8 +1077,7 @@ int64_t bootstrap_emit_terminator(int64_t op) {
         fputs("  return", generated);
         if (field_count == 2) {
             fputc(' ', generated);
-            int64_t type = emit_value(1);
-            if (!scalar_c(type)) return 0;
+            if (!c_slot_type(emit_value(1))) return 0;
         }
         fputs(";\n", generated);
     } else if (op == JUMP) {

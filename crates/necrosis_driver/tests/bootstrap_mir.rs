@@ -107,6 +107,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
     verify_c_emission(root, &reader);
+    verify_c_reference_emission(root, &reader);
 }
 
 fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
@@ -181,29 +182,7 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     )
     .unwrap();
     let mir = export(&source);
-    let lowered = run_reader(reader, &mir, true);
-    success(&lowered);
-    let c_source = root.join("scalar.c");
-    let executable = root.join("scalar");
-    fs::write(&c_source, lowered.stdout).unwrap();
-    let compiled = Command::new("clang")
-        .args(["-std=c11", "-O2", "-Werror"])
-        .arg(&c_source)
-        .arg("-lm")
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap();
-    success(&compiled);
-    let generated = Command::new(&executable).output().unwrap();
-    let incumbent = Command::new(DRIVER)
-        .args(["run", "--release"])
-        .arg(&source)
-        .output()
-        .unwrap();
-    success(&generated);
-    success(&incumbent);
-    assert_eq!(generated.stdout, incumbent.stdout);
+    compare_native_output(root, reader, &source, &mir);
 
     let unsupported = mir.replacen(
         "  return\nend",
@@ -221,6 +200,75 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("C backend"));
+}
+
+fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str) {
+    let lowered = run_reader(reader, mir, true);
+    success(&lowered);
+    let c_source = root.join("scalar.c");
+    let executable = root.join("scalar");
+    fs::write(&c_source, lowered.stdout).unwrap();
+    let compiled = Command::new("clang")
+        .args(["-std=c11", "-O2", "-Werror"])
+        .arg(&c_source)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    success(&compiled);
+    let generated = Command::new(&executable).output().unwrap();
+    let incumbent = Command::new(DRIVER)
+        .args(["run", "--release"])
+        .arg(source)
+        .output()
+        .unwrap();
+    success(&generated);
+    success(&incumbent);
+    assert_eq!(generated.stdout, incumbent.stdout);
+}
+
+fn verify_c_reference_emission(root: &Path, reader: &Path) {
+    let source = root.join("scalar-references.nc");
+    fs::write(
+        &source,
+        r"
+        rite forward(value: &'a mut int) -> &'a mut int { return value; }
+        rite bump(value: &mut int) { *value = *value + 1; }
+        rite toggle(value: &mut bool) { *value = !*value; }
+        rite negate(value: &mut float) { *value = -*value; }
+        rite change(value: &mut char) { *value = '🦠'; }
+
+        rite main() {
+            vessel mut count = 41;
+            {
+                vessel alias = forward(&mut count);
+                io::println(*alias);
+                bump(alias);
+            };
+            io::println(count);
+            vessel mut flag = false;
+            toggle(&mut flag);
+            io::println(flag);
+            vessel mut zero = 0.0;
+            negate(&mut zero);
+            io::println(zero);
+            vessel mut glyph = '界';
+            change(&mut glyph);
+            io::println(glyph);
+        }
+        ",
+    )
+    .unwrap();
+    compare_native_output(root, reader, &source, &export(&source));
+
+    let escaping = "mir 1\nrite 0 1 mut_int_ref 0:0:1\nname escape\nlocals int\ntemps mut_int_ref\nblock\n  at 0:0:1 borrow_local 0 0\n  return %0\nend\n";
+    let rejected = run_reader(reader, escaping, true);
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("borrows a local in the current frame")
+    );
 }
 
 fn verify_flow(root: &Path, reader: &Path, sample: &Path) {
