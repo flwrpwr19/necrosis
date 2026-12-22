@@ -219,6 +219,36 @@ enum tissue {
 _Static_assert(OWNED_RESULT_VEC < TISSUE_STRIDE, "simple tags must fit the tissue stride");
 _Static_assert(TISSUE_MAX < (UINT16_MAX / 2 + 1), "reserve the high bit for definitions");
 
+static int compare_switch_keys(const void *left, const void *right) {
+    int64_t first = *(const int64_t *)left, second = *(const int64_t *)right;
+    return (first > second) - (first < second);
+}
+
+int64_t bootstrap_switch_keys(int64_t type) {
+    size_t count = (field_count - 3) / 2;
+    if (count == 0) return 1;
+    int64_t *keys = malloc(count * sizeof(*keys));
+    if (!keys) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        if (!bootstrap_parse_int((int64_t)(3 + i * 2), -1) ||
+            (type == BOOL && number != 0 && number != 1)) {
+            free(keys);
+            return 0;
+        }
+        keys[i] = number;
+    }
+    qsort(keys, count, sizeof(*keys), compare_switch_keys);
+    int64_t valid = 1;
+    for (size_t i = 1; i < count; ++i) {
+        if (keys[i - 1] == keys[i]) {
+            valid = 0;
+            break;
+        }
+    }
+    free(keys);
+    return valid;
+}
+
 static enum tissue simple_tissue(const char *word, size_t length) {
     static const char *const names[] = {
         [VOID] = "void", [INT] = "int", [BOOL] = "bool", [FLOAT] = "float",
@@ -759,7 +789,257 @@ int64_t bootstrap_borrow_next(void) {
     return rite->line;
 }
 
+
+/* C11 bootstrap backend for the checked scalar subset. Generated source is
+ * staged until every rite has been lowered successfully. */
+static FILE *generated;
+static int64_t entry_symbol = -1;
+
+int64_t bootstrap_emit_requested(void) {
+    const char *value = getenv("NECROSIS_BOOTSTRAP_EMIT_C");
+    return value && strcmp(value, "1") == 0;
+}
+
+static bool scalar_c(uint16_t tag) {
+    return tag == INT || tag == BOOL;
+}
+
+static void emit_parameters(uint32_t parameters, bool named) {
+    if (parameters == 0) fputs("void", generated);
+    for (uint32_t i = 0; i < parameters; ++i) {
+        if (i) fputs(", ", generated);
+        fputs("uint64_t", generated);
+        if (named) fprintf(generated, " l%u", i);
+    }
+}
+
+int64_t bootstrap_emit_begin(void) {
+    for (size_t i = 0; i < signature_count; ++i) {
+        const struct signature *sig = &signatures[i];
+        uint16_t result = signature_tags[sig->offset];
+        if (!scalar_c(result) && result != VOID) return 0;
+        for (uint32_t p = 0; p < sig->parameters; ++p) {
+            if (!scalar_c(signature_tags[(size_t)sig->offset + p + 1])) return 0;
+        }
+    }
+    generated = tmpfile();
+    if (!generated) return 0;
+    fputs(
+        "#include <inttypes.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+        "static inline int64_t signed_value(uint64_t v) {\n"
+        "  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);\n"
+        "}\n"
+        "static inline uint64_t divide(uint64_t a, uint64_t b, int rem) {\n"
+        "  int64_t x = signed_value(a), y = signed_value(b);\n"
+        "  if (!y) { fputs(\"division by zero\\n\", stderr); exit(1); }\n"
+        "  if (x == INT64_MIN && y == -1) return rem ? 0 : a;\n"
+        "  return (uint64_t)(rem ? x % y : x / y);\n"
+        "}\n", generated);
+    for (size_t i = 0; i < signature_count; ++i) {
+        const struct signature *sig = &signatures[i];
+        fprintf(generated, "static %s r%" PRId64 "(",
+                signature_tags[sig->offset] == VOID ? "void" : "uint64_t", sig->symbol);
+        emit_parameters(sig->parameters, false);
+        fputs(");\n", generated);
+    }
+    return !ferror(generated);
+}
+
+int64_t bootstrap_emit_entry_name(void) {
+    return field_count == 2 && strcmp(field(1), "main") == 0;
+}
+
+int64_t bootstrap_emit_rite(int64_t symbol, int64_t parameters, int64_t result, int64_t is_entry) {
+    if (is_entry) {
+        if (entry_symbol >= 0 || parameters != 0 || result != VOID) return 0;
+        entry_symbol = symbol;
+    }
+    for (size_t table = 0; table < 2; ++table) {
+        for (size_t i = 0; i < slot_count[table]; ++i) {
+            if (!scalar_c(slots[table][i])) return 0;
+        }
+    }
+    fprintf(generated, "static %s r%" PRId64 "(", result == VOID ? "void" : "uint64_t", symbol);
+    emit_parameters((uint32_t)parameters, true);
+    fputs(") {\n", generated);
+    for (size_t i = (size_t)parameters; i < slot_count[0]; ++i) {
+        fprintf(generated, "  uint64_t l%zu;\n", i);
+    }
+    for (size_t i = 0; i < slot_count[1]; ++i) fprintf(generated, "  uint64_t t%zu;\n", i);
+    return !ferror(generated);
+}
+
+void bootstrap_emit_block(int64_t block) {
+    if (block != 0) fprintf(generated, "b%" PRId64 ": ;\n", block);
+}
+
+static void emit_integer(int64_t value) {
+    fprintf(generated, "UINT64_C(%" PRIu64 ")", (uint64_t)value);
+}
+
+static void emit_index(const char *prefix, int64_t field_index) {
+    if (!bootstrap_parse_int(field_index, -1)) abort();
+    fprintf(generated, "%s%" PRId64, prefix, number);
+}
+
+static int64_t emit_value(int64_t field_index) {
+    int64_t type = bootstrap_operand(field_index);
+    if (type < 0) {
+        fprintf(generated, "t%" PRId64, number);
+        return bootstrap_slot_get(1, number);
+    }
+    if (type == BOOL) fputc(strcmp(field(field_index), "true") == 0 ? '1' : '0', generated);
+    else if (type == INT) emit_integer(number);
+    return type;
+}
+
+static bool emit_call(void) {
+    int64_t callee = bootstrap_rite_callee(4);
+    bool output = bootstrap_keyword(3) != UNDERSCORE;
+    if (callee >= 0) {
+        if (output) {
+            emit_index("t", 3);
+            fputs(" = ", generated);
+        }
+        fprintf(generated, "r%" PRId64 "(", callee);
+        for (size_t i = 5; i < field_count; ++i) {
+            if (i != 5) fputs(", ", generated);
+            if (emit_value((int64_t)i) <= 0) return false;
+        }
+        fputc(')', generated);
+        return true;
+    }
+    if (strcmp(field(4), "println") != 0 || field_count != 6 || output) return false;
+    int64_t type = bootstrap_operand(5);
+    if (type < 0) type = bootstrap_slot_get(1, number);
+    if (type == BOOL) {
+        fputs("puts(", generated);
+        emit_value(5);
+        fputs(" ? \"true\" : \"false\")", generated);
+    } else if (type == INT) {
+        fputs("printf(\"%\" PRId64 \"\\n\", signed_value(", generated);
+        emit_value(5);
+        fputs("))", generated);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool emit_binary(int64_t op) {
+    const char *word = field(2);
+    if (strcmp(word, "div") == 0 || strcmp(word, "rem") == 0) {
+        fputs("divide(", generated);
+        if (emit_value(4) != INT) return false;
+        fputs(", ", generated);
+        if (emit_value(5) != INT) return false;
+        fprintf(generated, ", %d)", strcmp(word, "rem") == 0);
+        return true;
+    }
+    static const struct { const char *word, *symbol; } operators[] = {
+        {"add", "+"}, {"sub", "-"}, {"mul", "*"},
+        {"eq", "=="}, {"ne", "!="}, {"lt", "<"}, {"le", "<="}, {"gt", ">"}, {"ge", ">="}
+    };
+    const char *symbol = NULL;
+    for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i) {
+        if (strcmp(word, operators[i].word) == 0) symbol = operators[i].symbol;
+    }
+    if (!symbol) return false;
+    if (op == RELATIONAL) fputs("signed_value(", generated);
+    int64_t left = emit_value(4);
+    if (left != INT && (left != BOOL || op != EQUALITY)) return false;
+    if (op == RELATIONAL) fputc(')', generated);
+    fprintf(generated, " %s ", symbol);
+    if (op == RELATIONAL) fputs("signed_value(", generated);
+    if (emit_value(5) != left) return false;
+    if (op == RELATIONAL) fputc(')', generated);
+    return true;
+}
+
+int64_t bootstrap_emit_instruction(void) {
+    int64_t op = bootstrap_keyword(2);
+    fputs("  ", generated);
+    if (op == STORE) {
+        emit_index("l", 3);
+        fputs(" = ", generated);
+        int64_t type = emit_value(4);
+        if (type != INT && type != BOOL) return 0;
+    } else if (op == CALL) {
+        if (!emit_call()) return 0;
+    } else if (op == LOAD || op == NEG || op == NOT || op == BINARY || op == EQUALITY || op == RELATIONAL) {
+        emit_index("t", 3);
+        fputs(" = ", generated);
+        if (op == LOAD) {
+            emit_index("l", 4);
+        } else if (op == NEG || op == NOT) {
+            fputs(op == NEG ? "UINT64_C(0) - " : "!", generated);
+            if (emit_value(4) != (op == NEG ? INT : BOOL)) return 0;
+        } else if (!emit_binary(op)) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    fputs(";\n", generated);
+    return !ferror(generated);
+}
+
+int64_t bootstrap_emit_terminator(int64_t op) {
+    if (op == RETURN) {
+        fputs("  return", generated);
+        if (field_count == 2) {
+            fputc(' ', generated);
+            int64_t type = emit_value(1);
+            if (type != INT && type != BOOL) return 0;
+        }
+        fputs(";\n", generated);
+    } else if (op == JUMP) {
+        emit_index("  goto b", 1);
+        fputs(";\n", generated);
+    } else if (op == BRANCH) {
+        fputs("  if (", generated);
+        if (emit_value(1) != BOOL) return 0;
+        emit_index(") goto b", 2);
+        emit_index("; else goto b", 3);
+        fputs(";\n", generated);
+    } else if (op == SWITCH) {
+        fputs("  switch ((uint64_t)", generated);
+        int64_t type = emit_value(1);
+        if (type != INT && type != BOOL) return 0;
+        fputs(") {\n", generated);
+        for (size_t i = 3; i < field_count; i += 2) {
+            if (!bootstrap_parse_int((int64_t)i, -1)) return 0;
+            fputs("    case ", generated);
+            emit_integer(number);
+            emit_index(": goto b", (int64_t)(i + 1));
+            fputs(";\n", generated);
+        }
+        emit_index("    default: goto b", 2);
+        fputs(";\n  }\n", generated);
+    } else {
+        return 0;
+    }
+    return !ferror(generated);
+}
+
+void bootstrap_emit_end_rite(void) {
+    fputs("}\n", generated);
+}
+
+int64_t bootstrap_emit_finish(void) {
+    if (entry_symbol < 0) return 0;
+    fprintf(generated, "int main(void) { r%" PRId64 "(); return 0; }\n", entry_symbol);
+    if (fflush(generated) != 0 || fseeko(generated, 0, SEEK_SET) != 0) return 0;
+    char buffer[8192];
+    size_t count;
+    while ((count = fread(buffer, 1, sizeof(buffer), generated)) != 0) {
+        if (fwrite(buffer, 1, count, stdout) != count) return 0;
+    }
+    return !ferror(generated) && fflush(stdout) == 0;
+}
+
 void bootstrap_close_input(void) {
+    if (generated) fclose(generated);
     free(borrow_origins);
     free(borrow_rites);
     free(borrow_callers);

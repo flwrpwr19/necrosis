@@ -91,15 +91,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     );
     agree(root, &reader, &sample, &long_line);
 
-    let mut cases = String::new();
-    for key in 0..64 {
-        write!(cases, " {key} 1").unwrap();
-    }
-    let wide_switch = format!(
-        "mir 1\nrite 0 0 void 0:0:1\nname main\nlocals\ntemps\nblock\n  switch 0 1{cases}\nblock\n  return\nend\n"
-    );
-    agree(root, &reader, &sample, &wide_switch);
-
+    verify_switches(root, &reader, &sample);
     verify_calls(root, &reader, &sample);
     verify_intrinsics(root, &reader, &sample);
     verify_frame_borrow_returns(root, &reader, &sample);
@@ -114,6 +106,100 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_owned_temporaries(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
+    verify_c_emission(root, &reader);
+}
+
+fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
+    let mut cases = String::new();
+    for key in 0..64 {
+        write!(cases, " {key} 1").unwrap();
+    }
+    let wide_switch = format!(
+        "mir 1\nrite 0 0 void 0:0:1\nname main\nlocals\ntemps\nblock\n  switch 0 1{cases}\nblock\n  return\nend\n"
+    );
+    agree(root, reader, sample, &wide_switch);
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                wide_switch.replacen(" 0 1 1 1", " 0 1 0 1", 1),
+                "invalid or duplicate switch key",
+            ),
+            (
+                wide_switch.replacen("switch 0", "switch true", 1),
+                "invalid or duplicate switch key",
+            ),
+        ],
+    );
+}
+
+fn verify_c_emission(root: &Path, reader: &Path) {
+    let source = root.join("scalar.nc");
+    fs::write(
+        &source,
+        r"
+        rite main() {
+            io::println(fib(10));
+            vessel minimum = -9223372036854775807 - 1;
+            io::println(minimum / -1);
+            io::println(minimum % -1);
+            io::println(minimum + -1);
+            io::println(-7 / 3);
+            io::println(-7 % 3);
+            io::println(-7 < 3);
+            io::println(!(3 != 3));
+            vessel mut n = 2;
+            while n > 0 { n = n - 1; }
+            match n - 1 { -1 => io::println(77), _ => io::println(0), }
+        }
+        rite fib(n: int) -> int {
+            if n <= 1 { return n; }
+            return fib(n - 1) + fib(n - 2);
+        }
+        ",
+    )
+    .unwrap();
+    let mir = export(&source);
+    let lowered = run_reader(reader, &mir, true);
+    success(&lowered);
+    let c_source = root.join("scalar.c");
+    let executable = root.join("scalar");
+    fs::write(&c_source, lowered.stdout).unwrap();
+    let compiled = Command::new("clang")
+        .args(["-std=c11", "-O2", "-Werror"])
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    success(&compiled);
+    let generated = Command::new(&executable).output().unwrap();
+    let incumbent = Command::new(DRIVER)
+        .args(["run", "--release"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    success(&generated);
+    success(&incumbent);
+    assert_eq!(generated.stdout, incumbent.stdout);
+
+    let unsupported = mir.replacen(
+        "  return\nend",
+        "  at 0:0:1 call _ assert_eq 1 1\n  return\nend",
+        1,
+    );
+    assert_ne!(mir, unsupported);
+    success(&read(reader, &unsupported));
+    let invalid = run_reader(reader, &unsupported, true);
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unsupported C backend instruction"));
+    let unsupported = export(&root.join("result.nc"));
+    let rejected = run_reader(reader, &unsupported, true);
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("C backend"));
 }
 
 fn verify_flow(root: &Path, reader: &Path, sample: &Path) {
@@ -1086,7 +1172,12 @@ fn agree(root: &Path, reader: &Path, sample: &Path, mir: &str) {
 }
 
 fn read(reader: &Path, mir: &str) -> Output {
+    run_reader(reader, mir, false)
+}
+
+fn run_reader(reader: &Path, mir: &str, emit_c: bool) -> Output {
     let mut child = Command::new(reader)
+        .env("NECROSIS_BOOTSTRAP_EMIT_C", if emit_c { "1" } else { "0" })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

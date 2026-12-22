@@ -335,7 +335,9 @@ owners. It validates intrinsic and owned-operation signatures and tracks
 frame borrows through local slots and direct calls to reference returns.
 It verifies allocation origins before writing references into record fields
 and follows those writes to projections and returns, including through
-record arguments and results. Native emission still uses Rust. The [scaling design](docs/compiler-scaling.md)
+record arguments and results. The first native prototype lowers verified
+integer and Boolean MIR to C11 and runs it through Clang. The regular build
+and run commands still use the Rust backend. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.

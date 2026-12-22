@@ -26,6 +26,17 @@ extern "C" rite bootstrap_borrow_call(symbol: int) -> int;
 extern "C" rite bootstrap_borrow_argument(parameter: int) -> int;
 extern "C" rite bootstrap_borrow_next() -> int;
 
+extern "C" rite bootstrap_switch_keys(type_tag: int) -> int;
+extern "C" rite bootstrap_emit_requested() -> int;
+extern "C" rite bootstrap_emit_begin() -> int;
+extern "C" rite bootstrap_emit_entry_name() -> int;
+extern "C" rite bootstrap_emit_rite(symbol: int, parameters: int, result: int, entry: int) -> int;
+extern "C" rite bootstrap_emit_block(block: int);
+extern "C" rite bootstrap_emit_instruction() -> int;
+extern "C" rite bootstrap_emit_terminator(kind: int) -> int;
+extern "C" rite bootstrap_emit_end_rite();
+extern "C" rite bootstrap_emit_finish() -> int;
+
 extern "C" rite bootstrap_flow_close();
 
 extern "C" rite bootstrap_next_line() -> int;
@@ -588,10 +599,12 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
         if type_tag != INT && type_tag != BOOL {
             panic("MIR line {}: invalid switch tissue", line);
         }
+        if bootstrap_switch_keys(type_tag) != 1 {
+            panic("MIR line {}: invalid or duplicate switch key", line);
+        }
         edge(2, line, &mut *largest);
         vessel mut index = 3;
         while index < size {
-            vessel _key = integer(index, -1, line);
             edge(index + 1, line, &mut *largest);
             index = index + 2;
         }
@@ -713,6 +726,54 @@ rite settle_borrows() {
     }
 }
 
+rite emit_c() {
+    if bootstrap_emit_begin() == 0 {
+        panic("MIR C backend: only bool and int signatures are supported");
+    }
+    if bootstrap_replay_input() == 0 {
+        panic("MIR input: could not replay stream for C emission");
+    }
+    vessel mut cursor = 0;
+    header(&mut cursor);
+    vessel mut kind = next_line(&mut cursor);
+    while bootstrap_field_count() != 0 {
+        vessel parameters = heading(kind, cursor);
+        vessel symbol = natural(1, -1, cursor);
+        vessel result = bootstrap_tissue(3);
+        vessel _name = required_line(&mut cursor);
+        vessel entry = bootstrap_emit_entry_name();
+        vessel _locals = required_line(&mut cursor);
+        vessel _local_count = load_slots(LOCALS_TABLE, cursor);
+        vessel _temps = required_line(&mut cursor);
+        vessel _temp_count = load_slots(TEMPS_TABLE, cursor);
+        if bootstrap_emit_rite(symbol, parameters, result, entry) == 0 {
+            panic("MIR line {}: C backend requires scalar slots and a single parameterless void main", cursor);
+        }
+        kind = required_line(&mut cursor);
+        vessel mut block = 0;
+        while kind == BLOCK {
+            bootstrap_emit_block(block);
+            block = block + 1;
+            kind = required_line(&mut cursor);
+            while kind == AT {
+                if bootstrap_emit_instruction() == 0 {
+                    panic("MIR line {}: unsupported C backend instruction", cursor);
+                }
+                kind = required_line(&mut cursor);
+            }
+            if bootstrap_emit_terminator(kind) == 0 {
+                panic("MIR line {}: unsupported C backend terminator", cursor);
+            }
+            kind = required_line(&mut cursor);
+        }
+        bootstrap_emit_end_rite();
+        kind = next_line(&mut cursor);
+    }
+    if bootstrap_emit_finish() == 0 {
+        panic("MIR C backend: missing main or could not write output");
+    }
+}
+
 rite main() {
     if bootstrap_prepare_input() == 0 {
         panic("MIR input: could not open replay buffer");
@@ -740,6 +801,11 @@ rite main() {
     }
     settle_borrows();
     bootstrap_flow_close();
+    if bootstrap_emit_requested() != 0 {
+        emit_c();
+        bootstrap_close_input();
+        return;
+    }
     bootstrap_close_input();
     io::println("MIR structure accepted");
     io::println(rites);
