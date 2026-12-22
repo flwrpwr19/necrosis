@@ -12,6 +12,7 @@ fn golden(source: &str, expected: &str, release: bool) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
     command
         .current_dir(dir.path())
+        .env("NECROSIS_DEBUG_LEAKS", "1")
         .args(["run", "main.nc", "--no-color"]);
     if release {
         command.arg("--release");

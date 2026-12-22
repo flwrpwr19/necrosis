@@ -1,11 +1,14 @@
 //! Shared MIR lowering and native runtime calls for both object emitters.
 
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, Intrinsic, LocalId, OwnerSlot, Scalar, TempId,
-    Unary, Value as MirValue, VectorOperation,
+    definition, Binary, Callee, Function, InstructionKind, Intrinsic, LocalId, OwnerSlot, Scalar,
+    TempId, Terminator, Unary, Value as MirValue, VectorOperation,
 };
 use necrosis_resolve::SymbolId;
 
+use crate::counting::{
+    inputs, is_counted, kept, references, Counting, Holding, Position, References,
+};
 use crate::{CBinding, CLinkage, CodegenError};
 use necrosis_diags::FileId;
 
@@ -67,15 +70,25 @@ fn text_runtime(intrinsic: Intrinsic, tissue: Scalar) -> &'static str {
     }
 }
 
+/// Layout of the object header in `runtime.c`, needed for string literals.
+pub(crate) const HEADER_SIZE: u8 = 16;
+pub(crate) const IMMORTAL_COUNT: u32 = 0x8000_0000;
+pub(crate) const STRING_KIND: u16 = 1;
+
+/// Emits one rite. Rites borrow their arguments and return a new reference.
+/// `Counting` says which slots hold a reference of their own; those start empty.
 pub(crate) trait Machine {
     type Value: Copy;
 
     fn function(&self) -> &Function;
+    fn counting(&self) -> &Counting;
     fn checked_arithmetic(&self) -> bool;
     fn constant(&mut self, value: i64) -> Self::Value;
     fn read_slot(&mut self, place: OwnerSlot) -> Self::Value;
     fn write_slot(&mut self, place: OwnerSlot, value: Self::Value);
     fn address_local(&mut self, local: LocalId) -> Self::Value;
+    /// Address of the array described by `cleanup_slots`.
+    fn address_cleanup_slots(&mut self) -> Self::Value;
     fn load_ref(&mut self, address: Self::Value, tissue: Scalar) -> Self::Value;
     fn store_ref(&mut self, address: Self::Value, value: Self::Value);
     fn string(&mut self, value: &str) -> Result<Self::Value, CodegenError>;
@@ -172,22 +185,152 @@ pub(crate) trait Machine {
         Ok(self.runtime(name, &[left, right], Some(Scalar::Int))?[0])
     }
 
-    fn owner_slots(&self) -> Vec<OwnerSlot> {
+    fn slot_tissue(&self, place: OwnerSlot) -> Scalar {
+        match place {
+            OwnerSlot::Local(id) => self.function().locals[id.0],
+            OwnerSlot::Temp(id) => self.function().temporaries[id.0],
+        }
+    }
+
+    /// Slots that start empty and are cleaned up when the rite returns. Each
+    /// emitter keeps them in one stack array in this order: counted, then owned.
+    fn cleanup_slots(&self) -> Vec<OwnerSlot> {
+        let (mut slots, owned) = self.counted_and_owned();
+        slots.extend(owned);
+        slots
+    }
+
+    fn counted_and_owned(&self) -> (Vec<OwnerSlot>, Vec<OwnerSlot>) {
+        let locals = (0..self.function().locals.len()).map(|i| OwnerSlot::Local(LocalId(i)));
+        let temporaries =
+            (0..self.function().temporaries.len()).map(|i| OwnerSlot::Temp(TempId(i)));
+        locals
+            .chain(temporaries)
+            .filter(|&place| {
+                let tissue = self.slot_tissue(place);
+                (is_counted(tissue) && self.counting().fills_slot(place))
+                    || tissue.owned_value().is_some()
+            })
+            .partition(|&place| is_counted(self.slot_tissue(place)))
+    }
+
+    fn returns(&self) -> bool {
         self.function()
-            .locals
+            .blocks
             .iter()
-            .enumerate()
-            .filter(|(_, ty)| ty.owned_value().is_some())
-            .map(|(i, _)| OwnerSlot::Local(LocalId(i)))
-            .chain(
-                self.function()
-                    .temporaries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, ty)| ty.owned_value().is_some())
-                    .map(|(i, _)| OwnerSlot::Temp(TempId(i))),
-            )
-            .collect()
+            .any(|block| matches!(block.terminator, Terminator::Return(_)))
+    }
+
+    fn retain(&mut self, tissue: Scalar, value: Self::Value) -> Result<(), CodegenError> {
+        if is_counted(tissue) {
+            self.runtime("necrosis_rt_retain", &[value], None)?;
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, value: Self::Value) -> Result<(), CodegenError> {
+        self.runtime("necrosis_rt_release", &[value], None)?;
+        Ok(())
+    }
+
+    /// Callers lend their arguments. A parameter slot takes its own reference
+    /// only if the rite may replace the value.
+    fn retain_parameters(&mut self) -> Result<(), CodegenError> {
+        for index in 0..self.function().parameters {
+            let tissue = self.function().locals[index];
+            let place = OwnerSlot::Local(LocalId(index));
+            if is_counted(tissue) && self.counting().fills_slot(place) {
+                let value = self.read_slot(place);
+                self.retain(tissue, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Supply the references that an instruction takes over.
+    fn retain_kept(
+        &mut self,
+        at: Position,
+        instruction: &InstructionKind,
+    ) -> Result<(), CodegenError> {
+        let kept = kept(instruction);
+        for (index, &id) in kept.iter().enumerate() {
+            let repeated = kept[index + 1..].contains(&id);
+            let moved = match self.counting().holding(id) {
+                Holding::Until(last) => last == at && !repeated,
+                Holding::Literal => true,
+                Holding::Slot | Holding::Lent => false,
+            };
+            if !moved {
+                let value = self.read_slot(OwnerSlot::Temp(id));
+                self.retain(self.function().temporaries[id.0], value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Release temporaries whose last use this was, unless it took them over.
+    fn release_finished(
+        &mut self,
+        at: Position,
+        instruction: &InstructionKind,
+    ) -> Result<(), CodegenError> {
+        let kept = kept(instruction);
+        let mut finished = inputs(instruction);
+        finished.extend(definition(instruction));
+        finished.sort_unstable_by_key(|id| id.0);
+        finished.dedup();
+        for id in finished {
+            if self.counting().holding(id) == Holding::Until(at) && !kept.contains(&id) {
+                let value = self.read_slot(OwnerSlot::Temp(id));
+                self.release(value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Give a result that belongs to another value its own reference, unless
+    /// that value outlives it.
+    fn retain_lent(&mut self, out: TempId, value: Self::Value) -> Result<(), CodegenError> {
+        if self.counting().holding(out) == Holding::Lent {
+            return Ok(());
+        }
+        self.retain(self.function().temporaries[out.0], value)
+    }
+
+    /// Store a value whose reference the slot takes over, dropping the old one.
+    fn replace_slot(&mut self, place: OwnerSlot, value: Self::Value) -> Result<(), CodegenError> {
+        let tissue = self.slot_tissue(place);
+        if is_counted(tissue) && self.counting().fills_slot(place) {
+            let previous = self.read_slot(place);
+            self.write_slot(place, value);
+            return self.release(previous);
+        }
+        if tissue.owned_value().is_some() {
+            self.drop_owner(place)?;
+        }
+        self.write_slot(place, value);
+        Ok(())
+    }
+
+    /// Hand a result to the caller so that cleanup leaves it alive.
+    fn take_result(&mut self, value: MirValue) -> Result<Self::Value, CodegenError> {
+        if let MirValue::Temp(id) = value {
+            let tissue = self.function().temporaries[id.0];
+            if is_counted(tissue) {
+                let place = OwnerSlot::Temp(id);
+                return match self.counting().holding(id) {
+                    Holding::Slot => Ok(self.take_owner(place)),
+                    Holding::Until(_) | Holding::Literal => Ok(self.read_slot(place)),
+                    Holding::Lent => {
+                        let value = self.read_slot(place);
+                        self.retain(tissue, value)?;
+                        Ok(value)
+                    }
+                };
+            }
+        }
+        Ok(self.take_value(value))
     }
 
     fn take_owner(&mut self, place: OwnerSlot) -> Self::Value {
@@ -212,37 +355,58 @@ pub(crate) trait Machine {
         Ok(())
     }
 
-    fn drop_owners(&mut self) -> Result<(), CodegenError> {
-        for place in self.owner_slots().into_iter().rev() {
-            self.drop_owner(place)?;
+    /// Runs once per rite, in the block shared by all of its returns.
+    fn clean_up(&mut self) -> Result<(), CodegenError> {
+        let (counted, owned) = self.counted_and_owned();
+        if counted.is_empty() && owned.is_empty() {
+            return Ok(());
         }
+        let slots = self.address_cleanup_slots();
+        let counted = self.constant(i64::try_from(counted.len()).expect("slot count"));
+        let owned = self.constant(i64::try_from(owned.len()).expect("slot count"));
+        self.runtime("necrosis_rt_clean_up", &[slots, counted, owned], None)?;
         Ok(())
     }
 
-    fn instruction(&mut self, instruction: &InstructionKind) -> Result<(), CodegenError> {
+    fn instruction(
+        &mut self,
+        at: Position,
+        instruction: &InstructionKind,
+    ) -> Result<(), CodegenError> {
+        self.retain_kept(at, instruction)?;
+        self.operation(instruction)?;
+        self.release_finished(at, instruction)
+    }
+
+    fn operation(&mut self, instruction: &InstructionKind) -> Result<(), CodegenError> {
         let (out, value) = match instruction {
             InstructionKind::String { out, value } => (*out, self.string(value)?),
             InstructionKind::Load { out, local } => {
                 let value = self.read_slot(OwnerSlot::Local(*local));
+                self.retain_lent(*out, value)?;
                 (*out, value)
             }
             InstructionKind::Store { local, value } => {
                 let value = self.take_value(*value);
-                if self.function().locals[local.0].owned_value().is_some() {
-                    self.drop_owner(OwnerSlot::Local(*local))?;
-                }
-                self.write_slot(OwnerSlot::Local(*local), value);
-                return Ok(());
+                return self.replace_slot(OwnerSlot::Local(*local), value);
             }
             InstructionKind::BorrowLocal { out, local } => (*out, self.address_local(*local)),
             InstructionKind::LoadRef { out, reference } => {
                 let address = self.value(*reference);
                 let tissue = self.function().temporaries[out.0];
-                (*out, self.load_ref(address, tissue))
+                let value = self.load_ref(address, tissue);
+                self.retain(tissue, value)?;
+                (*out, value)
             }
             InstructionKind::StoreRef { reference, value } => {
                 let address = self.value(*reference);
+                let tissue = self.scalar(*value);
                 let value = self.value(*value);
+                if is_counted(tissue) {
+                    let previous = self.load_ref(address, tissue);
+                    self.store_ref(address, value);
+                    return self.release(previous);
+                }
                 self.store_ref(address, value);
                 return Ok(());
             }
@@ -273,7 +437,11 @@ pub(crate) trait Machine {
                 let Some(value) = self.owned_vector(*place, *op, *arg)? else {
                     return Ok(());
                 };
-                (out.expect("verified vector output"), value)
+                let out = out.expect("verified vector output");
+                if *op == VectorOperation::Index {
+                    self.retain_lent(out, value)?;
+                }
+                (out, value)
             }
             InstructionKind::Unary { out, op, input } => (*out, self.unary(*op, *input)?),
             InstructionKind::Binary {
@@ -296,22 +464,21 @@ pub(crate) trait Machine {
                 let Some(out) = out else {
                     return Ok(());
                 };
+                if let Callee::Intrinsic(intrinsic) = callee {
+                    if references(*intrinsic) == References::Lends {
+                        self.retain_lent(*out, results[0])?;
+                    }
+                }
                 (*out, results[0])
             }
         };
-        if self.function().temporaries[out.0].owned_value().is_some() {
-            self.drop_owner(OwnerSlot::Temp(out))?;
-        }
-        self.write_slot(OwnerSlot::Temp(out), value);
-        Ok(())
+        self.replace_slot(OwnerSlot::Temp(out), value)
     }
 
     fn owner_payload_tissue(&self, place: OwnerSlot) -> Scalar {
-        let tissue = match place {
-            OwnerSlot::Local(id) => self.function().locals[id.0],
-            OwnerSlot::Temp(id) => self.function().temporaries[id.0],
-        };
-        tissue.owned_value().expect("verified owner")
+        self.slot_tissue(place)
+            .owned_value()
+            .expect("verified owner")
     }
 
     fn read_owner(&mut self, place: OwnerSlot) -> Result<Self::Value, CodegenError> {
@@ -420,7 +587,10 @@ pub(crate) trait Machine {
                 _ => "necrosis_rt_assert_eq",
             },
             Intrinsic::VecNew | Intrinsic::StrVecNew | Intrinsic::TypedVecNew => {
-                "necrosis_rt_vec_new"
+                let result = self.function().temporaries[out.expect("verified vector output").0];
+                // Untyped vectors hold integers.
+                let tag = self.payload_tag(result.vector_element().unwrap_or(Scalar::Int));
+                return self.runtime("necrosis_rt_vec_new", &[tag], Some(result));
             }
             Intrinsic::TypedVecGet | Intrinsic::TypedVecPop => {
                 return self.typed_vector_access(intrinsic, arguments[0], values);
@@ -521,30 +691,30 @@ pub(crate) trait Machine {
         tissue: Scalar,
         values: &[Self::Value],
     ) -> Result<Vec<Self::Value>, CodegenError> {
-        let name = if tissue.vector_element().is_some() {
-            if values.is_empty() {
-                "necrosis_rt_new_owned_vector"
-            } else {
-                "necrosis_rt_own_vector"
-            }
+        let (create, copy) = if tissue.vector_element().is_some() {
+            ("necrosis_rt_new_owned_vector", "necrosis_rt_own_vector")
         } else if tissue.queue_tissue().is_some() {
-            if values.is_empty() {
-                "necrosis_rt_new_owned_queue"
-            } else {
-                "necrosis_rt_own_queue"
-            }
-        } else if values.is_empty() {
-            let key = tissue
-                .map_tissues()
-                .map(|(key, _)| key)
-                .or_else(|| tissue.set_tissue())
-                .expect("verified key");
-            let tag = self.payload_tag(key);
-            return self.runtime("necrosis_rt_new_owned_map", &[tag], Some(Scalar::Handle));
+            ("necrosis_rt_new_owned_queue", "necrosis_rt_own_queue")
         } else {
-            "necrosis_rt_own_map"
+            ("necrosis_rt_new_owned_map", "necrosis_rt_own_map")
         };
-        self.runtime(name, values, Some(Scalar::Handle))
+        if !values.is_empty() {
+            return self.runtime(copy, values, Some(Scalar::Handle));
+        }
+        let tags = match tissue.vector_element().or_else(|| tissue.queue_tissue()) {
+            Some(element) => vec![self.payload_tag(element)],
+            None => self.hash_tags(tissue).to_vec(),
+        };
+        self.runtime(create, &tags, Some(Scalar::Handle))
+    }
+
+    /// Key and value tags for a map. A set stores a placeholder integer.
+    fn hash_tags(&mut self, tissue: Scalar) -> [Self::Value; 2] {
+        let (key, value) = tissue
+            .map_tissues()
+            .or_else(|| tissue.set_tissue().map(|key| (key, Scalar::Int)))
+            .expect("verified hash key tissue");
+        [self.payload_tag(key), self.payload_tag(value)]
     }
 
     fn collection_intrinsic(
@@ -562,7 +732,11 @@ pub(crate) trait Machine {
             Intrinsic::MapLen | Intrinsic::SetLen => "necrosis_rt_map_len",
             Intrinsic::SetInsert => "necrosis_rt_set_insert",
             Intrinsic::SetContains => "necrosis_rt_set_contains",
-            Intrinsic::QueueNew => "necrosis_rt_queue_new",
+            Intrinsic::QueueNew => {
+                let result = self.function().temporaries[out.expect("verified queue output").0];
+                let tag = self.payload_tag(result.queue_tissue().expect("verified queue"));
+                return self.runtime("necrosis_rt_queue_new", &[tag], Some(result));
+            }
             Intrinsic::QueuePush => "necrosis_rt_queue_push",
             Intrinsic::QueuePop | Intrinsic::QueuePeek => {
                 let element = receiver
@@ -594,13 +768,8 @@ pub(crate) trait Machine {
         if matches!(intrinsic, Intrinsic::MapNew | Intrinsic::SetNew) {
             let result =
                 self.function().temporaries[out.expect("verified collection constructor").0];
-            let key = result
-                .map_tissues()
-                .map(|(key, _)| key)
-                .or_else(|| result.set_tissue())
-                .expect("verified hash key tissue");
-            let tag = self.payload_tag(key);
-            self.runtime("necrosis_rt_map_new", &[tag], Some(Scalar::Handle))
+            let tags = self.hash_tags(result);
+            self.runtime("necrosis_rt_map_new", &tags, Some(Scalar::Handle))
         } else {
             let (_, value) = receiver
                 .expect("verified map receiver")

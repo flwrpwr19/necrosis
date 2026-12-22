@@ -34,8 +34,11 @@ jobs:
           python3 scripts/phase8-mir-perf.py --trials 3 --max-growth-mib 4 \
             --chain-blocks 100000 --max-chain-rss-mib 32
 
+      - name: Check that native loops reuse memory
+        run: python3 scripts/native-memory.py target/debug/necrosis
+
       - name: Verify the LLVM release backend
-        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens release
+        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
 
       - name: Test native window presentation
         run: |
@@ -51,6 +54,25 @@ jobs:
           cargo test --locked -p necrosis_driver --features native-preview --bin necrosis native_preview::tests
           cargo run --locked -q -p necrosis_driver --features native-preview -- preview --native --no-open --surface FieldNotes showcase
           timeout 45s xvfb-run -a python3 scripts/native-watch-smoke.py target/debug/necrosis
+
+  native-sanitizers:
+    name: Native runtime sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.75"
+      - name: Run native programs under AddressSanitizer and UBSan
+        env:
+          NECROSIS_DEBUG_LEAKS: "1"
+          # The runtime counts surviving values itself. LeakSanitizer would also
+          # flag values left behind by an intentional lesion exit.
+          ASAN_OPTIONS: detect_leaks=0
+        run: CC="$PWD/scripts/cc-sanitize.sh" cargo test --locked -p necrosis_codegen -p necrosis_driver
 
   clean-bootstrap:
     name: C-only bootstrap (${{ matrix.runner }})
@@ -92,7 +114,7 @@ jobs:
       - name: Verify native compiler and command-line tools
         run: cargo test --locked -p necrosis_driver --features native-preview
       - name: Verify the LLVM release backend
-        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens release
+        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
 
       - name: Run standard library cultures with a JUnit report
         run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml

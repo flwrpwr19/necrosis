@@ -9,7 +9,7 @@ typedef struct {
 } Record;
 
 void *necrosis_rt_own_record(const Record *source) {
-    return own_copy(source, sizeof(Record) + source->length * sizeof(RecordField));
+    return own_copy(source, sizeof(Record) + source->length * sizeof(RecordField), KIND_RECORD);
 }
 
 void *necrosis_rt_read_owned_record(const OwnerAllocation *owner) {
@@ -23,7 +23,7 @@ void *necrosis_rt_record_new(int64_t count) {
     }
     size_t length = (size_t)count;
     size_t bytes = length * sizeof(RecordField);
-    Record *record = region_alloc(sizeof(Record) + bytes);
+    Record *record = object_alloc(sizeof(Record) + bytes, KIND_RECORD);
     record->length = length;
     memset(record->fields, 0, bytes);
     return record;
@@ -36,6 +36,7 @@ static RecordField *record_field(Record *record, int64_t index) {
     return &record->fields[index];
 }
 
+/* Takes over one reference to a counted field. */
 void necrosis_rt_record_set(void *handle, int64_t index, int64_t tag, uint64_t bits) {
     RecordField *field = record_field(handle, index);
     if (field->tag != 0) {

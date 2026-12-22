@@ -16,6 +16,7 @@ static uint32_t next_scalar(const String *string, size_t *offset) {
 
 static const String *copy_range(const String *input, size_t start, size_t end) {
     if (start == 0 && end == input->length) {
+        necrosis_rt_retain(input);
         return input;
     }
     String *output = string_alloc(end - start);
@@ -65,7 +66,7 @@ const void *necrosis_rt_str_slice(const void *handle, int64_t start, int64_t end
 void *necrosis_rt_str_split(const void *handle, const void *separator) {
     const String *input = handle;
     const String *delimiter = separator;
-    Vector *parts = necrosis_rt_vec_new();
+    Vector *parts = necrosis_rt_vec_new(PAYLOAD_STR);
     if (!delimiter->length) {
         necrosis_rt_str_vec_push(parts, copy_range(input, 0, 0));
         for (size_t offset = 0; offset < input->length;) {
@@ -249,6 +250,7 @@ const void *necrosis_rt_display_bool(int64_t value) {
 }
 
 const void *necrosis_rt_display_str(const void *handle) {
+    necrosis_rt_retain(handle);
     return handle;
 }
 

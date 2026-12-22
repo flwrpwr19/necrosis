@@ -139,10 +139,7 @@ void necrosis_rt_assert_eq(int64_t actual, int64_t expected) {
     }
 }
 
-/*
- * Native handles belong to the program's startup region. The allocator
- * releases them as a group on both ordinary return and lesion exit.
- */
+/* Each `~` owner allocates from its own region, released as a group. */
 typedef struct AllocationPage AllocationPage;
 struct AllocationPage {
     AllocationPage *previous;
@@ -156,18 +153,12 @@ typedef struct {
     size_t minimum_page_size;
 } Region;
 
-static Region startup_region = {.minimum_page_size = 4096};
-
 static void release_region(Region *region) {
     while (region->pages) {
         AllocationPage *page = region->pages;
         region->pages = page->previous;
         free(page);
     }
-}
-
-static void release_allocations(void) {
-    release_region(&startup_region);
 }
 
 static void *allocate_in_region(Region *region, size_t size) {
@@ -197,35 +188,231 @@ static void *allocate_in_region(Region *region, size_t size) {
     return result;
 }
 
-static void *region_alloc(size_t size) {
-    if (!startup_region.pages && atexit(release_allocations) != 0) {
-        necrosis_rt_lesion_exit("lesion: could not register native allocation cleanup");
+typedef enum {
+    KIND_NONE,
+    KIND_STRING,
+    KIND_RECORD,
+    KIND_OPTION,
+    KIND_RESULT,
+    KIND_VECTOR,
+    KIND_MAP,
+    KIND_QUEUE
+} ObjectKind;
+
+/* A 16-byte header sits immediately before every unowned handle. String
+ * literals use the same layout in read-only data; see abi.rs. */
+typedef struct ObjectHeader ObjectHeader;
+struct ObjectHeader {
+    uint32_t count;
+    uint16_t kind;
+    uint16_t size_class;
+    ObjectHeader *next; /* Links objects waiting to be released. */
+};
+
+_Static_assert(sizeof(ObjectHeader) == 16, "generated literals depend on the header size");
+
+/* An immortal count is never written. A count that overflows into this bit
+ * leaks its object instead of releasing it early. */
+#define IMMORTAL UINT32_C(0x80000000)
+
+#define BLOCK_UNIT ((size_t)16)
+#define LARGEST_CLASS ((size_t)16)
+#define CHUNK_SIZE ((size_t)65536)
+
+typedef struct FreeBlock FreeBlock;
+struct FreeBlock {
+    FreeBlock *next;
+};
+
+static FreeBlock *free_blocks[LARGEST_CLASS + 1];
+static unsigned char *chunk_next;
+static size_t chunk_remaining;
+static size_t live_objects;
+
+static void *checked_malloc(size_t size) {
+    void *block = malloc(size);
+    if (!block) {
+        necrosis_rt_lesion_exit("lesion: native allocation failed");
     }
-    return allocate_in_region(&startup_region, size);
+    return block;
+}
+
+/* Class zero uses malloc. The sanitizer build puts every block there so that
+ * AddressSanitizer can see each release. */
+static size_t block_class(size_t size) {
+#ifdef NECROSIS_DEBUG_ALLOC
+    (void)size;
+    return 0;
+#else
+    return size <= LARGEST_CLASS * BLOCK_UNIT ? (size + BLOCK_UNIT - 1) / BLOCK_UNIT : 0;
+#endif
+}
+
+static void *block_alloc(size_t size) {
+    size_t class = block_class(size);
+    if (!class) {
+        return checked_malloc(size);
+    }
+    FreeBlock *block = free_blocks[class];
+    if (block) {
+        free_blocks[class] = block->next;
+        return block;
+    }
+    size_t bytes = class * BLOCK_UNIT;
+    if (chunk_remaining < bytes) {
+        chunk_next = checked_malloc(CHUNK_SIZE);
+        chunk_remaining = CHUNK_SIZE;
+    }
+    void *result = chunk_next;
+    chunk_next += bytes;
+    chunk_remaining -= bytes;
+    return result;
+}
+
+static void block_free_class(void *pointer, size_t class) {
+    if (!class) {
+        free(pointer);
+        return;
+    }
+    FreeBlock *block = pointer;
+    block->next = free_blocks[class];
+    free_blocks[class] = block;
+}
+
+static void block_free(void *pointer, size_t size) {
+    if (pointer) {
+        block_free_class(pointer, block_class(size));
+    }
+}
+
+static void *object_alloc(size_t size, ObjectKind kind) {
+    if (size > SIZE_MAX - sizeof(ObjectHeader)) {
+        necrosis_rt_lesion_exit("lesion: native allocation is too large");
+    }
+    size_t bytes = sizeof(ObjectHeader) + size;
+    ObjectHeader *header = block_alloc(bytes);
+    *header = (ObjectHeader){
+        .count = 1,
+        .kind = (uint16_t)kind,
+        .size_class = (uint16_t)block_class(bytes),
+    };
+    live_objects++;
+    return header + 1;
+}
+
+/* A null region selects the reusable block allocator for unowned values. */
+static void *buffer_alloc(Region *region, size_t size) {
+    return region ? allocate_in_region(region, size) : block_alloc(size);
+}
+
+static void buffer_free(Region *region, void *buffer, size_t size) {
+    if (!region) {
+        block_free(buffer, size);
+    }
+}
+
+static ObjectHeader *counted_header(const void *handle) {
+    if (!handle) {
+        return NULL;
+    }
+    ObjectHeader *header = (ObjectHeader *)(uintptr_t)handle - 1;
+    return header->count & IMMORTAL ? NULL : header;
+}
+
+void necrosis_rt_retain(const void *handle) {
+    ObjectHeader *header = counted_header(handle);
+    if (header) {
+        header->count++;
+    }
+}
+
+static void release_children(void *value, ObjectKind kind, ObjectHeader **pending);
+static void release_buffers(void *value, ObjectKind kind);
+static void retain_children(void *value, ObjectKind kind);
+
+static void drop_reference(const void *handle, ObjectHeader **pending) {
+    ObjectHeader *header = counted_header(handle);
+    if (header && --header->count == 0) {
+        header->next = *pending;
+        *pending = header;
+    }
+}
+
+/* An explicit list keeps long chains from overflowing the native stack. */
+static void release_pending(ObjectHeader *pending) {
+    while (pending) {
+        ObjectHeader *header = pending;
+        pending = header->next;
+        release_children(header + 1, header->kind, &pending);
+        release_buffers(header + 1, header->kind);
+        live_objects--;
+        block_free_class(header, header->size_class);
+    }
+}
+
+void necrosis_rt_release(const void *handle) {
+    ObjectHeader *pending = NULL;
+    drop_reference(handle, &pending);
+    release_pending(pending);
+}
+
+void necrosis_rt_check_live(void) {
+    if (live_objects && getenv("NECROSIS_DEBUG_LEAKS")) {
+        necrosis_rt_lesion_exit("lesion: native values survived program exit");
+    }
+}
+
+typedef enum {
+    PAYLOAD_INT = 1,
+    PAYLOAD_STR = 3,
+    PAYLOAD_RECORD = 4,
+    PAYLOAD_OPTION = 5,
+    PAYLOAD_RESULT = 6,
+    RESULT_ERROR = -1 /* The payload is a string. */
+} RuntimeTag;
+
+/* Other tags are scalars or addresses of stack slots. */
+static int is_counted(int64_t tag) {
+    return tag == RESULT_ERROR || (tag >= PAYLOAD_STR && tag <= PAYLOAD_RESULT);
+}
+
+static void retain_payload(int64_t tag, uint64_t bits) {
+    if (is_counted(tag)) {
+        necrosis_rt_retain((const void *)(uintptr_t)bits);
+    }
+}
+
+static void release_payload(int64_t tag, uint64_t bits) {
+    if (is_counted(tag)) {
+        necrosis_rt_release((const void *)(uintptr_t)bits);
+    }
 }
 
 typedef struct {
     size_t length;
     size_t capacity;
     uint64_t *values;
+    int64_t tag;
 } Vector;
 
-void *necrosis_rt_vec_new(void) {
-    Vector *vector = region_alloc(sizeof(Vector));
-    *vector = (Vector){0};
+void *necrosis_rt_vec_new(int64_t tag) {
+    Vector *vector = object_alloc(sizeof(Vector), KIND_VECTOR);
+    *vector = (Vector){.tag = tag};
     return vector;
 }
 
+/* Takes over one reference to a counted value. */
 static void push_in_region(Region *region, Vector *vector, uint64_t value) {
     if (vector->length == vector->capacity) {
         if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
             necrosis_rt_lesion_exit("lesion: vector is too large");
         }
         size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
-        uint64_t *values = allocate_in_region(region, capacity * sizeof(*values));
+        uint64_t *values = buffer_alloc(region, capacity * sizeof(*values));
         if (vector->length) {
             memcpy(values, vector->values, vector->length * sizeof(*values));
         }
+        buffer_free(region, vector->values, vector->capacity * sizeof(*values));
         vector->values = values;
         vector->capacity = capacity;
     }
@@ -233,7 +420,7 @@ static void push_in_region(Region *region, Vector *vector, uint64_t value) {
 }
 
 static void vector_push(Vector *vector, uint64_t value) {
-    push_in_region(&startup_region, vector, value);
+    push_in_region(NULL, vector, value);
 }
 
 void necrosis_rt_vec_push(void *handle, int64_t value) {
@@ -333,7 +520,7 @@ static String *string_alloc(size_t length) {
     if (length > SIZE_MAX - sizeof(String) - 1) {
         necrosis_rt_lesion_exit("lesion: string is too large");
     }
-    String *string = region_alloc(sizeof(String) + length + 1);
+    String *string = object_alloc(sizeof(String) + length + 1, KIND_STRING);
     string->length = length;
     string->bytes[length] = '\0';
     return string;
@@ -351,6 +538,7 @@ struct OwnerAllocation {
     OwnerAllocation *previous;
     OwnerAllocation *next;
     Region region;
+    ObjectKind kind;
     void *value;
 };
 
@@ -369,8 +557,22 @@ void necrosis_rt_drop_owned(OwnerAllocation *owner) {
     if (owner->next) {
         owner->next->previous = owner->previous;
     }
+    ObjectHeader *pending = NULL;
+    release_children(owner->value, owner->kind, &pending);
+    release_pending(pending);
     release_region(&owner->region);
     free(owner);
+}
+
+/* Every return in a rite reaches one call to this. Counted slots come first in
+ * the array, then `~` owners; empty slots are null. */
+void necrosis_rt_clean_up(void **slots, int64_t counted, int64_t owned) {
+    for (int64_t i = counted + owned; i > counted; i--) {
+        necrosis_rt_drop_owned(slots[i - 1]);
+    }
+    for (int64_t i = 0; i < counted; i++) {
+        necrosis_rt_release(slots[i]);
+    }
 }
 
 static void release_owners(void) {
@@ -385,20 +587,18 @@ void necrosis_rt_check_owners(void) {
     }
 }
 
-static OwnerAllocation *new_owner(size_t size) {
+static OwnerAllocation *new_owner(size_t size, ObjectKind kind) {
     if (!owned_cleanup_registered) {
         if (atexit(release_owners) != 0) {
             necrosis_rt_lesion_exit("lesion: could not register native owner cleanup");
         }
         owned_cleanup_registered = 1;
     }
-    OwnerAllocation *owner = malloc(sizeof(OwnerAllocation));
-    if (!owner) {
-        necrosis_rt_lesion_exit("lesion: native allocation failed");
-    }
+    OwnerAllocation *owner = checked_malloc(sizeof(OwnerAllocation));
     owner->previous = NULL;
     owner->next = owners;
     owner->region = (Region){.minimum_page_size = 256};
+    owner->kind = kind;
     if (owners) {
         owners->previous = owner;
     }
@@ -411,7 +611,7 @@ void *necrosis_rt_own_str(const String *source) {
     if (source->length > SIZE_MAX - sizeof(String) - 1) {
         necrosis_rt_lesion_exit("lesion: owned string is too large");
     }
-    OwnerAllocation *owner = new_owner(sizeof(String) + source->length + 1);
+    OwnerAllocation *owner = new_owner(sizeof(String) + source->length + 1, KIND_STRING);
     String *copy = owner->value;
     copy->length = source->length;
     memcpy(copy->bytes, source->bytes, source->length);
@@ -427,32 +627,38 @@ void *necrosis_rt_read_owned_str(const OwnerAllocation *owner) {
 }
 
 void *necrosis_rt_own_vector(const Vector *source) {
-    OwnerAllocation *owner = new_owner(sizeof(Vector));
+    OwnerAllocation *owner = new_owner(sizeof(Vector), KIND_VECTOR);
     Vector *copy = owner->value;
-    *copy = (Vector){.length = source->length, .capacity = source->length};
+    *copy = (Vector){
+        .length = source->length,
+        .capacity = source->length,
+        .tag = source->tag,
+    };
     if (source->length) {
         size_t bytes = source->length * sizeof(*source->values);
         copy->values = allocate_in_region(&owner->region, bytes);
         memcpy(copy->values, source->values, bytes);
+        retain_children(copy, KIND_VECTOR);
     }
     return owner;
 }
 
-void *necrosis_rt_new_owned_vector(void) {
-    OwnerAllocation *owner = new_owner(sizeof(Vector));
-    *(Vector *)owner->value = (Vector){0};
+void *necrosis_rt_new_owned_vector(int64_t tag) {
+    OwnerAllocation *owner = new_owner(sizeof(Vector), KIND_VECTOR);
+    *(Vector *)owner->value = (Vector){.tag = tag};
     return owner;
 }
 
 void *necrosis_rt_read_owned_vector(const OwnerAllocation *owner) {
     const Vector *source = owner->value;
-    Vector *copy = necrosis_rt_vec_new();
+    Vector *copy = necrosis_rt_vec_new(source->tag);
     if (source->length) {
         size_t bytes = source->length * sizeof(*source->values);
-        copy->values = region_alloc(bytes);
+        copy->values = block_alloc(bytes);
         memcpy(copy->values, source->values, bytes);
         copy->length = source->length;
         copy->capacity = source->length;
+        retain_children(copy, KIND_VECTOR);
     }
     return copy;
 }
@@ -465,20 +671,22 @@ void necrosis_rt_owned_vector_push(OwnerAllocation *owner, uint64_t value) {
     push_in_region(&owner->region, owner->value, value);
 }
 
-static void *own_copy(const void *value, size_t size) {
-    OwnerAllocation *owner = new_owner(size);
+static void *own_copy(const void *value, size_t size, ObjectKind kind) {
+    OwnerAllocation *owner = new_owner(size, kind);
     memcpy(owner->value, value, size);
+    retain_children(owner->value, kind);
     return owner;
 }
 
 static void *read_owner_copy(const OwnerAllocation *owner, size_t size) {
-    void *value = region_alloc(size);
+    void *value = object_alloc(size, owner->kind);
     memcpy(value, owner->value, size);
+    retain_children(value, owner->kind);
     return value;
 }
 
 void *necrosis_rt_own_bits(uint64_t bits) {
-    return own_copy(&bits, sizeof(bits));
+    return own_copy(&bits, sizeof(bits), KIND_NONE);
 }
 
 uint64_t necrosis_rt_read_owned_bits(const OwnerAllocation *owner) {
@@ -499,27 +707,22 @@ void *necrosis_rt_str_concat(const void *left_handle, const void *right_handle) 
     return joined;
 }
 
-typedef enum {
-    PAYLOAD_INT = 1,
-    PAYLOAD_STR = 3,
-    RESULT_ERROR = -1
-} RuntimeTag;
-
 typedef struct {
     int64_t tag;
     uint64_t bits;
 } Result;
 
 void *necrosis_rt_own_result(const Result *source) {
-    return own_copy(source, sizeof(*source));
+    return own_copy(source, sizeof(*source), KIND_RESULT);
 }
 
 void *necrosis_rt_read_owned_result(const OwnerAllocation *owner) {
     return read_owner_copy(owner, sizeof(Result));
 }
 
+/* Takes over one reference to a counted payload. */
 void *necrosis_rt_result_wrap(int64_t tag, uint64_t bits) {
-    Result *result = region_alloc(sizeof(Result));
+    Result *result = object_alloc(sizeof(Result), KIND_RESULT);
     *result = (Result){.tag = tag, .bits = bits};
     return result;
 }

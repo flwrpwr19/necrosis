@@ -10,7 +10,8 @@ use necrosis_ir::{
 };
 use necrosis_resolve::SymbolId;
 
-use crate::abi::{symbol, Machine, Visibility};
+use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
+use crate::counting::{Counting, Position};
 use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
 
 fn clang() -> Command {
@@ -147,6 +148,7 @@ fn module_text(
             Emitter {
                 module: &mut module,
                 function,
+                counting: Counting::new(function),
                 options,
                 registers: 0,
             }
@@ -192,6 +194,7 @@ impl fmt::Display for Operand {
 struct Emitter<'a> {
     module: &'a mut Module,
     function: &'a Function,
+    counting: Counting,
     options: Options,
     registers: usize,
 }
@@ -219,24 +222,56 @@ impl Emitter<'_> {
         // The optimization pipeline promotes frame slots to SSA except for
         // locals whose addresses escape through MIR borrow instructions.
         let slots = self.function.locals.len() + self.function.temporaries.len();
-        for slot in 0..slots {
+        let cleanup = self.cleanup_slots();
+        let in_array: BTreeSet<_> = cleanup.iter().map(|&place| self.slot(place)).collect();
+        for slot in (0..slots).filter(|slot| !in_array.contains(slot)) {
             self.line(format_args!("  %slot{slot} = alloca i64, align 8"));
         }
-        for owner in self.owner_slots() {
-            self.write_slot(owner, Operand::Immediate(0));
+        if !cleanup.is_empty() {
+            let count = cleanup.len();
+            self.line(format_args!(
+                "  %cleanup_slots = alloca [{count} x i64], align 8"
+            ));
+        }
+        for (position, &place) in cleanup.iter().enumerate() {
+            let slot = self.slot(place);
+            self.line(format_args!(
+                "  %slot{slot} = getelementptr i64, ptr %cleanup_slots, i64 {position}"
+            ));
+        }
+        if self.function.return_type.is_some() {
+            self.line(format_args!("  %result = alloca i64, align 8"));
+        }
+        for place in cleanup {
+            self.write_slot(place, Operand::Immediate(0));
         }
         for index in 0..self.function.parameters {
             self.line(format_args!(
                 "  store i64 %arg{index}, ptr %slot{index}, align 8"
             ));
         }
+        self.retain_parameters()?;
         self.line(format_args!("  br label %b0"));
         for (index, block) in self.function.blocks.iter().enumerate() {
             self.line(format_args!("b{index}:"));
-            for instruction in &block.instructions {
-                self.instruction(&instruction.kind)?;
+            for (position, instruction) in block.instructions.iter().enumerate() {
+                let at = Position {
+                    block: index,
+                    index: position,
+                };
+                self.instruction(at, &instruction.kind)?;
             }
             self.terminator(&block.terminator)?;
+        }
+        if self.returns() {
+            self.line(format_args!("cleanup:"));
+            self.clean_up()?;
+            if self.function.return_type.is_some() {
+                let value = self.register(format_args!("load i64, ptr %result, align 8"));
+                self.line(format_args!("  ret i64 {value}"));
+            } else {
+                self.line(format_args!("  ret void"));
+            }
         }
         self.line(format_args!("}}"));
         Ok(())
@@ -269,13 +304,11 @@ impl Emitter<'_> {
                 self.line(format_args!("  ]"));
             }
             Terminator::Return(value) => {
-                let value = value.map(|value| self.take_value(value));
-                self.drop_owners()?;
                 if let Some(value) = value {
-                    self.line(format_args!("  ret i64 {value}"));
-                } else {
-                    self.line(format_args!("  ret void"));
+                    let value = self.take_result(value)?;
+                    self.line(format_args!("  store i64 {value}, ptr %result, align 8"));
                 }
+                self.line(format_args!("  br label %cleanup"));
             }
             Terminator::Panic(message) => {
                 let message = self.value(message);
@@ -341,6 +374,10 @@ impl Machine for Emitter<'_> {
         self.function
     }
 
+    fn counting(&self) -> &Counting {
+        &self.counting
+    }
+
     fn checked_arithmetic(&self) -> bool {
         self.options.checked_arithmetic
     }
@@ -365,6 +402,10 @@ impl Machine for Emitter<'_> {
         self.register(format_args!("ptrtoint ptr %slot{} to i64", local.0))
     }
 
+    fn address_cleanup_slots(&mut self) -> Operand {
+        self.register(format_args!("ptrtoint ptr %cleanup_slots to i64"))
+    }
+
     fn load_ref(&mut self, address: Operand, _: Scalar) -> Operand {
         let ptr = self.register(format_args!("inttoptr i64 {address} to ptr"));
         self.register(format_args!("load i64, ptr {ptr}, align 8"))
@@ -381,12 +422,15 @@ impl Machine for Emitter<'_> {
         let length = text.len();
         let storage = length + 1;
         let data = &mut self.module.data;
-        write!(data, "@s{id} = private unnamed_addr constant {{ i64, [{storage} x i8] }} {{ i64 {length}, [{storage} x i8] c\"").unwrap();
+        write!(data, "@s{id} = private unnamed_addr constant {{ i32, i16, i16, i64, i64, [{storage} x i8] }} {{ i32 {IMMORTAL_COUNT}, i16 {STRING_KIND}, i16 0, i64 0, i64 {length}, [{storage} x i8] c\"").unwrap();
         for byte in text.bytes() {
             write!(data, "\\{byte:02X}").unwrap();
         }
         writeln!(data, "\\00\" }}, align 8").unwrap();
-        Ok(self.register(format_args!("ptrtoint ptr @s{id} to i64")))
+        let value = self.register(format_args!(
+            "getelementptr i8, ptr @s{id}, i64 {HEADER_SIZE}"
+        ));
+        Ok(self.register(format_args!("ptrtoint ptr {value} to i64")))
     }
 
     fn call_rite(

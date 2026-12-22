@@ -985,7 +985,9 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
     }
 }
 
-pub(crate) fn definition(kind: &InstructionKind) -> Option<TempId> {
+/// The temporary that an instruction assigns, if any.
+#[must_use]
+pub fn definition(kind: &InstructionKind) -> Option<TempId> {
     match kind {
         InstructionKind::String { out, .. }
         | InstructionKind::Load { out, .. }

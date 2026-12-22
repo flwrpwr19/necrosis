@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::fmt::Display;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -12,12 +12,12 @@ use cranelift_module::{default_libcall_names, DataDescription, FuncId, Linkage, 
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use necrosis_diags::FileId;
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Program, Scalar, TempId,
-    Terminator,
+    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Program, Scalar, Terminator,
 };
 use necrosis_resolve::SymbolId;
 
-use crate::abi::{symbol, Machine, Visibility};
+use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
+use crate::counting::{Counting, Position};
 use crate::{CBinding, CodegenError, Options};
 
 pub(crate) fn emit(
@@ -165,10 +165,13 @@ struct Emitter<'a, 'b> {
     builder: FunctionBuilder<'a>,
     module: &'b mut ObjectModule,
     function: &'b Function,
+    counting: Counting,
     functions: &'b BTreeMap<usize, (FuncId, cranelift_codegen::ir::Signature, Linkage)>,
     options: Options,
     blocks: Vec<Block>,
-    addressed: BTreeMap<usize, StackSlot>,
+    /// Variables kept in memory: cleanup slots and borrowed locals.
+    memory: BTreeMap<usize, (StackSlot, i32)>,
+    cleanup: Option<StackSlot>,
 }
 
 impl<'a, 'b> Emitter<'a, 'b> {
@@ -184,59 +187,32 @@ impl<'a, 'b> Emitter<'a, 'b> {
             .iter()
             .map(|_| builder.create_block())
             .collect();
-        let mut addressed = BTreeMap::new();
-        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-            if let InstructionKind::BorrowLocal { local, .. } = instruction.kind {
-                addressed.entry(local.0).or_insert_with(|| {
-                    builder
-                        .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8))
-                });
-            }
-        }
         Self {
             builder,
             module,
             function,
+            counting: Counting::new(function),
             functions,
             options,
             blocks,
-            addressed,
+            memory: BTreeMap::new(),
+            cleanup: None,
         }
     }
 
     fn body(mut self) -> Result<(), CodegenError> {
-        let pointer = self.module.target_config().pointer_type();
-        for (index, ty) in self
-            .function
-            .locals
-            .iter()
-            .chain(&self.function.temporaries)
-            .enumerate()
-        {
-            self.builder.declare_var(
-                Variable::from_u32(u32::try_from(index).map_err(backend)?),
-                machine_type(*ty, pointer),
-            );
-        }
-        self.builder
-            .append_block_params_for_function_params(self.blocks[0]);
-        self.builder.switch_to_block(self.blocks[0]);
-        if !self.owner_slots().is_empty() {
-            let empty = self.builder.ins().iconst(pointer, 0);
-            for place in self.owner_slots() {
-                self.builder.def_var(self.owner_var(place), empty);
-            }
-        }
-        for index in 0..self.function.parameters {
-            let value = self.builder.block_params(self.blocks[0])[index];
-            self.store_local(LocalId(index), value);
-        }
+        let cleanup = self.returns().then(|| self.builder.create_block());
+        self.prologue()?;
         for (index, block) in self.function.blocks.iter().enumerate() {
             if index != 0 {
                 self.builder.switch_to_block(self.blocks[index]);
             }
-            for instruction in &block.instructions {
-                self.instruction(&instruction.kind)?;
+            for (position, instruction) in block.instructions.iter().enumerate() {
+                let at = Position {
+                    block: index,
+                    index: position,
+                };
+                self.instruction(at, &instruction.kind)?;
             }
             match block.terminator {
                 Terminator::Jump(target) => {
@@ -252,10 +228,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                         &[],
                     );
                 }
-                Terminator::Return(Some(value)) => {
-                    let value = self.take_value(value);
-                    self.drop_owners()?;
-                    self.builder.ins().return_(&[value]);
+                Terminator::Return(value) => {
+                    if let Some(value) = value {
+                        let value = self.take_result(value)?;
+                        self.builder.def_var(self.result(), value);
+                    }
+                    let cleanup = cleanup.expect("a returning rite has a cleanup block");
+                    self.builder.ins().jump(cleanup, &[]);
                 }
                 Terminator::Switch {
                     input,
@@ -270,10 +249,6 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     }
                     switch.emit(&mut self.builder, input, self.blocks[otherwise.0]);
                 }
-                Terminator::Return(None) => {
-                    self.drop_owners()?;
-                    self.builder.ins().return_(&[]);
-                }
                 Terminator::Panic(message) => {
                     let message = self.value(message);
                     Machine::runtime(&mut self, "necrosis_rt_panic", &[message], None)?;
@@ -287,28 +262,90 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
             }
         }
+        if let Some(cleanup) = cleanup {
+            self.builder.switch_to_block(cleanup);
+            self.clean_up()?;
+            let result = self
+                .function
+                .return_type
+                .map(|_| self.builder.use_var(self.result()));
+            self.builder.ins().return_(result.as_slice());
+        }
         self.builder.seal_all_blocks();
         self.builder.finalize();
         Ok(())
     }
 
-    fn store_local(&mut self, local: LocalId, value: Value) {
-        if let Some(&slot) = self.addressed.get(&local.0) {
-            self.builder.ins().stack_store(value, slot, 0);
-        } else {
-            self.builder.def_var(var(local.0), value);
+    fn prologue(&mut self) -> Result<(), CodegenError> {
+        let pointer = self.module.target_config().pointer_type();
+        for (index, ty) in self
+            .function
+            .locals
+            .iter()
+            .chain(&self.function.temporaries)
+            .enumerate()
+        {
+            self.builder.declare_var(
+                Variable::from_u32(u32::try_from(index).map_err(backend)?),
+                machine_type(*ty, pointer),
+            );
         }
+        if let Some(ty) = self.function.return_type {
+            self.builder
+                .declare_var(self.result(), machine_type(ty, pointer));
+        }
+        self.builder
+            .append_block_params_for_function_params(self.blocks[0]);
+        self.builder.switch_to_block(self.blocks[0]);
+        self.place_in_memory()?;
+        let slots = self.cleanup_slots();
+        if !slots.is_empty() {
+            let empty = self.builder.ins().iconst(pointer, 0);
+            for place in slots {
+                self.write_slot(place, empty);
+            }
+        }
+        for index in 0..self.function.parameters {
+            let value = self.builder.block_params(self.blocks[0])[index];
+            self.write_slot(OwnerSlot::Local(LocalId(index)), value);
+        }
+        self.retain_parameters()?;
+        Ok(())
     }
 
-    fn owner_var(&self, place: OwnerSlot) -> Variable {
+    /// Assign stack storage to the cleanup array and to each borrowed local.
+    fn place_in_memory(&mut self) -> Result<(), CodegenError> {
+        let slots = self.cleanup_slots();
+        if !slots.is_empty() {
+            let size = u32::try_from(slots.len() * 8).map_err(backend)?;
+            let array = create_stack_slot(&mut self.builder, size);
+            self.cleanup = Some(array);
+            for (position, &place) in slots.iter().enumerate() {
+                let offset = i32::try_from(position * 8).map_err(backend)?;
+                self.memory.insert(self.slot_index(place), (array, offset));
+            }
+        }
+        let function = self.function;
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            if let InstructionKind::BorrowLocal { local, .. } = instruction.kind {
+                if let Entry::Vacant(entry) = self.memory.entry(local.0) {
+                    entry.insert((create_stack_slot(&mut self.builder, 8), 0));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn slot_index(&self, place: OwnerSlot) -> usize {
         match place {
-            OwnerSlot::Local(id) => var(id.0),
-            OwnerSlot::Temp(id) => self.temp(id),
+            OwnerSlot::Local(id) => id.0,
+            OwnerSlot::Temp(id) => self.function.locals.len() + id.0,
         }
     }
 
-    fn temp(&self, id: TempId) -> Variable {
-        var(self.function.locals.len() + id.0)
+    /// Carries the return value into the shared cleanup block.
+    fn result(&self) -> Variable {
+        var(self.function.locals.len() + self.function.temporaries.len())
     }
 
     fn runtime(
@@ -344,6 +381,10 @@ impl Machine for Emitter<'_, '_> {
         self.function
     }
 
+    fn counting(&self) -> &Counting {
+        &self.counting
+    }
+
     fn checked_arithmetic(&self) -> bool {
         self.options.checked_arithmetic
     }
@@ -353,28 +394,34 @@ impl Machine for Emitter<'_, '_> {
     }
 
     fn read_slot(&mut self, place: OwnerSlot) -> Value {
-        if let OwnerSlot::Local(local) = place {
-            if let Some(&slot) = self.addressed.get(&local.0) {
-                let pointer = self.module.target_config().pointer_type();
-                let ty = machine_type(self.function.locals[local.0], pointer);
-                return self.builder.ins().stack_load(ty, slot, 0);
-            }
+        let index = self.slot_index(place);
+        if let Some(&(slot, offset)) = self.memory.get(&index) {
+            let pointer = self.module.target_config().pointer_type();
+            let ty = machine_type(self.slot_tissue(place), pointer);
+            return self.builder.ins().stack_load(ty, slot, offset);
         }
-        self.builder.use_var(self.owner_var(place))
+        self.builder.use_var(var(index))
     }
 
     fn write_slot(&mut self, place: OwnerSlot, value: Value) {
-        match place {
-            OwnerSlot::Local(local) => self.store_local(local, value),
-            OwnerSlot::Temp(temp) => self.builder.def_var(self.temp(temp), value),
+        let index = self.slot_index(place);
+        if let Some(&(slot, offset)) = self.memory.get(&index) {
+            self.builder.ins().stack_store(value, slot, offset);
+        } else {
+            self.builder.def_var(var(index), value);
         }
     }
 
     fn address_local(&mut self, local: LocalId) -> Value {
+        let (slot, offset) = self.memory[&local.0];
         let pointer = self.module.target_config().pointer_type();
-        self.builder
-            .ins()
-            .stack_addr(pointer, self.addressed[&local.0], 0)
+        self.builder.ins().stack_addr(pointer, slot, offset)
+    }
+
+    fn address_cleanup_slots(&mut self) -> Value {
+        let pointer = self.module.target_config().pointer_type();
+        let slots = self.cleanup.expect("the rite has cleanup slots");
+        self.builder.ins().stack_addr(pointer, slots, 0)
     }
 
     fn load_ref(&mut self, address: Value, tissue: Scalar) -> Value {
@@ -421,7 +468,11 @@ impl Machine for Emitter<'_, '_> {
         let mut data = DataDescription::new();
         data.set_align(8);
         let length = u64::try_from(value.len()).map_err(backend)?;
-        let mut bytes = length.to_ne_bytes().to_vec();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&IMMORTAL_COUNT.to_ne_bytes());
+        bytes.extend_from_slice(&STRING_KIND.to_ne_bytes());
+        bytes.resize(usize::from(HEADER_SIZE), 0);
+        bytes.extend_from_slice(&length.to_ne_bytes());
         bytes.extend_from_slice(value.as_bytes());
         bytes.push(0);
         data.define(bytes.into_boxed_slice());
@@ -432,8 +483,13 @@ impl Machine for Emitter<'_, '_> {
         self.module.define_data(symbol, &data).map_err(backend)?;
         let address = self.module.declare_data_in_func(symbol, self.builder.func);
         let pointer = self.module.target_config().pointer_type();
-        Ok(self.builder.ins().global_value(pointer, address))
+        let header = self.builder.ins().global_value(pointer, address);
+        Ok(self.builder.ins().iadd_imm(header, i64::from(HEADER_SIZE)))
     }
+}
+
+fn create_stack_slot(builder: &mut FunctionBuilder<'_>, size: u32) -> StackSlot {
+    builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size))
 }
 
 fn var(index: usize) -> Variable {

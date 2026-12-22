@@ -11,6 +11,7 @@ use necrosis_resolve::SymbolId;
 
 pub use lower::lower;
 pub use optimize::wrapping as optimize_wrapping;
+pub use verify::definition;
 
 /// A source construct the MIR lowering cannot represent yet.
 #[derive(Debug, PartialEq, Eq)]

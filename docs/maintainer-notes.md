@@ -95,7 +95,23 @@ also checks C linking, graft dispatch, iterator adapters, bundled tomes,
 incremental rebuilds, and the 80 native standard-library cultures.
 
 Set `NECROSIS_DEBUG_LEAKS=1` when running a native executable to check
-that all lexical owner regions were released on normal program exit.
+that all lexical owner regions and all counted values were released on
+normal program exit. Strings, records, options, results, and unowned
+collections carry a reference count. `crates/necrosis_codegen/src/counting.rs`
+decides which values of a rite need counting, and `abi.rs` emits the counts. A
+new intrinsic must state in `counting.rs` whether it keeps its arguments or
+lends its result.
+
+Run the native tests under AddressSanitizer and UndefinedBehaviorSanitizer
+after changing the runtime or those rules:
+
+```sh
+CC="$PWD/scripts/cc-sanitize.sh" NECROSIS_DEBUG_LEAKS=1 \
+  cargo test -p necrosis_codegen -p necrosis_driver
+```
+
+`python3 scripts/native-memory.py target/debug/necrosis` checks that peak
+memory stays flat as allocation loops run longer.
 
 Build the compiler with `cargo build --locked --release -p necrosis_driver`,
 then run `python3 scripts/phase3-perf.py` to measure executable size, process
