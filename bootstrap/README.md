@@ -48,15 +48,17 @@ Set `NECROSIS_BOOTSTRAP_EMIT_C=1` to verify a MIR stream and emit C11.
 target/debug/necrosis build --release bootstrap
 target/debug/necrosis mir crates/necrosis_syntax/tests/cases/positive/fib.nc \
   | NECROSIS_BOOTSTRAP_EMIT_C=1 bootstrap/target/release/mir-reader > /tmp/necrosis-fib.c
-clang -std=c11 -O2 /tmp/necrosis-fib.c -o /tmp/necrosis-fib
+clang -std=c11 -O2 /tmp/necrosis-fib.c -lm -o /tmp/necrosis-fib
 /tmp/necrosis-fib
 ```
 
-The prototype covers integer and Boolean slots, release integer arithmetic,
-comparisons, local loads and stores, direct calls, control flow, and scalar
-`println`. It requires a parameterless void `main`. It stages the emitted
-source in a temporary file and copies it to stdout after the entire input
-has been lowered. Clang compiles and links the generated source. The regular
+The prototype covers integers, Booleans, binary64 floats, and Unicode
+characters across slots and direct calls. It implements release integer
+arithmetic, IEEE floating-point operations, scalar comparisons and
+`println`, local loads and stores, and control flow. It requires a
+parameterless void `main`. Link with `-lm` for floating-point remainder.
+The emitter stages source in a temporary file and copies it to stdout after
+the entire input has been lowered. Clang compiles and links the generated source. The regular
 `necrosis build` and `necrosis run` commands still use the existing backend.
 
 On macOS ARM64, verifying and emitting 25,001 scalar rites took 230.28 ms

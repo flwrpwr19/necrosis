@@ -336,7 +336,8 @@ frame borrows through local slots and direct calls to reference returns.
 It verifies allocation origins before writing references into record fields
 and follows those writes to projections and returns, including through
 record arguments and results. The first native prototype lowers verified
-integer and Boolean MIR to C11 and runs it through Clang. The regular build
+integer, Boolean, floating-point, and character MIR to C11 and runs it through
+Clang. The regular build
 and run commands still use the Rust backend. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 

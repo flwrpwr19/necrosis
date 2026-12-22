@@ -524,9 +524,9 @@ int64_t bootstrap_record_op(int64_t index) {
     return 0;
 }
 
-static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
+static bool hex_value(const char *word, size_t max_digits, uint64_t *scalar) {
     size_t digits = 0;
-    uint32_t value = 0;
+    uint64_t value = 0;
     while (*word) {
         char byte = *word++;
         unsigned digit;
@@ -535,7 +535,7 @@ static bool hex_value(const char *word, size_t max_digits, uint32_t *scalar) {
         else if (byte >= 'A' && byte <= 'F') digit = (unsigned)(byte - 'A') + 10;
         else return false;
         if (++digits > max_digits) return false;
-        if (scalar) value = value * 16 + digit;
+        value = value * 16 + digit;
     }
     if (scalar) *scalar = value;
     return digits != 0;
@@ -557,7 +557,7 @@ int64_t bootstrap_operand(int64_t index) {
     if (strcmp(word, "true") == 0 || strcmp(word, "false") == 0) return BOOL;
     if (strncmp(word, "f64:", 4) == 0) return hex_value(word + 4, 16, NULL) ? FLOAT : 0;
     if (strncmp(word, "char:", 5) == 0) {
-        uint32_t scalar;
+        uint64_t scalar;
         if (!hex_value(word + 5, 8, &scalar) || scalar > 0x10ffff ||
             (scalar >= 0xd800 && scalar <= 0xdfff)) return 0;
         return CHAR;
@@ -800,8 +800,8 @@ int64_t bootstrap_emit_requested(void) {
     return value && strcmp(value, "1") == 0;
 }
 
-static bool scalar_c(uint16_t tag) {
-    return tag == INT || tag == BOOL;
+static bool scalar_c(int64_t tag) {
+    return tag == INT || tag == BOOL || tag == FLOAT || tag == CHAR;
 }
 
 static void emit_parameters(uint32_t parameters, bool named) {
@@ -825,7 +825,33 @@ int64_t bootstrap_emit_begin(void) {
     generated = tmpfile();
     if (!generated) return 0;
     fputs(
-        "#include <inttypes.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+        "#include <float.h>\n#include <inttypes.h>\n#include <math.h>\n"
+        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+        "#pragma STDC FP_CONTRACT OFF\n"
+        "_Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&\n"
+        "               DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, \"binary64 double required\");\n"
+        "static inline double float_value(uint64_t bits) {\n"
+        "  double value;\n"
+        "  memcpy(&value, &bits, sizeof(value));\n"
+        "  return value;\n"
+        "}\n"
+        "static inline uint64_t float_bits(double value) {\n"
+        "  uint64_t bits;\n"
+        "  memcpy(&bits, &value, sizeof(bits));\n"
+        "  return bits;\n"
+        "}\n"
+        "static inline void print_char(uint64_t value) {\n"
+        "  unsigned char bytes[4];\n"
+        "  size_t length = value <= 0x7f ? 1 : value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;\n"
+        "  static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};\n"
+        "  for (size_t i = length - 1; i > 0; --i) {\n"
+        "    bytes[i] = (unsigned char)(0x80 | (value & 0x3f));\n"
+        "    value >>= 6;\n"
+        "  }\n"
+        "  bytes[0] = (unsigned char)(lead[length] | value);\n"
+        "  fwrite(bytes, 1, length, stdout);\n"
+        "  fputc('\\n', stdout);\n"
+        "}\n"
         "static inline int64_t signed_value(uint64_t v) {\n"
         "  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);\n"
         "}\n"
@@ -873,8 +899,8 @@ void bootstrap_emit_block(int64_t block) {
     if (block != 0) fprintf(generated, "b%" PRId64 ": ;\n", block);
 }
 
-static void emit_integer(int64_t value) {
-    fprintf(generated, "UINT64_C(%" PRIu64 ")", (uint64_t)value);
+static void emit_integer(uint64_t value) {
+    fprintf(generated, "UINT64_C(%" PRIu64 ")", value);
 }
 
 static void emit_index(const char *prefix, int64_t field_index) {
@@ -889,8 +915,19 @@ static int64_t emit_value(int64_t field_index) {
         return bootstrap_slot_get(1, number);
     }
     if (type == BOOL) fputc(strcmp(field(field_index), "true") == 0 ? '1' : '0', generated);
-    else if (type == INT) emit_integer(number);
+    else if (type == INT) emit_integer((uint64_t)number);
+    else if (type == CHAR || type == FLOAT) {
+        uint64_t bits;
+        const char *digits = field(field_index) + (type == CHAR ? 5 : 4);
+        if (!hex_value(digits, type == CHAR ? 8 : 16, &bits)) return 0;
+        emit_integer(bits);
+    }
     return type;
+}
+
+static int64_t emit_operand_type(int64_t index) {
+    int64_t type = bootstrap_operand(index);
+    return type < 0 ? bootstrap_slot_get(1, number) : type;
 }
 
 static bool emit_call(void) {
@@ -910,8 +947,7 @@ static bool emit_call(void) {
         return true;
     }
     if (strcmp(field(4), "println") != 0 || field_count != 6 || output) return false;
-    int64_t type = bootstrap_operand(5);
-    if (type < 0) type = bootstrap_slot_get(1, number);
+    int64_t type = emit_operand_type(5);
     if (type == BOOL) {
         fputs("puts(", generated);
         emit_value(5);
@@ -920,39 +956,64 @@ static bool emit_call(void) {
         fputs("printf(\"%\" PRId64 \"\\n\", signed_value(", generated);
         emit_value(5);
         fputs("))", generated);
+    } else if (type == FLOAT) {
+        fputs("printf(\"%.17g\\n\", float_value(", generated);
+        emit_value(5);
+        fputs("))", generated);
+    } else if (type == CHAR) {
+        fputs("print_char(", generated);
+        emit_value(5);
+        fputc(')', generated);
     } else {
         return false;
     }
     return true;
 }
 
+static bool emit_wrapped_value(int64_t index, int64_t type, const char *wrapper) {
+    if (wrapper) fprintf(generated, "%s(", wrapper);
+    if (emit_value(index) != type) return false;
+    if (wrapper) fputc(')', generated);
+    return true;
+}
+
 static bool emit_binary(int64_t op) {
+    static const struct { const char *word, *symbol; } operators[] = {
+        {"add", "+"}, {"sub", "-"}, {"mul", "*"}, {"div", "/"},
+        {"eq", "=="}, {"ne", "!="}, {"lt", "<"}, {"le", "<="}, {"gt", ">"}, {"ge", ">="}
+    };
     const char *word = field(2);
-    if (strcmp(word, "div") == 0 || strcmp(word, "rem") == 0) {
+    int64_t type = emit_operand_type(4);
+    if (!scalar_c(type)) return false;
+    bool remainder = strcmp(word, "rem") == 0;
+    if (type == INT && (remainder || strcmp(word, "div") == 0)) {
         fputs("divide(", generated);
         if (emit_value(4) != INT) return false;
         fputs(", ", generated);
         if (emit_value(5) != INT) return false;
-        fprintf(generated, ", %d)", strcmp(word, "rem") == 0);
+        fprintf(generated, ", %d)", remainder);
         return true;
     }
-    static const struct { const char *word, *symbol; } operators[] = {
-        {"add", "+"}, {"sub", "-"}, {"mul", "*"},
-        {"eq", "=="}, {"ne", "!="}, {"lt", "<"}, {"le", "<="}, {"gt", ">"}, {"ge", ">="}
-    };
-    const char *symbol = NULL;
-    for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i) {
-        if (strcmp(word, operators[i].word) == 0) symbol = operators[i].symbol;
+    const char *wrapper = type == FLOAT ? "float_value" :
+                          type == INT && op == RELATIONAL ? "signed_value" : NULL;
+    if (type == FLOAT && op == BINARY) fputs("float_bits(", generated);
+    if (remainder) {
+        if (type != FLOAT) return false;
+        fputs("fmod(", generated);
+        if (!emit_wrapped_value(4, type, wrapper)) return false;
+        fputs(", ", generated);
+        if (!emit_wrapped_value(5, type, wrapper)) return false;
+        fputc(')', generated);
+    } else {
+        const char *symbol = NULL;
+        for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i) {
+            if (strcmp(word, operators[i].word) == 0) symbol = operators[i].symbol;
+        }
+        if (!symbol || !emit_wrapped_value(4, type, wrapper)) return false;
+        fprintf(generated, " %s ", symbol);
+        if (!emit_wrapped_value(5, type, wrapper)) return false;
     }
-    if (!symbol) return false;
-    if (op == RELATIONAL) fputs("signed_value(", generated);
-    int64_t left = emit_value(4);
-    if (left != INT && (left != BOOL || op != EQUALITY)) return false;
-    if (op == RELATIONAL) fputc(')', generated);
-    fprintf(generated, " %s ", symbol);
-    if (op == RELATIONAL) fputs("signed_value(", generated);
-    if (emit_value(5) != left) return false;
-    if (op == RELATIONAL) fputc(')', generated);
+    if (type == FLOAT && op == BINARY) fputc(')', generated);
     return true;
 }
 
@@ -963,7 +1024,7 @@ int64_t bootstrap_emit_instruction(void) {
         emit_index("l", 3);
         fputs(" = ", generated);
         int64_t type = emit_value(4);
-        if (type != INT && type != BOOL) return 0;
+        if (!scalar_c(type)) return 0;
     } else if (op == CALL) {
         if (!emit_call()) return 0;
     } else if (op == LOAD || op == NEG || op == NOT || op == BINARY || op == EQUALITY || op == RELATIONAL) {
@@ -972,8 +1033,14 @@ int64_t bootstrap_emit_instruction(void) {
         if (op == LOAD) {
             emit_index("l", 4);
         } else if (op == NEG || op == NOT) {
-            fputs(op == NEG ? "UINT64_C(0) - " : "!", generated);
-            if (emit_value(4) != (op == NEG ? INT : BOOL)) return 0;
+            int64_t type = emit_operand_type(4);
+            if (op == NEG && type == FLOAT) {
+                if (emit_value(4) != FLOAT) return 0;
+                fputs(" ^ (UINT64_C(1) << 63)", generated);
+            } else {
+                fputs(op == NEG ? "UINT64_C(0) - " : "!", generated);
+                if (emit_value(4) != (op == NEG ? INT : BOOL)) return 0;
+            }
         } else if (!emit_binary(op)) {
             return 0;
         }
@@ -990,7 +1057,7 @@ int64_t bootstrap_emit_terminator(int64_t op) {
         if (field_count == 2) {
             fputc(' ', generated);
             int64_t type = emit_value(1);
-            if (type != INT && type != BOOL) return 0;
+            if (!scalar_c(type)) return 0;
         }
         fputs(";\n", generated);
     } else if (op == JUMP) {
@@ -1010,7 +1077,7 @@ int64_t bootstrap_emit_terminator(int64_t op) {
         for (size_t i = 3; i < field_count; i += 2) {
             if (!bootstrap_parse_int((int64_t)i, -1)) return 0;
             fputs("    case ", generated);
-            emit_integer(number);
+            emit_integer((uint64_t)number);
             emit_index(": goto b", (int64_t)(i + 1));
             fputs(";\n", generated);
         }

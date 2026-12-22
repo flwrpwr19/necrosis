@@ -149,6 +149,21 @@ fn verify_c_emission(root: &Path, reader: &Path) {
             io::println(-7 % 3);
             io::println(-7 < 3);
             io::println(!(3 != 3));
+            vessel negative_zero = negate(0.0);
+            io::println(negative_zero);
+            io::println(float_math(5.5, 2.0));
+            vessel nan = 0.0 / 0.0;
+            io::println(nan == nan);
+            io::println(nan != nan);
+            io::println(nan < 1.0);
+            io::println(negative_zero == 0.0);
+            io::println((1.0 / 0.0) > 1.0);
+            io::println('A');
+            io::println('é');
+            io::println('界');
+            io::println(character('🦠'));
+            io::println('界' < '🦠');
+            io::println('é' == 'é');
             vessel mut n = 2;
             while n > 0 { n = n - 1; }
             match n - 1 { -1 => io::println(77), _ => io::println(0), }
@@ -157,6 +172,11 @@ fn verify_c_emission(root: &Path, reader: &Path) {
             if n <= 1 { return n; }
             return fib(n - 1) + fib(n - 2);
         }
+        rite negate(n: float) -> float { return -n; }
+        rite float_math(a: float, b: float) -> float {
+            return (a % b + b * 2.0 - 0.5) / 2.0;
+        }
+        rite character(c: char) -> char { return c; }
         ",
     )
     .unwrap();
@@ -169,6 +189,7 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     let compiled = Command::new("clang")
         .args(["-std=c11", "-O2", "-Werror"])
         .arg(&c_source)
+        .arg("-lm")
         .arg("-o")
         .arg(&executable)
         .output()

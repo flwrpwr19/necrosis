@@ -728,7 +728,7 @@ rite settle_borrows() {
 
 rite emit_c() {
     if bootstrap_emit_begin() == 0 {
-        panic("MIR C backend: only bool and int signatures are supported");
+        panic("MIR C backend: requires supported scalar signatures and an output file");
     }
     if bootstrap_replay_input() == 0 {
         panic("MIR input: could not replay stream for C emission");
