@@ -322,10 +322,10 @@ fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, Code
     }
     Ok(match function.return_type {
         Some(Scalar::Int) => {
-            "int64_t necrosis_entry(void);\nint main(void) { uint8_t status = (uint8_t) necrosis_entry(); necrosis_rt_check_owners(); necrosis_rt_check_live(); return status; }\n"
+            "int64_t necrosis_entry(void);\nint main(int argc, char **argv) { necrosis_rt_set_args(argc, argv); uint8_t status = (uint8_t) necrosis_entry(); necrosis_rt_check_owners(); necrosis_rt_check_live(); return status; }\n"
         }
-        Some(Scalar::Result) => "const void *necrosis_entry(void);\nint main(void) { const void *result = necrosis_entry(); necrosis_rt_check_owners(); int status = necrosis_rt_result_status(result); necrosis_rt_release(result); necrosis_rt_check_live(); return status; }\n",
-        _ => "void necrosis_entry(void);\nint main(void) { necrosis_entry(); necrosis_rt_check_owners(); necrosis_rt_check_live(); return 0; }\n",
+        Some(Scalar::Result) => "const void *necrosis_entry(void);\nint main(int argc, char **argv) { necrosis_rt_set_args(argc, argv); const void *result = necrosis_entry(); necrosis_rt_check_owners(); int status = necrosis_rt_result_status(result); necrosis_rt_release(result); necrosis_rt_check_live(); return status; }\n",
+        _ => "void necrosis_entry(void);\nint main(int argc, char **argv) { necrosis_rt_set_args(argc, argv); necrosis_entry(); necrosis_rt_check_owners(); necrosis_rt_check_live(); return 0; }\n",
     })
 }
 

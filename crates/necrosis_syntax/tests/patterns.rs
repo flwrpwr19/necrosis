@@ -42,3 +42,47 @@ fn malformed_record_field_points_at_closing_brace() {
         parsed.lesions
     );
 }
+
+fn vessel(source: &str) -> necrosis_syntax::ParseResult {
+    parse_tome(FileId(0), &format!("rite f() {{ {source} }}"))
+}
+
+#[test]
+fn a_vessel_unpacks_nested_tuples() {
+    let parsed = vessel("vessel mut (a, (_, b)): T = pair;");
+    assert!(parsed.lesions.is_empty(), "{:?}", parsed.lesions);
+    let TomeItem::Rite(rite) = &parsed.tome.items[0].node else {
+        panic!("expected a rite");
+    };
+    let Stmt::Unpack(decl) = &rite.body.as_ref().unwrap().stmts[0].node else {
+        panic!("expected a tuple vessel");
+    };
+    assert!(decl.mutable && decl.ty.is_some());
+    assert_eq!(decl.pattern.bindings(), ["a", "b"]);
+    assert_eq!(
+        decl.pattern,
+        Pattern::Tuple(vec![
+            Pattern::Binding("a".into()),
+            Pattern::Tuple(vec![Pattern::Wildcard, Pattern::Binding("b".into())]),
+        ])
+    );
+}
+
+#[test]
+fn a_vessel_tuple_accepts_only_shapes_that_always_match() {
+    for source in [
+        "vessel () = pair;",
+        "vessel (a) = pair;",
+        "vessel (a, 1) = pair;",
+        "vessel (a, Some(b)) = pair;",
+        "vessel (a, b);",
+    ] {
+        let parsed = vessel(source);
+        assert!(!parsed.lesions.is_empty(), "{source}");
+        assert!(
+            parsed.lesions.iter().all(|lesion| lesion.code == "E003"),
+            "{source}: {:?}",
+            parsed.lesions
+        );
+    }
+}

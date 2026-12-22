@@ -130,6 +130,8 @@ fn machine_type(ty: Scalar, pointer: Type) -> Type {
         | Scalar::MutBoolRef
         | Scalar::MutStrRef
         | Scalar::MutRecordRef
+        | Scalar::MutCollectionRef(_)
+        | Scalar::MutOwnedRef(_)
         | Scalar::Handle
         | Scalar::StrVec
         | Scalar::Vector(_)
@@ -340,6 +342,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         match place {
             OwnerSlot::Local(id) => id.0,
             OwnerSlot::Temp(id) => self.function.locals.len() + id.0,
+            OwnerSlot::Through(_) => unreachable!("a referenced owner has no slot here"),
         }
     }
 

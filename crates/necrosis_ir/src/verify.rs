@@ -301,8 +301,20 @@ fn verify_instruction(
             )
         }
         InstructionKind::DropOwned { place } => {
+            location.require(
+                !matches!(place, OwnerSlot::Through(_)),
+                "a referenced owner can only be dropped by its own slot",
+            )?;
             verify_owner(location, *place, available, false).map(drop)
         }
+        InstructionKind::Release { local } => location.require(
+            location
+                .function
+                .locals
+                .get(local.0)
+                .is_some_and(|tissue| tissue.is_counted()),
+            "release requires a counted local",
+        ),
         InstructionKind::OwnedCollection {
             out,
             place,
@@ -313,8 +325,8 @@ fn verify_instruction(
             out,
             place,
             op,
-            arg,
-        } => verify_owned_vector(location, *out, *place, *op, *arg, available),
+            args,
+        } => verify_owned_vector(location, *out, *place, *op, args, available),
         InstructionKind::Unary { out, op, input } => {
             let ty = location.value(*input, available)?;
             location.require(
@@ -362,6 +374,10 @@ fn verify_reference(
                 .value(*reference, available)?
                 .referent()
                 .ok_or_else(|| location.problem("load_ref requires a mutable reference"))?;
+            location.require(
+                ty.owned_value().is_none(),
+                "a referenced owner requires read_owned",
+            )?;
             location.output(
                 *out,
                 ty,
@@ -393,7 +409,8 @@ fn verify_binary(
     let (supported, result) = match op {
         Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => (numeric, left),
         Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
-            (numeric || left == Scalar::Char, Scalar::Bool)
+            let ordered = numeric || matches!(left, Scalar::Char | Scalar::Str);
+            (ordered, Scalar::Bool)
         }
         Binary::Eq | Binary::Ne => (
             numeric || matches!(left, Scalar::Bool | Scalar::Char | Scalar::Str),
@@ -418,13 +435,17 @@ fn verify_owner(
             location.function.locals.get(id.0),
             available.locals.get(id.0),
         ),
-        OwnerSlot::Temp(id) => (
+        OwnerSlot::Temp(id) | OwnerSlot::Through(id) => (
             location.function.temporaries.get(id.0),
             available.temporaries.get(id.0),
         ),
     };
     let tissue = tissue
         .copied()
+        .and_then(|tissue| match place {
+            OwnerSlot::Through(_) => tissue.referent(),
+            OwnerSlot::Local(_) | OwnerSlot::Temp(_) => Some(tissue),
+        })
         .filter(|tissue| tissue.owned_value().is_some())
         .ok_or_else(|| location.problem("operation requires an owned slot"))?;
     location.require(
@@ -465,21 +486,44 @@ fn verify_owned_vector(
     out: Option<TempId>,
     place: OwnerSlot,
     op: VectorOperation,
-    arg: Option<Value>,
+    args: &[Value],
     available: &Availability,
 ) -> Result<(), VerifyError> {
     let element = verify_owner(location, place, available, true)?
         .owned_value()
         .and_then(Scalar::vector_element)
         .ok_or_else(|| location.problem("operation requires an owned vector"))?;
-    let (input, result) = op.signature(element);
+    let (inputs, result) = op.signature(element);
+    let actual = args
+        .iter()
+        .map(|&arg| location.value(arg, available))
+        .collect::<Result<Vec<_>, _>>()?;
     location.require(
-        input == arg.map(|arg| location.value(arg, available)).transpose()?,
+        inputs == actual,
         "owned vector operand has the wrong tissue",
     )?;
     location.require(
         result == out.map(|id| location.function.temporaries[id.0]),
         "owned vector result has the wrong tissue",
+    )
+}
+
+fn verify_assertion(
+    location: Location<'_>,
+    arguments: &[Value],
+    available: &Availability,
+) -> Result<(), VerifyError> {
+    let [left, right] = arguments else {
+        return Err(location.problem("assert_eq requires two arguments"));
+    };
+    let left = location.value(*left, available)?;
+    let right = location.value(*right, available)?;
+    location.require(
+        matches!(
+            left,
+            Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool | Scalar::Str
+        ) && left == right,
+        "assert_eq requires matching int, float, char, bool, or str operands",
     )
 }
 
@@ -504,18 +548,7 @@ fn verify_call(
             verify_display(location, intrinsic, arguments, available)?
         }
         Callee::Intrinsic(Intrinsic::AssertEq) => {
-            let [left, right] = arguments else {
-                return Err(location.problem("assert_eq requires two arguments"));
-            };
-            let left = location.value(*left, available)?;
-            let right = location.value(*right, available)?;
-            location.require(
-                matches!(
-                    left,
-                    Scalar::Int | Scalar::Float | Scalar::Char | Scalar::Bool | Scalar::Str
-                ) && left == right,
-                "assert_eq requires matching int, float, char, bool, or str operands",
-            )?;
+            verify_assertion(location, arguments, available)?;
             None
         }
         Callee::Intrinsic(
@@ -537,7 +570,8 @@ fn verify_call(
             | Intrinsic::TypedVecGet
             | Intrinsic::TypedVecPop
             | Intrinsic::TypedVecLen
-            | Intrinsic::TypedVecIndex),
+            | Intrinsic::TypedVecIndex
+            | Intrinsic::TypedVecSet),
         ) => {
             return verify_typed_vector(location, intrinsic, arguments, available, actual);
         }
@@ -862,6 +896,11 @@ fn verify_typed_vector(
             };
             location.value(*index, available)? == Scalar::Int && actual == Some(expected)
         }
+        (Intrinsic::TypedVecSet, [index, value]) => {
+            location.value(*index, available)? == Scalar::Int
+                && location.value(*value, available)? == element.tissue()
+                && actual.is_none()
+        }
         (Intrinsic::TypedVecPop, []) => actual == Some(Scalar::Option),
         (Intrinsic::TypedVecLen, []) => actual == Some(Scalar::Int),
         _ => return Err(location.problem("typed vector operation has the wrong argument count")),
@@ -947,14 +986,16 @@ fn verify_record_access(
 fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scalar>) {
     match intrinsic {
         Intrinsic::VecNew => (&[], Some(Scalar::Handle)),
-        Intrinsic::StrVecNew => (&[], Some(Scalar::StrVec)),
+        Intrinsic::StrVecNew | Intrinsic::Args => (&[], Some(Scalar::StrVec)),
         Intrinsic::StrVecPush => (&[Scalar::StrVec, Scalar::Str], None),
         Intrinsic::StrVecGet => (&[Scalar::StrVec, Scalar::Int], Some(Scalar::Option)),
         Intrinsic::StrVecPop => (&[Scalar::StrVec], Some(Scalar::Option)),
         Intrinsic::StrVecLen => (&[Scalar::StrVec], Some(Scalar::Int)),
+        Intrinsic::StrVecSet => (&[Scalar::StrVec, Scalar::Int, Scalar::Str], None),
         Intrinsic::StrVecIndex => (&[Scalar::StrVec, Scalar::Int], Some(Scalar::Str)),
         Intrinsic::VecPush => (&[Scalar::Handle, Scalar::Int], None),
         Intrinsic::VecGet => (&[Scalar::Handle, Scalar::Int], Some(Scalar::Option)),
+        Intrinsic::VecSet => (&[Scalar::Handle, Scalar::Int, Scalar::Int], None),
         Intrinsic::VecPop => (&[Scalar::Handle], Some(Scalar::Option)),
         Intrinsic::OptionNone => (&[], Some(Scalar::Option)),
         Intrinsic::OptionIsSome => (&[Scalar::Option], Some(Scalar::Bool)),
@@ -969,6 +1010,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
             Some(Scalar::Option),
         ),
         Intrinsic::StrParse => (&[Scalar::Str], Some(Scalar::Option)),
+        Intrinsic::StrByteAt => (&[Scalar::Str, Scalar::Int], Some(Scalar::Option)),
         Intrinsic::StrSplit => (&[Scalar::Str, Scalar::Str], Some(Scalar::StrVec)),
         Intrinsic::FormatJoin => (&[Scalar::StrVec], Some(Scalar::Str)),
         Intrinsic::StrLen => (&[Scalar::Str], Some(Scalar::Int)),
@@ -979,7 +1021,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
         Intrinsic::ResultInt => (&[Scalar::Result], Some(Scalar::Int)),
         Intrinsic::ResultStr | Intrinsic::ResultError => (&[Scalar::Result], Some(Scalar::Str)),
         Intrinsic::Write => (&[Scalar::Str, Scalar::Str], Some(Scalar::Result)),
-        Intrinsic::ReadLine => (&[], Some(Scalar::Result)),
+        Intrinsic::ReadLine | Intrinsic::ReadAll => (&[], Some(Scalar::Result)),
         Intrinsic::OwnStr => (&[Scalar::Str], Some(Scalar::OwnedStr)),
         _ => unreachable!("intrinsic has a dedicated signature check"),
     }
@@ -1002,11 +1044,13 @@ pub fn definition(kind: &InstructionKind) -> Option<TempId> {
         | InstructionKind::OwnedCollection { out, .. } => *out,
         InstructionKind::Store { .. }
         | InstructionKind::StoreRef { .. }
-        | InstructionKind::DropOwned { .. } => None,
+        | InstructionKind::DropOwned { .. }
+        | InstructionKind::Release { .. } => None,
     }
 }
 
-pub(crate) fn successors(terminator: &Terminator) -> impl Iterator<Item = BlockId> + '_ {
+/// The blocks a terminator may continue to.
+pub fn successors(terminator: &Terminator) -> impl Iterator<Item = BlockId> + '_ {
     let (direct, cases) = match *terminator {
         Terminator::Jump(to) => ([Some(to), None], &[][..]),
         Terminator::Branch { yes, no, .. } => ([Some(yes), Some(no)], &[][..]),

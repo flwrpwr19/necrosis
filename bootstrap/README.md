@@ -24,7 +24,7 @@ the integer-or-void signature and block shape of external C declarations.
 It verifies that local reads follow initialization on every path, including
 after local owners are taken or dropped. It also checks owned temporary
 availability after stores, calls, and drops, and rejects duplicate owner
-arguments in direct calls. It checks all 67 intrinsic signatures and the
+arguments in direct calls. It checks all 73 intrinsic signatures and the
 owned collection and vector operation signatures, including types derived
 from collection receivers. The reader detects returns of references to the
 current frame, including references copied through local slots or joined
@@ -52,10 +52,18 @@ clang -std=c11 -O2 /tmp/necrosis-fib.c -lm -o /tmp/necrosis-fib
 /tmp/necrosis-fib
 ```
 
+The emitted program frees nothing until it exits. `release` marks where a
+local's value ends, and the prototype verifies it but emits no code for it.
+Programs that build many strings or vectors use more memory than they do under
+`necrosis build`.
+
 The prototype lowers integers, Booleans, binary64 floats, Unicode
 characters, strings, mutable references, records, `Option`, `Result`, and
 vectors to C11. It supports owned scalars, strings, records, variants, and
-vectors, including moves and cleanup on return. It implements branches,
+vectors, including moves and cleanup on return. Mutable references can name
+vectors and owners, and `items[i] = value` works through them. Maps, sets, and
+queues are verified but not emitted. Programs can read `std::env::args()` and
+`std::io::read_all()`. It implements branches,
 loops, switches, direct and recursive calls, string formatting, and output.
 A parameterless `main` can return `void`, `int`, or `Result`. Link with
 `-lm` for floating-point remainder.

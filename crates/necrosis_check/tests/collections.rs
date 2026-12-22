@@ -197,3 +197,64 @@ collection_case!(
     "rite empty(a: &Vec[int], b: &Map[int, bool]) -> bool { return a.is_empty() && b.is_empty(); }",
     [] as [&str; 0]
 );
+collection_case!(
+    an_index_store_needs_a_mutable_vector,
+    "rite main() { vessel items: Vec[int] = Vec::new(); items[0] = 1; }",
+    ["E201"]
+);
+collection_case!(
+    an_index_store_rejects_a_shared_reference,
+    "rite set(items: &Vec[int]) { items[0] = 1; }",
+    ["E201"]
+);
+collection_case!(
+    an_index_store_checks_the_element_tissue,
+    r#"rite set(items: &mut Vec[int]) { items[0] = "one"; }"#,
+    ["E201"]
+);
+collection_case!(
+    one_vector_cannot_be_borrowed_mutably_twice_in_a_call,
+    "rite both(a: &mut Vec[int], b: &mut Vec[int]) { a.push(1); b.push(1); }
+     rite main() { vessel mut items: Vec[int] = Vec::new(); both(&mut items, &mut items); }",
+    ["E305"]
+);
+collection_case!(
+    a_vector_cannot_be_read_while_a_call_borrows_it_mutably,
+    "rite add(items: &mut Vec[int], n: int) { items.push(n); }
+     rite main() { vessel mut items: Vec[int] = Vec::new(); add(&mut items, items[0]); }",
+    ["E305"]
+);
+collection_case!(
+    a_tuple_vessel_moves_its_source,
+    "rite main() {
+         vessel items: Vec[int] = Vec::new();
+         vessel pair = (items, 1);
+         vessel (_first, _second) = pair;
+         vessel (_third, _fourth) = pair;
+     }",
+    ["E301"]
+);
+collection_case!(
+    a_tuple_vessel_reports_each_unread_name,
+    "rite main() { vessel (left, _right) = (1, 2); }",
+    ["E303"]
+);
+collection_case!(
+    a_tuple_vessel_is_immutable_by_default,
+    "rite main() -> int { vessel (left, _right) = (1, 2); left = 3; return left; }",
+    ["E201"]
+);
+
+#[test]
+fn a_tuple_vessel_reports_a_shape_that_does_not_fit() {
+    for (value, message) in [
+        ("(1, 2, 3)", "cannot unpack `(int, int, int)` into 2 parts"),
+        ("3", "cannot unpack `int` into 2 parts"),
+    ] {
+        let result = report(&format!(
+            "rite main() -> int {{ vessel (left, right) = {value}; return left + right; }}"
+        ));
+        assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
+        assert_eq!(result.lesions[0].message, message);
+    }
+}

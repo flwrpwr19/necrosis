@@ -27,7 +27,7 @@ fn native_standard_library_cultures() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"culture: 80 passed, 0 lesions\n");
+    assert_eq!(output.stdout, b"culture: 84 passed, 0 lesions\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
@@ -96,6 +96,55 @@ fn bundled_tomes_resolve_through_direct_paths_and_graft_aliases() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"FIRST\nsecond\n");
     assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_program_reads_its_arguments_and_all_of_standard_input() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("main.nc"),
+        r"graft std::env::args as given;
+        rite main() {
+            vessel arguments = given();
+            io::println(arguments.len());
+            for argument in arguments { io::println(argument); }
+            match io::read_all() {
+                Ok(text) => io::println(text.len()),
+                Err(message) => io::println(message),
+            }
+        }",
+    )
+    .unwrap();
+    let long = "é\n".repeat(40_000);
+    for (args, input, expected) in [
+        (&[][..], &b""[..], "0\n0\n"),
+        (
+            &["--", "--release", "", "é"],
+            long.as_bytes(),
+            "3\n--release\n\né\n120000\n",
+        ),
+        (
+            &["--", "x"],
+            b"ok\xff",
+            "1\nx\nstandard input is not valid UTF-8\n",
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(project.path())
+            .env("NECROSIS_DEBUG_LEAKS", "1")
+            .args(["run", "main.nc", "--no-color"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
 }
 
 #[test]

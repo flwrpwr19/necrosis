@@ -431,3 +431,37 @@ culture queue_empty_peek {
     vessel values: collections::Queue[int] = collections::Queue::new();
     match values.peek() { None => {}, Some(_) => assert_eq(false, true), }
 }
+
+rite append_twice(values: &mut collections::Vec[str], value: str) {
+    values.push(value);
+    values.push(value);
+}
+
+culture vec_reference_edits_the_callers_values {
+    vessel mut values: collections::Vec[str] = collections::Vec::new();
+    append_twice(&mut values, "né");
+    values[0] = "first";
+    assert_eq(values.len(), 2);
+    assert_eq(values[0], "first");
+    assert_eq(values[1], "né");
+}
+
+culture string_order_follows_utf8_bytes {
+    assert_eq("a" < "b", true);
+    assert_eq("a" < "a\0", true);
+    assert_eq("é" > "z", true);
+    assert_eq("a" >= "aa", false);
+}
+
+culture byte_at_reads_utf8_and_rejects_bad_indices {
+    vessel text = "é";
+    assert_eq(present_int(std::str::byte_at(&text, 1)), 169);
+    match text.byte_at(2) { None => {}, Some(_) => assert_eq(false, true), }
+    match text.byte_at(-1) { None => {}, Some(_) => assert_eq(false, true), }
+}
+
+culture tuple_vessels_bind_each_part {
+    vessel (count, (name, _)) = (2, ("spore", true));
+    assert_eq(count, 2);
+    assert_eq(name, "spore");
+}

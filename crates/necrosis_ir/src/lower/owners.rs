@@ -3,11 +3,14 @@ use necrosis_resolve::Target;
 use necrosis_syntax::{Expr, UnaryOp};
 
 use super::{scalar, unsupported, Builder, LowerError};
-use crate::{Callee, InstructionKind, Intrinsic, OwnerSlot, Scalar, Value, VectorOperation};
+use crate::{
+    Callee, InstructionKind, Intrinsic, LocalId, OwnerSlot, Scalar, Value, VectorOperation,
+};
 
 impl Builder<'_> {
     pub(super) fn track_owner(&mut self, ty: Scalar, place: OwnerSlot) {
-        if ty.owned_value().is_some() {
+        let counted_local = ty.is_counted() && matches!(place, OwnerSlot::Local(_));
+        if ty.owned_value().is_some() || counted_local {
             self.owned_scopes
                 .last_mut()
                 .expect("owner scope")
@@ -20,14 +23,16 @@ impl Builder<'_> {
         if self.current.is_none() {
             return;
         }
+        // Returning from the rite releases whatever its outermost scope holds.
+        let returning = self.owned_scopes.len() == 1;
         for place in places.into_iter().rev() {
             if matches!(value, Some(Value::Temp(id)) if place == OwnerSlot::Temp(id)) {
                 self.owned_scopes
                     .last_mut()
                     .expect("parent owner scope")
                     .push(place);
-            } else {
-                self.emit(span, InstructionKind::DropOwned { place });
+            } else if !(returning && self.counted_local(place).is_some()) {
+                self.drop_place(place, span);
             }
         }
     }
@@ -36,8 +41,23 @@ impl Builder<'_> {
         for scope in (depth..self.owned_scopes.len()).rev() {
             for index in (0..self.owned_scopes[scope].len()).rev() {
                 let place = self.owned_scopes[scope][index];
-                self.emit(span, InstructionKind::DropOwned { place });
+                self.drop_place(place, span);
             }
+        }
+    }
+
+    fn drop_place(&mut self, place: OwnerSlot, span: Span) {
+        let kind = match self.counted_local(place) {
+            Some(local) => InstructionKind::Release { local },
+            None => InstructionKind::DropOwned { place },
+        };
+        self.emit(span, kind);
+    }
+
+    fn counted_local(&self, place: OwnerSlot) -> Option<LocalId> {
+        match place {
+            OwnerSlot::Local(local) if self.locals[local.0].is_counted() => Some(local),
+            _ => None,
         }
     }
 
@@ -99,6 +119,23 @@ impl Builder<'_> {
     }
 
     pub(super) fn owner_place(&mut self, expr: &Expr, span: Span) -> Result<OwnerSlot, LowerError> {
+        let referenced = |expr: &Expr| {
+            Ok(matches!(
+                scalar(&self.native_ty(expr, span)?, span)?,
+                Scalar::MutOwnedRef(_)
+            ))
+        };
+        let reference = match expr {
+            Expr::Unary(UnaryOp::Deref, inner) if referenced(inner)? => Some(inner.as_ref()),
+            _ if referenced(expr)? => Some(expr),
+            _ => None,
+        };
+        if let Some(reference) = reference {
+            return match self.required(reference, span)? {
+                Value::Temp(id) => Ok(OwnerSlot::Through(id)),
+                _ => Err(unsupported(span, "owned tissue requires an owner")),
+            };
+        }
         let place = match expr {
             Expr::Ident(name) => OwnerSlot::Local(self.local(name, span)?),
             _ => match self.required(expr, span)? {
@@ -130,6 +167,7 @@ impl Builder<'_> {
             receiver
         };
         let tissue = scalar(&self.native_ty(owner, span)?, span)?;
+        let tissue = tissue.referent().unwrap_or(tissue);
         Ok(tissue.owned_value().map(|tissue| (owner, tissue)))
     }
 
@@ -138,20 +176,23 @@ impl Builder<'_> {
         receiver: &Expr,
         element: Scalar,
         op: VectorOperation,
-        arg: Option<&Expr>,
+        args: &[Expr],
         span: Span,
     ) -> Result<Option<Value>, LowerError> {
         let place = self.owner_place(receiver, span)?;
         let (_, output) = op.signature(element);
         let out = output.map(|ty| self.temp(ty));
-        let arg = arg.map(|arg| self.required(arg, span)).transpose()?;
+        let args = args
+            .iter()
+            .map(|arg| self.required(arg, span))
+            .collect::<Result<_, _>>()?;
         self.emit(
             span,
             InstructionKind::OwnedVector {
                 out,
                 place,
                 op,
-                arg,
+                args,
             },
         );
         Ok(out.map(Value::Temp))

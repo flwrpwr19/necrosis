@@ -454,6 +454,8 @@ impl<'a> Body<'a> {
                 self.indexed(0x21, local.0);
                 return Ok(());
             }
+            // Module memory is not reference counted.
+            InstructionKind::Release { .. } => return Ok(()),
             InstructionKind::Unary { out, op, input } => {
                 match op {
                     Unary::Neg => {

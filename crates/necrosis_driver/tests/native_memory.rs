@@ -17,7 +17,7 @@ graft std::collections::Set;
 graft std::collections::Vec;
 ";
 
-fn run(root: &Path, args: &[&str], release: bool) -> Output {
+fn command(root: &Path, args: &[&str], release: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
     command
         .current_dir(root)
@@ -30,7 +30,11 @@ fn run(root: &Path, args: &[&str], release: bool) -> Output {
             command.args(["--backend", "llvm"]);
         }
     }
-    command.output().unwrap()
+    command
+}
+
+fn run(root: &Path, args: &[&str], release: bool) -> Output {
+    command(root, args, release).output().unwrap()
 }
 
 fn released(source: &str, expected: &str, release: bool) {
@@ -61,6 +65,155 @@ macro_rules! programs {
 }
 
 programs! {
+    a_borrowed_vector_is_filled_and_edited_by_other_rites(r#"
+        rite push(items: &mut Vec[str], n: int) { items.push(fmt::format("item {}", n)); }
+        rite fill(items: &mut Vec[str], count: int) {
+            for n in 0..count { push(&mut *items, n); }
+            push(items, count);
+        }
+        rite swap(items: &mut Vec[str], left: int, right: int) {
+            vessel kept = items[left];
+            items[left] = items[right];
+            items[right] = kept;
+        }
+        rite main() {
+            vessel mut items: Vec[str] = Vec::new();
+            fill(&mut items, 50);
+            swap(&mut items, 0, 50);
+            items[1] = items[1] ++ "!";
+            items[2] = items[2];
+            io::println(items[0]);
+            io::println(items[50]);
+            io::println(items[1]);
+            io::println(items[2]);
+            io::println(items.len());
+        }"#) => "item 50\nitem 0\nitem 1!\nitem 2\n51\n";
+    a_value_read_through_a_borrow_outlives_its_slot(r#"
+        rite first(items: &mut Vec[str]) -> str {
+            vessel kept = items[0];
+            items[0] = fmt::format("new {}", 1);
+            for n in 0..50 { items.push(fmt::format("noise {}", n)); }
+            return kept;
+        }
+        rite taken(items: &mut Vec[str]) -> int {
+            vessel mut total = 0;
+            while items.len() > 0 {
+                match items.pop() { Some(text) => { total = total + text.len(); }, None => {}, }
+            }
+            return total;
+        }
+        rite joined(items: &mut Vec[str], left: str) -> str {
+            items[0] = left ++ items[0];
+            return items[0] ++ left;
+        }
+        rite main() {
+            vessel mut items: Vec[str] = Vec::new();
+            items.push(fmt::format("old {}", 0));
+            io::println(first(&mut items));
+            vessel head = items[0];
+            io::println(joined(&mut items, head));
+            io::println(taken(&mut items));
+        }"#) => "old 0\nnew 1new 1new 1\n400\n";
+    every_collection_can_be_borrowed_mutably(r#"
+        rite tally(counts: &mut Map[str, int], name: str) {
+            vessel seen = match counts.get(name) { Some(count) => *count, None => 0, };
+            counts.insert(name, seen + 1);
+        }
+        rite mark(seen: &mut Set[str], name: str) -> bool { return seen.insert(name); }
+        rite rotate(line: &mut Queue[str]) {
+            match line.pop() { Some(name) => line.push(name ++ "'"), None => {}, }
+        }
+        rite relabel(labels: &mut ~Map[int, str]) { labels.insert(1, fmt::format("label {}", 2)); }
+        rite extend(names: &mut ~Vec[str]) { names.push(fmt::format("name {}", 7)); names[0] = names[1]; }
+        rite note(seen: &mut ~Set[str]) { seen.insert(fmt::format("seen {}", 1)); }
+        rite serve(line: &mut ~Queue[str]) { line.pop(); line.push(fmt::format("turn {}", 3)); }
+        rite main() {
+            vessel mut counts: Map[str, int] = Map::new();
+            vessel mut seen: Set[str] = Set::new();
+            vessel mut line: Queue[str] = Queue::new();
+            for n in 0..6 {
+                vessel name = fmt::format("cell {}", n % 2);
+                tally(&mut counts, name);
+                io::println(mark(&mut seen, name));
+                line.push(name);
+                rotate(&mut line);
+            }
+            match counts.get("cell 1") { Some(count) => io::println(*count), None => {}, }
+            io::println(line.len());
+            vessel mut labels: ~Map[int, str] = ~Map::new();
+            labels.insert(1, fmt::format("label {}", 1));
+            relabel(&mut labels);
+            match labels.get(1) { Some(label) => io::println(*label), None => {}, }
+            vessel mut names: ~Vec[str] = ~Vec::new();
+            names.push(fmt::format("name {}", 6));
+            extend(&mut names);
+            io::println(names[0]);
+            vessel mut marks: ~Set[str] = ~Set::new();
+            note(&mut marks);
+            io::println(marks.contains("seen 1"));
+            vessel mut turns: ~Queue[str] = ~Queue::new();
+            turns.push(fmt::format("turn {}", 1));
+            serve(&mut turns);
+            io::println(turns.len());
+        }"#) => "true\ntrue\nfalse\nfalse\nfalse\nfalse\n3\n6\nlabel 2\nname 7\ntrue\n1\n";
+    a_borrowed_collection_can_be_replaced(r#"
+        rite made(tag: str) -> Vec[str] {
+            vessel mut items: Vec[str] = Vec::new();
+            for n in 0..20 { items.push(fmt::format("{} {}", tag, n)); }
+            return items;
+        }
+        rite renew(items: &mut Vec[str]) { *items = made(items[3]); *items = made(items[4]); }
+        rite renew_owner(items: &mut ~Vec[str]) {
+            vessel mut fresh: ~Vec[str] = ~Vec::new();
+            fresh.push(items[0] ++ "+");
+            *items = fresh;
+        }
+        rite main() {
+            vessel mut items = made("a");
+            renew(&mut items);
+            io::println(items[5]);
+            vessel mut owned: ~Vec[str] = ~Vec::new();
+            owned.push(items[6]);
+            for _i in 0..3 { renew_owner(&mut owned); }
+            io::println(owned[0]);
+            io::println(owned.len());
+        }"#) => "a 3 4 5\na 3 4 6+++\n1\n";
+    a_stored_element_replaces_the_old_one(r#"
+        tissue Cell { name: str, size: int, }
+        rite main() {
+            vessel mut cells: Vec[Cell] = Vec::new();
+            vessel mut maybe: Vec[Option[str]] = Vec::new();
+            for n in 0..4 {
+                cells.push(Cell { name: fmt::format("cell {}", n), size: n });
+                maybe.push(Some(fmt::format("maybe {}", n)));
+            }
+            for n in 0..4 {
+                cells[n] = Cell { name: cells[3 - n].name ++ "*", size: n * n };
+                maybe[n] = None;
+            }
+            maybe[2] = Some(fmt::format("back {}", 2));
+            io::println(cells[0].name);
+            io::println(cells[3].name);
+            io::println(cells[3].size);
+            for slot in maybe { match slot { Some(text) => io::println(text), None => io::println("none"), } }
+        }"#) => "cell 3*\ncell 3**\n9\nnone\nnone\nback 2\nnone\n";
+    a_tuple_vessel_keeps_only_the_parts_it_names(r#"
+        rite pair(n: int) -> (str, (int, str)) {
+            return (fmt::format("left {}", n), (n, fmt::format("right {}", n)));
+        }
+        rite main() {
+            for n in 0..3 {
+                vessel (left, (number, right)) = pair(n);
+                vessel (_, rest) = pair(n + 10);
+                vessel (_, word) = rest;
+                io::println(fmt::format("{} {} {} {}", left, number, right, word));
+            }
+            vessel mut (a, b): (str, str) = (fmt::format("a{}", 1), fmt::format("b{}", 1));
+            a = a ++ b;
+            b = a ++ b;
+            vessel (a, c) = (b, a);
+            io::println(a ++ c);
+        }"#) => "left 0 0 right 0 right 10\nleft 1 1 right 1 right 11\nleft 2 2 right 2 right 12\na1b1b1a1b1\n";
     owned_collections_keep_strings_after_their_makers_return(r#"
         rite fill() -> ~Vec[str] {
             vessel mut names: ~Vec[str] = ~Vec::new();
@@ -257,4 +410,146 @@ fn debug_native_exit_reports_a_surviving_value() {
         String::from_utf8_lossy(&output.stderr),
         "lesion: native values survived program exit\n"
     );
+}
+
+/// Runs a program that can ask for its peak memory through a C function.
+fn peak_program(source: &str, release: bool) -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = format!("{GRAFTS}extern \"C\" rite peak_kib() -> int;\n{source}");
+    for (name, text) in [
+        ("main.nc", source.as_str()),
+        (
+            "bridge.c",
+            "#include <stdint.h>\n\
+            #include <sys/resource.h>\n\
+            int64_t peak_kib(void) {\n\
+                struct rusage usage;\n\
+                getrusage(RUSAGE_SELF, &usage);\n\
+            #ifdef __APPLE__\n\
+                return usage.ru_maxrss / 1024;\n\
+            #else\n\
+                return usage.ru_maxrss;\n\
+            #endif\n\
+            }\n",
+        ),
+        ("Necrosis.toml", "[native]\nsources = [\"bridge.c\"]\n"),
+    ] {
+        fs::write(root.join(name), text).unwrap();
+    }
+    let output = command(root, &["run"], release)
+        // A sanitizer build must hand freed memory out again here too.
+        .env("ASAN_OPTIONS", "detect_leaks=0:quarantine_size_mb=1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_value_is_released_when_its_scope_ends() {
+    // Each scope ends another way. The second set of names must fit in the
+    // memory the first one gave up.
+    let scopes = [
+        "if tag > 0 { vessel names = names(tag); total = names.len(); }",
+        "match tag { 0 => { total = 1; }, _ => { vessel names = names(tag); total = names.len(); }, }",
+        "while true { vessel names = names(tag); total = names.len(); break; }",
+        "for i in 0..2 { if i == 1 { continue; } vessel names = names(tag); total = names.len(); \
+         if total > 0 { continue; } }",
+        "for name in names(tag) { total = total + 1; }",
+        "vessel text = { vessel names = names(tag); total = names.len(); names[0] }; \
+         total = total + text.len() - 21;",
+    ];
+    for release in [false, true] {
+        for scope in scopes {
+            let output = peak_program(
+                &format!(
+                    "rite names(tag: int) -> Vec[str] {{
+                        vessel mut names: Vec[str] = Vec::new();
+                        for i in 0..200000 {{ names.push(fmt::format(\"a cell number {{}}\", tag * 1000000 + i)); }}
+                        return names;
+                    }}
+                    rite work(tag: int) -> int {{
+                        vessel mut total = 0;
+                        {scope}
+                        vessel once = peak_kib();
+                        vessel more = names(2);
+                        io::println(total + more.len());
+                        return peak_kib() - once;
+                    }}
+                    rite main() {{ io::println(work(1)); }}"
+                ),
+                release,
+            );
+            let (count, growth) = output.trim_end().split_once('\n').unwrap();
+            assert_eq!(count, "400000", "{scope}");
+            assert!(
+                growth.parse::<i64>().unwrap() < 4096,
+                "{growth} KiB more for {scope}"
+            );
+        }
+    }
+}
+
+/// Splits the compiler's own source with a scanner written in Necrosis.
+#[test]
+fn a_tokenizer_fills_borrowed_tables_in_flat_memory() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bootstrap/src/main.nc");
+    let text = fs::read_to_string(&path).unwrap();
+    let lexed = necrosis_syntax::lex(necrosis_diags::FileId(0), &text);
+    assert!(lexed.lesions.is_empty());
+    let mut expected = [0; 3];
+    for token in lexed.tokens {
+        match text.as_bytes().get(token.span.start as usize) {
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') => expected[0] += 1,
+            // The compiler reads `&mut` as one token, the scanner as a mark and a word.
+            Some(b'&') if token.kind == necrosis_syntax::TokenKind::AmpMut => expected[0] += 1,
+            Some(b'0'..=b'9') => expected[1] += 1,
+            Some(b'"') => expected[2] += 1,
+            _ => {}
+        }
+    }
+    let scanner = include_str!("fixtures/tokenizer.nc");
+    for release in [false, true] {
+        let output = peak_program(
+            &format!(
+                "{scanner}
+                rite main() {{
+                    scan_file({path:?});
+                    vessel once = peak_kib();
+                    for _i in 0..40 {{ scan_file({path:?}); }}
+                    io::println(peak_kib() - once);
+                }}"
+            ),
+            release,
+        );
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.len(), 42);
+        let [words, numbers, texts] = expected;
+        for line in &lines[..41] {
+            assert_eq!(*line, format!("{words} {numbers} {texts}"));
+        }
+        assert!(
+            lines[41].parse::<i64>().unwrap() < 1024,
+            "{} KiB",
+            lines[41]
+        );
+    }
+}
+
+#[test]
+fn a_rite_that_holds_strings_can_recurse_deeply() {
+    for release in [false, true] {
+        released(
+            "rite depth(n: int, label: str) -> int {
+                if n == 0 { return label.len(); }
+                vessel next = fmt::format(\"{}\", n);
+                return depth(n - 1, next) + next.len() - next.len() + 1;
+            }
+            rite main() { io::println(depth(60000, \"root\")); }",
+            "60001\n",
+            release,
+        );
+    }
 }

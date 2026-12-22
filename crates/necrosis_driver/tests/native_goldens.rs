@@ -63,6 +63,19 @@ bodies! {
     minimum_i64_literal_in_a_pattern("match -9_223_372_036_854_775_808 { -9223372036854775808 => io::println(42), _ => io::println(0), }") => "42\n";
     positive_i64_boundary("io::println(9223372036854775807);") => "9223372036854775807\n";
     negative_i64_boundary("io::println(-9223372036854775807 - 1);") => "-9223372036854775808\n";
+    strings_order_by_their_bytes(r#"
+        io::println("a" < "b"); io::println("b" < "a"); io::println("a" < "ab"); io::println("ab" <= "a");
+        io::println("a" <= "a"); io::println("a" > "a"); io::println("z" < "é"); io::println("" < "\0");
+        io::println("a\0b" >= "a\0a");
+    "#) => "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\n";
+    a_byte_is_read_by_index(r#"
+        vessel text = "né\0";
+        vessel mut at = 0 - 1;
+        while at < 5 {
+            match text.byte_at(at) { Some(byte) => io::println(byte), None => io::println("none"), }
+            at = at + 1;
+        }
+    "#) => "none\n110\n195\n169\n0\nnone\n";
     integer_addition("io::println(27 + 15);") => "42\n";
     integer_subtraction("io::println(3 - 10);") => "-7\n";
     signed_multiplication("io::println(-3 * -4);") => "12\n";

@@ -40,10 +40,12 @@ impl Builder<'_> {
         let mut exits = Vec::new();
         for arm in &node.arms {
             self.scopes.push(BTreeMap::new());
+            self.owned_scopes.push(Vec::new());
             let mut next = None;
             self.payload_pattern(&arm.pattern, &ty, input, &mut next, arm.span)?;
             let value = self.expression(&arm.body, arm.span)?;
             self.scopes.pop();
+            self.exit_owner_scope(value, arm.span);
             if let Some(exit) = self.branch_exit(output, value, arm.span)? {
                 exits.push(exit);
             }

@@ -340,6 +340,7 @@ impl Emitter<'_> {
         match slot {
             OwnerSlot::Local(id) => id.0,
             OwnerSlot::Temp(id) => self.function.locals.len() + id.0,
+            OwnerSlot::Through(_) => unreachable!("a referenced owner has no slot here"),
         }
     }
 

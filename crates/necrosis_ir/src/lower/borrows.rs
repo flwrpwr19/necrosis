@@ -19,7 +19,7 @@ impl Builder<'_> {
         let ty = self.locals[local.0].mutable_reference().ok_or_else(|| {
             unsupported(
                 span,
-                "native mutable borrow requires an int, bool, str, or record local",
+                "native mutable borrow requires a scalar, str, record, or collection local",
             )
         })?;
         let out = self.temp(ty);
@@ -28,13 +28,19 @@ impl Builder<'_> {
     }
 
     pub(super) fn dereference(&mut self, operand: &Expr, span: Span) -> Result<Value, LowerError> {
-        let ty = scalar(self.ty(operand, span)?, span)?;
+        let ty = scalar(&self.native_ty(operand, span)?, span)?;
         let reference = self.required(operand, span)?;
         let Some(tissue) = ty.referent() else {
             // Existing immutable borrows use the native representation of
             // the shared value. The source checker enforces the loan.
             return Ok(reference);
         };
+        if tissue.owned_value().is_some() {
+            return Err(unsupported(
+                span,
+                "an owner cannot be moved out of a mutable reference",
+            ));
+        }
         let out = self.temp(tissue);
         self.emit(span, InstructionKind::LoadRef { out, reference });
         Ok(Value::Temp(out))
@@ -78,7 +84,7 @@ impl Builder<'_> {
             }
             Expr::Field(base, field) => self.replace_record_field(base, field, value, span)?,
             Expr::Index(base, index) => {
-                self.replace_exclusive_array_slot(base, index, value, span)?;
+                self.assign_index(base, index, value, span)?;
             }
             _ => {
                 return Err(unsupported(
@@ -91,7 +97,10 @@ impl Builder<'_> {
     }
 
     fn mutable_reference_value(&mut self, expr: &Expr, span: Span) -> Result<Value, LowerError> {
-        if scalar(self.ty(expr, span)?, span)?.referent().is_none() {
+        if scalar(&self.native_ty(expr, span)?, span)?
+            .referent()
+            .is_none()
+        {
             return Err(unsupported(
                 span,
                 "operation requires a native mutable reference",

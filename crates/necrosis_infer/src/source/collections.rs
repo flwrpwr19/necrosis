@@ -26,6 +26,7 @@ pub(super) fn method(receiver: &Ty, name: &str) -> Option<(MethodReceiver, Ty)> 
         (Ty::Str, "uppercase" | "trim") => (Shared, Vec::new(), Ty::Str),
         (Ty::Str, "parse") => (Shared, Vec::new(), Ty::Option(Box::new(Ty::Int))),
         (Ty::Str, "split") => (Shared, vec![Ty::Str], Ty::Vec(Box::new(Ty::Str))),
+        (Ty::Str, "byte_at") => (Shared, vec![Ty::Int], Ty::Option(Box::new(Ty::Int))),
         (Ty::Str, "slice") => (
             Shared,
             vec![Ty::Int, Ty::Int],

@@ -121,6 +121,9 @@ pub(crate) enum Command {
         path: PathBuf,
         #[command(flatten)]
         native: NativeArgs,
+        /// Arguments for the program itself, written after `--`.
+        #[arg(last = true, value_name = "ARGS")]
+        args: Vec<std::ffi::OsString>,
     },
 
     /// Run culture blocks.

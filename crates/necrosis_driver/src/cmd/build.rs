@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -76,7 +76,12 @@ pub(crate) fn mir(path: &Path, verify: bool, bin: Option<&str>, color: bool) -> 
     Ok(true)
 }
 
-pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<ExitCode> {
+pub(crate) fn run(
+    path: &Path,
+    native: &NativeArgs,
+    args: &[OsString],
+    color: bool,
+) -> io::Result<ExitCode> {
     if let Some(target) = native.target {
         if Some(target) != Target::host() {
             return Err(io::Error::new(
@@ -93,6 +98,7 @@ pub(crate) fn run(path: &Path, native: &NativeArgs, color: bool) -> io::Result<E
     };
     let executable = artifact.private_path();
     let status = Command::new(&executable)
+        .args(args)
         .status()
         .map_err(|error| at_path(&executable, &error))?;
     Ok(status

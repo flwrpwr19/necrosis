@@ -182,6 +182,10 @@ impl<'a> Fields<'a> {
 
     fn owner(&mut self) -> Result<OwnerSlot, TextError> {
         let word = self.word("owner slot")?;
+        if let Some(temp) = word.strip_prefix("*%") {
+            let temp = number(temp, self.line, "temporary")?;
+            return Ok(OwnerSlot::Through(TempId(temp)));
+        }
         if let Some(temp) = word.strip_prefix('%') {
             return Ok(OwnerSlot::Temp(TempId(number(
                 temp,
@@ -247,6 +251,21 @@ fn number<T: FromStr>(word: &str, line: Line<'_>, label: &str) -> Result<T, Text
 }
 
 fn scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
+    if let Some(referent) = word.strip_prefix("mut_ref:") {
+        return unreferenced_scalar(referent, line)?
+            .mutable_reference()
+            .filter(|reference| {
+                matches!(
+                    reference,
+                    Scalar::MutCollectionRef(_) | Scalar::MutOwnedRef(_)
+                )
+            })
+            .ok_or_else(|| line.error("unsupported mutable reference tissue"));
+    }
+    unreferenced_scalar(word, line)
+}
+
+fn unreferenced_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
     if let Some(payload) = word.strip_prefix("owned:") {
         return unowned_scalar(payload, line)?
             .owned()
@@ -408,29 +427,11 @@ fn instruction(fields: &mut Fields<'_>) -> Result<InstructionKind, TextError> {
         "drop_owned" => Ok(InstructionKind::DropOwned {
             place: fields.owner()?,
         }),
+        "release" => Ok(InstructionKind::Release {
+            local: LocalId(fields.number("local")?),
+        }),
         "owned_collection" => owned_collection(fields),
-        "owned_vec" => {
-            let out = match fields.word("output temporary or _")? {
-                "_" => None,
-                word => Some(TempId(number(word, fields.line, "output temporary")?)),
-            };
-            let place = fields.owner()?;
-            let name = fields.word("owned vector operation")?;
-            let &(_, op) = VECTORS
-                .iter()
-                .find(|(op, _)| *op == name)
-                .ok_or_else(|| fields.line.error("unknown owned vector operation"))?;
-            let arg = match fields.word("operand or _")? {
-                "_" => None,
-                word => Some(value(word, fields.line)?),
-            };
-            Ok(InstructionKind::OwnedVector {
-                out,
-                place,
-                op,
-                arg,
-            })
-        }
+        "owned_vec" => owned_vector(fields),
         "call" => call(fields),
         _ => {
             if let Some(&(_, op)) = BINARY.iter().find(|(name, _)| *name == op) {
@@ -451,6 +452,32 @@ fn instruction(fields: &mut Fields<'_>) -> Result<InstructionKind, TextError> {
             }
         }
     }
+}
+
+fn owned_vector(fields: &mut Fields<'_>) -> Result<InstructionKind, TextError> {
+    let out = match fields.word("output temporary or _")? {
+        "_" => None,
+        word => Some(TempId(number(word, fields.line, "output temporary")?)),
+    };
+    let place = fields.owner()?;
+    let name = fields.word("owned vector operation")?;
+    let &(_, op) = VECTORS
+        .iter()
+        .find(|(op, _)| *op == name)
+        .ok_or_else(|| fields.line.error("unknown owned vector operation"))?;
+    let args = match fields.word("operand or _")? {
+        "_" => Vec::new(),
+        word => std::iter::once(word)
+            .chain(fields.words.by_ref())
+            .map(|word| value(word, fields.line))
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(InstructionKind::OwnedVector {
+        out,
+        place,
+        op,
+        args,
+    })
 }
 
 fn owned_collection(fields: &mut Fields<'_>) -> Result<InstructionKind, TextError> {

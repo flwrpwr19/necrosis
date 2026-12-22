@@ -74,6 +74,9 @@ impl fmt::Display for Tissue {
             Scalar::MutBoolRef => "mut_bool_ref",
             Scalar::MutStrRef => "mut_str_ref",
             Scalar::MutRecordRef => "mut_record_ref",
+            Scalar::MutCollectionRef(_) | Scalar::MutOwnedRef(_) => {
+                return write!(f, "mut_ref:{}", Tissue(ty.referent()));
+            }
             Scalar::Str => "str",
             Scalar::OwnedStr => "owned_str",
             Scalar::OwnedInt => "owned_int",
@@ -143,6 +146,7 @@ impl fmt::Display for Owner {
         match self.0 {
             OwnerSlot::Local(id) => write!(f, "{}", id.0),
             OwnerSlot::Temp(id) => write!(f, "%{}", id.0),
+            OwnerSlot::Through(id) => write!(f, "*%{}", id.0),
         }
     }
 }
@@ -176,6 +180,7 @@ fn write_instruction(f: &mut fmt::Formatter<'_>, kind: &InstructionKind) -> fmt:
             writeln!(f, "read_owned {} {}", out.0, Owner(*place))
         }
         InstructionKind::DropOwned { place } => writeln!(f, "drop_owned {}", Owner(*place)),
+        InstructionKind::Release { local } => writeln!(f, "release {}", local.0),
         InstructionKind::OwnedCollection {
             out,
             place,
@@ -197,18 +202,21 @@ fn write_instruction(f: &mut fmt::Formatter<'_>, kind: &InstructionKind) -> fmt:
             out,
             place,
             op,
-            arg,
+            args,
         } => {
             write!(f, "owned_vec ")?;
             match out {
                 Some(id) => write!(f, "{}", id.0)?,
                 None => write!(f, "_")?,
             }
-            write!(f, " {} {} ", Owner(*place), operation(VECTORS, *op))?;
-            match arg {
-                Some(value) => writeln!(f, "{}", Operand(*value)),
-                None => writeln!(f, "_"),
+            write!(f, " {} {}", Owner(*place), operation(VECTORS, *op))?;
+            if args.is_empty() {
+                write!(f, " _")?;
             }
+            for &arg in args {
+                write!(f, " {}", Operand(arg))?;
+            }
+            writeln!(f)
         }
         InstructionKind::Unary { out, op, input } => {
             writeln!(f, "{} {} {}", operation(UNARY, *op), out.0, Operand(*input))

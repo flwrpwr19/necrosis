@@ -63,6 +63,14 @@ const void *necrosis_rt_str_slice(const void *handle, int64_t start, int64_t end
     return necrosis_rt_option_wrap(PAYLOAD_STR, (uintptr_t)slice);
 }
 
+const void *necrosis_rt_str_byte_at(const void *handle, int64_t index) {
+    const String *input = handle;
+    if (index < 0 || (uint64_t)index >= input->length) {
+        return necrosis_rt_option_none();
+    }
+    return some_int(input->bytes[index]);
+}
+
 void *necrosis_rt_str_split(const void *handle, const void *separator) {
     const String *input = handle;
     const String *delimiter = separator;
@@ -215,6 +223,27 @@ void *necrosis_rt_read_line(void) {
     }
     free(buffer);
     return necrosis_rt_result_ok_str(line);
+}
+
+static int argument_count;
+static char **argument_values;
+
+void necrosis_rt_set_args(int count, char **values) {
+    argument_count = count;
+    argument_values = values;
+}
+
+/* The arguments after the program's own name. */
+void *necrosis_rt_args(void) {
+    Vector *arguments = necrosis_rt_vec_new(PAYLOAD_STR);
+    for (int index = 1; index < argument_count; ++index) {
+        const char *argument = argument_values[index];
+        if (!valid_utf8((const unsigned char *)argument, strlen(argument))) {
+            necrosis_rt_lesion_exit("lesion: command-line argument is not valid UTF-8");
+        }
+        necrosis_rt_str_vec_push(arguments, string_copy(argument));
+    }
+    return arguments;
 }
 
 int64_t necrosis_rt_str_len(const void *handle) {

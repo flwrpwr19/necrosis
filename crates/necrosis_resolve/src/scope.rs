@@ -363,13 +363,13 @@ impl<'a> Scope<'a> {
         self.nested(|scope| {
             let frame = scope.frames.last_mut().expect("block has a frame");
             for stmt in block.stmts.iter().rev() {
-                if let Some((name, span)) = local_declaration(&stmt.node) {
+                for (name, span) in local_declarations(&stmt.node) {
                     frame.pending.entry(name.into()).or_default().push(span);
                 }
             }
             for stmt in &block.stmts {
                 scope.stmt(&stmt.node, stmt.span);
-                if let Some((name, span)) = local_declaration(&stmt.node) {
+                for (name, span) in local_declarations(&stmt.node) {
                     if let Some(pending) = scope
                         .frames
                         .last_mut()
@@ -389,6 +389,12 @@ impl<'a> Scope<'a> {
     fn stmt(&mut self, stmt: &Stmt, span: Span) {
         match stmt {
             Stmt::Let(decl) => self.vessel(decl),
+            Stmt::Unpack(decl) => {
+                if let Some(ty) = &decl.ty {
+                    self.ty(ty, decl.span);
+                }
+                self.expr(&decl.init, decl.span);
+            }
             Stmt::Fossil(decl) => self.fossil(decl),
             Stmt::Return(value) | Stmt::Break(value) => {
                 if let Some(value) = value {
@@ -612,11 +618,17 @@ impl<'a> Scope<'a> {
     }
 }
 
-fn local_declaration(stmt: &Stmt) -> Option<(&str, Span)> {
+fn local_declarations(stmt: &Stmt) -> Vec<(&str, Span)> {
     match stmt {
-        Stmt::Let(decl) => Some((&decl.name, decl.span)),
-        Stmt::Fossil(decl) => Some((&decl.name, decl.span)),
-        _ => None,
+        Stmt::Let(decl) => vec![(&decl.name, decl.span)],
+        Stmt::Unpack(decl) => decl
+            .pattern
+            .bindings()
+            .into_iter()
+            .map(|name| (name, decl.span))
+            .collect(),
+        Stmt::Fossil(decl) => vec![(&decl.name, decl.span)],
+        _ => Vec::new(),
     }
 }
 

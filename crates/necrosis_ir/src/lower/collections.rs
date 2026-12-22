@@ -23,12 +23,13 @@ struct VectorLayout {
     pop: Intrinsic,
     len: Intrinsic,
     index: Intrinsic,
+    set: Intrinsic,
 }
 
 impl VectorLayout {
     fn for_kind(kind: Scalar) -> Option<Self> {
         use Intrinsic as I;
-        let (element, new, push, get, pop, len, index) = match kind {
+        let (element, new, push, get, pop, len, index, set) = match kind {
             Scalar::Handle => (
                 Scalar::Int,
                 I::VecNew,
@@ -37,6 +38,7 @@ impl VectorLayout {
                 I::VecPop,
                 I::Len,
                 I::Index,
+                I::VecSet,
             ),
             Scalar::StrVec => (
                 Scalar::Str,
@@ -46,6 +48,7 @@ impl VectorLayout {
                 I::StrVecPop,
                 I::StrVecLen,
                 I::StrVecIndex,
+                I::StrVecSet,
             ),
             Scalar::Vector(element) => (
                 element.tissue(),
@@ -55,6 +58,7 @@ impl VectorLayout {
                 I::TypedVecPop,
                 I::TypedVecLen,
                 I::TypedVecIndex,
+                I::TypedVecSet,
             ),
             _ => return None,
         };
@@ -67,6 +71,7 @@ impl VectorLayout {
             pop,
             len,
             index,
+            set,
         })
     }
 
@@ -84,7 +89,7 @@ impl VectorLayout {
 impl Builder<'_> {
     fn collection(&self, expr: &Expr, span: Span) -> Result<VectorLayout, LowerError> {
         let kind = scalar(&self.native_ty(expr, span)?, span)?;
-        VectorLayout::for_kind(kind)
+        VectorLayout::for_kind(kind.referent().unwrap_or(kind))
             .ok_or_else(|| unsupported(span, "operation requires a native array, slice, or vector"))
     }
 
@@ -142,7 +147,13 @@ impl Builder<'_> {
     ) -> Result<Value, LowerError> {
         if let Some((owner, element)) = self.vector_owner(base, span)? {
             return self
-                .owned_vector_operation(owner, element, VectorOperation::Index, Some(index), span)
+                .owned_vector_operation(
+                    owner,
+                    element,
+                    VectorOperation::Index,
+                    std::slice::from_ref(index),
+                    span,
+                )
                 .map(|value| value.expect("index produces an element"));
         }
         if let Ty::Array(item, _) = self.native_ty(base, span)? {
@@ -162,12 +173,56 @@ impl Builder<'_> {
         if !integer(&self.native_ty(index, span)?) {
             return Err(unsupported(span, "native index requires an integer offset"));
         }
-        let base = self.required(base, span)?;
+        let base = self.dereference(base, span)?;
         let index = self.required(index, span)?;
         Ok(self.collection_value(layout.index, vec![base, index], layout.element, span))
     }
 
-    pub(super) fn replace_exclusive_array_slot(
+    pub(super) fn assign_index(
+        &mut self,
+        base: &Expr,
+        index: &Expr,
+        value: Value,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let mut container = self.native_ty(base, span)?;
+        while let Ty::Ref { inner, .. } | Ty::Owned(inner) = container {
+            container = *inner;
+        }
+        // Copies of an array share its native storage.
+        if !matches!(container, Ty::Vec(_)) {
+            return self.replace_exclusive_array_slot(base, index, value, span);
+        }
+        if !integer(&self.native_ty(index, span)?) {
+            return Err(unsupported(span, "native index requires an integer offset"));
+        }
+        if let Some((owner, _)) = self.vector_owner(base, span)? {
+            let place = self.owner_place(owner, span)?;
+            let index = self.required(index, span)?;
+            self.emit(
+                span,
+                InstructionKind::OwnedVector {
+                    out: None,
+                    place,
+                    op: VectorOperation::Set,
+                    args: vec![index, value],
+                },
+            );
+            return Ok(());
+        }
+        let layout = self.collection(base, span)?;
+        let base = self.dereference(base, span)?;
+        let index = self.required(index, span)?;
+        self.emit_call(
+            Callee::Intrinsic(layout.set),
+            vec![base, index, value],
+            None,
+            span,
+        );
+        Ok(())
+    }
+
+    fn replace_exclusive_array_slot(
         &mut self,
         base: &Expr,
         index: &Expr,
@@ -222,11 +277,11 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<Option<Value>, LowerError> {
         if let Some((owner, element)) = self.vector_owner(receiver, span)? {
-            let (op, arg) = match (name, args) {
-                ("push", [arg]) => (VectorOperation::Push, Some(arg)),
-                ("get", [arg]) => (VectorOperation::Get, Some(arg)),
-                ("pop", []) => (VectorOperation::Pop, None),
-                ("len" | "is_empty", []) => (VectorOperation::Len, None),
+            let op = match (name, args) {
+                ("push", [_]) => VectorOperation::Push,
+                ("get", [_]) => VectorOperation::Get,
+                ("pop", []) => VectorOperation::Pop,
+                ("len" | "is_empty", []) => VectorOperation::Len,
                 _ => {
                     return Err(unsupported(
                         span,
@@ -234,7 +289,7 @@ impl Builder<'_> {
                     ))
                 }
             };
-            let value = self.owned_vector_operation(owner, element, op, arg, span)?;
+            let value = self.owned_vector_operation(owner, element, op, args, span)?;
             return Ok(if name == "is_empty" {
                 value.map(|value| self.binary(Binary::Eq, Scalar::Bool, value, Value::Int(0), span))
             } else {
@@ -275,7 +330,7 @@ impl Builder<'_> {
         let receiver = if scalar(&receiver_type, span)? == Scalar::OwnedStr {
             self.read_owned(receiver, span)?
         } else {
-            self.required(receiver, span)?
+            self.dereference(receiver, span)?
         };
         let mut operands = vec![receiver];
         for arg in args {
@@ -299,9 +354,28 @@ impl Builder<'_> {
     }
 
     pub(super) fn collection_loop(&mut self, node: &ForStmt, span: Span) -> Result<(), LowerError> {
+        self.owned_scopes.push(Vec::new());
         let layout = self.collection(&node.iterable, span)?;
-        let items = self.required(&node.iterable, span)?;
+        if matches!(
+            self.native_ty(&node.iterable, span)?,
+            Ty::Ref { mutable: true, .. }
+        ) {
+            return Err(unsupported(
+                span,
+                "a loop cannot take mutable references to elements; iterate over `&*items` and assign by index",
+            ));
+        }
+        let items = self.dereference(&node.iterable, span)?;
         let end = self.collection_value(layout.len, vec![items], Scalar::Int, span);
+        // A slot keeps the collection until the loop ends.
+        let iterated = self.slot(layout.kind);
+        self.emit(
+            span,
+            InstructionKind::Store {
+                local: iterated,
+                value: items,
+            },
+        );
         let cursor = self.slot(Scalar::Int);
         self.emit(
             span,
@@ -328,6 +402,7 @@ impl Builder<'_> {
         self.current = Some(body);
         self.scopes.push(BTreeMap::new());
         let binding = self.bind(&node.binding, node.body.span)?;
+        let items = self.load(iterated, span);
         let item = self.collection_value(layout.index, vec![items, position], layout.element, span);
         self.emit(
             span,
@@ -340,6 +415,7 @@ impl Builder<'_> {
         self.body(&node.body)?;
         self.scopes.pop();
         self.finish_for(cursor, test, span);
+        self.exit_owner_scope(None, span);
         Ok(())
     }
 }
@@ -385,6 +461,7 @@ fn collection_method_signature(
             (Scalar::Str, "uppercase", 0) => Some((Intrinsic::StrUppercase, Some(Scalar::Str))),
             (Scalar::Str, "trim", 0) => Some((Intrinsic::StrTrim, Some(Scalar::Str))),
             (Scalar::Str, "slice", 2) => Some((Intrinsic::StrSlice, Some(Scalar::Option))),
+            (Scalar::Str, "byte_at", 1) => Some((Intrinsic::StrByteAt, Some(Scalar::Option))),
             (Scalar::Str, "parse", 0) => Some((Intrinsic::StrParse, Some(Scalar::Option))),
             (Scalar::Str, "split", 1) => Some((Intrinsic::StrSplit, Some(Scalar::StrVec))),
             _ => None,

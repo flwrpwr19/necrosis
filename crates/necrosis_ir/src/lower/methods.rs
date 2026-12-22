@@ -22,6 +22,7 @@ impl Builder<'_> {
             .ok_or_else(|| unsupported(span, "iterator method needs a native witness"))?;
         let receiver = self.native_ty(&node.iterable, span)?;
         let native = self.method_instance(source, &receiver, &[], span)?;
+        self.owned_scopes.push(Vec::new());
         let iterable = self.required(&node.iterable, span)?;
         let place = self.slot(Scalar::Record);
         self.emit(
@@ -75,6 +76,7 @@ impl Builder<'_> {
             self.finish(Terminator::Jump(test));
         }
         self.current = Some(exit);
+        self.exit_owner_scope(None, span);
         Ok(())
     }
 

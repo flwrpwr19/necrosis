@@ -152,6 +152,32 @@ impl Builder<'_> {
 
     /// Specialize int-generic rites for statically named callbacks. The callback
     /// identities are part of the instance key and need no runtime slots.
+    /// The source checker lets `&mut ~T` stand for `&mut T`, but an owned value
+    /// lives in its owner's region rather than in a slot of its own.
+    fn check_owner_borrows(
+        &self,
+        target: SymbolId,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let (parameters, _) = self.context.signature(target, span)?;
+        for (parameter, arg) in parameters.iter().zip(args) {
+            let Some(expected) = exclusive_referent(parameter) else {
+                continue;
+            };
+            let found = self.native_ty(arg, span)?;
+            if matches!(exclusive_referent(&found), Some(Ty::Owned(_)))
+                && !matches!(expected, Ty::Owned(_) | Ty::Parameter { .. })
+            {
+                return Err(unsupported(
+                    span,
+                    "a mutable reference to an owner cannot be passed as one to its value; declare the parameter as `&mut ~T`",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn specialize_call<'expr>(
         &self,
         target: SymbolId,
@@ -159,6 +185,7 @@ impl Builder<'_> {
         result: &Ty,
         span: Span,
     ) -> Result<(SymbolId, Vec<&'expr Expr>), LowerError> {
+        self.check_owner_borrows(target, args, span)?;
         if !self.context.specializes(target, span)? {
             return Ok((target, args.iter().collect()));
         }
@@ -182,6 +209,17 @@ impl Builder<'_> {
                 .request_typed(target, callbacks, types, witness_file),
             values,
         ))
+    }
+}
+
+/// The value that an exclusive reference refers to.
+fn exclusive_referent(ty: &Ty) -> Option<&Ty> {
+    match ty {
+        Ty::Ref {
+            mutable: true,
+            inner,
+        } => Some(inner),
+        _ => None,
     }
 }
 

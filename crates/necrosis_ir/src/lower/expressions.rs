@@ -225,6 +225,8 @@ impl Builder<'_> {
                     "Ok" => return self.wrap_variant(Intrinsic::ResultOk, args, span),
                     "read_to_string" => Intrinsic::ReadToString,
                     "read_line" => Intrinsic::ReadLine,
+                    "read_all" => Intrinsic::ReadAll,
+                    "args" => Intrinsic::Args,
                     "display" => Intrinsic::Display,
                     "write" => Intrinsic::Write,
                     "assert_eq" => Intrinsic::AssertEq,

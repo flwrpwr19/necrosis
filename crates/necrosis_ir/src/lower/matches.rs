@@ -100,11 +100,13 @@ impl Builder<'_> {
     ) -> Result<Option<BlockId>, LowerError> {
         self.current = Some(block);
         self.scopes.push(BTreeMap::new());
+        self.owned_scopes.push(Vec::new());
         if let Pattern::Ident(name) | Pattern::Binding(name) = &arm.pattern {
             self.bind_pattern(name, input, arm.span)?;
         }
         let value = self.expression(&arm.body, arm.span)?;
         self.scopes.pop();
+        self.exit_owner_scope(value, arm.span);
         self.branch_exit(output, value, arm.span)
     }
 

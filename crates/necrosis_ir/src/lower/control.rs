@@ -74,6 +74,11 @@ impl Builder<'_> {
                 let local = self.bind(&decl.name, decl.span)?;
                 self.emit(span, InstructionKind::Store { local, value });
             }
+            Stmt::Unpack(decl) => {
+                let ty = self.native_ty(&decl.init, decl.span)?;
+                let value = self.required(&decl.init, decl.span)?;
+                self.payload_pattern(&decl.pattern, &ty, value, &mut None, decl.span)?;
+            }
             Stmt::Return(value) => {
                 let result = match value {
                     Some(expr) => self.expression(expr, span)?,
@@ -187,11 +192,7 @@ impl Builder<'_> {
         result_type: Option<Scalar>,
     ) -> Result<Option<Value>, LowerError> {
         let condition = self.required(&node.condition, span)?;
-        let result = result_type.map(|ty| {
-            let id = LocalId(self.locals.len());
-            self.locals.push(ty);
-            id
-        });
+        let result = result_type.map(|ty| self.slot(ty));
         let yes = self.block();
         let no = self.block();
         self.finish(Terminator::Branch { condition, yes, no });

@@ -66,6 +66,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_switches(root, &reader, &sample);
     verify_calls(root, &reader, &sample);
     verify_intrinsics(root, &reader, &sample);
+    verify_input_intrinsics(root, &reader, &sample);
     verify_frame_borrow_returns(root, &reader, &sample);
     verify_borrow_calls(root, &reader, &sample);
     verify_record_reference_writes(root, &reader, &sample);
@@ -76,6 +77,8 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_externs(root, &reader, &sample);
     verify_local_initialization(root, &reader, &sample);
     verify_owned_temporaries(root, &reader, &sample);
+    verify_releases(root, &reader, &sample);
+    verify_collection_references(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
     verify_source_rebuild(root, &bootstrap, &reader);
@@ -86,6 +89,8 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_c_import_emission(root, &reader);
     verify_c_aggregate_emission(root, &reader);
     verify_c_owner_emission(root, &reader);
+    verify_c_collection_reference_emission(root, &reader);
+    verify_c_input_emission(root, &reader);
     verify_c_self_emission(root, &bootstrap, &reader, &self_mir);
     verify_source_seed(root, &reader);
     verify_source_types_and_loans(root, &reader);
@@ -522,6 +527,123 @@ fn compile_c(sources: &[&Path], executable: &Path) {
             .output()
             .unwrap(),
     );
+}
+
+fn verify_c_collection_reference_emission(root: &Path, reader: &Path) {
+    let source = root.join("collection-references.nc");
+    fs::write(
+        &source,
+        r#"
+        graft std::collections::Vec;
+        rite fill(values: &mut Vec[int], limit: int) {
+            for n in 0..limit { values.push(n * n); }
+            values[0] = 100 + values.len();
+        }
+        rite append(words: &mut ~Vec[str], word: str) {
+            words.push(word);
+            words[0] = word ++ "!";
+        }
+        rite replace(words: &mut ~Vec[str]) {
+            vessel mut fresh: ~Vec[str] = ~Vec::new();
+            fresh.push("fresh");
+            *words = fresh;
+        }
+        rite main() {
+            vessel mut numbers: Vec[int] = Vec::new();
+            fill(&mut numbers, 6);
+            for n in numbers { io::println(n); }
+            vessel mut words: ~Vec[str] = ~Vec::new();
+            append(&mut words, "one");
+            append(&mut words, "two");
+            io::println(words[0]);
+            io::println(words[1]);
+            replace(&mut words);
+            io::println(words[0]);
+            io::println(words.len());
+            io::println("abc" < "abd");
+            io::println("abc" < "ab");
+            io::println("abc" <= "abc");
+            io::println("é" > "z");
+            io::println("" >= "a");
+            vessel mut flags: Vec[bool] = Vec::new();
+            flags.push(true);
+            flags[0] = false;
+            io::println(flags[0]);
+            flags[1] = true;
+        }
+        "#,
+    )
+    .unwrap();
+    compare_native_output(root, reader, &source, &export(&source), 1);
+}
+
+fn verify_c_input_emission(root: &Path, reader: &Path) {
+    let source = root.join("input.nc");
+    fs::write(
+        &source,
+        r#"
+        graft std::collections::Vec;
+        rite main() {
+            for argument in std::env::args() { io::println(argument); }
+            match std::io::read_all() {
+                Ok(text) => {
+                    io::println(text.len());
+                    match std::str::byte_at(&text, 1) {
+                        Some(byte) => io::println(byte),
+                        None => io::println("short"),
+                    }
+                    match std::str::byte_at(&text, 0 - 1) {
+                        Some(byte) => io::println(byte),
+                        None => io::println("negative"),
+                    }
+                },
+                Err(message) => io::println(message),
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let lowered = run_reader(reader, &export(&source), true);
+    success(&lowered);
+    let c_source = root.join("input.c");
+    let executable = root.join("input");
+    fs::write(&c_source, lowered.stdout).unwrap();
+    compile_c(&[&c_source], &executable);
+    let long = "界".repeat(9000);
+    let inputs = [
+        (&b""[..], "0\nshort\nnegative\n".to_owned()),
+        ("é\0".as_bytes(), "3\n169\nnegative\n".to_owned()),
+        (long.as_bytes(), "27000\n149\nnegative\n".to_owned()),
+        (b"\xff", "standard input is not valid UTF-8\n".to_owned()),
+    ];
+    for (input, expected) in inputs {
+        let mut emitted = Command::new(&executable);
+        emitted.args(["first", "二"]);
+        let mut incumbent = Command::new(DRIVER);
+        incumbent
+            .arg("run")
+            .arg(&source)
+            .args(["--", "first", "二"]);
+        for mut command in [emitted, incumbent] {
+            let output = with_input(&mut command, input);
+            success(&output);
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("first\n二\n{expected}")
+            );
+        }
+    }
+}
+
+fn with_input(command: &mut Command, input: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
 }
 
 fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str) {
@@ -1446,6 +1568,54 @@ end
     );
 }
 
+fn verify_input_intrinsics(root: &Path, reader: &Path, sample: &Path) {
+    let added = "mir 1
+rite 0 0 bool 0:0:1
+name added
+locals
+temps str option result str_vec handle bool_vec bool
+block
+  at 0:0:1 string 0 -6869
+  at 0:0:1 call 1 str_byte_at %0 0
+  at 0:0:1 call 2 read_all
+  at 0:0:1 call 3 args
+  at 0:0:1 call 4 vec_new
+  at 0:0:1 call _ vec_set %4 0 7
+  at 0:0:1 call 5 typed_vec_new
+  at 0:0:1 call _ typed_vec_set %5 0 true
+  at 0:0:1 lt 6 %0 %0
+  return %6
+end
+";
+    agree(root, reader, sample, added);
+    let bad_call = "invalid intrinsic signature";
+    rejects(
+        reader,
+        sample,
+        [
+            (added.replace("byte_at %0 0", "byte_at %0 %0"), bad_call),
+            (added.replace("read_all", "read_all 1"), bad_call),
+            (added.replace("args", "args %0"), bad_call),
+            (
+                added.replace("vec_set %4 0 7", "vec_set %4 0 true"),
+                bad_call,
+            ),
+            (
+                added.replace("vec_set %5 0 true", "vec_set %5 0 1"),
+                bad_call,
+            ),
+            (
+                added.replace("vec_set %5 0 true", "vec_set %5 true"),
+                bad_call,
+            ),
+            (
+                added.replace("lt 6 %0 %0", "lt 6 true true"),
+                "invalid binary operand tissue",
+            ),
+        ],
+    );
+}
+
 fn verify_tissues(root: &Path, reader: &Path, sample: &Path) {
     let signature = "mir 1
 rite 0 1 map:bool:str 0:0:1
@@ -1782,6 +1952,151 @@ end
                     .replace("  return %1", "  at 0:0:1 read_owned 1 %0\n  return %1"),
                 moved,
             ),
+        ],
+    );
+}
+
+fn verify_releases(root: &Path, reader: &Path, sample: &Path) {
+    let single = "mir 1
+rite 0 1 str 0:0:1
+name release
+locals str
+temps str str
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 release 0
+  at 0:0:1 store 0 %0
+  at 0:0:1 load 1 0
+  at 0:0:1 release 0
+  at 0:0:1 release 0
+  return %1
+end
+";
+    agree(root, reader, sample, single);
+    for tissue in [
+        "record",
+        "option",
+        "result",
+        "handle",
+        "str_vec",
+        "bool_vec",
+        "map:int:str",
+        "set",
+        "queue:bool",
+    ] {
+        let mir = single
+            .replace("void", tissue)
+            .replace("rite 0 1 str", &format!("rite 0 1 {tissue}"))
+            .replace("locals str", &format!("locals {tissue}"))
+            .replace("temps str str", &format!("temps {tissue} {tissue}"));
+        agree(root, reader, sample, &mir);
+    }
+    let uncounted = "release requires a counted local";
+    let slot = |tissue: &str| {
+        format!("mir 1\nrite 0 1 void 0:0:1\nname slot\nlocals {tissue}\ntemps\nblock\n  at 0:0:1 release 0\n  return\nend\n")
+    };
+    rejects(
+        reader,
+        sample,
+        [
+            (
+                single.replace("  at 0:0:1 store 0 %0\n", ""),
+                "not initialized on every path",
+            ),
+            (slot("int"), uncounted),
+            (slot("owned_str"), uncounted),
+            (slot("mut_str_ref"), uncounted),
+            (slot("mut_ref:handle"), uncounted),
+            (slot("owned:queue:bool"), uncounted),
+            (single.replace("release 0", "release %0"), "invalid integer"),
+            (
+                single.replace("release 0", "release 0 1"),
+                "wrong instruction arity",
+            ),
+        ],
+    );
+}
+
+fn verify_collection_references(root: &Path, reader: &Path, sample: &Path) {
+    let collections = [
+        "handle",
+        "str_vec",
+        "bool_vec",
+        "record_vec",
+        "map",
+        "map:int:str",
+        "set",
+        "set:char",
+        "queue",
+        "queue:float",
+    ];
+    let owners = [
+        "owned_vec",
+        "owned_str_vec",
+        "owned_result_vec",
+        "owned:map:bool:record",
+        "owned:set:str",
+        "owned:queue",
+    ];
+    for tissue in collections.into_iter().chain(owners) {
+        let mir = format!("mir 1\nrite 0 1 void 0:0:1\nname referent\nlocals {tissue} mut_ref:{tissue}\ntemps mut_ref:{tissue}\nblock\n  at 0:0:1 borrow_local 0 0\n  at 0:0:1 store 1 %0\n  return\nend\n");
+        agree(root, reader, sample, &mir);
+    }
+    let invalid = [
+        "mut_ref:int",
+        "mut_ref:str",
+        "mut_ref:record",
+        "mut_ref:owned_int",
+        "mut_ref:option",
+        "mut_ref:mut_ref:handle",
+        "owned:mut_ref:handle",
+        "mut_ref:",
+    ]
+    .map(|tissue| {
+        let mir = format!(
+            "mir 1\nrite 0 1 void 0:0:1\nname bad\nlocals {tissue}\ntemps\nblock\n  return\nend\n"
+        );
+        (mir, "invalid slot tissue")
+    });
+    rejects(reader, sample, invalid);
+
+    let vectors = "mir 1
+rite 0 2 str 0:0:1
+name through
+locals mut_ref:str_vec mut_ref:owned_str_vec
+temps mut_ref:str_vec str_vec mut_ref:owned_str_vec str owned_str_vec
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 load_ref 1 %0
+  at 0:0:1 string 3 -6869
+  at 0:0:1 call _ str_vec_set %1 0 %3
+  at 0:0:1 load 2 1
+  at 0:0:1 owned_vec _ *%2 push %3
+  at 0:0:1 owned_vec _ *%2 set 0 %3
+  at 0:0:1 call 4 own_vector
+  at 0:0:1 store_ref %2 %4
+  return %3
+end
+";
+    let owned = "invalid owned operation signature";
+    agree(root, reader, sample, vectors);
+    rejects(
+        reader,
+        sample,
+        [
+            (vectors.replace("*%2 push", "*%0 push"), "requires an owned slot"),
+            (vectors.replace("*%2 push", "*%3 push"), "requires an owned slot"),
+            (vectors.replace("*%2 push", "*%9 push"), "slot index out of range"),
+            (vectors.replace("*%2 push", "*2 push"), "invalid integer"),
+            (vectors.replace("set 0 %3", "set 0"), owned),
+            (vectors.replace("set 0 %3", "set %3 0"), owned),
+            (vectors.replace("set 0 %3", "set _ %3"), owned),
+            (vectors.replace("push %3", "push %3 %3"), owned),
+            (vectors.replace("str_vec_set %1 0 %3", "str_vec_set %1 0 1"), "invalid intrinsic signature"),
+            (vectors.replace("return %3", "at 0:0:1 drop_owned *%2\n  return %3"), "only be dropped by its own slot"),
+            (vectors.replace("temps mut_ref:str_vec str_vec mut_ref:owned_str_vec str owned_str_vec", "temps mut_ref:str_vec str_vec mut_ref:owned_str_vec str owned_str_vec owned_str_vec")
+                .replace("  return %3", "  at 0:0:1 load_ref 5 %2\n  return %3"), "requires read_owned"),
+            (vectors.replace("  return %3", "  at 0:0:1 store_ref %2 %4\n  return %3"), "not available on every path"),
         ],
     );
 }

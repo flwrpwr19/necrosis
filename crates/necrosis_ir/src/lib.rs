@@ -11,7 +11,7 @@ use necrosis_resolve::SymbolId;
 
 pub use lower::lower;
 pub use optimize::wrapping as optimize_wrapping;
-pub use verify::definition;
+pub use verify::{definition, successors};
 
 /// A source construct the MIR lowering cannot represent yet.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub enum Scalar {
     MutBoolRef,
     MutStrRef,
     MutRecordRef,
+    MutCollectionRef(Collection),
+    /// The address of a slot that holds a `~` collection.
+    MutOwnedRef(Collection),
     Str,
     OwnedStr,
     OwnedInt,
@@ -62,6 +65,50 @@ pub enum Scalar {
     LocalRecord,
     /// A native handle to a live integer collection.
     Handle,
+}
+
+/// The collections a mutable reference can point at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collection {
+    IntVec,
+    StrVec,
+    Vector(VectorElement),
+    Map(Option<(HashKey, MapValue)>),
+    Set(Option<HashKey>),
+    Queue(Option<MapValue>),
+}
+
+impl Collection {
+    const fn from_tissue(tissue: Scalar) -> Option<Self> {
+        let collection = match tissue {
+            Scalar::Handle => Self::IntVec,
+            Scalar::StrVec => Self::StrVec,
+            Scalar::Vector(element) => Self::Vector(element),
+            Scalar::Map => Self::Map(None),
+            Scalar::TypedMap(key, value) => Self::Map(Some((key, value))),
+            Scalar::Set => Self::Set(None),
+            Scalar::TypedSet(key) => Self::Set(Some(key)),
+            Scalar::Queue => Self::Queue(None),
+            Scalar::TypedQueue(element) => Self::Queue(Some(element)),
+            _ => return None,
+        };
+        Some(collection)
+    }
+
+    #[must_use]
+    pub const fn tissue(self) -> Scalar {
+        match self {
+            Self::IntVec => Scalar::Handle,
+            Self::StrVec => Scalar::StrVec,
+            Self::Vector(element) => Scalar::Vector(element),
+            Self::Map(None) => Scalar::Map,
+            Self::Map(Some((key, value))) => Scalar::TypedMap(key, value),
+            Self::Set(None) => Scalar::Set,
+            Self::Set(Some(key)) => Scalar::TypedSet(key),
+            Self::Queue(None) => Scalar::Queue,
+            Self::Queue(Some(element)) => Scalar::TypedQueue(element),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +202,54 @@ impl Scalar {
         self.referent().is_some() || matches!(self, Self::LocalRecord)
     }
 
+    /// Whether a value is a handle with a reference count. Lexical `~` owners and
+    /// borrowed addresses are not counted.
+    #[must_use]
+    pub const fn is_counted(self) -> bool {
+        match self {
+            Self::Str
+            | Self::StrVec
+            | Self::Vector(_)
+            | Self::Handle
+            | Self::Result
+            | Self::Option
+            | Self::Map
+            | Self::TypedMap(..)
+            | Self::Set
+            | Self::TypedSet(_)
+            | Self::Queue
+            | Self::TypedQueue(_)
+            | Self::Record
+            | Self::LocalRecord => true,
+            Self::Int
+            | Self::Float
+            | Self::Char
+            | Self::Bool
+            | Self::MutIntRef
+            | Self::MutFloatRef
+            | Self::MutCharRef
+            | Self::MutBoolRef
+            | Self::MutStrRef
+            | Self::MutRecordRef
+            | Self::MutCollectionRef(_)
+            | Self::MutOwnedRef(_)
+            | Self::OwnedStr
+            | Self::OwnedInt
+            | Self::OwnedFloat
+            | Self::OwnedChar
+            | Self::OwnedBool
+            | Self::OwnedIntVec
+            | Self::OwnedStrVec
+            | Self::OwnedTypedVec(_)
+            | Self::OwnedMap(_)
+            | Self::OwnedSet(_)
+            | Self::OwnedQueue(_)
+            | Self::OwnedRecord
+            | Self::OwnedOption
+            | Self::OwnedResult => false,
+        }
+    }
+
     #[must_use]
     pub const fn owned_value(self) -> Option<Self> {
         match self {
@@ -221,6 +316,8 @@ impl Scalar {
             Self::MutBoolRef => Some(Self::Bool),
             Self::MutStrRef => Some(Self::Str),
             Self::MutRecordRef => Some(Self::Record),
+            Self::MutCollectionRef(collection) => Some(collection.tissue()),
+            Self::MutOwnedRef(collection) => collection.tissue().owned(),
             _ => None,
         }
     }
@@ -233,9 +330,21 @@ impl Scalar {
             Self::Bool => Some(Self::MutBoolRef),
             Self::Str => Some(Self::MutStrRef),
             Self::Record => Some(Self::MutRecordRef),
-            _ => None,
+            _ => {
+                if let Some(collection) = Collection::from_tissue(self) {
+                    return Some(Self::MutCollectionRef(collection));
+                }
+                let Some(value) = self.owned_value() else {
+                    return None;
+                };
+                match Collection::from_tissue(value) {
+                    Some(collection) => Some(Self::MutOwnedRef(collection)),
+                    None => None,
+                }
+            }
         }
     }
+
     const fn queue(element: Scalar) -> Option<Self> {
         match MapValue::from_tissue(element) {
             Some(MapValue::Int) => Some(Self::Queue),
@@ -356,6 +465,7 @@ pub enum Intrinsic {
     StrSlice,
     StrParse,
     StrSplit,
+    StrByteAt,
     Display,
     FormatJoin,
     ResultOk,
@@ -368,6 +478,8 @@ pub enum Intrinsic {
     ResultError,
     ReadToString,
     ReadLine,
+    ReadAll,
+    Args,
     OwnStr,
     OwnVector,
     OwnCollection,
@@ -382,18 +494,21 @@ pub enum Intrinsic {
     StrVecPop,
     StrVecLen,
     StrVecIndex,
+    StrVecSet,
     TypedVecNew,
     TypedVecPush,
     TypedVecGet,
     TypedVecPop,
     TypedVecLen,
     TypedVecIndex,
+    TypedVecSet,
     RecordNew,
     RecordSet,
     RecordGet,
     VecPush,
     VecGet,
     VecPop,
+    VecSet,
     MapNew,
     MapInsert,
     MapGet,
@@ -492,11 +607,16 @@ pub enum InstructionKind {
     DropOwned {
         place: OwnerSlot,
     },
+    /// Give up a counted value whose scope has ended. The slot stays empty
+    /// until it is stored to again.
+    Release {
+        local: LocalId,
+    },
     OwnedVector {
         out: Option<TempId>,
         place: OwnerSlot,
         op: VectorOperation,
-        arg: Option<Value>,
+        args: Vec<Value>,
     },
     OwnedCollection {
         out: Option<TempId>,
@@ -526,6 +646,8 @@ pub enum InstructionKind {
 pub enum OwnerSlot {
     Local(LocalId),
     Temp(TempId),
+    /// The owner in the slot a mutable reference points at.
+    Through(TempId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,17 +657,20 @@ pub enum VectorOperation {
     Get,
     Push,
     Pop,
+    Set,
 }
 
 impl VectorOperation {
+    /// The tissues of the operands and of the result.
     #[must_use]
-    pub const fn signature(self, element: Scalar) -> (Option<Scalar>, Option<Scalar>) {
+    pub fn signature(self, element: Scalar) -> (Vec<Scalar>, Option<Scalar>) {
         match self {
-            Self::Len => (None, Some(Scalar::Int)),
-            Self::Index => (Some(Scalar::Int), Some(element)),
-            Self::Get => (Some(Scalar::Int), Some(Scalar::Option)),
-            Self::Push => (Some(element), None),
-            Self::Pop => (None, Some(Scalar::Option)),
+            Self::Len => (vec![], Some(Scalar::Int)),
+            Self::Index => (vec![Scalar::Int], Some(element)),
+            Self::Get => (vec![Scalar::Int], Some(Scalar::Option)),
+            Self::Push => (vec![element], None),
+            Self::Pop => (vec![], Some(Scalar::Option)),
+            Self::Set => (vec![Scalar::Int, element], None),
         }
     }
 }

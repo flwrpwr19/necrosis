@@ -126,6 +126,30 @@ vessel mutable: &mut str = &mut owned; // mutable borrow
 *mutable = "updated";
 ```
 
+A rite can take `&mut Vec[T]`, `&mut Map[K, V]`, `&mut Set[T]`, or
+`&mut Queue[T]` to change the caller's collection. The borrow ends when
+the call returns.
+
+```necrosis
+graft std::collections::Vec;
+
+rite record(cells: &mut Vec[str], name: str) {
+    cells.push(name);
+    cells[0] = "first";
+}
+
+rite main() {
+    vessel mut cells: Vec[str] = Vec::new();
+    record(&mut cells, "spore");
+    io::println(cells[0]);
+}
+```
+
+Inside the rite, `*cells = other;` replaces the whole collection. Write
+`&mut *cells` to lend it to another rite and keep using it afterwards.
+Passing `cells` itself hands the reference over. An owned collection is
+passed as `&mut ~Vec[T]`.
+
 Borrow rules (enforced at compile time):
 - Any number of immutable borrows OR exactly one mutable borrow
 - Borrowed vessels cannot be moved or reassigned while borrowed
@@ -207,6 +231,8 @@ vessel inferred = 42; // int, inferred
 
 // Pattern destructuring
 vessel (x, y) = point;
+vessel (name, (_, size)) = entry;   // tuples nest, `_` skips a part
+vessel mut (low, high) = (0, 10);   // `mut` applies to every name
 
 // Vessel must be initiated
 vessel uninit: int;
@@ -485,6 +511,7 @@ ERROR [lesion: src/main.nc:42]
 | Module | Purpose |
 |--------|---------|
 | `std::io` | Print, read, files |
+| `std::env` | Command-line arguments |
 | `std::fmt` | Formatting, display |
 | `std::collections` | Vec, Map, Set, Queue |
 | `std::str` | String operations |
@@ -519,6 +546,10 @@ Native vectors support `int`, `bool`, `str`, records, tuples, enums,
 `Option`, and `Result` with supported payloads. Indexing and iteration
 use the vector's element tissue. `get` returns a borrowed element,
 and `pop` returns an owned element.
+
+`nums[i] = value` replaces an element of a mutable vector. An index outside
+the vector ends the program with `lesion: index out of bounds`, for both reads
+and writes. Fixed-size arrays and slices do not support index assignment yet.
 
 ### 8.3 Map (Hash Map)
 
@@ -557,8 +588,13 @@ returns it as `Option[T]`. Queues support the same element tissues as vectors.
 | `text.trim()` | String without leading or trailing Unicode whitespace |
 | `text.uppercase()` | Locale-independent Unicode uppercase, including mappings that expand |
 | `text.slice(start, end)` | `Some(str)` for the half-open byte range, or `None` if the range is reversed, out of bounds, or splits a UTF-8 code point |
+| `text.byte_at(index)` | `Some(int)` from 0 to 255 for the byte at `index`, or `None` outside the string |
 | `text.parse()` | `Some(int)` for a signed decimal integer in range, or `None` for an invalid string |
 | `text.split(separator)` | `Vec[str]` of pieces separated by exact matches to the separator |
+
+`==`, `!=`, `<`, `<=`, `>`, and `>=` compare strings by their UTF-8 bytes. A
+string sorts after any shorter string that it starts with. The order is the
+same as Unicode code point order and does not depend on locale.
 
 `parse` accepts ASCII digits with an optional leading `+` or `-`.
 Use `trim` first if the input may contain surrounding whitespace.
@@ -595,7 +631,27 @@ rite main() {
 `panic` accepts the same template syntax when called with formatting
 arguments. With a single argument, it prints the message as supplied.
 
-### 8.6 Iterators
+### 8.6 Input and Arguments
+
+| Rite | Result |
+|------|--------|
+| `std::env::args()` | `Vec[str]` of the program's arguments, without its own name |
+| `std::io::read_line()` | `Ok(str)` with the next line of standard input |
+| `std::io::read_all()` | `Ok(str)` with the rest of standard input, or `Err(str)` if it cannot be read or is not valid UTF-8 |
+
+A program whose arguments are not valid UTF-8 stops when it calls `args`.
+
+```necrosis
+graft std::env;
+
+rite main() {
+    for path in env::args() {
+        io::println(path);
+    }
+}
+```
+
+### 8.7 Iterators
 
 Import `std::iter::Iterator` to implement the graft on your own tissue.
 Define its associated `Item` tissue and implement `next(&mut self)`.
@@ -1319,7 +1375,10 @@ graft_stmt      = "graft", path, ["as", ident];
 
 fossil_decl     = "fossil", ident, ":", tissue, "=", expr, ";";
 
-vessel_decl     = "vessel", ["mut"], ident, [":", tissue], ["=", expr], ";";
+vessel_decl     = "vessel", ["mut"], ident, [":", tissue], ["=", expr], ";"
+                | "vessel", ["mut"], vessel_tuple, [":", tissue], "=", expr, ";";
+vessel_tuple    = "(", vessel_part, ",", vessel_part, {",", vessel_part}, [","], ")";
+vessel_part     = ident | "_" | vessel_tuple;
 
 token_decl      = "token", dotted_path, ":", tissue, "=", expr, [variants], ";";
 variants        = "{", { ident, "=", expr, ";" }, "}";

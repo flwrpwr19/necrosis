@@ -315,6 +315,16 @@ impl Lower<'_> {
                     }
                 }
             }
+            Stmt::Unpack(decl) => {
+                self.expr(&decl.init, decl.span, true)?;
+                if self.current.is_some() {
+                    let source = self.pattern_source(&decl.init, decl.span)?;
+                    self.bind_pattern(&decl.pattern, decl.span, source, &[], true)?;
+                    if let Some(source) = source {
+                        self.event(source, decl.span, EventKind::EndScope);
+                    }
+                }
+            }
             Stmt::Fossil(decl) => {
                 self.expr(&decl.value, decl.span, true)?;
                 if self.current.is_some() {
@@ -508,12 +518,7 @@ impl Lower<'_> {
             return Err(span);
         }
         self.expr(&node.scrutinee, span, true)?;
-        let source = if self.carries_reference(&node.scrutinee, span) {
-            self.reference_source(&node.scrutinee, span)?
-                .map(|origin| self.hold_reference(origin, span))
-        } else {
-            None
-        };
+        let source = self.pattern_source(&node.scrutinee, span)?;
         let Some(dispatch) = self.current.take() else {
             return Ok(());
         };
@@ -526,7 +531,7 @@ impl Lower<'_> {
             self.link(dispatch, start);
             self.current = Some(start);
             self.scopes.push(Scope::default());
-            self.bind_pattern(&arm.pattern, arm.span, source, &[])?;
+            self.bind_pattern(&arm.pattern, arm.span, source, &[], false)?;
             self.branch_value(&arm.body, arm.span, returning)?;
             self.end_scopes(self.scopes.len() - 1, arm.span);
             self.scopes.pop();
@@ -545,18 +550,28 @@ impl Lower<'_> {
         Ok(())
     }
 
+    /// Holds the loans of a value while a pattern takes it apart.
+    fn pattern_source(&mut self, value: &Expr, span: Span) -> Result<Option<BindingId>, Span> {
+        if !self.carries_reference(value, span) {
+            return Ok(None);
+        }
+        let origin = self.reference_source(value, span)?;
+        Ok(origin.map(|origin| self.hold_reference(origin, span)))
+    }
+
     fn bind_pattern(
         &mut self,
         node: &Pattern,
         span: Span,
         source: Option<BindingId>,
         path: &[String],
+        vessel: bool,
     ) -> Result<(), Span> {
         match node {
             Pattern::Ident(name) | Pattern::Binding(name)
                 if self.inferred.local(name, span).is_some() =>
             {
-                let target = self.bind(name, span, false, true)?;
+                let target = self.bind(name, span, vessel, true)?;
                 if let Some(source) = source.filter(|_| self.graph.bindings[target].holds_loan) {
                     self.event(
                         target,
@@ -572,19 +587,19 @@ impl Lower<'_> {
                 for (index, item) in items.iter().enumerate() {
                     let mut fields = path.to_vec();
                     fields.push(index.to_string());
-                    self.bind_pattern(item, span, source, &fields)?;
+                    self.bind_pattern(item, span, source, &fields, vessel)?;
                 }
             }
             Pattern::Variant(_, items) => {
                 for item in items {
-                    self.bind_pattern(item, span, source, path)?;
+                    self.bind_pattern(item, span, source, path, vessel)?;
                 }
             }
             Pattern::Struct(_, fields) => {
                 for (name, pattern) in fields {
                     let mut fields = path.to_vec();
                     fields.push(name.clone());
-                    self.bind_pattern(pattern, span, source, &fields)?;
+                    self.bind_pattern(pattern, span, source, &fields, vessel)?;
                 }
             }
             Pattern::Ident(_) | Pattern::Binding(_) | Pattern::Wildcard | Pattern::Literal(_) => {}

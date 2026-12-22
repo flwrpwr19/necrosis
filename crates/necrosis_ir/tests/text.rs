@@ -651,3 +651,60 @@ fn float_operands_round_trip_without_losing_signed_zero() {
     assert!(text.contains("f64:3ff4000000000000"));
     assert_eq!(text.parse::<Program>().unwrap(), program);
 }
+
+#[test]
+fn a_local_is_released_when_its_scope_ends() {
+    let program = mir(r#"rite name(n: int) -> str { return "a" ++ "b"; }
+        rite main() {
+            vessel mut n = 0;
+            while n < 9 {
+                vessel label = name(n);
+                n = n + label.len();
+                if n > 4 { break; }
+            }
+        }"#);
+    let text = program.to_string();
+    // One release for `break` and one for the end of the loop body.
+    assert_eq!(text.matches(" release ").count(), 2, "{text}");
+    assert_eq!(text.parse::<Program>().unwrap(), program);
+    let scalar = text.replacen("locals int str", "locals int int", 1);
+    assert_ne!(text, scalar);
+    assert!(matches!(
+        scalar.parse::<Program>(),
+        Err(TextError::Invalid(_))
+    ));
+}
+
+#[test]
+fn collection_references_and_index_stores_round_trip() {
+    let program = mir(r#"graft std::collections::Vec;
+        graft std::collections::Map;
+        rite edit(a: &mut Vec[str], b: &mut ~Vec[bool], c: &mut Map[int, str]) {
+            a[0] = "first";
+            b[1] = true;
+            c.insert(2, a[0]);
+            *a = Vec::new();
+        }"#);
+    let text = program.to_string();
+    for expected in [
+        "mut_ref:str_vec",
+        "mut_ref:owned_bool_vec",
+        "mut_ref:map:int:str",
+        "str_vec_set",
+        " set 1 true",
+        "store_ref",
+    ] {
+        assert!(text.contains(expected), "no {expected} in {text}");
+    }
+    assert_eq!(text.parse::<Program>().unwrap(), program);
+    for (from, to) in [
+        ("mut_ref:str_vec", "mut_ref:str"),
+        ("mut_ref:str_vec", "mut_ref:mut_ref:str_vec"),
+        (" set 1 true", " set true 1"),
+        (" set 1 true", " set 1"),
+    ] {
+        let damaged = text.replace(from, to);
+        assert_ne!(text, damaged);
+        assert!(damaged.parse::<Program>().is_err(), "{damaged}");
+    }
+}

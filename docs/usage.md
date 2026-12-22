@@ -90,6 +90,12 @@ cargo build -p necrosis_driver
 ./target/debug/necrosis run crates/necrosis_syntax/tests/cases/positive/fib.nc
 ```
 
+Arguments after `--` go to the program, which reads them with `std::env::args()`.
+
+```sh
+./target/debug/necrosis run main.nc -- input.txt --verbose
+```
+
 Pass a file to check it on its own, or pass a directory to include its
 tomes and resolve imports between them. In a project directory, `src/util/math.nc`
 is available as `util::math`. The checker reports when some type or ownership

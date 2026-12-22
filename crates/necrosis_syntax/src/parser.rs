@@ -6,8 +6,8 @@ use crate::ast::{
     AmbientStmt, Arm, BinOp, Block, DerivedDecl, ElementExpr, EnumDecl, Expr, FieldDecl, ForStmt,
     FossilDecl, GenericParam, GraftDecl, GraftItem, GraftStmt, IfExpr, ImplBlock, MatchExpr, Param,
     Pattern, Property, RiteDecl, Spanned, Stmt, SurfaceBody, SurfaceDecl, SurfaceItem, TissueDecl,
-    TokenDecl, TokenVariant, Tome, TomeItem, Type, TypeAlias, UnaryOp, VariantDecl, VesselDecl,
-    WhenBlock, WhileStmt,
+    TokenDecl, TokenVariant, Tome, TomeItem, Type, TypeAlias, UnaryOp, UnpackDecl, VariantDecl,
+    VesselDecl, WhenBlock, WhileStmt,
 };
 use crate::lexer::lex;
 use crate::token::{Token, TokenKind};
@@ -641,6 +641,10 @@ impl Parser {
         self.peek().map(|t| t.kind)
     }
 
+    fn peek_nth_kind(&self, distance: usize) -> Option<TokenKind> {
+        self.tokens.get(self.position + distance).map(|t| t.kind)
+    }
+
     fn bump(&mut self) -> Option<&Token> {
         let position = self.position;
         self.position += usize::from(position < self.tokens.len());
@@ -952,6 +956,64 @@ impl Parser {
             init,
             span,
         })
+    }
+
+    fn parse_vessel_stmt(&mut self) -> Option<Stmt> {
+        let mutable = self.peek_nth_kind(1) == Some(TokenKind::Mut);
+        if self.peek_nth_kind(1 + usize::from(mutable)) != Some(TokenKind::LParen) {
+            return self.parse_vessel_decl().map(Stmt::Let);
+        }
+        let node_start = self.current_span().start;
+        self.bump();
+        if mutable {
+            self.bump();
+        }
+        let pattern = self.nested(Self::parse_vessel_tuple)?;
+        let ty = if self.eat(TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Assign)?;
+        let init = self.parse_expr()?;
+        self.expect(TokenKind::Semi)?;
+        Some(Stmt::Unpack(UnpackDecl {
+            mutable,
+            pattern,
+            ty,
+            init,
+            span: self.span_from(node_start),
+        }))
+    }
+
+    /// A tuple of names, `_` and nested tuples: the only shapes that cannot fail to match.
+    fn parse_vessel_tuple(&mut self) -> Option<Pattern> {
+        self.expect(TokenKind::LParen)?;
+        let mut items = Vec::new();
+        while self.peek_kind() != Some(TokenKind::RParen) && !self.at_end() {
+            items.push(if self.peek_kind() == Some(TokenKind::LParen) {
+                self.nested(Self::parse_vessel_tuple)?
+            } else {
+                match self.expect_ident()?.as_str() {
+                    "_" => Pattern::Wildcard,
+                    name => Pattern::Binding(name.into()),
+                }
+            });
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen)?;
+        if items.len() < 2 {
+            self.error(
+                "E003",
+                "a vessel tuple needs at least two parts",
+                None,
+                Some("write `vessel name = value;` for a single value"),
+            );
+            return None;
+        }
+        Some(Pattern::Tuple(items))
     }
 
     fn parse_token_decl(&mut self) -> Option<TokenDecl> {
@@ -1671,7 +1733,7 @@ impl Parser {
     fn parse_block_part(&mut self, allow_tail: bool) -> Option<BlockPart> {
         let start = self.current_span().start;
         let stmt = match self.peek_kind() {
-            Some(TokenKind::Vessel) => self.parse_vessel_decl().map(Stmt::Let),
+            Some(TokenKind::Vessel) => self.parse_vessel_stmt(),
             Some(TokenKind::Fossil) => self.parse_fossil_decl().map(Stmt::Fossil),
             Some(TokenKind::Return) => {
                 self.bump();

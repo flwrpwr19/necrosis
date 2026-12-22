@@ -11,6 +11,11 @@ expose rite read_line() -> Result[str, str] {
     return raw::read_line();
 }
 
+/// Read standard input to its end, returning an error if it cannot be read as text.
+expose rite read_all() -> Result[str, str] {
+    return raw::read_all();
+}
+
 /// Read a UTF-8 file, returning an error if it cannot be read as text.
 expose rite read_to_string(path: str) -> Result[str, str] {
     return raw::read_to_string(path);

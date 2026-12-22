@@ -25,7 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::{Lesion, Severity, Span};
 use necrosis_resolve::{Resolved, SymbolId, Target};
-use necrosis_syntax::{Block, Expr, IfExpr, Param, RiteDecl, Stmt, TomeItem, Type, VesselDecl};
+use necrosis_syntax::{
+    Block, Expr, IfExpr, Param, Pattern, RiteDecl, Stmt, TomeItem, Type, UnpackDecl, VesselDecl,
+};
 
 use crate::{BindingMode, Scheme, Solver, Ty, TypeError};
 
@@ -714,6 +716,7 @@ impl<'a> Checker<'a> {
     fn statement(&mut self, stmt: &Stmt, span: Span, ret: Option<&Ty>) -> bool {
         match stmt {
             Stmt::Let(decl) => self.vessel(decl, ret),
+            Stmt::Unpack(decl) => self.unpack(decl, ret),
             Stmt::Fossil(decl) => {
                 let expected = self.annotation(&decl.ty, decl.span);
                 let actual = self.expr(&decl.value, decl.span, ret);
@@ -846,6 +849,61 @@ impl<'a> Checker<'a> {
             binding_mode(decl.mutable, decl.init.as_ref()),
             decl.mutable,
         );
+    }
+
+    fn unpack(&mut self, decl: &UnpackDecl, ret: Option<&Ty>) {
+        let expected = decl
+            .ty
+            .as_ref()
+            .and_then(|ty| self.annotation(ty, decl.span));
+        let actual = self.expr(&decl.init, decl.span, ret);
+        self.check_pair(expected.as_ref(), actual.as_ref(), decl.span, None);
+        let mut seen = BTreeSet::new();
+        for name in decl.pattern.bindings() {
+            if !seen.insert(name) {
+                let message = format!("duplicate pattern binding `{name}`");
+                self.type_error(decl.span, message, None);
+            }
+        }
+        self.unpack_parts(&decl.pattern, expected.or(actual).as_ref(), decl);
+    }
+
+    fn unpack_parts(&mut self, pattern: &Pattern, ty: Option<&Ty>, decl: &UnpackDecl) {
+        match pattern {
+            Pattern::Binding(name) => {
+                self.bind(name, ty, decl.span, BindingMode::Monomorphic, decl.mutable);
+            }
+            Pattern::Tuple(items) => {
+                let found = ty.map(|ty| self.solver.normalize(ty));
+                let mismatch = match &found {
+                    Some(Ty::Tuple(parts)) if parts.len() != items.len() => true,
+                    Some(Ty::Tuple(_) | Ty::Var(_)) | None => false,
+                    Some(_) => true,
+                };
+                if let Some(found) = found.filter(|_| mismatch) {
+                    let message = format!("cannot unpack `{found}` into {} parts", items.len());
+                    self.type_error(decl.span, message, None);
+                    for name in pattern.bindings() {
+                        self.bind(
+                            name,
+                            None,
+                            decl.span,
+                            BindingMode::Monomorphic,
+                            decl.mutable,
+                        );
+                    }
+                    return;
+                }
+                let members: Vec<_> = items.iter().map(|_| self.solver.fresh()).collect();
+                let shape = Ty::Tuple(members.clone());
+                let matches = self.check_pair(ty, Some(&shape), decl.span, None);
+                for (item, member) in items.iter().zip(&members) {
+                    self.unpack_parts(item, matches.then_some(member), decl);
+                }
+            }
+            // The parser accepts nothing else here but `_`.
+            _ => {}
+        }
     }
 
     fn bind(&mut self, name: &str, ty: Option<&Ty>, span: Span, mode: BindingMode, mutable: bool) {
@@ -1181,8 +1239,9 @@ impl<'a> Checker<'a> {
                 function(vec![self.solver.fresh()], Ty::Void)
             }
             "display" => function(vec![self.solver.fresh()], Ty::Str),
-            "read_line" => function(Vec::new(), result(Ty::Str)),
+            "read_line" | "read_all" => function(Vec::new(), result(Ty::Str)),
             "read_to_string" => function(vec![Ty::Str], result(Ty::Str)),
+            "args" => function(Vec::new(), Ty::Vec(Box::new(Ty::Str))),
             "write" => function(vec![Ty::Str, Ty::Str], result(Ty::Void)),
             "Vec::new" => function(Vec::new(), Ty::Vec(Box::new(self.solver.fresh()))),
             "Map::new" => {

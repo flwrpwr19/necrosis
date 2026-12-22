@@ -15,11 +15,13 @@ fn complete_programs_run_as_printed() {
         })
         .collect();
     let expectations = [
+        ("mutable collection reference", "first\n"),
         ("ownership", "hello\n"),
         ("copy", "2\n3\n"),
         ("floating-point Result", "2\n0\n"),
         ("string parser", "42\n"),
         ("formatting", "{count: 42}\n"),
+        ("arguments", ""),
         ("counter surface", "data-nc-press="),
         ("hello surface", "Hello, necrosis"),
         ("C interoperation", "42\n"),

@@ -84,7 +84,9 @@ fn main() -> ExitCode {
             no_open,
             ..
         } => cmd::watch::serve(&path, surface.as_deref(), color, port, !no_open).map(|()| true),
-        Command::Run { path, native } => return finish(cmd::build::run(&path, &native, color)),
+        Command::Run { path, native, args } => {
+            return finish(cmd::build::run(&path, &native, &args, color))
+        }
         Command::Test(args) => cmd::culture::run(&args, color),
         Command::Fmt { path, check } => cmd::format(&path, check),
         Command::Doc { path, open } => cmd::document(&path, color, open),

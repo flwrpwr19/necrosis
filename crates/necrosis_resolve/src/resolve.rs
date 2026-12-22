@@ -190,6 +190,7 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
     let names: &[&str] = match parent {
         "std" => &[
             "io",
+            "env",
             "fmt",
             "collections",
             "ui",
@@ -208,9 +209,11 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
             "eprintln",
             "print",
             "read_line",
+            "read_all",
             "read_to_string",
             "write",
         ],
+        "env" => &["args"],
         "fmt" => &["format", "display"],
         "option" => &["Option"],
         "result" => &["Result"],

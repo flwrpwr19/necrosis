@@ -158,6 +158,18 @@ pub struct VesselDecl {
     pub span: Span,
 }
 
+/// `vessel [mut] (a, b)[: tissue] = expr;`
+///
+/// The pattern holds only bindings, wildcards and nested tuples, so it always matches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnpackDecl {
+    pub mutable: bool,
+    pub pattern: Pattern,
+    pub ty: Option<Type>,
+    pub init: Expr,
+    pub span: Span,
+}
+
 /// `token path.to.name: tissue = expr [{ variant = expr; }];`
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokenDecl {
@@ -259,6 +271,7 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     Let(VesselDecl),
+    Unpack(UnpackDecl),
     Fossil(FossilDecl),
     Return(Option<Expr>),
     If(IfExpr),
@@ -314,6 +327,24 @@ pub enum Pattern {
     Tuple(Vec<Pattern>),
     Variant(Vec<String>, Vec<Pattern>),
     Struct(Vec<String>, Vec<(String, Pattern)>),
+}
+
+impl Pattern {
+    /// Every name the pattern binds, in source order.
+    #[must_use]
+    pub fn bindings(&self) -> Vec<&str> {
+        match self {
+            Self::Ident(name) | Self::Binding(name) => vec![name],
+            Self::Wildcard | Self::Literal(_) => Vec::new(),
+            Self::Tuple(items) | Self::Variant(_, items) => {
+                items.iter().flat_map(Self::bindings).collect()
+            }
+            Self::Struct(_, fields) => fields
+                .iter()
+                .flat_map(|(_, pattern)| pattern.bindings())
+                .collect(),
+        }
+    }
 }
 
 /* ------------------------------------------------------------- expressions */

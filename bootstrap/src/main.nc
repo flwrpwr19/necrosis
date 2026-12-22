@@ -62,7 +62,9 @@ extern "C" rite bootstrap_tissue(index: int) -> int;
 extern "C" rite bootstrap_referent(tag: int) -> int;
 extern "C" rite bootstrap_reference_for(tag: int) -> int;
 extern "C" rite bootstrap_owned_payload(tag: int) -> int;
+extern "C" rite bootstrap_counted(tag: int) -> int;
 extern "C" rite bootstrap_operand(index: int) -> int;
+extern "C" rite bootstrap_through(index: int) -> int;
 
 extern "C" rite bootstrap_prepare_input() -> int;
 extern "C" rite bootstrap_replay_input() -> int;
@@ -111,6 +113,7 @@ fossil LOAD_REF: int = 31;
 fossil TAKE_OWNED: int = 32;
 fossil READ_OWNED: int = 33;
 fossil C_EXPORT: int = 34;
+fossil RELEASE: int = 35;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -201,7 +204,7 @@ rite binary(op: int, line: int) -> int {
     if op == BINARY && numeric(left) {
         return left;
     }
-    if op == RELATIONAL && (numeric(left) || left == CHAR) {
+    if op == RELATIONAL && (numeric(left) || left == CHAR || left == STR) {
         return BOOL;
     }
     if op == EQUALITY && (numeric(left) || left == CHAR || left == BOOL || left == STR) {
@@ -407,6 +410,15 @@ rite owned_payload(type_tag: int, line: int) -> int {
 }
 
 rite owner(field: int, line: int, needs_value: bool) -> int {
+    if bootstrap_through(field) != 0 {
+        vessel index = bootstrap_integer();
+        if !needs_value {
+            panic("MIR line {}: a referenced owner can only be dropped by its own slot", line);
+        }
+        vessel reference = slot(TEMPS_TABLE, index, line) % DEFINED;
+        record_use(index, line);
+        return owned_payload(bootstrap_referent(reference), line);
+    }
     vessel kind = bootstrap_operand(field);
     if kind < 0 {
         vessel index = bootstrap_integer();
@@ -455,6 +467,14 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         vessel _payload = owner(3, line, false);
         return;
     }
+    if op == RELEASE && size == 4 {
+        vessel index = natural(3, -1, line);
+        if bootstrap_counted(slot(LOCALS_TABLE, index, line)) == 0 {
+            panic("MIR line {}: release requires a counted local", line);
+        }
+        clear_local(index);
+        return;
+    }
     if op == STORE && size == 5 {
         vessel index = natural(3, -1, line);
         vessel type_tag = operand(4, line);
@@ -469,7 +489,11 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         return;
     }
     if op == STORE_REF && size == 5 {
-        same_tissue(operand(4, line), referent(3, line), line);
+        vessel type_tag = operand(4, line);
+        same_tissue(type_tag, referent(3, line), line);
+        if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
+            consume_operand(4, line, false);
+        }
         return;
     }
     if op == LOAD && size == 5 {
@@ -515,7 +539,11 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         return;
     }
     if op == LOAD_REF && size == 5 {
-        define(referent(4, line), line, &mut *remaining);
+        vessel type_tag = referent(4, line);
+        if type_tag > STR && bootstrap_owned_payload(type_tag) != 0 {
+            panic("MIR line {}: a referenced owner requires read_owned", line);
+        }
+        define(type_tag, line, &mut *remaining);
         return;
     }
     if op == TAKE_OWNED && size == 5 {
@@ -537,7 +565,7 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         }
         return;
     }
-    if (op == OWNED_VEC && size == 7) || (op == OWNED_COLLECTION && size >= 6 && size <= 8) {
+    if (op == OWNED_VEC && (size == 7 || size == 8)) || (op == OWNED_COLLECTION && size >= 6 && size <= 8) {
         vessel payload = owner(4, line, true);
         vessel result = result_tissue(line);
         vessel mut form = OWNED_COLLECTION_CALL;

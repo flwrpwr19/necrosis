@@ -3,6 +3,7 @@ use necrosis_resolve::{query::Database, Module};
 
 const TOMES: &[(&str, &str)] = &[
     ("collections", include_str!("../../stdlib/collections.nc")),
+    ("env", include_str!("../../stdlib/env.nc")),
     ("fmt", include_str!("../../stdlib/fmt.nc")),
     ("io", include_str!("../../stdlib/io.nc")),
     ("iter", include_str!("../../stdlib/iter.nc")),

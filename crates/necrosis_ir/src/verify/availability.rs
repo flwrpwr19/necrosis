@@ -109,9 +109,13 @@ impl Availability {
         returned: &ReturnedBorrows,
     ) {
         match instruction {
-            InstructionKind::TakeOwned { local, .. } => self.clear_owner(OwnerSlot::Local(*local)),
+            InstructionKind::TakeOwned { local, .. } | InstructionKind::Release { local } => {
+                self.clear_owner(OwnerSlot::Local(*local));
+            }
             InstructionKind::DropOwned { place } => self.clear_owner(*place),
-            InstructionKind::Store { value, .. } => self.consume(function, *value),
+            InstructionKind::Store { value, .. } | InstructionKind::StoreRef { value, .. } => {
+                self.consume(function, *value);
+            }
             InstructionKind::Call { callee, args, .. } => {
                 if *callee == Callee::Intrinsic(Intrinsic::RecordSet) {
                     self.initialize_record(args);
@@ -212,6 +216,7 @@ impl Availability {
         let slot = match place {
             OwnerSlot::Local(id) => self.locals.get_mut(id.0),
             OwnerSlot::Temp(id) => self.temporaries.get_mut(id.0),
+            OwnerSlot::Through(_) => None,
         };
         if let Some(slot) = slot {
             *slot = false;

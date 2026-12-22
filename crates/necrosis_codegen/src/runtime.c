@@ -458,6 +458,13 @@ int64_t necrosis_rt_vec_index(const void *handle, int64_t index) {
     return result;
 }
 
+void necrosis_rt_vec_set(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    uint64_t previous = vector_index(vector, index);
+    vector->values[index] = value;
+    release_payload(vector->tag, previous);
+}
+
 int64_t necrosis_rt_div(int64_t left, int64_t right) {
     if (right == 0) {
         necrosis_rt_lesion_exit("lesion: division by zero");
@@ -489,6 +496,18 @@ int64_t necrosis_rt_str_equal(const void *left_handle, const void *right_handle)
     const String *right = right_handle;
     return left->length == right->length
         && memcmp(left->bytes, right->bytes, left->length) == 0;
+}
+
+/* UTF-8 bytes sort in the same order as the characters they encode. */
+int64_t necrosis_rt_str_compare(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    size_t shared = left->length < right->length ? left->length : right->length;
+    int order = memcmp(left->bytes, right->bytes, shared);
+    if (order) {
+        return order < 0 ? -1 : 1;
+    }
+    return (left->length > right->length) - (left->length < right->length);
 }
 
 void necrosis_rt_assert_eq_str(const void *actual, const void *expected) {
@@ -812,11 +831,8 @@ static int valid_utf8(const unsigned char *data, size_t length) {
     return 1;
 }
 
-void *necrosis_rt_read_to_string(const void *path) {
-    FILE *file = open_path(path, "rb");
-    if (!file) {
-        return file_error(errno);
-    }
+/* Reads the rest of a stream into a Result, without closing it. */
+static void *read_text(FILE *file, const char *invalid) {
     unsigned char *bytes = NULL;
     size_t length = 0;
     size_t capacity = 0;
@@ -849,10 +865,9 @@ void *necrosis_rt_read_to_string(const void *path) {
             break;
         }
     }
-    fclose(file);
     if (error || !valid_utf8(bytes, length)) {
         free(bytes);
-        return error ? file_error(error) : necrosis_rt_result_err(string_copy("file is not valid UTF-8"));
+        return error ? file_error(error) : necrosis_rt_result_err(string_copy(invalid));
     }
     String *string = string_alloc(length);
     if (length) {
@@ -860,6 +875,20 @@ void *necrosis_rt_read_to_string(const void *path) {
     }
     free(bytes);
     return necrosis_rt_result_ok_str(string);
+}
+
+void *necrosis_rt_read_to_string(const void *path) {
+    FILE *file = open_path(path, "rb");
+    if (!file) {
+        return file_error(errno);
+    }
+    void *result = read_text(file, "file is not valid UTF-8");
+    fclose(file);
+    return result;
+}
+
+void *necrosis_rt_read_all(void) {
+    return read_text(stdin, "standard input is not valid UTF-8");
 }
 
 void *necrosis_rt_write(const void *path, const void *contents_handle) {

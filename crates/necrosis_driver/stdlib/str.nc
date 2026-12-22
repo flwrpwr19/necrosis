@@ -15,6 +15,11 @@ expose rite uppercase(value: &str) -> str {
     return value.uppercase();
 }
 
+/// Read the byte at index as a number from 0 to 255. Return None outside the text.
+expose rite byte_at(value: &str, index: int) -> Option[int] {
+    return value.byte_at(index);
+}
+
 /// Copy bytes from start up to end. Return None if either index splits a UTF-8 character or the range is invalid.
 expose rite slice(value: &str, start: int, end: int) -> Option[str] {
     return value.slice(start, end);
