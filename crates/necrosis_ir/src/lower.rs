@@ -239,6 +239,7 @@ impl<'a> Builder<'a> {
             .collect::<Result<_, LowerError>>()?;
         Ok(Function {
             name: rite.name.clone(),
+            c_export: false,
             symbol: instance.symbol,
             span: rite.span,
             parameters,

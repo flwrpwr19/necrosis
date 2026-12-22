@@ -116,12 +116,12 @@ enum keyword {
     MIR = 1, RITE, NAME, LOCALS, TEMPS, BLOCK, END, AT,
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
     DROP_OWNED, BORROW_LOCAL, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
-    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED
+    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT
 };
 
 int64_t bootstrap_keyword(int64_t index) {
     static const struct { const char *word; enum keyword kind; } keywords[] = {
-        {"at", AT}, {"return", RETURN}, {"load", LOAD}, {"store", STORE},
+        {"c_export", C_EXPORT}, {"at", AT}, {"return", RETURN}, {"load", LOAD}, {"store", STORE},
         {"call", CALL}, {"block", BLOCK}, {"end", END}, {"rite", RITE},
         {"name", NAME}, {"locals", LOCALS}, {"temps", TEMPS}, {"mir", MIR}, {"1", ONE},
         {"extern", EXTERN}, {"panic", PANIC}, {"jump", JUMP}, {"branch", BRANCH},
@@ -817,7 +817,8 @@ static FILE *generated;
 static char *import_name;
 static size_t import_capacity;
 static bool import_name_valid;
-static int64_t entry_symbol = -1;
+static int64_t entry_symbol = -1, entry_result, emit_return_type;
+static bool emit_has_owners;
 
 int64_t bootstrap_emit_requested(void) {
     const char *value = getenv("NECROSIS_BOOTSTRAP_EMIT_C");
@@ -834,6 +835,13 @@ static const char *c_slot_type(int64_t tag) {
     if (scalar_c(tag)) return "uint64_t";
     if (tag == STR) return "mir_string";
     if (tag == MUT_STR_REF) return "mir_string *";
+    if (tag == RECORD || tag == LOCAL_RECORD) return "mir_record *";
+    if (tag == MUT_RECORD_REF) return "mir_record **";
+    if (tag == OPTION || tag == RESULT) return "mir_variant *";
+    if (vector_element(tag)) return "mir_vector *";
+    int64_t payload = bootstrap_owned_payload(tag);
+    if (scalar_c(payload) || payload == STR || vector_element(payload) ||
+        payload == RECORD || payload == OPTION || payload == RESULT) return "mir_owner *";
     if (scalar_c(bootstrap_referent(tag))) return "uint64_t *";
     return NULL;
 }
@@ -860,7 +868,7 @@ int64_t bootstrap_emit_begin(void) {
     if (!generated) return 0;
     fputs(
         "#include <float.h>\n#include <inttypes.h>\n#include <math.h>\n"
-        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+        "#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
         "#ifdef __APPLE__\n"
         "#define NECROSIS_BOOTSTRAP_C_PREFIX \"_\"\n"
         "#else\n"
@@ -879,8 +887,7 @@ int64_t bootstrap_emit_begin(void) {
         "  memcpy(&bits, &value, sizeof(bits));\n"
         "  return bits;\n"
         "}\n"
-        "static inline void necrosis_bootstrap_print_char(uint64_t value) {\n"
-        "  unsigned char bytes[4];\n"
+        "static inline size_t necrosis_bootstrap_encode_char(uint64_t value, unsigned char bytes[4]) {\n"
         "  size_t length = value <= 0x7f ? 1 : value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;\n"
         "  static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};\n"
         "  for (size_t i = length - 1; i > 0; --i) {\n"
@@ -888,6 +895,11 @@ int64_t bootstrap_emit_begin(void) {
         "    value >>= 6;\n"
         "  }\n"
         "  bytes[0] = (unsigned char)(lead[length] | value);\n"
+        "  return length;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_print_char(uint64_t value) {\n"
+        "  unsigned char bytes[4];\n"
+        "  size_t length = necrosis_bootstrap_encode_char(value, bytes);\n"
         "  fwrite(bytes, 1, length, stdout);\n"
         "  fputc('\\n', stdout);\n"
         "}\n"
@@ -910,33 +922,197 @@ int64_t bootstrap_emit_begin(void) {
         "  }\n"
         "  return (uint64_t)value.length;\n"
         "}\n"
-        "typedef struct string_allocation {\n"
-        "  struct string_allocation *next;\n"
-        "  unsigned char bytes[];\n"
-        "} string_allocation;\n"
-        "static string_allocation *necrosis_bootstrap_strings;\n"
-        "static inline void necrosis_bootstrap_free_strings(void) {\n"
-        "  while (necrosis_bootstrap_strings) {\n"
-        "    string_allocation *next = necrosis_bootstrap_strings->next;\n"
-        "    free(necrosis_bootstrap_strings);\n"
-        "    necrosis_bootstrap_strings = next;\n"
+        "", generated);
+    fputs(
+        "typedef union mir_allocation mir_allocation;\n"
+        "union mir_allocation {\n"
+        "  mir_allocation *next;\n"
+        "  max_align_t align;\n"
+        "};\n"
+        "static mir_allocation *necrosis_bootstrap_allocations;\n"
+        "static inline void necrosis_bootstrap_free_allocations(void) {\n"
+        "  while (necrosis_bootstrap_allocations) {\n"
+        "    mir_allocation *next = necrosis_bootstrap_allocations->next;\n"
+        "    free(necrosis_bootstrap_allocations);\n"
+        "    necrosis_bootstrap_allocations = next;\n"
         "  }\n"
         "}\n"
+        "static inline _Noreturn void necrosis_bootstrap_fail(const char *message) {\n"
+        "  fputs(message, stderr);\n"
+        "  exit(1);\n"
+        "}\n"
+        "static inline void *necrosis_bootstrap_allocate(size_t length) {\n"
+        "  if (length > SIZE_MAX - sizeof(mir_allocation)) {\n"
+        "    necrosis_bootstrap_fail(\"lesion: allocation is too large\\n\");\n"
+        "  }\n"
+        "  if (!necrosis_bootstrap_allocations && atexit(necrosis_bootstrap_free_allocations) != 0) {\n"
+        "    necrosis_bootstrap_fail(\"lesion: could not register native allocation cleanup\\n\");\n"
+        "  }\n"
+        "  mir_allocation *item = malloc(sizeof(*item) + length);\n"
+        "  if (!item) necrosis_bootstrap_fail(\"lesion: could not allocate native value\\n\");\n"
+        "  item->next = necrosis_bootstrap_allocations;\n"
+        "  necrosis_bootstrap_allocations = item;\n"
+        "  return item + 1;\n"
+        "}\n"
         "static inline mir_string necrosis_bootstrap_string_concat(mir_string a, mir_string b) {\n"
-        "  if (a.length > SIZE_MAX - b.length || a.length + b.length > SIZE_MAX - sizeof(string_allocation)) {\n"
-        "    fputs(\"lesion: string is too large\\n\", stderr); exit(1);\n"
-        "  }\n"
-        "  if (!necrosis_bootstrap_strings && atexit(necrosis_bootstrap_free_strings) != 0) {\n"
-        "    fputs(\"lesion: could not register native allocation cleanup\\n\", stderr); exit(1);\n"
-        "  }\n"
+        "  if (a.length > SIZE_MAX - b.length) necrosis_bootstrap_fail(\"lesion: string is too large\\n\");\n"
         "  size_t length = a.length + b.length;\n"
-        "  string_allocation *item = malloc(sizeof(*item) + length);\n"
-        "  if (!item) { fputs(\"lesion: could not allocate string\\n\", stderr); exit(1); }\n"
-        "  item->next = necrosis_bootstrap_strings;\n"
-        "  necrosis_bootstrap_strings = item;\n"
-        "  memcpy(item->bytes, a.bytes, a.length);\n"
-        "  memcpy(item->bytes + a.length, b.bytes, b.length);\n"
-        "  return (mir_string){item->bytes, length};\n"
+        "  unsigned char *bytes = necrosis_bootstrap_allocate(length);\n"
+        "  memcpy(bytes, a.bytes, a.length);\n"
+        "  memcpy(bytes + a.length, b.bytes, b.length);\n"
+        "  return (mir_string){bytes, length};\n"
+        "}\n"
+        "typedef struct mir_record mir_record;\n"
+        "typedef struct mir_variant mir_variant;\n"
+        "typedef struct mir_vector mir_vector;\n"
+        "typedef union {\n"
+        "  uint64_t bits;\n"
+        "  mir_string string;\n"
+        "  mir_record *record;\n"
+        "  mir_variant *variant;\n"
+        "  mir_vector *vector;\n"
+        "  void *reference;\n"
+        "} mir_payload;\n"
+        "typedef struct { unsigned tag; mir_payload value; } mir_field;\n"
+        "struct mir_record { size_t size; mir_field fields[]; };\n"
+        "struct mir_variant { int error; mir_field payload; };\n"
+        "static inline mir_record *necrosis_bootstrap_record_new(uint64_t count) {\n"
+        "  if (count > (SIZE_MAX - sizeof(mir_record)) / sizeof(mir_field)) {\n"
+        "    necrosis_bootstrap_fail(\"lesion: invalid record size\\n\");\n"
+        "  }\n"
+        "  size_t size = (size_t)count;\n"
+        "  mir_record *record = necrosis_bootstrap_allocate(sizeof(*record) + size * sizeof(mir_field));\n"
+        "  record->size = size;\n"
+        "  for (size_t i = 0; i < size; ++i) record->fields[i].tag = 0;\n"
+        "  return record;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_record_set(mir_record *record, uint64_t index,\n"
+        "                                                unsigned tag, mir_payload value) {\n"
+        "  if (index >= record->size) necrosis_bootstrap_fail(\"lesion: record field index is out of bounds\\n\");\n"
+        "  if (record->fields[index].tag) necrosis_bootstrap_fail(\"lesion: record field is already initialized\\n\");\n"
+        "  record->fields[index] = (mir_field){tag, value};\n"
+        "}\n"
+        "static inline mir_payload necrosis_bootstrap_record_get(mir_record *record, uint64_t index,\n"
+        "                                                       unsigned tag) {\n"
+        "  if (index >= record->size) necrosis_bootstrap_fail(\"lesion: record field index is out of bounds\\n\");\n"
+        "  if (record->fields[index].tag != tag) {\n"
+        "    necrosis_bootstrap_fail(\"lesion: record field tissue does not match\\n\");\n"
+        "  }\n"
+        "  return record->fields[index].value;\n"
+        "}\n"
+        "static inline mir_variant *necrosis_bootstrap_variant(int error, unsigned tag, mir_payload value) {\n"
+        "  mir_variant *variant = necrosis_bootstrap_allocate(sizeof(*variant));\n"
+        "  *variant = (mir_variant){error, {tag, value}};\n"
+        "  return variant;\n"
+        "}\n"
+        "static inline mir_payload necrosis_bootstrap_payload(const mir_variant *variant, int error,\n"
+        "                                                    unsigned tag, int option) {\n"
+        "  if (!variant) necrosis_bootstrap_fail(\"lesion: accessed an absent Option payload\\n\");\n"
+        "  if (variant->error != error || variant->payload.tag != tag) {\n"
+        "    necrosis_bootstrap_fail(option ? \"lesion: invalid native Option payload\\n\" :\n"
+        "                                    \"lesion: invalid native Result payload\\n\");\n"
+        "  }\n"
+        "  return variant->payload.value;\n"
+        "}\n"
+        "", generated);
+    fputs(
+        "struct mir_vector { size_t length, capacity; mir_payload *values; int owned; };\n"
+        "static inline mir_vector *necrosis_bootstrap_vector_new(void) {\n"
+        "  mir_vector *vector = necrosis_bootstrap_allocate(sizeof(*vector));\n"
+        "  *vector = (mir_vector){0};\n"
+        "  return vector;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_vector_push(mir_vector *vector, mir_payload value) {\n"
+        "  if (vector->length == vector->capacity) {\n"
+        "    if (vector->capacity > SIZE_MAX / sizeof(mir_payload) / 2) {\n"
+        "      necrosis_bootstrap_fail(\"lesion: vector capacity overflow\\n\");\n"
+        "    }\n"
+        "    size_t capacity = vector->capacity ? vector->capacity * 2 : 4;\n"
+        "    size_t bytes = capacity * sizeof(mir_payload);\n"
+        "    mir_payload *values;\n"
+        "    if (vector->owned) {\n"
+        "      values = realloc(vector->values, bytes);\n"
+        "      if (!values) necrosis_bootstrap_fail(\"lesion: could not grow owned vector\\n\");\n"
+        "    } else {\n"
+        "      values = necrosis_bootstrap_allocate(bytes);\n"
+        "      if (vector->length) memcpy(values, vector->values, vector->length * sizeof(*values));\n"
+        "    }\n"
+        "    vector->values = values;\n"
+        "    vector->capacity = capacity;\n"
+        "  }\n"
+        "  vector->values[vector->length++] = value;\n"
+        "}\n"
+        "static inline mir_payload necrosis_bootstrap_vector_index(mir_vector *vector, uint64_t index) {\n"
+        "  if (index >= vector->length) necrosis_bootstrap_fail(\"lesion: index out of bounds\\n\");\n"
+        "  return vector->values[index];\n"
+        "}\n"
+        "static inline mir_variant *necrosis_bootstrap_vector_get(mir_vector *vector, uint64_t index, unsigned tag) {\n"
+        "  return index < vector->length ? necrosis_bootstrap_variant(0, tag, vector->values[index]) : NULL;\n"
+        "}\n"
+        "static inline mir_variant *necrosis_bootstrap_vector_pop(mir_vector *vector, unsigned tag) {\n"
+        "  return vector->length ? necrosis_bootstrap_variant(0, tag, vector->values[--vector->length]) : NULL;\n"
+        "}\n"
+        "", generated);
+    fputs(
+        "enum mir_owner_kind { OWNER_VALUE, OWNER_VECTOR, OWNER_RECORD, OWNER_VARIANT };\n"
+        "typedef struct { mir_payload value; enum mir_owner_kind kind; } mir_owner;\n"
+        "static size_t necrosis_bootstrap_live_owners;\n"
+        "static inline mir_owner *necrosis_bootstrap_owner(mir_payload value, enum mir_owner_kind kind) {\n"
+        "  mir_owner *owner = malloc(sizeof(*owner));\n"
+        "  if (!owner) necrosis_bootstrap_fail(\"lesion: could not allocate native owner\\n\");\n"
+        "  *owner = (mir_owner){value, kind};\n"
+        "  ++necrosis_bootstrap_live_owners;\n"
+        "  return owner;\n"
+        "}\n"
+        "static inline mir_vector *necrosis_bootstrap_vector_copy(const mir_vector *source, int owned) {\n"
+        "  mir_vector *copy = owned ? malloc(sizeof(*copy)) : necrosis_bootstrap_allocate(sizeof(*copy));\n"
+        "  if (!copy) necrosis_bootstrap_fail(\"lesion: could not allocate owned vector\\n\");\n"
+        "  *copy = (mir_vector){.owned = owned};\n"
+        "  if (source && source->length) {\n"
+        "    size_t bytes = source->length * sizeof(mir_payload);\n"
+        "    copy->values = owned ? malloc(bytes) : necrosis_bootstrap_allocate(bytes);\n"
+        "    if (!copy->values) necrosis_bootstrap_fail(\"lesion: could not allocate owned vector\\n\");\n"
+        "    memcpy(copy->values, source->values, bytes);\n"
+        "    copy->length = copy->capacity = source->length;\n"
+        "  }\n"
+        "  return copy;\n"
+        "}\n"
+        "static inline void *necrosis_bootstrap_copy(const void *source, size_t bytes, int owned) {\n"
+        "  void *copy = owned ? malloc(bytes) : necrosis_bootstrap_allocate(bytes);\n"
+        "  if (!copy) necrosis_bootstrap_fail(\"lesion: could not allocate owned aggregate\\n\");\n"
+        "  memcpy(copy, source, bytes);\n"
+        "  return copy;\n"
+        "}\n"
+        "static inline mir_record *necrosis_bootstrap_record_copy(mir_record *record, int owned) {\n"
+        "  size_t bytes = sizeof(*record) + record->size * sizeof(mir_field);\n"
+        "  return necrosis_bootstrap_copy(record, bytes, owned);\n"
+        "}\n"
+        "static inline mir_variant *necrosis_bootstrap_variant_copy(mir_variant *variant, int owned) {\n"
+        "  return variant ? necrosis_bootstrap_copy(variant, sizeof(*variant), owned) : NULL;\n"
+        "}\n"
+        "static inline mir_owner *necrosis_bootstrap_take(mir_owner **slot) {\n"
+        "  mir_owner *owner = *slot;\n"
+        "  *slot = NULL;\n"
+        "  return owner;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_drop(mir_owner **slot) {\n"
+        "  mir_owner *owner = necrosis_bootstrap_take(slot);\n"
+        "  if (!owner) return;\n"
+        "  if (owner->kind == OWNER_VECTOR) {\n"
+        "    free(owner->value.vector->values);\n"
+        "    free(owner->value.vector);\n"
+        "  }\n"
+        "  if (owner->kind == OWNER_RECORD) free(owner->value.record);\n"
+        "  if (owner->kind == OWNER_VARIANT) free(owner->value.variant);\n"
+        "  free(owner);\n"
+        "  --necrosis_bootstrap_live_owners;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_replace(mir_owner **slot, mir_owner *value) {\n"
+        "  necrosis_bootstrap_drop(slot);\n"
+        "  *slot = value;\n"
+        "}\n"
+        "static inline void necrosis_bootstrap_check_owners(void) {\n"
+        "  if (necrosis_bootstrap_live_owners) necrosis_bootstrap_fail(\"lesion: native owners survived scope cleanup\\n\");\n"
         "}\n"
         "static inline int64_t necrosis_bootstrap_signed_value(uint64_t v) {\n"
         "  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);\n"
@@ -947,6 +1123,48 @@ int64_t bootstrap_emit_begin(void) {
         "  if (x == INT64_MIN && y == -1) return rem ? 0 : a;\n"
         "  return (uint64_t)(rem ? x % y : x / y);\n"
         "}\n", generated);
+    fputs(
+        "static inline mir_string necrosis_bootstrap_text_copy(const unsigned char *bytes, size_t length) {\n"
+        "  unsigned char *copy = necrosis_bootstrap_allocate(length);\n"
+        "  memcpy(copy, bytes, length);\n"
+        "  return (mir_string){copy, length};\n"
+        "}\n"
+        "static inline mir_string necrosis_bootstrap_display_int(uint64_t value) {\n"
+        "  char bytes[32];\n"
+        "  int length = snprintf(bytes, sizeof(bytes), \"%\" PRId64, necrosis_bootstrap_signed_value(value));\n"
+        "  return necrosis_bootstrap_text_copy((const unsigned char *)bytes, (size_t)length);\n"
+        "}\n"
+        "static inline mir_string necrosis_bootstrap_display_float(uint64_t value) {\n"
+        "  char bytes[32];\n"
+        "  int length = snprintf(bytes, sizeof(bytes), \"%.17g\", necrosis_bootstrap_float_value(value));\n"
+        "  return necrosis_bootstrap_text_copy((const unsigned char *)bytes, (size_t)length);\n"
+        "}\n"
+        "static inline mir_string necrosis_bootstrap_display_bool(uint64_t value) {\n"
+        "  return value ? (mir_string){(const unsigned char *)\"true\", 4}\n"
+        "               : (mir_string){(const unsigned char *)\"false\", 5};\n"
+        "}\n"
+        "static inline mir_string necrosis_bootstrap_display_char(uint64_t value) {\n"
+        "  unsigned char bytes[4];\n"
+        "  size_t length = necrosis_bootstrap_encode_char(value, bytes);\n"
+        "  return necrosis_bootstrap_text_copy(bytes, length);\n"
+        "}\n"
+        "static inline mir_string necrosis_bootstrap_format_join(const mir_vector *pieces) {\n"
+        "  size_t length = 0;\n"
+        "  for (size_t i = 0; i < pieces->length; ++i) {\n"
+        "    size_t bytes = pieces->values[i].string.length;\n"
+        "    if (bytes > SIZE_MAX - length) necrosis_bootstrap_fail(\"lesion: formatted string exceeds native size\\n\");\n"
+        "    length += bytes;\n"
+        "  }\n"
+        "  unsigned char *bytes = necrosis_bootstrap_allocate(length);\n"
+        "  size_t offset = 0;\n"
+        "  for (size_t i = 0; i < pieces->length; ++i) {\n"
+        "    mir_string piece = pieces->values[i].string;\n"
+        "    memcpy(bytes + offset, piece.bytes, piece.length);\n"
+        "    offset += piece.length;\n"
+        "  }\n"
+        "  return (mir_string){bytes, length};\n"
+        "}\n"
+        "", generated);
     for (size_t i = 0; i < signature_count; ++i) {
         const struct signature *sig = &signatures[i];
         fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(",
@@ -965,14 +1183,68 @@ static bool c_symbol_start(unsigned char byte) {
     return byte == '_' || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
 }
 
+static bool valid_c_name(const char *name) {
+    if (field_count != 2 || !c_symbol_start((unsigned char)*name) ||
+        strcmp(name, "main") == 0 || strncmp(name, "necrosis_", 9) == 0) return false;
+    for (const unsigned char *byte = (const unsigned char *)name + 1; *byte; ++byte) {
+        if (!c_symbol_start(*byte) && (*byte < '0' || *byte > '9')) return false;
+    }
+    return true;
+}
+
+int64_t bootstrap_valid_export_name(void) {
+    static const char *const runtime_names[] = {
+        "atexit", "calloc", "exit", "fclose", "ferror", "fmod", "fprintf",
+        "fopen", "fputc", "fputs", "fread", "free", "fwrite", "getchar", "getenv",
+        "malloc", "memchr", "memcmp", "memcpy", "memmove", "memset", "printf",
+        "putc", "putchar", "puts", "realloc", "snprintf", "stderr", "stdin",
+        "stdout", "strerror", "strlen"
+    };
+    const char *name = field(1);
+    if (!valid_c_name(name) || *name == '_') return 0;
+    for (size_t i = 0; i < sizeof(runtime_names) / sizeof(*runtime_names); ++i) {
+        if (strcmp(name, runtime_names[i]) == 0) return 0;
+    }
+    return 1;
+}
+
+static char **export_names;
+static size_t export_count, export_capacity;
+
+int64_t bootstrap_index_export(void) {
+    if (export_count == export_capacity) {
+        if (export_capacity > SIZE_MAX / sizeof(*export_names) / 2) return 0;
+        size_t capacity = export_capacity ? export_capacity * 2 : 16;
+        char **expanded = realloc(export_names, capacity * sizeof(*expanded));
+        if (!expanded) return 0;
+        export_names = expanded;
+        export_capacity = capacity;
+    }
+    char *name = strdup(field(1));
+    if (!name) return 0;
+    export_names[export_count++] = name;
+    return 1;
+}
+
+static int compare_export_names(const void *left, const void *right) {
+    return strcmp(*(char *const *)left, *(char *const *)right);
+}
+
+int64_t bootstrap_unique_exports(void) {
+    if (export_count > 1) qsort(export_names, export_count, sizeof(*export_names), compare_export_names);
+    bool unique = true;
+    for (size_t i = 1; i < export_count; ++i) {
+        if (strcmp(export_names[i - 1], export_names[i]) == 0) unique = false;
+    }
+    for (size_t i = 0; i < export_count; ++i) free(export_names[i]);
+    free(export_names);
+    return unique;
+}
+
 int64_t bootstrap_capture_import_name(void) {
     const char *name = field(1);
-    import_name_valid = false;
-    if (field_count != 2 || !c_symbol_start((unsigned char)*name) ||
-        strcmp(name, "main") == 0 || strncmp(name, "necrosis_bootstrap_", 19) == 0) return 1;
-    for (const unsigned char *byte = (const unsigned char *)name + 1; *byte; ++byte) {
-        if (!c_symbol_start(*byte) && (*byte < '0' || *byte > '9')) return 1;
-    }
+    import_name_valid = valid_c_name(name);
+    if (!import_name_valid) return 1;
     size_t length = strlen(name) + 1;
     if (length > import_capacity) {
         char *expanded = realloc(import_name, length);
@@ -985,6 +1257,15 @@ int64_t bootstrap_capture_import_name(void) {
     return 1;
 }
 
+static void emit_foreign_parameters(int64_t parameters, bool named) {
+    if (parameters == 0) fputs("void", generated);
+    for (int64_t i = 0; i < parameters; ++i) {
+        if (i) fputs(", ", generated);
+        fputs("int64_t", generated);
+        if (named) fprintf(generated, " l%" PRId64, i);
+    }
+}
+
 int64_t bootstrap_emit_import(int64_t symbol, int64_t parameters, int64_t result) {
     if (!import_name_valid) return 0;
     const char *foreign_result = result == VOID ? "void" : "int64_t";
@@ -992,11 +1273,7 @@ int64_t bootstrap_emit_import(int64_t symbol, int64_t parameters, int64_t result
     /* Use separate C identifiers for declarations, so the imported name
      * can coincide with a keyword or a declaration from a system header. */
     fprintf(generated, "extern %s necrosis_bootstrap_import_%" PRId64 "(", foreign_result, symbol);
-    if (parameters == 0) fputs("void", generated);
-    for (int64_t i = 0; i < parameters; ++i) {
-        if (i) fputs(", ", generated);
-        fputs("int64_t", generated);
-    }
+    emit_foreign_parameters(parameters, false);
     fprintf(generated, ") __asm__(NECROSIS_BOOTSTRAP_C_PREFIX \"%s\");\n", import_name);
     fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(", wrapper_result, symbol);
     emit_parameters(slots[0], (uint32_t)parameters, true);
@@ -1010,24 +1287,49 @@ int64_t bootstrap_emit_import(int64_t symbol, int64_t parameters, int64_t result
     return !ferror(generated);
 }
 
+int64_t bootstrap_emit_export(int64_t symbol, int64_t parameters, int64_t result) {
+    if (!import_name_valid) return 0;
+    const char *type = result == VOID ? "void" : "int64_t";
+    fprintf(generated, "%s necrosis_bootstrap_export_%" PRId64 "(", type, symbol);
+    emit_foreign_parameters(parameters, false);
+    fprintf(generated, ") __asm__(NECROSIS_BOOTSTRAP_C_PREFIX \"%s\");\n", import_name);
+    fprintf(generated, "%s necrosis_bootstrap_export_%" PRId64 "(", type, symbol);
+    emit_foreign_parameters(parameters, true);
+    fputs(result == VOID ? ") {\n  " : ") {\n  return necrosis_bootstrap_signed_value(", generated);
+    fprintf(generated, "necrosis_bootstrap_rite_%" PRId64 "(", symbol);
+    for (int64_t i = 0; i < parameters; ++i) {
+        if (i) fputs(", ", generated);
+        fprintf(generated, "(uint64_t)l%" PRId64, i);
+    }
+    fputs(result == VOID ? ");\n}\n" : "));\n}\n", generated);
+    return !ferror(generated);
+}
+
 int64_t bootstrap_emit_rite(int64_t symbol, int64_t parameters, int64_t result, int64_t is_entry) {
     if (is_entry) {
-        if (entry_symbol >= 0 || parameters != 0 || result != VOID) return 0;
+        if (entry_symbol >= 0 || parameters != 0 ||
+            (result != VOID && result != INT && result != RESULT)) return 0;
         entry_symbol = symbol;
+        entry_result = result;
     }
+    emit_return_type = result;
+    emit_has_owners = false;
     for (size_t table = 0; table < 2; ++table) {
         for (size_t i = 0; i < slot_count[table]; ++i) {
             if (!c_slot_type(slots[table][i])) return 0;
+            if (bootstrap_owned_payload(slots[table][i])) emit_has_owners = true;
         }
     }
     fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(", result == VOID ? "void" : c_slot_type(result), symbol);
     emit_parameters(slots[0], (uint32_t)parameters, true);
     fputs(") {\n", generated);
     for (size_t i = (size_t)parameters; i < slot_count[0]; ++i) {
-        fprintf(generated, "  %s l%zu;\n", c_slot_type(slots[0][i]), i);
+        fprintf(generated, "  %s l%zu%s;\n", c_slot_type(slots[0][i]), i,
+                bootstrap_owned_payload(slots[0][i]) ? " = NULL" : "");
     }
     for (size_t i = 0; i < slot_count[1]; ++i) {
-        fprintf(generated, "  %s t%zu;\n", c_slot_type(slots[1][i]), i);
+        fprintf(generated, "  %s t%zu%s;\n", c_slot_type(slots[1][i]), i,
+                bootstrap_owned_payload(slots[1][i]) ? " = NULL" : "");
     }
     return !ferror(generated);
 }
@@ -1043,6 +1345,14 @@ static void emit_integer(uint64_t value) {
 static void emit_index(const char *prefix, int64_t field_index) {
     if (!bootstrap_parse_int(field_index, -1)) abort();
     fprintf(generated, "%s%" PRId64, prefix, number);
+}
+
+static bool emit_destination(int64_t table, int64_t field_index) {
+    if (!bootstrap_parse_int(field_index, -1)) abort();
+    bool owned = bootstrap_owned_payload(bootstrap_slot_get(table, number)) != 0;
+    if (owned) fputs("necrosis_bootstrap_replace(&", generated);
+    fprintf(generated, "%c%" PRId64 "%s", table == 0 ? 'l' : 't', number, owned ? ", " : " = ");
+    return owned;
 }
 
 static int64_t emit_value(int64_t field_index) {
@@ -1067,23 +1377,254 @@ static int64_t emit_operand_type(int64_t index) {
     return type < 0 ? bootstrap_slot_get(1, number) : type;
 }
 
+static int64_t emit_move_value(int64_t index) {
+    int64_t type = emit_operand_type(index);
+    if (!bootstrap_owned_payload(type)) return emit_value(index);
+    fputs("necrosis_bootstrap_take(&", generated);
+    if (emit_value(index) != type) return 0;
+    fputc(')', generated);
+    return type;
+}
+
+static int64_t emit_owner_place(int64_t index) {
+    if (bootstrap_operand(index) < 0) {
+        fprintf(generated, "t%" PRId64, number);
+        return bootstrap_owned_payload(bootstrap_slot_get(1, number));
+    }
+    if (!bootstrap_parse_int(index, -1)) return 0;
+    fprintf(generated, "l%" PRId64, number);
+    return bootstrap_owned_payload(bootstrap_slot_get(0, number));
+}
+
+static const char *payload_member(int64_t type) {
+    if (scalar_c(type)) return "bits";
+    if (type == STR) return "string";
+    if (type == RECORD) return "record";
+    if (type == OPTION || type == RESULT) return "variant";
+    if (bootstrap_referent(type) && c_slot_type(type)) return "reference";
+    return NULL;
+}
+
+static bool emit_payload(int64_t index) {
+    int64_t type = emit_operand_type(index);
+    const char *member = payload_member(type);
+    if (!member) return false;
+    fprintf(generated, "%" PRId64 ", (mir_payload){.%s = ", type, member);
+    if (emit_value(index) != type) return false;
+    fputc('}', generated);
+    return true;
+}
+
+enum aggregate_op {
+    RECORD_NEW, RECORD_SET, RECORD_GET, OPTION_NONE, OPTION_SOME, OPTION_IS_SOME,
+    RESULT_OK, RESULT_ERR, RESULT_IS_OK, OPTION_PAYLOAD, RESULT_PAYLOAD, RESULT_ERROR
+};
+
+static bool emit_aggregate_call(const char *name) {
+    static const struct { const char *name; enum aggregate_op op; } intrinsics[] = {
+        {"record_new", RECORD_NEW}, {"record_set", RECORD_SET}, {"record_get", RECORD_GET},
+        {"option_none", OPTION_NONE}, {"option_some", OPTION_SOME}, {"option_is_some", OPTION_IS_SOME},
+        {"result_ok", RESULT_OK}, {"result_ok_str", RESULT_OK}, {"result_err", RESULT_ERR},
+        {"result_is_ok", RESULT_IS_OK}, {"option_int", OPTION_PAYLOAD}, {"option_payload", OPTION_PAYLOAD},
+        {"result_int", RESULT_PAYLOAD}, {"result_str", RESULT_PAYLOAD}, {"result_payload", RESULT_PAYLOAD},
+        {"result_error", RESULT_ERROR}
+    };
+    size_t index = 0;
+    while (index < sizeof(intrinsics) / sizeof(*intrinsics) &&
+           strcmp(name, intrinsics[index].name) != 0) ++index;
+    if (index == sizeof(intrinsics) / sizeof(*intrinsics)) return false;
+
+    enum aggregate_op op = intrinsics[index].op;
+    int64_t result = VOID;
+    if (op != RECORD_SET) {
+        emit_index("t", 3);
+        result = bootstrap_slot_get(1, number);
+        fputs(" = ", generated);
+    }
+    switch (op) {
+        case RECORD_NEW:
+            fputs("necrosis_bootstrap_record_new(", generated);
+            emit_value(5);
+            fputc(')', generated);
+            return true;
+        case RECORD_SET:
+        case RECORD_GET: {
+            const char *member = op == RECORD_GET ? payload_member(result) : NULL;
+            if (op == RECORD_GET && !member) return false;
+            fputs(op == RECORD_SET ? "necrosis_bootstrap_record_set(" : "necrosis_bootstrap_record_get(", generated);
+            emit_value(5);
+            fputs(", ", generated);
+            emit_value(6);
+            fputs(", ", generated);
+            if (op == RECORD_SET) {
+                if (!emit_payload(7)) return false;
+                fputc(')', generated);
+            } else {
+                fprintf(generated, "%" PRId64 ").%s", result, member);
+            }
+            return true;
+        }
+        case OPTION_NONE:
+            fputs("NULL", generated);
+            return true;
+        case OPTION_IS_SOME:
+            emit_value(5);
+            fputs(" != NULL", generated);
+            return true;
+        case RESULT_IS_OK:
+            fputc('!', generated);
+            emit_value(5);
+            fputs("->error", generated);
+            return true;
+        case OPTION_SOME:
+        case RESULT_OK:
+        case RESULT_ERR:
+            fprintf(generated, "necrosis_bootstrap_variant(%d, ", op == RESULT_ERR);
+            if (!emit_payload(5)) return false;
+            fputc(')', generated);
+            return true;
+        case OPTION_PAYLOAD:
+        case RESULT_PAYLOAD:
+        case RESULT_ERROR: {
+            const char *member = payload_member(result);
+            if (!member) return false;
+            fputs("necrosis_bootstrap_payload(", generated);
+            emit_value(5);
+            fprintf(generated, ", %d, %" PRId64 ", %d).%s", op == RESULT_ERROR, result,
+                    op == OPTION_PAYLOAD, member);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The verifier has already checked the relation between the intrinsic
+ * family, the receiver tissue, the element and the result. */
+static void emit_vector_receiver(int64_t receiver, bool owned) {
+    if (owned) {
+        emit_owner_place(receiver);
+        fputs("->value.vector", generated);
+    } else {
+        emit_value(receiver);
+    }
+}
+
+static bool emit_vector_operation(const char *operation, int64_t element, int64_t receiver,
+                                  int64_t argument, bool owned) {
+    const char *member = payload_member(element);
+    if (!member) return false;
+    if (strcmp(operation, "push") == 0) {
+        fputs("necrosis_bootstrap_vector_push(", generated);
+        emit_vector_receiver(receiver, owned);
+        fprintf(generated, ", (mir_payload){.%s = ", member);
+        emit_value(argument);
+        fputs("})", generated);
+        return true;
+    }
+    emit_index("t", 3);
+    fputs(" = ", generated);
+    if (strcmp(operation, "len") == 0) {
+        emit_vector_receiver(receiver, owned);
+        fputs("->length", generated);
+        return true;
+    }
+    if (strcmp(operation, "pop") == 0) {
+        fputs("necrosis_bootstrap_vector_pop(", generated);
+        emit_vector_receiver(receiver, owned);
+        fprintf(generated, ", %" PRId64 ")", element);
+        return true;
+    }
+    bool checked = strcmp(operation, "get") == 0;
+    if (!checked && strcmp(operation, "index") != 0) return false;
+    fputs(checked ? "necrosis_bootstrap_vector_get(" : "necrosis_bootstrap_vector_index(", generated);
+    emit_vector_receiver(receiver, owned);
+    fputs(", ", generated);
+    emit_value(argument);
+    if (checked) {
+        fprintf(generated, ", %" PRId64 ")", element);
+    } else {
+        fprintf(generated, ").%s", member);
+    }
+    return true;
+}
+
+static bool emit_vector_call(const char *name) {
+    const char *operation = name;
+    if (strncmp(name, "typed_vec_", 10) == 0) operation += 10;
+    else if (strncmp(name, "str_vec_", 8) == 0) operation += 8;
+    else if (strncmp(name, "vec_", 4) == 0) operation += 4;
+    else if (strcmp(name, "len") != 0 && strcmp(name, "index") != 0) return false;
+
+    if (strcmp(operation, "new") == 0) {
+        emit_index("t", 3);
+        fputs(" = necrosis_bootstrap_vector_new()", generated);
+        return true;
+    }
+    return emit_vector_operation(operation, vector_element(emit_operand_type(5)), 5, 6, false);
+}
+
+static const char *owner_copy_function(int64_t payload) {
+    if (vector_element(payload)) return "necrosis_bootstrap_vector_copy";
+    if (payload == RECORD) return "necrosis_bootstrap_record_copy";
+    if (payload == OPTION || payload == RESULT) return "necrosis_bootstrap_variant_copy";
+    return NULL;
+}
+
+static bool emit_owner_call(const char *name) {
+    if (strcmp(name, "own_vector") != 0 && strcmp(name, "own_aggregate") != 0 &&
+        strcmp(name, "own_bits") != 0 && strcmp(name, "own_str") != 0) return false;
+    emit_destination(1, 3);
+    int64_t payload = bootstrap_owned_payload(bootstrap_slot_get(1, number));
+    const char *copy = owner_copy_function(payload);
+    const char *member = vector_element(payload) ? "vector" : payload_member(payload);
+    if (!member) return false;
+    fprintf(generated, "necrosis_bootstrap_owner((mir_payload){.%s = ", member);
+    if (copy) fprintf(generated, "%s(", copy);
+    if (field_count == 5) fputs("NULL", generated);
+    else if (emit_value(5) != payload) return false;
+    if (copy) fputs(", 1)", generated);
+    const char *kind = vector_element(payload) ? "OWNER_VECTOR" :
+                       payload == RECORD ? "OWNER_RECORD" :
+                       (payload == OPTION || payload == RESULT) ? "OWNER_VARIANT" : "OWNER_VALUE";
+    fprintf(generated, "}, %s))", kind);
+    return true;
+}
+
 static bool emit_call(void) {
     int64_t callee = bootstrap_rite_callee(4);
     bool output = bootstrap_keyword(3) != UNDERSCORE;
     if (callee >= 0) {
-        if (output) {
-            emit_index("t", 3);
-            fputs(" = ", generated);
-        }
+        bool owned = output && emit_destination(1, 3);
         fprintf(generated, "necrosis_bootstrap_rite_%" PRId64 "(", callee);
         for (size_t i = 5; i < field_count; ++i) {
             if (i != 5) fputs(", ", generated);
-            if (!c_slot_type(emit_value((int64_t)i))) return false;
+            if (!c_slot_type(emit_move_value((int64_t)i))) return false;
         }
-        fputc(')', generated);
+        fputs(owned ? "))" : ")", generated);
         return true;
     }
     const char *name = field(4);
+    if (output && strcmp(name, "display") == 0) {
+        int64_t type = emit_operand_type(5);
+        const char *wrapper = type == INT ? "necrosis_bootstrap_display_int" :
+                              type == FLOAT ? "necrosis_bootstrap_display_float" :
+                              type == BOOL ? "necrosis_bootstrap_display_bool" :
+                              type == CHAR ? "necrosis_bootstrap_display_char" : NULL;
+        if (!wrapper && type != STR) return false;
+        emit_index("t", 3);
+        fputs(" = ", generated);
+        if (wrapper) fprintf(generated, "%s(", wrapper);
+        emit_value(5);
+        if (wrapper) fputc(')', generated);
+        return true;
+    }
+    if (output && strcmp(name, "format_join") == 0) {
+        emit_index("t", 3);
+        fputs(" = necrosis_bootstrap_format_join(", generated);
+        emit_value(5);
+        fputc(')', generated);
+        return true;
+    }
     if (output && (strcmp(name, "str_len") == 0 || strcmp(name, "str_concat") == 0)) {
         bool concat = strcmp(name, "str_concat") == 0;
         emit_index("t", 3);
@@ -1102,7 +1643,8 @@ static bool emit_call(void) {
         fputc(')', generated);
         return true;
     }
-    if (strcmp(field(4), "println") != 0 || field_count != 6 || output) return false;
+    if (strcmp(name, "println") != 0) return emit_aggregate_call(name) || emit_vector_call(name) || emit_owner_call(name);
+    if (field_count != 6 || output) return false;
     int64_t type = emit_operand_type(5);
     if (type == BOOL) {
         fputs("puts(", generated);
@@ -1201,15 +1743,40 @@ int64_t bootstrap_emit_instruction(void) {
         }
         fprintf(generated, "\", %" PRId64 "}", length);
     } else if (op == STORE) {
-        emit_index("l", 3);
-        fputs(" = ", generated);
-        if (!c_slot_type(emit_value(4))) return 0;
+        bool owned = emit_destination(0, 3);
+        if (!c_slot_type(emit_move_value(4))) return 0;
+        if (owned) fputc(')', generated);
     } else if (op == STORE_REF) {
         fputc('*', generated);
         int64_t referent = bootstrap_referent(emit_value(3));
-        if (!scalar_c(referent) && referent != STR) return 0;
+        if (!c_slot_type(referent)) return 0;
         fputs(" = ", generated);
         if (emit_value(4) != referent) return 0;
+    } else if (op == DROP_OWNED) {
+        fputs("necrosis_bootstrap_drop(&", generated);
+        if (!emit_owner_place(3)) return 0;
+        fputc(')', generated);
+    } else if (op == TAKE_OWNED) {
+        emit_destination(1, 3);
+        fputs("necrosis_bootstrap_take(&", generated);
+        if (!emit_owner_place(4)) return 0;
+        fputs("))", generated);
+    } else if (op == READ_OWNED) {
+        emit_index("t", 3);
+        fputs(" = ", generated);
+        int64_t result = bootstrap_slot_get(1, number);
+        const char *copy = owner_copy_function(result);
+        const char *member = vector_element(result) ? "vector" : payload_member(result);
+        if (!member) return 0;
+        if (copy) fprintf(generated, "%s(", copy);
+        if (emit_owner_place(4) != result) return 0;
+        fprintf(generated, "->value.%s", member);
+        if (copy) fputs(", 0)", generated);
+    } else if (op == OWNED_VEC) {
+        int64_t tag = emit_operand_type(4);
+        if (bootstrap_operand(4) >= 0 && bootstrap_parse_int(4, -1)) tag = bootstrap_slot_get(0, number);
+        int64_t element = vector_element(bootstrap_owned_payload(tag));
+        if (!emit_vector_operation(field(5), element, 4, 6, true)) return 0;
     } else if (op == CALL) {
         if (!emit_call()) return 0;
     } else if (op == LOAD || op == BORROW_LOCAL || op == LOAD_REF || op == NEG ||
@@ -1223,7 +1790,7 @@ int64_t bootstrap_emit_instruction(void) {
         } else if (op == LOAD_REF) {
             fputc('*', generated);
             int64_t referent = bootstrap_referent(emit_value(4));
-            if (!scalar_c(referent) && referent != STR) return 0;
+            if (!c_slot_type(referent)) return 0;
         } else if (op == NEG || op == NOT) {
             int64_t type = emit_operand_type(4);
             if (op == NEG && type == FLOAT) {
@@ -1243,12 +1810,32 @@ int64_t bootstrap_emit_instruction(void) {
     return !ferror(generated);
 }
 
+static bool emit_return_with_owners(void) {
+    fputs("  {\n", generated);
+    if (emit_return_type != VOID) {
+        fprintf(generated, "    %s returned = ", c_slot_type(emit_return_type));
+        if (emit_move_value(1) != emit_return_type) return false;
+        fputs(";\n", generated);
+    }
+    for (int table = 1; table >= 0; --table) {
+        for (size_t i = slot_count[table]; i > 0; --i) {
+            if (bootstrap_owned_payload(slots[table][i - 1])) {
+                fprintf(generated, "    necrosis_bootstrap_drop(&%c%zu);\n", table ? 't' : 'l', i - 1);
+            }
+        }
+    }
+    fputs(emit_return_type == VOID ? "    return;\n" : "    return returned;\n", generated);
+    fputs("  }\n", generated);
+    return !ferror(generated);
+}
+
 int64_t bootstrap_emit_terminator(int64_t op) {
     if (op == RETURN) {
+        if (emit_has_owners) return emit_return_with_owners();
         fputs("  return", generated);
         if (field_count == 2) {
             fputc(' ', generated);
-            if (!c_slot_type(emit_value(1))) return 0;
+            if (!c_slot_type(emit_move_value(1))) return 0;
         }
         fputs(";\n", generated);
     } else if (op == PANIC) {
@@ -1290,7 +1877,16 @@ void bootstrap_emit_end_rite(void) {
 
 int64_t bootstrap_emit_finish(void) {
     if (entry_symbol < 0) return 0;
-    fprintf(generated, "int main(void) { necrosis_bootstrap_rite_%" PRId64 "(); return 0; }\n", entry_symbol);
+    if (entry_result == INT) {
+        fprintf(generated, "int main(void) { uint8_t status = (uint8_t)necrosis_bootstrap_rite_%" PRId64 "(); necrosis_bootstrap_check_owners(); return status; }\n", entry_symbol);
+    } else if (entry_result == RESULT) {
+        fprintf(generated, "int main(void) { mir_variant *result = necrosis_bootstrap_rite_%" PRId64 "();\n", entry_symbol);
+        fputs("  necrosis_bootstrap_check_owners();\n"
+              "  if (result->error) necrosis_bootstrap_string_panic(result->payload.value.string);\n"
+              "  return 0;\n}\n", generated);
+    } else {
+        fprintf(generated, "int main(void) { necrosis_bootstrap_rite_%" PRId64 "(); necrosis_bootstrap_check_owners(); return 0; }\n", entry_symbol);
+    }
     if (fflush(generated) != 0 || fseeko(generated, 0, SEEK_SET) != 0) return 0;
     char buffer[8192];
     size_t count;

@@ -31,6 +31,10 @@ extern "C" rite bootstrap_string_valid() -> int;
 extern "C" rite bootstrap_emit_requested() -> int;
 extern "C" rite bootstrap_emit_begin() -> int;
 extern "C" rite bootstrap_capture_import_name() -> int;
+extern "C" rite bootstrap_valid_export_name() -> int;
+extern "C" rite bootstrap_index_export() -> int;
+extern "C" rite bootstrap_unique_exports() -> int;
+extern "C" rite bootstrap_emit_export(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_emit_import(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_emit_entry_name() -> int;
 extern "C" rite bootstrap_emit_rite(symbol: int, parameters: int, result: int, entry: int) -> int;
@@ -104,6 +108,7 @@ fossil UNDERSCORE: int = 30;
 fossil LOAD_REF: int = 31;
 fossil TAKE_OWNED: int = 32;
 fossil READ_OWNED: int = 33;
+fossil C_EXPORT: int = 34;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -258,7 +263,8 @@ rite span(field: int, line: int) {
 }
 
 rite heading(kind: int, line: int) -> int {
-    if kind != RITE || bootstrap_field_count() != 5 {
+    vessel fields = bootstrap_field_count();
+    if kind != RITE || (fields != 5 && (fields != 6 || bootstrap_keyword(5) != C_EXPORT)) {
         panic("MIR line {}: expected rite header", line);
     }
     vessel _symbol = natural(1, -1, line);
@@ -622,9 +628,18 @@ rite terminator(op: int, result: int, line: int, largest: &mut int) {
     panic("MIR line {}: wrong terminator arity", line);
 }
 
-rite read_locals(parameters: int, cursor: &mut int) -> int {
+rite read_locals(parameters: int, cursor: &mut int, index_exports: bool) -> int {
+    vessel exported = bootstrap_keyword(5) == C_EXPORT;
     if required_line(&mut *cursor) != NAME || bootstrap_field_count() < 2 {
         panic("MIR line {}: expected rite name", *cursor);
+    }
+    if exported && index_exports {
+        if bootstrap_valid_export_name() == 0 {
+            panic("MIR line {}: invalid or reserved C export name", *cursor);
+        }
+        if bootstrap_index_export() == 0 {
+            panic("MIR line {}: could not save C export name", *cursor);
+        }
     }
     if required_line(&mut *cursor) != LOCALS || bootstrap_field_count() - 1 < parameters {
         panic("MIR line {}: invalid locals table", *cursor);
@@ -633,7 +648,16 @@ rite read_locals(parameters: int, cursor: &mut int) -> int {
 }
 
 rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
-    vessel locals_count = read_locals(parameters, &mut *cursor);
+    vessel exported = bootstrap_keyword(5) == C_EXPORT;
+    if exported && result != INT && result != VOID {
+        panic("MIR line {}: C export requires an integer/void signature", *cursor);
+    }
+    vessel locals_count = read_locals(parameters, &mut *cursor, false);
+    if exported {
+        for index in 0..parameters {
+            same_tissue(slot(LOCALS_TABLE, index, *cursor), INT, *cursor);
+        }
+    }
     if required_line(&mut *cursor) != TEMPS {
         panic("MIR line {}: expected temps table", *cursor);
     }
@@ -655,7 +679,7 @@ rite read_rite(parameters: int, result: int, cursor: &mut int) -> int {
         }
         vessel external = kind == EXTERN;
         if external {
-            if blocks != 1 || body_start != *cursor || temporaries != 0 || locals_count != parameters || (result != INT && result != VOID) {
+            if exported || blocks != 1 || body_start != *cursor || temporaries != 0 || locals_count != parameters || (result != INT && result != VOID) {
                 panic("MIR line {}: external C rite requires an integer/void signature and no body", *cursor);
             }
             for index in 0..parameters {
@@ -698,7 +722,7 @@ rite index_signatures() {
         if result == 0 {
             panic("MIR line {}: invalid return tissue", cursor);
         }
-        vessel _locals = read_locals(parameters, &mut cursor);
+        vessel _locals = read_locals(parameters, &mut cursor, true);
         if bootstrap_add_signature(symbol, parameters, result) == 0 {
             panic("MIR line {}: could not store rite signature", cursor);
         }
@@ -707,6 +731,9 @@ rite index_signatures() {
             kind = required_line(&mut cursor);
         }
         kind = next_line(&mut cursor);
+    }
+    if bootstrap_unique_exports() == 0 {
+        panic("MIR line {}: duplicate C export name", cursor);
     }
     vessel duplicate = bootstrap_sort_signatures();
     if duplicate >= 0 {
@@ -746,6 +773,7 @@ rite emit_c() {
         vessel parameters = heading(kind, cursor);
         vessel symbol = natural(1, -1, cursor);
         vessel result = bootstrap_tissue(3);
+        vessel exported = bootstrap_keyword(5) == C_EXPORT;
         vessel _name = required_line(&mut cursor);
         vessel entry = bootstrap_emit_entry_name();
         if bootstrap_capture_import_name() == 0 {
@@ -764,7 +792,7 @@ rite emit_c() {
             vessel _end = required_line(&mut cursor);
         } else {
             if bootstrap_emit_rite(symbol, parameters, result, entry) == 0 {
-                panic("MIR line {}: C backend requires supported slots and a single parameterless void main", cursor);
+                panic("MIR line {}: C backend requires supported slots and a single parameterless main returning void, int, or Result", cursor);
             }
             vessel mut block = 0;
             while kind != END {
@@ -785,6 +813,9 @@ rite emit_c() {
                 }
             }
             bootstrap_emit_end_rite();
+            if exported && bootstrap_emit_export(symbol, parameters, result) == 0 {
+                panic("MIR line {}: could not emit C export", cursor);
+            }
         }
         kind = next_line(&mut cursor);
     }

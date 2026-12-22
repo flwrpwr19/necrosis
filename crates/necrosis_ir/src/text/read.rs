@@ -90,6 +90,11 @@ impl<'a> Reader<'a> {
             value => Some(scalar(value, header)?),
         };
         let span = fields.span()?;
+        let c_export = match fields.words.next() {
+            None => false,
+            Some("c_export") => true,
+            Some(_) => return Err(header.error("unknown rite linkage")),
+        };
         fields.end()?;
 
         let name = function_name(self.next()?)?;
@@ -106,6 +111,7 @@ impl<'a> Reader<'a> {
         }
         Ok(Function {
             name,
+            c_export,
             symbol,
             span,
             parameters,

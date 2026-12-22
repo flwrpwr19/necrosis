@@ -52,25 +52,42 @@ clang -std=c11 -O2 /tmp/necrosis-fib.c -lm -o /tmp/necrosis-fib
 /tmp/necrosis-fib
 ```
 
-The prototype covers integers, Booleans, binary64 floats, and Unicode
-characters across slots and direct calls. It implements release integer
-arithmetic, IEEE floating-point operations, scalar comparisons and
-`println`, local loads and stores, and control flow. Mutable references to
-these four scalar types use C pointers through local copies, direct
-calls, and returns. Strings carry a byte length and support literals,
-concatenation, equality, byte length, printing, panic messages, and
-mutable references. Literals use static storage. Concatenations live
-until process exit. The emitter requires a parameterless void `main`.
-Link with `-lm` for floating-point remainder.
-The emitter stages source in a temporary file and copies it to stdout after
-the entire input has been lowered. Clang compiles and links the
-generated source. The regular
-`necrosis build` and `necrosis run` commands still use the existing backend.
+The prototype lowers integers, Booleans, binary64 floats, Unicode
+characters, strings, mutable references, records, `Option`, `Result`, and
+vectors to C11. It supports owned scalars, strings, records, variants, and
+vectors, including moves and cleanup on return. It implements branches,
+loops, switches, direct and recursive calls, string formatting, and output.
+A parameterless `main` can return `void`, `int`, or `Result`. Link with
+`-lm` for floating-point remainder.
 
-External C declarations can take `int` arguments and return `int` or
-`void`. Link the generated file with the C sources or objects that define
-the imported symbols. Supporting C exports requires adding export metadata
-to the MIR handoff.
+The MIR handoff marks C exports with an optional `c_export` token at the
+end of a rite header. C imports and exports accept `int` parameters and
+return `int` or `void`. Link the generated file with any C sources or
+objects needed by the program. The emitter stages C output until lowering
+succeeds. The regular `necrosis build` and `necrosis run` commands use
+the existing backend.
+
+### Rebuild the bootstrap executable from MIR
+
+```sh
+target/debug/necrosis mir bootstrap > /tmp/necrosis-bootstrap.mir
+NECROSIS_BOOTSTRAP_EMIT_C=1 bootstrap/target/release/mir-reader \
+  < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap.c
+clang -std=c11 -O2 /tmp/necrosis-bootstrap.c bootstrap/src/stream.c \
+  -lm -o /tmp/necrosis-bootstrap
+NECROSIS_BOOTSTRAP_EMIT_C=1 /tmp/necrosis-bootstrap \
+  < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap-rebuilt.c
+cmp /tmp/necrosis-bootstrap.c /tmp/necrosis-bootstrap-rebuilt.c
+```
+
+The integration suite builds two generations from the emitted C, compares
+their generated C byte for byte, and verifies a separate MIR fixture with
+the second executable. Rust still generates the MIR from Necrosis source
+and builds the initial seed.
+
+On macOS ARM64, the C-built reader verified 100,000 rites in 321 ms median
+at 3.83 MiB peak RSS across five runs. The 100,000-block workload took
+66 ms median and peaked at 23.98 MiB against the 32 MiB gate.
 
 On macOS ARM64, verifying and emitting 25,001 scalar rites took 230.28 ms
 median and 2.42 MiB peak RSS over five runs. This measures the bootstrap

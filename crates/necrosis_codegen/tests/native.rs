@@ -36,6 +36,7 @@ fn execute(functions: Vec<Function>, options: Options) -> std::process::Output {
 #[test]
 fn native_calls_branch_and_print() {
     let helper = Function {
+        c_export: false,
         name: "less".into(),
         symbol: SymbolId(1),
         span: span(),
@@ -60,6 +61,7 @@ fn native_calls_branch_and_print() {
         }],
     };
     let main = Function {
+        c_export: false,
         name: "main".into(),
         symbol: SymbolId(0),
         span: span(),
@@ -103,6 +105,7 @@ fn native_calls_branch_and_print() {
 #[test]
 fn overflow_reports_a_lesion_or_wraps_by_profile() {
     let function = || Function {
+        c_export: false,
         name: "main".into(),
         symbol: SymbolId(0),
         span: span(),
@@ -165,6 +168,7 @@ fn native_rites_call_c_and_c_calls_exported_rites() {
     .unwrap();
 
     let main = Function {
+        c_export: false,
         name: "main".into(),
         symbol: SymbolId(0),
         span: span(),
@@ -182,6 +186,7 @@ fn native_rites_call_c_and_c_calls_exported_rites() {
         }],
     };
     let imported = Function {
+        c_export: false,
         name: "forward".into(),
         symbol: SymbolId(1),
         span: span(),
@@ -195,6 +200,7 @@ fn native_rites_call_c_and_c_calls_exported_rites() {
         }],
     };
     let exported = Function {
+        c_export: false,
         name: "twice".into(),
         symbol: SymbolId(2),
         span: span(),
@@ -250,6 +256,7 @@ fn invalid_result_payload_is_a_runtime_lesion() {
     let result = TempId(0);
     let projection = TempId(1);
     let function = Function {
+        c_export: false,
         name: "main".into(),
         symbol: SymbolId(0),
         span: span(),
@@ -289,6 +296,7 @@ fn division_by_zero_is_a_runtime_lesion_in_both_profiles() {
     for checked_arithmetic in [true, false] {
         let output = execute(
             vec![Function {
+                c_export: false,
                 name: "main".into(),
                 symbol: SymbolId(0),
                 span: span(),
@@ -320,6 +328,7 @@ fn division_by_zero_is_a_runtime_lesion_in_both_profiles() {
 fn panic_outputs_the_source_message_and_exits() {
     let output = execute(
         vec![Function {
+            c_export: false,
             name: "main".into(),
             symbol: SymbolId(0),
             span: span(),

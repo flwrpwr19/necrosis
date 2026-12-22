@@ -16,26 +16,26 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     let root = work.path();
     let bootstrap = root.join("bootstrap");
     fs::create_dir_all(bootstrap.join("src")).unwrap();
-    fs::write(
-        bootstrap.join("Necrosis.toml"),
-        include_str!("../../../bootstrap/Necrosis.toml"),
-    )
-    .unwrap();
-    fs::write(
-        bootstrap.join("src/main.nc"),
-        include_str!("../../../bootstrap/src/main.nc"),
-    )
-    .unwrap();
-    fs::write(
-        bootstrap.join("src/stream.c"),
-        include_str!("../../../bootstrap/src/stream.c"),
-    )
-    .unwrap();
-    fs::write(
-        bootstrap.join("src/flow.nc"),
-        include_str!("../../../bootstrap/src/flow.nc"),
-    )
-    .unwrap();
+    for (path, source) in [
+        (
+            "Necrosis.toml",
+            include_str!("../../../bootstrap/Necrosis.toml"),
+        ),
+        (
+            "src/main.nc",
+            include_str!("../../../bootstrap/src/main.nc"),
+        ),
+        (
+            "src/stream.c",
+            include_str!("../../../bootstrap/src/stream.c"),
+        ),
+        (
+            "src/flow.nc",
+            include_str!("../../../bootstrap/src/flow.nc"),
+        ),
+    ] {
+        fs::write(bootstrap.join(path), source).unwrap();
+    }
     let built = Command::new(DRIVER)
         .args(["build", "--release"])
         .arg(&bootstrap)
@@ -110,6 +110,9 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_c_reference_emission(root, &reader);
     verify_c_string_emission(root, &reader, &sample);
     verify_c_import_emission(root, &reader);
+    verify_c_aggregate_emission(root, &reader);
+    verify_c_owner_emission(root, &reader);
+    verify_c_self_emission(root, &bootstrap, &reader, &self_mir);
 }
 
 fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
@@ -210,15 +213,7 @@ fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str, e
     let c_source = root.join("scalar.c");
     let executable = root.join("scalar");
     fs::write(&c_source, lowered.stdout).unwrap();
-    let compiled = Command::new("clang")
-        .args(["-std=c11", "-O2", "-Werror"])
-        .arg(&c_source)
-        .arg("-lm")
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap();
-    success(&compiled);
+    compile_c(&[&c_source], &executable);
     let generated = Command::new(&executable).output().unwrap();
     let incumbent = Command::new(DRIVER)
         .args(["run", "--release"])
@@ -329,6 +324,8 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
         extern "C" rite bridge_set(n: int);
         extern "C" rite bridge_get() -> int;
         extern "C" rite bridge_subtract(left: int, right: int) -> int;
+        extern "C" rite nec_double(n: int) -> int { return n * 2; }
+        extern "C" rite nec_note(n: int) { io::println(n); }
         rite main() {
             bridge_set(-9223372036854775807 - 1);
             io::println(bridge_get());
@@ -342,25 +339,30 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
         &bridge,
         "#include <stdint.h>\nstatic int64_t saved;\nvoid bridge_set(int64_t n) { saved = n; }\n\
          int64_t bridge_get(void) { return saved; }\n\
-         int64_t bridge_subtract(int64_t left, int64_t right) { return left - right; }\n",
+         extern int64_t nec_double(int64_t);\n\
+         extern void nec_note(int64_t);\n\
+         int64_t bridge_subtract(int64_t left, int64_t right) {\n\
+             nec_note(left); return nec_double(left - right);\n\
+         }\n",
     )
     .unwrap();
     let mir = export(&source);
+    let program = mir.parse::<necrosis_ir::Program>().unwrap();
+    assert_eq!(program.to_string(), mir);
+    assert_eq!(
+        program
+            .functions
+            .iter()
+            .filter(|function| function.c_export)
+            .count(),
+        2
+    );
     let emitted = run_reader(reader, &mir, true);
     success(&emitted);
     let generated = project.join("generated.c");
     let executable = project.join("generated");
     fs::write(&generated, emitted.stdout).unwrap();
-    success(
-        &Command::new("clang")
-            .args(["-std=c11", "-O2", "-Werror"])
-            .arg(generated)
-            .arg(bridge)
-            .args(["-lm", "-o"])
-            .arg(&executable)
-            .output()
-            .unwrap(),
-    );
+    compile_c(&[&generated, &bridge], &executable);
     let actual = Command::new(executable).output().unwrap();
     let rust = Command::new(DRIVER)
         .arg("run")
@@ -370,8 +372,18 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
         .unwrap();
     success(&actual);
     success(&rust);
-    assert_eq!(actual.stdout, b"-9223372036854775808\n-16\n");
+    assert_eq!(actual.stdout, b"-9223372036854775808\n-12\n-32\n");
     assert_eq!(actual.stdout, rust.stdout);
+    for invalid in [
+        mir.replace("name nec_double", "name nec_note"),
+        mir.replace("name nec_double", "name malloc"),
+    ] {
+        assert!(invalid.parse::<necrosis_ir::Program>().is_err());
+        let output = run_reader(reader, &invalid, true);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("C export name"));
+    }
     let invalid = mir.replace("name bridge_set", "name bridge.set");
     assert_ne!(mir, invalid);
     let rejected = run_reader(reader, &invalid, true);
@@ -380,6 +392,145 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
     assert!(
         String::from_utf8_lossy(&rejected.stderr).contains("invalid or reserved external C symbol")
     );
+}
+
+fn verify_c_aggregate_emission(root: &Path, reader: &Path) {
+    let source = root.join("aggregates.nc");
+    fs::write(
+        &source,
+        r#"
+        graft std::collections::Vec;
+        tissue Entry { item: Option[Result[float, str]], label: str, }
+        rite make(mode: int) -> Entry {
+            vessel item: Option[Result[float, str]] = match mode {
+                0 => Some(Ok(1.25)),
+                1 => Some(Err("bad\0input")),
+                _ => None,
+            };
+            return Entry { item: item, label: "entry" };
+        }
+        rite show(value: Entry) {
+            io::println(value.label);
+            match value.item {
+                Some(Ok(n)) => io::println(n),
+                Some(Err(message)) => io::println(message),
+                None => io::println(false),
+            }
+        }
+        rite main() -> Result[int, str] {
+            show(make(0));
+            show(make(1));
+            show(make(2));
+            vessel mut numbers: Vec[int] = Vec::new();
+            for n in 0..10 { numbers.push(n); }
+            io::println(numbers[8]);
+            io::println(numbers.len());
+            match numbers.pop() { Some(n) => io::println(n), None => panic("empty"), }
+            match numbers.get(-1) { Some(_) => panic("negative index"), None => io::println(false), }
+            vessel mut flags: Vec[Option[bool]] = Vec::new();
+            flags.push(None);
+            flags.push(Some(true));
+            match flags.pop() { Some(Some(flag)) => io::println(flag), _ => panic("wrong flag"), }
+            match flags.pop() { Some(None) => io::println(false), _ => panic("wrong absence"), }
+            vessel mut words: Vec[str] = Vec::new();
+            words.push("é\0");
+            io::println(words[0]);
+            return Err("entry failed");
+        }
+        "#,
+    )
+    .unwrap();
+    compare_native_output(root, reader, &source, &export(&source), 1);
+}
+
+fn verify_c_owner_emission(root: &Path, reader: &Path) {
+    let source = root.join("owners.nc");
+    fs::write(
+        &source,
+        r#"
+        graft std::collections::Vec;
+        tissue Wrapped { label: str, }
+        rite consume(item: ~Wrapped, outcome: ~Result[int, str]) {
+            io::println(item.label);
+            match *outcome { Ok(n) => io::println(n), Err(_) => panic("missing"), }
+        }
+        tissue View { item: &mut int, }
+        rite bump(value: View) { *value.item = *value.item + 1; }
+        rite move_vector(value: ~Vec[int]) -> ~Vec[int] { return value; }
+        rite inspect(value: ~int, text: ~str) {
+            io::println(*value);
+            io::println(*text);
+        }
+        rite main() -> int {
+            vessel mut seed = 5;
+            bump(View { item: &mut seed });
+            vessel mut values: Vec[int] = Vec::new();
+            values.push(seed);
+            io::println(values.len());
+            vessel mut owner = move_vector(~values);
+            for n in 0..20 { owner.push(n); }
+            io::println(owner[0]);
+            io::println(owner.len());
+            match owner.pop() { Some(n) => io::println(n), None => panic("missing"), }
+            owner.push(99);
+            vessel snapshot = *owner;
+            io::println(snapshot.len());
+            vessel mut flags: ~Vec[bool] = ~Vec::new();
+            flags.push(true);
+            match flags.get(0) { Some(flag) => io::println(*flag), None => panic("missing"), }
+            inspect(~seed, ~"owner\0");
+            consume(~(Wrapped { label: "owned record" }), ~Ok(7));
+            return -214;
+        }
+        "#,
+    )
+    .unwrap();
+    compare_native_output(root, reader, &source, &export(&source), 42);
+}
+
+fn compile_c(sources: &[&Path], executable: &Path) {
+    success(
+        &Command::new("clang")
+            .args(["-std=c11", "-O2", "-Werror"])
+            .args(sources)
+            .args(["-lm", "-o"])
+            .arg(executable)
+            .output()
+            .unwrap(),
+    );
+}
+
+fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str) {
+    let support = bootstrap.join("src/stream.c");
+    let c_source = root.join("bootstrap-generated.c");
+    let first = root.join("bootstrap-first");
+    let second = root.join("bootstrap-second");
+    let seed_c = run_reader(seed, mir, true);
+    success(&seed_c);
+    fs::write(&c_source, &seed_c.stdout).unwrap();
+    compile_c(&[&c_source, &support], &first);
+
+    let first_c = run_reader(&first, mir, true);
+    success(&first_c);
+    assert!(
+        first_c.stdout == seed_c.stdout,
+        "first generation changed C output"
+    );
+    fs::write(&c_source, &first_c.stdout).unwrap();
+    compile_c(&[&c_source, &support], &second);
+
+    let second_c = run_reader(&second, mir, true);
+    success(&second_c);
+    assert!(
+        second_c.stdout == seed_c.stdout,
+        "second generation changed C output"
+    );
+    let fixture = export(&root.join("fib.nc"));
+    let seed_check = read(seed, &fixture);
+    let second_check = read(&second, &fixture);
+    success(&seed_check);
+    success(&second_check);
+    assert_eq!(seed_check.stdout, second_check.stdout);
 }
 
 fn verify_flow(root: &Path, reader: &Path, sample: &Path) {

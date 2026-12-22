@@ -346,7 +346,8 @@ fn verify_bindings(
         if !valid
             || binding.name == "main"
             || binding.name.starts_with("necrosis_")
-            || (binding.linkage == CLinkage::Export && runtime_symbol(binding.name))
+            || (binding.linkage == CLinkage::Export
+                && !necrosis_ir::valid_c_export_name(binding.name))
         {
             return Err(fail(format!("reserved or invalid name `{}`", binding.name)));
         }
@@ -371,45 +372,6 @@ fn verify_bindings(
         }
     }
     Ok(())
-}
-
-fn runtime_symbol(name: &str) -> bool {
-    // Includes libc entry points used by runtime.c and by the C optimizer.
-    name.starts_with('_')
-        || matches!(
-            name,
-            "atexit"
-                | "exit"
-                | "fclose"
-                | "ferror"
-                | "fopen"
-                | "fmod"
-                | "fprintf"
-                | "fputc"
-                | "fputs"
-                | "fread"
-                | "free"
-                | "fwrite"
-                | "getchar"
-                | "getenv"
-                | "malloc"
-                | "memchr"
-                | "memcmp"
-                | "memcpy"
-                | "memmove"
-                | "memset"
-                | "printf"
-                | "putc"
-                | "putchar"
-                | "puts"
-                | "realloc"
-                | "snprintf"
-                | "stderr"
-                | "stdin"
-                | "stdout"
-                | "strerror"
-                | "strlen"
-        )
 }
 
 fn link(

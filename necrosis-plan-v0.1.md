@@ -335,14 +335,15 @@ owners. It validates intrinsic and owned-operation signatures and tracks
 frame borrows through local slots and direct calls to reference returns.
 It verifies allocation origins before writing references into record fields
 and follows those writes to projections and returns, including through
-record arguments and results. The first native prototype lowers verified
-integer, Boolean, floating-point, and character MIR to C11, including
-mutable references to these types. It also handles strings and
-length-aware output, comparisons, and concatenation. The prototype can
-link integer and void C imports. Clang compiles the
-generated source. The regular build
-and run commands still use the Rust backend. The [scaling design](docs/compiler-scaling.md)
-sets the boundaries and measurements for the self-hosted implementation.
+record arguments and results. The native prototype lowers verified scalars,
+strings, mutable references, records, variants, vectors, and supported owned
+values to C11. The MIR
+handoff preserves C export metadata and the emitter generates both import
+and export wrappers. Two successive C-built bootstrap executables reproduce
+the seed's emitted C byte for byte from the same MIR and verify a separate
+fixture. Rust still builds the initial seed and translates Necrosis source
+to MIR. The [scaling design](docs/compiler-scaling.md) sets the boundaries
+and measurements for the self-hosted implementation.
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 

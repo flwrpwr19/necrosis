@@ -429,6 +429,7 @@ pub struct Program {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
+    pub c_export: bool,
     pub symbol: SymbolId,
     pub span: Span,
     /// The first `parameters` local slots are initialized by the caller.
@@ -581,4 +582,55 @@ pub struct VerifyError {
 pub enum TextError {
     Syntax { line: usize, message: String },
     Invalid(VerifyError),
+}
+
+/// Whether a generated C wrapper can expose this source name safely.
+#[must_use]
+pub fn valid_c_export_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+        && name != "main"
+        && !name.starts_with("necrosis_")
+        && !runtime_symbol(name)
+}
+
+fn runtime_symbol(name: &str) -> bool {
+    // Includes libc entry points used by runtime.c and by the C optimizer.
+    name.starts_with('_')
+        || matches!(
+            name,
+            "atexit"
+                | "calloc"
+                | "exit"
+                | "fclose"
+                | "ferror"
+                | "fopen"
+                | "fmod"
+                | "fprintf"
+                | "fputc"
+                | "fputs"
+                | "fread"
+                | "free"
+                | "fwrite"
+                | "getchar"
+                | "getenv"
+                | "malloc"
+                | "memchr"
+                | "memcmp"
+                | "memcpy"
+                | "memmove"
+                | "memset"
+                | "printf"
+                | "putc"
+                | "putchar"
+                | "puts"
+                | "realloc"
+                | "snprintf"
+                | "stderr"
+                | "stdin"
+                | "stdout"
+                | "strerror"
+                | "strlen"
+        )
 }

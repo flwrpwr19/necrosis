@@ -65,6 +65,11 @@ off the heap and lets a whole-program lowering failure leave stdout empty.
 The host C compiler compiles and links the prototype; end-to-end compiler
 and linker memory remains a separate Phase 8 measurement.
 
-External C declarations lower to wrappers that preserve signed 64-bit
-arguments and results at the C boundary. The emitted file links against
-ordinary C objects, with one wrapper emitted per imported rite.
+C imports and exports lower to wrappers that preserve signed 64-bit
+arguments and results. The emitted file links against ordinary C objects.
+Tagged payloads carry records and variants. Vectors grow geometrically.
+Owned slots clear on move, release displaced values, and clean up on return.
+
+Two successive C-built bootstrap executables reproduce the seed's emitted
+C from the same MIR. The seed and the MIR are built with the Rust toolchain.
+The source front end and whole-toolchain memory gate remain separate work.

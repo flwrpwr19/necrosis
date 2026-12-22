@@ -57,9 +57,21 @@ pub(crate) fn mir(path: &Path, verify: bool, bin: Option<&str>, color: bool) -> 
     let Some((verified, sources)) = checked.verified else {
         return Ok(false);
     };
-    let Some(program) = lower(&verified, &sources, color) else {
+    let Some(mut program) = lower(&verified, &sources, color) else {
         return Ok(false);
     };
+    let exports: std::collections::BTreeSet<_> = c_bindings(&verified)
+        .into_iter()
+        .filter(|binding| binding.linkage == CLinkage::Export)
+        .map(|binding| binding.rite.0)
+        .collect();
+    for function in &mut program.functions {
+        function.c_export = exports.contains(&function.symbol.0);
+    }
+    if let Err(error) = program.verify_c_exports() {
+        report_mir_error(&sources, color, "E906", error.span, error.message);
+        return Ok(false);
+    }
     write!(io::stdout().lock(), "{program}")?;
     Ok(true)
 }

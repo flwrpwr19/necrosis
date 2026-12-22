@@ -33,9 +33,40 @@ impl Program {
             )?;
             verify_shape(function)?;
         }
+        self.verify_c_exports()?;
         let returned = availability::returned_borrows(&self.functions);
         for function in &self.functions {
             verify_function(function, &functions, &returned)?;
+        }
+        Ok(())
+    }
+
+    /// Verify ABI metadata for exported C rites.
+    ///
+    /// # Errors
+    /// Reports an invalid signature, reserved name, duplicate name, or missing body.
+    pub fn verify_c_exports(&self) -> Result<(), VerifyError> {
+        let mut exports = BTreeSet::new();
+        for function in self.functions.iter().filter(|function| function.c_export) {
+            let context = Location::function(function);
+            context.require(
+                crate::valid_c_export_name(&function.name),
+                "invalid C export name",
+            )?;
+            context.require(exports.insert(&function.name), "duplicate C export name")?;
+            context.require(
+                function.parameters <= function.locals.len()
+                    && function.locals[..function.parameters]
+                        .iter()
+                        .all(|ty| *ty == Scalar::Int)
+                    && matches!(function.return_type, None | Some(Scalar::Int))
+                    && !function.blocks.is_empty()
+                    && function
+                        .blocks
+                        .iter()
+                        .all(|block| block.terminator != Terminator::Extern),
+                "C export requires an integer/void signature and a body",
+            )?;
         }
         Ok(())
     }

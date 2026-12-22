@@ -20,10 +20,11 @@ impl fmt::Display for Function {
         let result = Tissue(self.return_type);
         writeln!(
             f,
-            "rite {} {} {result} {}",
+            "rite {} {} {result} {}{}",
             self.symbol.0,
             self.parameters,
-            Origin(self.span)
+            Origin(self.span),
+            if self.c_export { " c_export" } else { "" }
         )?;
         write!(f, "name ")?;
         for ch in self.name.chars() {
