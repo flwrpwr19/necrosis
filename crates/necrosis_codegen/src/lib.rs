@@ -1,6 +1,8 @@
 //! Native object emission and runtime linking for verified Necrosis MIR.
 
 mod abi;
+#[cfg(test)]
+mod bootstrap_runtime;
 mod cache;
 mod counting;
 mod llvm;

@@ -34,6 +34,11 @@ jobs:
           python3 scripts/phase8-mir-perf.py --trials 3 --max-growth-mib 4 \
             --chain-blocks 100000 --max-chain-rss-mib 32
 
+      - name: Run programs through the emitted C
+        run: |
+          NECROSIS_TEST_EMITTED_C="$PWD/bootstrap/target/release/mir-reader" \
+            cargo test --locked -p necrosis_driver --test native_goldens --test native_memory --test std_cultures
+
       - name: Check that native loops reuse memory
         run: python3 scripts/native-memory.py target/debug/necrosis
 

@@ -5,6 +5,8 @@
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 
+mod emitted_c;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -41,7 +43,10 @@ fn released(source: &str, expected: &str, release: bool) {
     let dir = tempfile::tempdir().unwrap();
     let source = format!("{GRAFTS}{source}");
     fs::write(dir.path().join("main.nc"), &source).unwrap();
-    let output = run(dir.path(), &["run", "main.nc"], release);
+    let output = match emitted_c::reader().filter(|_| release) {
+        Some(reader) => emitted_c::build(&reader, dir.path(), &[]).output().unwrap(),
+        None => run(dir.path(), &["run", "main.nc"], release),
+    };
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{source}");
     assert_eq!(output.stdout, expected.as_bytes(), "{source}");
     assert!(output.status.success(), "{source}");
@@ -437,7 +442,11 @@ fn peak_program(source: &str, release: bool) -> String {
     ] {
         fs::write(root.join(name), text).unwrap();
     }
-    let output = command(root, &["run"], release)
+    let mut command = match emitted_c::reader().filter(|_| release) {
+        Some(reader) => emitted_c::build(&reader, root, &["bridge.c"]),
+        None => command(root, &["run"], release),
+    };
+    let output = command
         // A sanitizer build must hand freed memory out again here too.
         .env("ASAN_OPTIONS", "detect_leaks=0:quarantine_size_mb=1")
         .output()

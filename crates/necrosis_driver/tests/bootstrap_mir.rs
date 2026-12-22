@@ -84,6 +84,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_source_rebuild(root, &bootstrap, &reader);
     verify_source_matches(root, &reader);
     verify_c_emission(root, &reader);
+    verify_c_culture_emission(root, &reader);
     verify_c_reference_emission(root, &reader);
     verify_c_string_emission(root, &reader, &sample);
     verify_c_import_emission(root, &reader);
@@ -112,6 +113,10 @@ fn build_bootstrap_reader(root: &Path) -> (PathBuf, PathBuf) {
         (
             "src/stream.c",
             include_str!("../../../bootstrap/src/stream.c"),
+        ),
+        (
+            "src/runtime.h",
+            include_str!("../../../bootstrap/src/runtime.h"),
         ),
         (
             "src/source.c",
@@ -208,22 +213,39 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     let mir = export(&source);
     compare_native_output(root, reader, &source, &mir, 0);
 
-    let unsupported = mir.replacen(
-        "  return\nend",
-        "  at 0:0:1 call _ assert_eq 1 1\n  return\nend",
-        1,
-    );
+    let source = root.join("result.nc");
+    compare_native_output(root, reader, &source, &export(&source), 0);
+
+    let unsupported = mir.replacen("name main\n", "name other\n", 1);
     assert_ne!(mir, unsupported);
     success(&read(reader, &unsupported));
-    let invalid = run_reader(reader, &unsupported, true);
-    assert!(!invalid.status.success());
-    assert!(invalid.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unsupported C backend instruction"));
-    let unsupported = export(&root.join("result.nc"));
     let rejected = run_reader(reader, &unsupported, true);
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("C backend"));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("missing main"));
+}
+
+/// Runs every standard library culture as an ordinary rite.
+fn verify_c_culture_emission(root: &Path, reader: &Path) {
+    let cultures = include_str!("fixtures/std_cultures.nc");
+    let mut text = String::new();
+    let mut calls = String::new();
+    for line in cultures.lines() {
+        if let Some(name) = line
+            .strip_prefix("culture ")
+            .and_then(|line| line.strip_suffix(" {"))
+        {
+            writeln!(text, "rite {name}() {{").unwrap();
+            writeln!(calls, "    {name}();\n    io::println(\"{name}\");").unwrap();
+        } else {
+            writeln!(text, "{line}").unwrap();
+        }
+    }
+    assert_eq!(calls.lines().count(), 2 * 84);
+    writeln!(text, "rite main() {{\n{calls}}}").unwrap();
+    let source = root.join("cultures.nc");
+    fs::write(&source, text).unwrap();
+    compare_native_output(root, reader, &source, &export(&source), 0);
 }
 
 fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str, exit: i32) {
@@ -233,8 +255,13 @@ fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str, e
     let executable = root.join("scalar");
     fs::write(&c_source, lowered.stdout).unwrap();
     compile_c(&[&c_source], &executable);
-    let generated = Command::new(&executable).output().unwrap();
+    let generated = Command::new(&executable)
+        .current_dir(root)
+        .env("NECROSIS_DEBUG_LEAKS", "1")
+        .output()
+        .unwrap();
     let incumbent = Command::new(DRIVER)
+        .current_dir(root)
         .args(["run", "--release"])
         .arg(source)
         .output()

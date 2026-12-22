@@ -3,6 +3,8 @@
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 
+mod emitted_c;
+
 use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -129,11 +131,20 @@ fn a_program_reads_its_arguments_and_all_of_standard_input() {
             "1\nx\nstandard input is not valid UTF-8\n",
         ),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
-            .current_dir(project.path())
-            .env("NECROSIS_DEBUG_LEAKS", "1")
-            .args(["run", "main.nc", "--no-color"])
-            .args(args)
+        let mut command = if let Some(reader) = emitted_c::reader() {
+            let mut command = emitted_c::build(&reader, project.path(), &[]);
+            command.args(args.iter().skip(1));
+            command
+        } else {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+            command
+                .current_dir(project.path())
+                .env("NECROSIS_DEBUG_LEAKS", "1")
+                .args(["run", "main.nc", "--no-color"])
+                .args(args);
+            command
+        };
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

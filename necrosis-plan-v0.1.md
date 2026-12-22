@@ -335,9 +335,8 @@ owners. It validates intrinsic and owned-operation signatures and tracks
 frame borrows through local slots and direct calls to reference returns.
 It verifies allocation origins before writing references into record fields
 and follows those writes to projections and returns, including through
-record arguments and results. The native prototype lowers verified scalars,
-strings, mutable references, records, variants, vectors, and supported owned
-values to C11. The MIR
+record arguments and results. The native prototype lowers every verified
+instruction and intrinsic to C11 and embeds the native runtime. The MIR
 handoff preserves C export metadata and the emitter generates both import
 and export wrappers. The C seed front end now builds the two-module
 bootstrap compiler directly from Necrosis source. Two successive C-built

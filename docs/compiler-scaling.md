@@ -67,8 +67,12 @@ and linker memory remains a separate Phase 8 measurement.
 
 C imports and exports lower to wrappers that preserve signed 64-bit
 arguments and results. The emitted file links against ordinary C objects.
-Tagged payloads carry records and variants. Vectors grow geometrically.
-Owned slots clear on move, release displaced values, and clean up on return.
+The emitted file embeds the runtime that `necrosis build` links, so records,
+variants, strings, and collections share its layouts and reference counts.
+Before each rite, the emitter reads ahead to find temporaries whose last use is
+in the block that defines them. They need no cleanup slot. This uses one small
+record per temporary and is reused between rites. Owned slots clear on move,
+release displaced values, and clean up on return.
 
 The bootstrap compiles its full two-module Necrosis source through the C
 seed front end and the native verifier. Two successive C-built generations

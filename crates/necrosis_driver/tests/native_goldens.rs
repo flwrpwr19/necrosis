@@ -3,6 +3,8 @@
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 
+mod emitted_c;
+
 use std::fs;
 use std::process::Command;
 
@@ -19,6 +21,9 @@ fn golden(source: &str, expected: &str, release: bool) {
         if std::env::var_os("NECROSIS_TEST_LLVM").is_some() {
             command.args(["--backend", "llvm"]);
         }
+    }
+    if let Some(reader) = emitted_c::reader().filter(|_| release) {
+        command = emitted_c::build(&reader, dir.path(), &[]);
     }
     let output = command.output().unwrap();
     assert!(

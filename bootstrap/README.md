@@ -52,21 +52,30 @@ clang -std=c11 -O2 /tmp/necrosis-fib.c -lm -o /tmp/necrosis-fib
 /tmp/necrosis-fib
 ```
 
-The emitted program frees nothing until it exits. `release` marks where a
-local's value ends, and the prototype verifies it but emits no code for it.
-Programs that build many strings or vectors use more memory than they do under
-`necrosis build`.
+Emitted C covers every instruction and intrinsic that the reader verifies. A
+parameterless `main` can return `void`, `int`, or `Result`. Link with `-lm` for
+floating-point remainder.
 
-The prototype lowers integers, Booleans, binary64 floats, Unicode
-characters, strings, mutable references, records, `Option`, `Result`, and
-vectors to C11. It supports owned scalars, strings, records, variants, and
-vectors, including moves and cleanup on return. Mutable references can name
-vectors and owners, and `items[i] = value` works through them. Maps, sets, and
-queues are verified but not emitted. Programs can read `std::env::args()` and
-`std::io::read_all()`. It implements branches,
-loops, switches, direct and recursive calls, string formatting, and output.
-A parameterless `main` can return `void`, `int`, or `Result`. Link with
-`-lm` for floating-point remainder.
+The output is one file that needs only a C compiler. It starts with a copy of
+the runtime that `necrosis build` links, so values have the same layout, output,
+and lesions as in a native executable, and they are released at the same scope
+exits. A temporary gives up its reference at its last use when every use is in
+the block that defines it. Other temporaries hold theirs until they are
+overwritten or the rite returns. The native backends also skip references that a
+local already guarantees, so they count less often. Set `NECROSIS_DEBUG_LEAKS=1`
+when running an emitted program to report values that survive exit.
+
+The runtime copy is `src/runtime.h`. A test in `necrosis_codegen` fails when it
+differs from the runtime. Regenerate it, then regenerate the C seed, which
+contains it too:
+
+```sh
+NECROSIS_UPDATE_BOOTSTRAP_RUNTIME=1 cargo test -p necrosis_codegen --lib bootstrap
+```
+
+To run the native goldens, memory programs, and argument test through emitted C,
+set `NECROSIS_TEST_EMITTED_C` to the absolute path of a built `mir-reader`.
+It replaces the release backend in those tests.
 
 The MIR handoff marks C exports with an optional `c_export` token at the
 end of a rite header. C imports and exports accept `int` parameters and
@@ -113,7 +122,7 @@ The script defaults to `cc`. Set `CC` to select a compiler executable.
 ```
 
 The build compiles the checked-in [C seed](seed/mir-reader.c) together with
-`src/source.c` and `src/stream.c`. It rebuilds twice from `src/main.nc`
+`src/source.c` and `src/stream.c`, which includes `src/runtime.h`. It rebuilds twice from `src/main.nc`
 and its imports, checks byte-for-byte reproduction, then tests valid and
 invalid source with the last generation. The output is
 `bootstrap/target/release/mir-reader`. CI runs the build on Linux x64 and
