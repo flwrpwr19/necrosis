@@ -15,364 +15,3376 @@
 #pragma STDC FP_CONTRACT OFF
 _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
                DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "binary64 double required");
-static inline double necrosis_bootstrap_float_value(uint64_t bits) {
-  double value;
+#define allocate_in_region necrosis_private_allocate_in_region
+#define argument_count necrosis_private_argument_count
+#define argument_values necrosis_private_argument_values
+#define block_alloc necrosis_private_block_alloc
+#define block_class necrosis_private_block_class
+#define block_free necrosis_private_block_free
+#define block_free_class necrosis_private_block_free_class
+#define buffer_alloc necrosis_private_buffer_alloc
+#define buffer_free necrosis_private_buffer_free
+#define checked_malloc necrosis_private_checked_malloc
+#define chunk_next necrosis_private_chunk_next
+#define chunk_remaining necrosis_private_chunk_remaining
+#define copy_map necrosis_private_copy_map
+#define copy_queue necrosis_private_copy_queue
+#define copy_range necrosis_private_copy_range
+#define counted_header necrosis_private_counted_header
+#define drop_reference necrosis_private_drop_reference
+#define encode_char necrosis_private_encode_char
+#define file_error necrosis_private_file_error
+#define find_uppercase necrosis_private_find_uppercase
+#define float_from_bits necrosis_private_float_from_bits
+#define float_to_bits necrosis_private_float_to_bits
+#define free_blocks necrosis_private_free_blocks
+#define is_boundary necrosis_private_is_boundary
+#define is_counted necrosis_private_is_counted
+#define is_space necrosis_private_is_space
+#define live_objects necrosis_private_live_objects
+#define map_entry necrosis_private_map_entry
+#define map_find necrosis_private_map_find
+#define map_grow necrosis_private_map_grow
+#define map_hash necrosis_private_map_hash
+#define map_key_equal necrosis_private_map_key_equal
+#define map_store necrosis_private_map_store
+#define new_owner necrosis_private_new_owner
+#define next_scalar necrosis_private_next_scalar
+#define none necrosis_private_none
+#define none_object necrosis_private_none_object
+#define object_alloc necrosis_private_object_alloc
+#define open_path necrosis_private_open_path
+#define option_copy necrosis_private_option_copy
+#define overflow necrosis_private_overflow
+#define own_copy necrosis_private_own_copy
+#define owned_cleanup_registered necrosis_private_owned_cleanup_registered
+#define owners necrosis_private_owners
+#define push_in_region necrosis_private_push_in_region
+#define queue_grow necrosis_private_queue_grow
+#define read_owner_copy necrosis_private_read_owner_copy
+#define read_text necrosis_private_read_text
+#define record_field necrosis_private_record_field
+#define release_buffers necrosis_private_release_buffers
+#define release_children necrosis_private_release_children
+#define release_owners necrosis_private_release_owners
+#define release_payload necrosis_private_release_payload
+#define release_pending necrosis_private_release_pending
+#define release_region necrosis_private_release_region
+#define retain_child necrosis_private_retain_child
+#define retain_children necrosis_private_retain_children
+#define retain_payload necrosis_private_retain_payload
+#define some_int necrosis_private_some_int
+#define string_alloc necrosis_private_string_alloc
+#define string_copy necrosis_private_string_copy
+#define uppercase_bytes necrosis_private_uppercase_bytes
+#define uppercase_table necrosis_private_uppercase_table
+#define valid_utf8 necrosis_private_valid_utf8
+#define vector_has_index necrosis_private_vector_has_index
+#define vector_index necrosis_private_vector_index
+#define vector_push necrosis_private_vector_push
+#define visit_children necrosis_private_visit_children
+#define visit_payload necrosis_private_visit_payload
+#define whitespace_table necrosis_private_whitespace_table
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+_Noreturn void necrosis_rt_lesion_exit(const char *message) {
+    fprintf(stderr, "%s\n", message);
+    exit(1);
+}
+
+void necrosis_rt_print_int(int64_t value) {
+    printf("%" PRId64 "\n", value);
+}
+
+void necrosis_rt_print_bool(int64_t value) {
+    puts(value ? "true" : "false");
+}
+
+/* Native rite slots and aggregate payloads carry binary64 as integer bits.
+ * memcpy keeps conversion defined without using type-punned pointers. */
+static double float_from_bits(uint64_t bits) {
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static uint64_t float_to_bits(double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+#define FLOAT_BINARY(name, op) \
+    uint64_t necrosis_rt_float_##name(uint64_t left, uint64_t right) { \
+        return float_to_bits(float_from_bits(left) op float_from_bits(right)); \
+    }
+FLOAT_BINARY(add, +)
+FLOAT_BINARY(sub, -)
+FLOAT_BINARY(mul, *)
+FLOAT_BINARY(div, /)
+#undef FLOAT_BINARY
+
+#define FLOAT_COMPARE(name, op) \
+    int64_t necrosis_rt_float_##name(uint64_t left, uint64_t right) { \
+        return float_from_bits(left) op float_from_bits(right); \
+    }
+FLOAT_COMPARE(eq, ==)
+FLOAT_COMPARE(ne, !=)
+FLOAT_COMPARE(lt, <)
+FLOAT_COMPARE(le, <=)
+FLOAT_COMPARE(gt, >)
+FLOAT_COMPARE(ge, >=)
+#undef FLOAT_COMPARE
+
+uint64_t necrosis_rt_float_neg(uint64_t bits) {
+    return bits ^ (UINT64_C(1) << 63);
+}
+
+uint64_t necrosis_rt_float_rem(uint64_t left, uint64_t right) {
+    return float_to_bits(fmod(float_from_bits(left), float_from_bits(right)));
+}
+
+void necrosis_rt_print_float(uint64_t bits) {
+    printf("%.17g\n", float_from_bits(bits));
+}
+
+void necrosis_rt_assert_eq_float(uint64_t actual, uint64_t expected) {
+    if (float_from_bits(actual) != float_from_bits(expected)) {
+        char message[128];
+        snprintf(message, sizeof(message), "lesion: assert_eq failed (got %.17g, expected %.17g)",
+                 float_from_bits(actual), float_from_bits(expected));
+        necrosis_rt_lesion_exit(message);
+    }
+}
+
+static size_t encode_char(uint64_t input, unsigned char bytes[4]) {
+    // Verified native char values are Unicode scalars.
+    uint32_t value = (uint32_t)input;
+    if (value <= 0x7f) {
+        bytes[0] = (unsigned char)value;
+        return 1;
+    }
+    size_t length = value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;
+    for (size_t index = length - 1; index > 0; --index) {
+        bytes[index] = (unsigned char)(0x80 | (value & 0x3f));
+        value >>= 6;
+    }
+    static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
+    bytes[0] = (unsigned char)(lead[length] | value);
+    return length;
+}
+
+void necrosis_rt_print_char(uint64_t value) {
+    unsigned char bytes[4];
+    size_t length = encode_char(value, bytes);
+    fwrite(bytes, 1, length, stdout);
+    fputc('\n', stdout);
+}
+
+static _Noreturn void overflow(void) {
+    necrosis_rt_lesion_exit("lesion E299: arithmetic overflow");
+}
+
+int64_t necrosis_rt_add(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_add_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+int64_t necrosis_rt_sub(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_sub_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+int64_t necrosis_rt_mul(int64_t left, int64_t right) {
+    int64_t result;
+    if (__builtin_mul_overflow(left, right, &result)) {
+        overflow();
+    }
+    return result;
+}
+
+void necrosis_rt_assert_eq(int64_t actual, int64_t expected) {
+    if (actual != expected) {
+        char message[128];
+        snprintf(message, sizeof(message),
+                 "lesion: assert_eq failed (got %" PRId64 ", expected %" PRId64 ")",
+                 actual, expected);
+        necrosis_rt_lesion_exit(message);
+    }
+}
+
+/* Each `~` owner allocates from its own region, released as a group. */
+typedef struct AllocationPage AllocationPage;
+struct AllocationPage {
+    AllocationPage *previous;
+    size_t used;
+    size_t capacity;
+    max_align_t alignment;
+};
+
+typedef struct {
+    AllocationPage *pages;
+    size_t minimum_page_size;
+} Region;
+
+static void release_region(Region *region) {
+    while (region->pages) {
+        AllocationPage *page = region->pages;
+        region->pages = page->previous;
+        free(page);
+    }
+}
+
+static void *allocate_in_region(Region *region, size_t size) {
+    size_t alignment = _Alignof(max_align_t);
+    if (size > SIZE_MAX - (alignment - 1)) {
+        necrosis_rt_lesion_exit("lesion: native allocation is too large");
+    }
+    size_t padded = (size + alignment - 1) / alignment * alignment;
+    AllocationPage *page = region->pages;
+    if (!page || padded > page->capacity - page->used) {
+        size_t minimum = region->minimum_page_size;
+        size_t capacity = padded > minimum ? padded : minimum;
+        if (capacity > SIZE_MAX - sizeof(AllocationPage)) {
+            necrosis_rt_lesion_exit("lesion: native allocation is too large");
+        }
+        page = malloc(sizeof(AllocationPage) + capacity);
+        if (!page) {
+            necrosis_rt_lesion_exit("lesion: native allocation failed");
+        }
+        page->previous = region->pages;
+        page->used = 0;
+        page->capacity = capacity;
+        region->pages = page;
+    }
+    void *result = (unsigned char *)(page + 1) + page->used;
+    page->used += padded;
+    return result;
+}
+
+typedef enum {
+    KIND_NONE,
+    KIND_STRING,
+    KIND_RECORD,
+    KIND_OPTION,
+    KIND_RESULT,
+    KIND_VECTOR,
+    KIND_MAP,
+    KIND_QUEUE
+} ObjectKind;
+
+/* A 16-byte header sits immediately before every unowned handle. String
+ * literals use the same layout in read-only data; see abi.rs. */
+typedef struct ObjectHeader ObjectHeader;
+struct ObjectHeader {
+    uint32_t count;
+    uint16_t kind;
+    uint16_t size_class;
+    ObjectHeader *next; /* Links objects waiting to be released. */
+};
+
+_Static_assert(sizeof(ObjectHeader) == 16, "generated literals depend on the header size");
+
+/* An immortal count is never written. A count that overflows into this bit
+ * leaks its object instead of releasing it early. */
+#define IMMORTAL UINT32_C(0x80000000)
+
+#define BLOCK_UNIT ((size_t)16)
+#define LARGEST_CLASS ((size_t)16)
+#define CHUNK_SIZE ((size_t)65536)
+
+typedef struct FreeBlock FreeBlock;
+struct FreeBlock {
+    FreeBlock *next;
+};
+
+static FreeBlock *free_blocks[LARGEST_CLASS + 1];
+static unsigned char *chunk_next;
+static size_t chunk_remaining;
+static size_t live_objects;
+
+static void *checked_malloc(size_t size) {
+    void *block = malloc(size);
+    if (!block) {
+        necrosis_rt_lesion_exit("lesion: native allocation failed");
+    }
+    return block;
+}
+
+/* Class zero uses malloc. The sanitizer build puts every block there so that
+ * AddressSanitizer can see each release. */
+static size_t block_class(size_t size) {
+#ifdef NECROSIS_DEBUG_ALLOC
+    (void)size;
+    return 0;
+#else
+    return size <= LARGEST_CLASS * BLOCK_UNIT ? (size + BLOCK_UNIT - 1) / BLOCK_UNIT : 0;
+#endif
+}
+
+static void *block_alloc(size_t size) {
+    size_t class = block_class(size);
+    if (!class) {
+        return checked_malloc(size);
+    }
+    FreeBlock *block = free_blocks[class];
+    if (block) {
+        free_blocks[class] = block->next;
+        return block;
+    }
+    size_t bytes = class * BLOCK_UNIT;
+    if (chunk_remaining < bytes) {
+        chunk_next = checked_malloc(CHUNK_SIZE);
+        chunk_remaining = CHUNK_SIZE;
+    }
+    void *result = chunk_next;
+    chunk_next += bytes;
+    chunk_remaining -= bytes;
+    return result;
+}
+
+static void block_free_class(void *pointer, size_t class) {
+    if (!class) {
+        free(pointer);
+        return;
+    }
+    FreeBlock *block = pointer;
+    block->next = free_blocks[class];
+    free_blocks[class] = block;
+}
+
+static void block_free(void *pointer, size_t size) {
+    if (pointer) {
+        block_free_class(pointer, block_class(size));
+    }
+}
+
+static void *object_alloc(size_t size, ObjectKind kind) {
+    if (size > SIZE_MAX - sizeof(ObjectHeader)) {
+        necrosis_rt_lesion_exit("lesion: native allocation is too large");
+    }
+    size_t bytes = sizeof(ObjectHeader) + size;
+    ObjectHeader *header = block_alloc(bytes);
+    *header = (ObjectHeader){
+        .count = 1,
+        .kind = (uint16_t)kind,
+        .size_class = (uint16_t)block_class(bytes),
+    };
+    live_objects++;
+    return header + 1;
+}
+
+/* A null region selects the reusable block allocator for unowned values. */
+static void *buffer_alloc(Region *region, size_t size) {
+    return region ? allocate_in_region(region, size) : block_alloc(size);
+}
+
+static void buffer_free(Region *region, void *buffer, size_t size) {
+    if (!region) {
+        block_free(buffer, size);
+    }
+}
+
+static ObjectHeader *counted_header(const void *handle) {
+    if (!handle) {
+        return NULL;
+    }
+    ObjectHeader *header = (ObjectHeader *)(uintptr_t)handle - 1;
+    return header->count & IMMORTAL ? NULL : header;
+}
+
+void necrosis_rt_retain(const void *handle) {
+    ObjectHeader *header = counted_header(handle);
+    if (header) {
+        header->count++;
+    }
+}
+
+static void release_children(void *value, ObjectKind kind, ObjectHeader **pending);
+static void release_buffers(void *value, ObjectKind kind);
+static void retain_children(void *value, ObjectKind kind);
+
+static void drop_reference(const void *handle, ObjectHeader **pending) {
+    ObjectHeader *header = counted_header(handle);
+    if (header && --header->count == 0) {
+        header->next = *pending;
+        *pending = header;
+    }
+}
+
+/* An explicit list keeps long chains from overflowing the native stack. */
+static void release_pending(ObjectHeader *pending) {
+    while (pending) {
+        ObjectHeader *header = pending;
+        pending = header->next;
+        release_children(header + 1, header->kind, &pending);
+        release_buffers(header + 1, header->kind);
+        live_objects--;
+        block_free_class(header, header->size_class);
+    }
+}
+
+void necrosis_rt_release(const void *handle) {
+    ObjectHeader *pending = NULL;
+    drop_reference(handle, &pending);
+    release_pending(pending);
+}
+
+void necrosis_rt_check_live(void) {
+    if (live_objects && getenv("NECROSIS_DEBUG_LEAKS")) {
+        necrosis_rt_lesion_exit("lesion: native values survived program exit");
+    }
+}
+
+typedef enum {
+    PAYLOAD_INT = 1,
+    PAYLOAD_STR = 3,
+    PAYLOAD_RECORD = 4,
+    PAYLOAD_OPTION = 5,
+    PAYLOAD_RESULT = 6,
+    RESULT_ERROR = -1 /* The payload is a string. */
+} RuntimeTag;
+
+/* Other tags are scalars or addresses of stack slots. */
+static int is_counted(int64_t tag) {
+    return tag == RESULT_ERROR || (tag >= PAYLOAD_STR && tag <= PAYLOAD_RESULT);
+}
+
+static void retain_payload(int64_t tag, uint64_t bits) {
+    if (is_counted(tag)) {
+        necrosis_rt_retain((const void *)(uintptr_t)bits);
+    }
+}
+
+static void release_payload(int64_t tag, uint64_t bits) {
+    if (is_counted(tag)) {
+        necrosis_rt_release((const void *)(uintptr_t)bits);
+    }
+}
+
+typedef struct {
+    size_t length;
+    size_t capacity;
+    uint64_t *values;
+    int64_t tag;
+} Vector;
+
+void *necrosis_rt_vec_new(int64_t tag) {
+    Vector *vector = object_alloc(sizeof(Vector), KIND_VECTOR);
+    *vector = (Vector){.tag = tag};
+    return vector;
+}
+
+/* Takes over one reference to a counted value. */
+static void push_in_region(Region *region, Vector *vector, uint64_t value) {
+    if (vector->length == vector->capacity) {
+        if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
+            necrosis_rt_lesion_exit("lesion: vector is too large");
+        }
+        size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
+        uint64_t *values = buffer_alloc(region, capacity * sizeof(*values));
+        if (vector->length) {
+            memcpy(values, vector->values, vector->length * sizeof(*values));
+        }
+        buffer_free(region, vector->values, vector->capacity * sizeof(*values));
+        vector->values = values;
+        vector->capacity = capacity;
+    }
+    vector->values[vector->length++] = value;
+}
+
+static void vector_push(Vector *vector, uint64_t value) {
+    push_in_region(NULL, vector, value);
+}
+
+void necrosis_rt_vec_push(void *handle, int64_t value) {
+    vector_push(handle, (uint64_t)value);
+}
+
+void necrosis_rt_vec_push_bits(void *handle, uint64_t value) {
+    vector_push(handle, value);
+}
+
+int64_t necrosis_rt_vec_len(const void *handle) {
+    const Vector *vector = handle;
+    return (int64_t)vector->length;
+}
+
+static int vector_has_index(const Vector *vector, int64_t index) {
+    return index >= 0 && (uint64_t)index < vector->length;
+}
+
+static uint64_t vector_index(const Vector *vector, int64_t index) {
+    if (!vector_has_index(vector, index)) {
+        necrosis_rt_lesion_exit("lesion: index out of bounds");
+    }
+    return vector->values[index];
+}
+
+uint64_t necrosis_rt_vec_index_bits(const void *handle, int64_t index) {
+    return vector_index(handle, index);
+}
+
+int64_t necrosis_rt_vec_index(const void *handle, int64_t index) {
+    uint64_t bits = vector_index(handle, index);
+    int64_t result;
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+void necrosis_rt_vec_set(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    uint64_t previous = vector_index(vector, index);
+    vector->values[index] = value;
+    release_payload(vector->tag, previous);
+}
+
+int64_t necrosis_rt_div(int64_t left, int64_t right) {
+    if (right == 0) {
+        necrosis_rt_lesion_exit("lesion: division by zero");
+    }
+    if (left == INT64_MIN && right == -1) {
+        overflow();
+    }
+    return left / right;
+}
+
+int64_t necrosis_rt_div_wrapping(int64_t left, int64_t right) {
+    return left == INT64_MIN && right == -1 ? INT64_MIN : necrosis_rt_div(left, right);
+}
+
+int64_t necrosis_rt_rem(int64_t left, int64_t right) {
+    if (right == 0) {
+        necrosis_rt_lesion_exit("lesion: division by zero");
+    }
+    return right == -1 ? 0 : left % right;
+}
+
+typedef struct {
+    uint64_t length;
+    unsigned char bytes[];
+} String;
+
+int64_t necrosis_rt_str_equal(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    return left->length == right->length
+        && memcmp(left->bytes, right->bytes, left->length) == 0;
+}
+
+/* UTF-8 bytes sort in the same order as the characters they encode. */
+int64_t necrosis_rt_str_compare(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    size_t shared = left->length < right->length ? left->length : right->length;
+    int order = memcmp(left->bytes, right->bytes, shared);
+    if (order) {
+        return order < 0 ? -1 : 1;
+    }
+    return (left->length > right->length) - (left->length < right->length);
+}
+
+void necrosis_rt_assert_eq_str(const void *actual, const void *expected) {
+    if (!necrosis_rt_str_equal(actual, expected)) {
+        necrosis_rt_lesion_exit("lesion: assert_eq failed (strings differ)");
+    }
+}
+
+void necrosis_rt_print_str(const void *handle) {
+    const String *string = handle;
+    fwrite(string->bytes, 1, string->length, stdout);
+    fputc('\n', stdout);
+}
+
+void necrosis_rt_eprint_str(const void *handle) {
+    const String *string = handle;
+    fwrite(string->bytes, 1, string->length, stderr);
+    fputc('\n', stderr);
+}
+
+_Noreturn void necrosis_rt_panic(const void *handle) {
+    const String *string = handle;
+    fputs("lesion: ", stderr);
+    necrosis_rt_eprint_str(string);
+    exit(1);
+}
+
+static String *string_alloc(size_t length) {
+    if (length > SIZE_MAX - sizeof(String) - 1) {
+        necrosis_rt_lesion_exit("lesion: string is too large");
+    }
+    String *string = object_alloc(sizeof(String) + length + 1, KIND_STRING);
+    string->length = length;
+    string->bytes[length] = '\0';
+    return string;
+}
+
+static const String *string_copy(const char *bytes) {
+    size_t length = strlen(bytes);
+    String *string = string_alloc(length);
+    memcpy(string->bytes, bytes, length);
+    return string;
+}
+
+typedef struct OwnerAllocation OwnerAllocation;
+struct OwnerAllocation {
+    OwnerAllocation *previous;
+    OwnerAllocation *next;
+    Region region;
+    ObjectKind kind;
+    void *value;
+};
+
+static OwnerAllocation *owners;
+static int owned_cleanup_registered;
+
+void necrosis_rt_drop_owned(OwnerAllocation *owner) {
+    if (!owner) {
+        return;
+    }
+    if (owner->previous) {
+        owner->previous->next = owner->next;
+    } else {
+        owners = owner->next;
+    }
+    if (owner->next) {
+        owner->next->previous = owner->previous;
+    }
+    ObjectHeader *pending = NULL;
+    release_children(owner->value, owner->kind, &pending);
+    release_pending(pending);
+    release_region(&owner->region);
+    free(owner);
+}
+
+/* Every return in a rite reaches one call to this. Counted slots come first in
+ * the array, then `~` owners; empty slots are null. */
+void necrosis_rt_clean_up(void **slots, int64_t counted, int64_t owned) {
+    for (int64_t i = counted + owned; i > counted; i--) {
+        necrosis_rt_drop_owned(slots[i - 1]);
+    }
+    for (int64_t i = 0; i < counted; i++) {
+        necrosis_rt_release(slots[i]);
+    }
+}
+
+static void release_owners(void) {
+    while (owners) {
+        necrosis_rt_drop_owned(owners);
+    }
+}
+
+void necrosis_rt_check_owners(void) {
+    if (owners && getenv("NECROSIS_DEBUG_LEAKS")) {
+        necrosis_rt_lesion_exit("lesion: native owners survived scope cleanup");
+    }
+}
+
+static OwnerAllocation *new_owner(size_t size, ObjectKind kind) {
+    if (!owned_cleanup_registered) {
+        if (atexit(release_owners) != 0) {
+            necrosis_rt_lesion_exit("lesion: could not register native owner cleanup");
+        }
+        owned_cleanup_registered = 1;
+    }
+    OwnerAllocation *owner = checked_malloc(sizeof(OwnerAllocation));
+    owner->previous = NULL;
+    owner->next = owners;
+    owner->region = (Region){.minimum_page_size = 256};
+    owner->kind = kind;
+    if (owners) {
+        owners->previous = owner;
+    }
+    owners = owner;
+    owner->value = allocate_in_region(&owner->region, size);
+    return owner;
+}
+
+void *necrosis_rt_own_str(const String *source) {
+    if (source->length > SIZE_MAX - sizeof(String) - 1) {
+        necrosis_rt_lesion_exit("lesion: owned string is too large");
+    }
+    OwnerAllocation *owner = new_owner(sizeof(String) + source->length + 1, KIND_STRING);
+    String *copy = owner->value;
+    copy->length = source->length;
+    memcpy(copy->bytes, source->bytes, source->length);
+    copy->bytes[source->length] = 0;
+    return owner;
+}
+
+void *necrosis_rt_read_owned_str(const OwnerAllocation *owner) {
+    const String *value = owner->value;
+    String *copy = string_alloc(value->length);
+    memcpy(copy->bytes, value->bytes, value->length);
+    return copy;
+}
+
+void *necrosis_rt_own_vector(const Vector *source) {
+    OwnerAllocation *owner = new_owner(sizeof(Vector), KIND_VECTOR);
+    Vector *copy = owner->value;
+    *copy = (Vector){
+        .length = source->length,
+        .capacity = source->length,
+        .tag = source->tag,
+    };
+    if (source->length) {
+        size_t bytes = source->length * sizeof(*source->values);
+        copy->values = allocate_in_region(&owner->region, bytes);
+        memcpy(copy->values, source->values, bytes);
+        retain_children(copy, KIND_VECTOR);
+    }
+    return owner;
+}
+
+void *necrosis_rt_new_owned_vector(int64_t tag) {
+    OwnerAllocation *owner = new_owner(sizeof(Vector), KIND_VECTOR);
+    *(Vector *)owner->value = (Vector){.tag = tag};
+    return owner;
+}
+
+void *necrosis_rt_read_owned_vector(const OwnerAllocation *owner) {
+    const Vector *source = owner->value;
+    Vector *copy = necrosis_rt_vec_new(source->tag);
+    if (source->length) {
+        size_t bytes = source->length * sizeof(*source->values);
+        copy->values = block_alloc(bytes);
+        memcpy(copy->values, source->values, bytes);
+        copy->length = source->length;
+        copy->capacity = source->length;
+        retain_children(copy, KIND_VECTOR);
+    }
+    return copy;
+}
+
+void *necrosis_rt_owner_payload(OwnerAllocation *owner) {
+    return owner->value;
+}
+
+void necrosis_rt_owned_vector_push(OwnerAllocation *owner, uint64_t value) {
+    push_in_region(&owner->region, owner->value, value);
+}
+
+static void *own_copy(const void *value, size_t size, ObjectKind kind) {
+    OwnerAllocation *owner = new_owner(size, kind);
+    memcpy(owner->value, value, size);
+    retain_children(owner->value, kind);
+    return owner;
+}
+
+static void *read_owner_copy(const OwnerAllocation *owner, size_t size) {
+    void *value = object_alloc(size, owner->kind);
+    memcpy(value, owner->value, size);
+    retain_children(value, owner->kind);
+    return value;
+}
+
+void *necrosis_rt_own_bits(uint64_t bits) {
+    return own_copy(&bits, sizeof(bits), KIND_NONE);
+}
+
+uint64_t necrosis_rt_read_owned_bits(const OwnerAllocation *owner) {
+    uint64_t bits;
+    memcpy(&bits, owner->value, sizeof(bits));
+    return bits;
+}
+
+void *necrosis_rt_str_concat(const void *left_handle, const void *right_handle) {
+    const String *left = left_handle;
+    const String *right = right_handle;
+    if (left->length > SIZE_MAX - right->length) {
+        necrosis_rt_lesion_exit("lesion: string is too large");
+    }
+    String *joined = string_alloc(left->length + right->length);
+    memcpy(joined->bytes, left->bytes, left->length);
+    memcpy(joined->bytes + left->length, right->bytes, right->length);
+    return joined;
+}
+
+typedef struct {
+    int64_t tag;
+    uint64_t bits;
+} Result;
+
+void *necrosis_rt_own_result(const Result *source) {
+    return own_copy(source, sizeof(*source), KIND_RESULT);
+}
+
+void *necrosis_rt_read_owned_result(const OwnerAllocation *owner) {
+    return read_owner_copy(owner, sizeof(Result));
+}
+
+/* Takes over one reference to a counted payload. */
+void *necrosis_rt_result_wrap(int64_t tag, uint64_t bits) {
+    Result *result = object_alloc(sizeof(Result), KIND_RESULT);
+    *result = (Result){.tag = tag, .bits = bits};
+    return result;
+}
+
+void *necrosis_rt_result_ok(int64_t value) {
+    return necrosis_rt_result_wrap(PAYLOAD_INT, (uint64_t)value);
+}
+
+void *necrosis_rt_result_ok_str(const void *value) {
+    return necrosis_rt_result_wrap(PAYLOAD_STR, (uintptr_t)value);
+}
+
+void *necrosis_rt_result_err(const void *error) {
+    return necrosis_rt_result_wrap(RESULT_ERROR, (uintptr_t)error);
+}
+
+int64_t necrosis_rt_result_is_ok(const void *handle) {
+    const Result *result = handle;
+    return result->tag != RESULT_ERROR;
+}
+
+uint64_t necrosis_rt_result_payload(const void *handle, int64_t tag) {
+    const Result *result = handle;
+    if (result->tag != tag) {
+        necrosis_rt_lesion_exit("lesion: invalid native Result payload");
+    }
+    return result->bits;
+}
+
+int64_t necrosis_rt_result_int(const void *handle) {
+    return (int64_t)necrosis_rt_result_payload(handle, PAYLOAD_INT);
+}
+
+const void *necrosis_rt_result_str(const void *handle) {
+    return (const void *)(uintptr_t)necrosis_rt_result_payload(handle, PAYLOAD_STR);
+}
+
+const void *necrosis_rt_result_error(const void *handle) {
+    return (const void *)(uintptr_t)necrosis_rt_result_payload(handle, RESULT_ERROR);
+}
+
+int necrosis_rt_result_status(const void *handle) {
+    const Result *result = handle;
+    if (result->tag == RESULT_ERROR) {
+        necrosis_rt_panic((const void *)(uintptr_t)result->bits);
+    }
+    return 0;
+}
+
+static void *file_error(int error) {
+    return necrosis_rt_result_err(string_copy(error ? strerror(error) : "file operation failed"));
+}
+
+static FILE *open_path(const String *path, const char *mode) {
+    if (memchr(path->bytes, '\0', path->length)) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return fopen((const char *)path->bytes, mode);
+}
+
+static int valid_utf8(const unsigned char *data, size_t length) {
+    size_t i = 0;
+    while (i < length) {
+        unsigned char byte = data[i++];
+        if (byte < 0x80) {
+            continue;
+        }
+        if (byte < 0xC2 || byte > 0xF4) {
+            return 0;
+        }
+        size_t tails = byte < 0xE0 ? 1 : byte < 0xF0 ? 2 : 3;
+        if (length - i < tails) {
+            return 0;
+        }
+        unsigned char next = data[i];
+        if ((byte == 0xE0 && next < 0xA0) || (byte == 0xED && next >= 0xA0)
+            || (byte == 0xF0 && next < 0x90) || (byte == 0xF4 && next >= 0x90)) {
+            return 0;
+        }
+        for (size_t j = 0; j < tails; ++j) {
+            if ((data[i++] & 0xC0) != 0x80) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Reads the rest of a stream into a Result, without closing it. */
+static void *read_text(FILE *file, const char *invalid) {
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t capacity = 0;
+    unsigned char chunk[4096];
+    int error = 0;
+    for (;;) {
+        size_t count = fread(chunk, 1, sizeof(chunk), file);
+        if (count > SIZE_MAX - length) {
+            error = EOVERFLOW;
+            break;
+        }
+        if (length + count > capacity) {
+            capacity = capacity < SIZE_MAX / 2 && capacity * 2 >= length + count
+                ? capacity * 2 : length + count;
+            unsigned char *expanded = realloc(bytes, capacity);
+            if (!expanded) {
+                error = ENOMEM;
+                break;
+            }
+            bytes = expanded;
+        }
+        if (count) {
+            memcpy(bytes + length, chunk, count);
+            length += count;
+        }
+        if (count != sizeof(chunk)) {
+            if (ferror(file)) {
+                error = errno ? errno : EIO;
+            }
+            break;
+        }
+    }
+    if (error || !valid_utf8(bytes, length)) {
+        free(bytes);
+        return error ? file_error(error) : necrosis_rt_result_err(string_copy(invalid));
+    }
+    String *string = string_alloc(length);
+    if (length) {
+        memcpy(string->bytes, bytes, length);
+    }
+    free(bytes);
+    return necrosis_rt_result_ok_str(string);
+}
+
+void *necrosis_rt_read_to_string(const void *path) {
+    FILE *file = open_path(path, "rb");
+    if (!file) {
+        return file_error(errno);
+    }
+    void *result = read_text(file, "file is not valid UTF-8");
+    fclose(file);
+    return result;
+}
+
+void *necrosis_rt_read_all(void) {
+    return read_text(stdin, "standard input is not valid UTF-8");
+}
+
+void *necrosis_rt_write(const void *path, const void *contents_handle) {
+    const String *contents = contents_handle;
+    FILE *file = open_path(path, "wb");
+    if (!file) {
+        return file_error(errno);
+    }
+    int error = 0;
+    if (fwrite(contents->bytes, 1, contents->length, file) != contents->length) {
+        error = errno ? errno : EIO;
+    }
+    if (fclose(file) != 0 && !error) {
+        error = errno ? errno : EIO;
+    }
+    return error ? file_error(error) : necrosis_rt_result_ok(0);
+}
+
+/* Included after the object allocator, Vector, and String definitions.
+ * Insertions take over one reference to each counted key and value. */
+
+typedef struct {
+    int64_t tag;
+    uint64_t bits;
+} Option;
+
+static const struct {
+    ObjectHeader header;
+    Option value;
+} none_object = {.header = {.count = IMMORTAL, .kind = KIND_OPTION}};
+static const Option *const none = &none_object.value;
+
+void *necrosis_rt_own_option(const Option *source) {
+    return own_copy(source, sizeof(*source), KIND_OPTION);
+}
+
+void *necrosis_rt_read_owned_option(const OwnerAllocation *owner) {
+    return read_owner_copy(owner, sizeof(Option));
+}
+
+/* Takes over one reference to a counted payload. */
+const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits) {
+    Option *option = object_alloc(sizeof(Option), KIND_OPTION);
+    *option = (Option){.tag = tag, .bits = bits};
+    return option;
+}
+
+static const void *option_copy(int64_t tag, uint64_t bits) {
+    retain_payload(tag, bits);
+    return necrosis_rt_option_wrap(tag, bits);
+}
+
+static const void *some_int(int64_t value) {
+    return necrosis_rt_option_wrap(PAYLOAD_INT, (uint64_t)value);
+}
+
+const void *necrosis_rt_option_none(void) {
+    return none;
+}
+
+const void *necrosis_rt_vec_get_tagged(const void *handle, int64_t index, int64_t tag) {
+    const Vector *vector = handle;
+    return vector_has_index(vector, index)
+        ? option_copy(tag, vector->values[index]) : none;
+}
+
+const void *necrosis_rt_vec_pop_tagged(void *handle, int64_t tag) {
+    Vector *vector = handle;
+    if (!vector->length) {
+        return none;
+    }
+    return necrosis_rt_option_wrap(tag, vector->values[--vector->length]);
+}
+
+const void *necrosis_rt_vec_get(const void *handle, int64_t index) {
+    return necrosis_rt_vec_get_tagged(handle, index, PAYLOAD_INT);
+}
+
+const void *necrosis_rt_vec_pop(void *handle) {
+    return necrosis_rt_vec_pop_tagged(handle, PAYLOAD_INT);
+}
+
+void necrosis_rt_str_vec_push(void *handle, const void *value) {
+    vector_push(handle, (uintptr_t)value);
+}
+
+const void *necrosis_rt_str_vec_index(const void *handle, int64_t index) {
+    return (const void *)(uintptr_t)vector_index(handle, index);
+}
+
+const void *necrosis_rt_str_vec_get(const void *handle, int64_t index) {
+    return necrosis_rt_vec_get_tagged(handle, index, PAYLOAD_STR);
+}
+
+const void *necrosis_rt_str_vec_pop(void *handle) {
+    return necrosis_rt_vec_pop_tagged(handle, PAYLOAD_STR);
+}
+
+int64_t necrosis_rt_option_is_some(const void *handle) {
+    const Option *option = handle;
+    return option->tag != 0;
+}
+
+uint64_t necrosis_rt_option_payload(const void *handle, int64_t tag) {
+    const Option *option = handle;
+    if (!option->tag) {
+        necrosis_rt_lesion_exit("lesion: accessed an absent Option payload");
+    }
+    if (option->tag != tag) {
+        necrosis_rt_lesion_exit("lesion: invalid native Option payload");
+    }
+    return option->bits;
+}
+
+int64_t necrosis_rt_option_int(const void *handle) {
+    return (int64_t)necrosis_rt_option_payload(handle, PAYLOAD_INT);
+}
+
+typedef struct {
+    uint64_t key;
+    uint64_t value;
+    int occupied;
+} MapEntry;
+
+typedef struct {
+    size_t length;
+    size_t capacity;
+    MapEntry *entries;
+    int64_t key_tag;
+    int64_t value_tag;
+    Region *region;
+} Map;
+
+void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag) {
+    Map *map = object_alloc(sizeof(Map), KIND_MAP);
+    *map = (Map){.key_tag = key_tag, .value_tag = value_tag};
+    return map;
+}
+
+static uint64_t map_hash(const Map *map, uint64_t key) {
+    if (map->key_tag != PAYLOAD_STR) {
+        key ^= key >> 32;
+        key *= UINT64_C(0xd6e8feb86659fd93);
+        return key ^ (key >> 32);
+    }
+    const String *string = (const String *)(uintptr_t)key;
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < string->length; i++) {
+        hash ^= string->bytes[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+static int map_key_equal(const Map *map, uint64_t left, uint64_t right) {
+    return left == right || (map->key_tag == PAYLOAD_STR &&
+        necrosis_rt_str_equal((const void *)(uintptr_t)left, (const void *)(uintptr_t)right));
+}
+
+/* Capacity is a power of two and the table always has empty slots. */
+static MapEntry *map_entry(const Map *map, uint64_t key) {
+    size_t mask = map->capacity - 1;
+    size_t index = map_hash(map, key) & mask;
+    for (;;) {
+        MapEntry *entry = &map->entries[index];
+        if (!entry->occupied || map_key_equal(map, entry->key, key)) {
+            return entry;
+        }
+        index = (index + 1) & mask;
+    }
+}
+
+static void map_grow(Map *map) {
+    if (map->capacity > SIZE_MAX / sizeof(MapEntry) / 2) {
+        necrosis_rt_lesion_exit("lesion: map is too large");
+    }
+    Map previous = *map;
+    map->capacity = map->capacity ? map->capacity * 2 : 8;
+    size_t bytes = map->capacity * sizeof(MapEntry);
+    map->entries = buffer_alloc(map->region, bytes);
+    memset(map->entries, 0, bytes);
+    for (size_t i = 0; i < previous.capacity; i++) {
+        MapEntry entry = previous.entries[i];
+        if (entry.occupied) {
+            *map_entry(map, entry.key) = entry;
+        }
+    }
+    buffer_free(map->region, previous.entries, previous.capacity * sizeof(MapEntry));
+}
+
+static int64_t map_store(Map *map, uint64_t key, uint64_t value) {
+    if (!map->capacity) {
+        map_grow(map);
+    }
+    MapEntry *entry = map_entry(map, key);
+    if (entry->occupied) {
+        uint64_t replaced = entry->value;
+        entry->value = value;
+        release_payload(map->key_tag, key);
+        release_payload(map->value_tag, replaced);
+        return 0;
+    }
+    if (map->length == map->capacity / 2) {
+        map_grow(map);
+        entry = map_entry(map, key);
+    }
+    *entry = (MapEntry){.key = key, .value = value, .occupied = 1};
+    map->length++;
+    return 1;
+}
+
+void necrosis_rt_map_insert(void *handle, uint64_t key, uint64_t value) {
+    map_store(handle, key, value);
+}
+
+static const MapEntry *map_find(const Map *map, uint64_t key) {
+    if (!map->capacity) {
+        return NULL;
+    }
+    const MapEntry *entry = map_entry(map, key);
+    return entry->occupied ? entry : NULL;
+}
+
+const void *necrosis_rt_map_get(const void *handle, uint64_t key, int64_t value_tag) {
+    const MapEntry *entry = map_find(handle, key);
+    return entry ? option_copy(value_tag, entry->value) : none;
+}
+
+int64_t necrosis_rt_map_len(const void *handle) {
+    const Map *map = handle;
+    return (int64_t)map->length;
+}
+
+int64_t necrosis_rt_set_insert(void *handle, uint64_t key) {
+    return map_store(handle, key, 0);
+}
+
+int64_t necrosis_rt_set_contains(const void *handle, uint64_t key) {
+    return map_find(handle, key) != NULL;
+}
+
+typedef struct {
+    size_t head;
+    size_t length;
+    size_t capacity;
+    uint64_t *values;
+    int64_t tag;
+    Region *region;
+} Queue;
+
+void *necrosis_rt_queue_new(int64_t tag) {
+    Queue *queue = object_alloc(sizeof(Queue), KIND_QUEUE);
+    *queue = (Queue){.tag = tag};
+    return queue;
+}
+
+static void queue_grow(Queue *queue) {
+    if (queue->capacity > SIZE_MAX / sizeof(uint64_t) / 2) {
+        necrosis_rt_lesion_exit("lesion: queue is too large");
+    }
+    size_t capacity = queue->capacity ? queue->capacity * 2 : 4;
+    uint64_t *values = buffer_alloc(queue->region, capacity * sizeof(uint64_t));
+    for (size_t i = 0; i < queue->length; i++) {
+        values[i] = queue->values[(queue->head + i) % queue->capacity];
+    }
+    buffer_free(queue->region, queue->values, queue->capacity * sizeof(uint64_t));
+    queue->values = values;
+    queue->head = 0;
+    queue->capacity = capacity;
+}
+
+void necrosis_rt_queue_push(void *handle, uint64_t value) {
+    Queue *queue = handle;
+    if (queue->length == queue->capacity) {
+        queue_grow(queue);
+    }
+    size_t tail = (queue->head + queue->length) % queue->capacity;
+    queue->values[tail] = value;
+    queue->length++;
+}
+
+const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
+    Queue *queue = handle;
+    if (!queue->length) {
+        return none;
+    }
+    uint64_t value = queue->values[queue->head];
+    queue->head = (queue->head + 1) % queue->capacity;
+    queue->length--;
+    return necrosis_rt_option_wrap(tag, value);
+}
+
+const void *necrosis_rt_queue_peek_tagged(const void *handle, int64_t tag) {
+    const Queue *queue = handle;
+    return queue->length ? option_copy(tag, queue->values[queue->head]) : none;
+}
+
+int64_t necrosis_rt_queue_len(const void *handle) {
+    const Queue *queue = handle;
+    return (int64_t)queue->length;
+}
+
+const void *necrosis_rt_queue_pop(void *handle) {
+    return necrosis_rt_queue_pop_tagged(handle, PAYLOAD_INT);
+}
+
+const void *necrosis_rt_queue_peek(const void *handle) {
+    return necrosis_rt_queue_peek_tagged(handle, PAYLOAD_INT);
+}
+
+static void copy_map(Map *copy, const Map *source, Region *region) {
+    *copy = *source;
+    copy->region = region;
+    if (source->capacity) {
+        size_t bytes = source->capacity * sizeof(*source->entries);
+        copy->entries = buffer_alloc(region, bytes);
+        memcpy(copy->entries, source->entries, bytes);
+        retain_children(copy, KIND_MAP);
+    }
+}
+
+void *necrosis_rt_own_map(const Map *source) {
+    OwnerAllocation *owner = new_owner(sizeof(Map), KIND_MAP);
+    copy_map(owner->value, source, &owner->region);
+    return owner;
+}
+
+void *necrosis_rt_new_owned_map(int64_t key_tag, int64_t value_tag) {
+    OwnerAllocation *owner = new_owner(sizeof(Map), KIND_MAP);
+    *(Map *)owner->value = (Map){
+        .key_tag = key_tag,
+        .value_tag = value_tag,
+        .region = &owner->region,
+    };
+    return owner;
+}
+
+void *necrosis_rt_read_owned_map(const OwnerAllocation *owner) {
+    Map *copy = object_alloc(sizeof(Map), KIND_MAP);
+    copy_map(copy, owner->value, NULL);
+    return copy;
+}
+
+static void copy_queue(Queue *copy, const Queue *source, Region *region) {
+    *copy = (Queue){
+        .length = source->length,
+        .capacity = source->capacity,
+        .tag = source->tag,
+        .region = region,
+    };
+    if (source->capacity) {
+        copy->values = buffer_alloc(region, source->capacity * sizeof(*source->values));
+        for (size_t i = 0; i < source->length; i++) {
+            copy->values[i] = source->values[(source->head + i) % source->capacity];
+        }
+        retain_children(copy, KIND_QUEUE);
+    }
+}
+
+void *necrosis_rt_own_queue(const Queue *source) {
+    OwnerAllocation *owner = new_owner(sizeof(Queue), KIND_QUEUE);
+    copy_queue(owner->value, source, &owner->region);
+    return owner;
+}
+
+void *necrosis_rt_new_owned_queue(int64_t tag) {
+    OwnerAllocation *owner = new_owner(sizeof(Queue), KIND_QUEUE);
+    *(Queue *)owner->value = (Queue){.tag = tag, .region = &owner->region};
+    return owner;
+}
+
+void *necrosis_rt_read_owned_queue(const OwnerAllocation *owner) {
+    Queue *copy = object_alloc(sizeof(Queue), KIND_QUEUE);
+    copy_queue(copy, owner->value, NULL);
+    return copy;
+}
+
+static const uint32_t whitespace_table[] = {
+    0x9,
+    0xa,
+    0xb,
+    0xc,
+    0xd,
+    0x20,
+    0x85,
+    0xa0,
+    0x1680,
+    0x2000,
+    0x2001,
+    0x2002,
+    0x2003,
+    0x2004,
+    0x2005,
+    0x2006,
+    0x2007,
+    0x2008,
+    0x2009,
+    0x200a,
+    0x2028,
+    0x2029,
+    0x202f,
+    0x205f,
+    0x3000,
+};
+struct UppercaseMapping { uint32_t code; uint8_t length; unsigned char bytes[6]; };
+static const struct UppercaseMapping uppercase_table[] = {
+    {0x61, 1, {0x41,}},
+    {0x62, 1, {0x42,}},
+    {0x63, 1, {0x43,}},
+    {0x64, 1, {0x44,}},
+    {0x65, 1, {0x45,}},
+    {0x66, 1, {0x46,}},
+    {0x67, 1, {0x47,}},
+    {0x68, 1, {0x48,}},
+    {0x69, 1, {0x49,}},
+    {0x6a, 1, {0x4a,}},
+    {0x6b, 1, {0x4b,}},
+    {0x6c, 1, {0x4c,}},
+    {0x6d, 1, {0x4d,}},
+    {0x6e, 1, {0x4e,}},
+    {0x6f, 1, {0x4f,}},
+    {0x70, 1, {0x50,}},
+    {0x71, 1, {0x51,}},
+    {0x72, 1, {0x52,}},
+    {0x73, 1, {0x53,}},
+    {0x74, 1, {0x54,}},
+    {0x75, 1, {0x55,}},
+    {0x76, 1, {0x56,}},
+    {0x77, 1, {0x57,}},
+    {0x78, 1, {0x58,}},
+    {0x79, 1, {0x59,}},
+    {0x7a, 1, {0x5a,}},
+    {0xb5, 2, {0xce,0x9c,}},
+    {0xdf, 2, {0x53,0x53,}},
+    {0xe0, 2, {0xc3,0x80,}},
+    {0xe1, 2, {0xc3,0x81,}},
+    {0xe2, 2, {0xc3,0x82,}},
+    {0xe3, 2, {0xc3,0x83,}},
+    {0xe4, 2, {0xc3,0x84,}},
+    {0xe5, 2, {0xc3,0x85,}},
+    {0xe6, 2, {0xc3,0x86,}},
+    {0xe7, 2, {0xc3,0x87,}},
+    {0xe8, 2, {0xc3,0x88,}},
+    {0xe9, 2, {0xc3,0x89,}},
+    {0xea, 2, {0xc3,0x8a,}},
+    {0xeb, 2, {0xc3,0x8b,}},
+    {0xec, 2, {0xc3,0x8c,}},
+    {0xed, 2, {0xc3,0x8d,}},
+    {0xee, 2, {0xc3,0x8e,}},
+    {0xef, 2, {0xc3,0x8f,}},
+    {0xf0, 2, {0xc3,0x90,}},
+    {0xf1, 2, {0xc3,0x91,}},
+    {0xf2, 2, {0xc3,0x92,}},
+    {0xf3, 2, {0xc3,0x93,}},
+    {0xf4, 2, {0xc3,0x94,}},
+    {0xf5, 2, {0xc3,0x95,}},
+    {0xf6, 2, {0xc3,0x96,}},
+    {0xf8, 2, {0xc3,0x98,}},
+    {0xf9, 2, {0xc3,0x99,}},
+    {0xfa, 2, {0xc3,0x9a,}},
+    {0xfb, 2, {0xc3,0x9b,}},
+    {0xfc, 2, {0xc3,0x9c,}},
+    {0xfd, 2, {0xc3,0x9d,}},
+    {0xfe, 2, {0xc3,0x9e,}},
+    {0xff, 2, {0xc5,0xb8,}},
+    {0x101, 2, {0xc4,0x80,}},
+    {0x103, 2, {0xc4,0x82,}},
+    {0x105, 2, {0xc4,0x84,}},
+    {0x107, 2, {0xc4,0x86,}},
+    {0x109, 2, {0xc4,0x88,}},
+    {0x10b, 2, {0xc4,0x8a,}},
+    {0x10d, 2, {0xc4,0x8c,}},
+    {0x10f, 2, {0xc4,0x8e,}},
+    {0x111, 2, {0xc4,0x90,}},
+    {0x113, 2, {0xc4,0x92,}},
+    {0x115, 2, {0xc4,0x94,}},
+    {0x117, 2, {0xc4,0x96,}},
+    {0x119, 2, {0xc4,0x98,}},
+    {0x11b, 2, {0xc4,0x9a,}},
+    {0x11d, 2, {0xc4,0x9c,}},
+    {0x11f, 2, {0xc4,0x9e,}},
+    {0x121, 2, {0xc4,0xa0,}},
+    {0x123, 2, {0xc4,0xa2,}},
+    {0x125, 2, {0xc4,0xa4,}},
+    {0x127, 2, {0xc4,0xa6,}},
+    {0x129, 2, {0xc4,0xa8,}},
+    {0x12b, 2, {0xc4,0xaa,}},
+    {0x12d, 2, {0xc4,0xac,}},
+    {0x12f, 2, {0xc4,0xae,}},
+    {0x131, 1, {0x49,}},
+    {0x133, 2, {0xc4,0xb2,}},
+    {0x135, 2, {0xc4,0xb4,}},
+    {0x137, 2, {0xc4,0xb6,}},
+    {0x13a, 2, {0xc4,0xb9,}},
+    {0x13c, 2, {0xc4,0xbb,}},
+    {0x13e, 2, {0xc4,0xbd,}},
+    {0x140, 2, {0xc4,0xbf,}},
+    {0x142, 2, {0xc5,0x81,}},
+    {0x144, 2, {0xc5,0x83,}},
+    {0x146, 2, {0xc5,0x85,}},
+    {0x148, 2, {0xc5,0x87,}},
+    {0x149, 3, {0xca,0xbc,0x4e,}},
+    {0x14b, 2, {0xc5,0x8a,}},
+    {0x14d, 2, {0xc5,0x8c,}},
+    {0x14f, 2, {0xc5,0x8e,}},
+    {0x151, 2, {0xc5,0x90,}},
+    {0x153, 2, {0xc5,0x92,}},
+    {0x155, 2, {0xc5,0x94,}},
+    {0x157, 2, {0xc5,0x96,}},
+    {0x159, 2, {0xc5,0x98,}},
+    {0x15b, 2, {0xc5,0x9a,}},
+    {0x15d, 2, {0xc5,0x9c,}},
+    {0x15f, 2, {0xc5,0x9e,}},
+    {0x161, 2, {0xc5,0xa0,}},
+    {0x163, 2, {0xc5,0xa2,}},
+    {0x165, 2, {0xc5,0xa4,}},
+    {0x167, 2, {0xc5,0xa6,}},
+    {0x169, 2, {0xc5,0xa8,}},
+    {0x16b, 2, {0xc5,0xaa,}},
+    {0x16d, 2, {0xc5,0xac,}},
+    {0x16f, 2, {0xc5,0xae,}},
+    {0x171, 2, {0xc5,0xb0,}},
+    {0x173, 2, {0xc5,0xb2,}},
+    {0x175, 2, {0xc5,0xb4,}},
+    {0x177, 2, {0xc5,0xb6,}},
+    {0x17a, 2, {0xc5,0xb9,}},
+    {0x17c, 2, {0xc5,0xbb,}},
+    {0x17e, 2, {0xc5,0xbd,}},
+    {0x17f, 1, {0x53,}},
+    {0x180, 2, {0xc9,0x83,}},
+    {0x183, 2, {0xc6,0x82,}},
+    {0x185, 2, {0xc6,0x84,}},
+    {0x188, 2, {0xc6,0x87,}},
+    {0x18c, 2, {0xc6,0x8b,}},
+    {0x192, 2, {0xc6,0x91,}},
+    {0x195, 2, {0xc7,0xb6,}},
+    {0x199, 2, {0xc6,0x98,}},
+    {0x19a, 2, {0xc8,0xbd,}},
+    {0x19e, 2, {0xc8,0xa0,}},
+    {0x1a1, 2, {0xc6,0xa0,}},
+    {0x1a3, 2, {0xc6,0xa2,}},
+    {0x1a5, 2, {0xc6,0xa4,}},
+    {0x1a8, 2, {0xc6,0xa7,}},
+    {0x1ad, 2, {0xc6,0xac,}},
+    {0x1b0, 2, {0xc6,0xaf,}},
+    {0x1b4, 2, {0xc6,0xb3,}},
+    {0x1b6, 2, {0xc6,0xb5,}},
+    {0x1b9, 2, {0xc6,0xb8,}},
+    {0x1bd, 2, {0xc6,0xbc,}},
+    {0x1bf, 2, {0xc7,0xb7,}},
+    {0x1c5, 2, {0xc7,0x84,}},
+    {0x1c6, 2, {0xc7,0x84,}},
+    {0x1c8, 2, {0xc7,0x87,}},
+    {0x1c9, 2, {0xc7,0x87,}},
+    {0x1cb, 2, {0xc7,0x8a,}},
+    {0x1cc, 2, {0xc7,0x8a,}},
+    {0x1ce, 2, {0xc7,0x8d,}},
+    {0x1d0, 2, {0xc7,0x8f,}},
+    {0x1d2, 2, {0xc7,0x91,}},
+    {0x1d4, 2, {0xc7,0x93,}},
+    {0x1d6, 2, {0xc7,0x95,}},
+    {0x1d8, 2, {0xc7,0x97,}},
+    {0x1da, 2, {0xc7,0x99,}},
+    {0x1dc, 2, {0xc7,0x9b,}},
+    {0x1dd, 2, {0xc6,0x8e,}},
+    {0x1df, 2, {0xc7,0x9e,}},
+    {0x1e1, 2, {0xc7,0xa0,}},
+    {0x1e3, 2, {0xc7,0xa2,}},
+    {0x1e5, 2, {0xc7,0xa4,}},
+    {0x1e7, 2, {0xc7,0xa6,}},
+    {0x1e9, 2, {0xc7,0xa8,}},
+    {0x1eb, 2, {0xc7,0xaa,}},
+    {0x1ed, 2, {0xc7,0xac,}},
+    {0x1ef, 2, {0xc7,0xae,}},
+    {0x1f0, 3, {0x4a,0xcc,0x8c,}},
+    {0x1f2, 2, {0xc7,0xb1,}},
+    {0x1f3, 2, {0xc7,0xb1,}},
+    {0x1f5, 2, {0xc7,0xb4,}},
+    {0x1f9, 2, {0xc7,0xb8,}},
+    {0x1fb, 2, {0xc7,0xba,}},
+    {0x1fd, 2, {0xc7,0xbc,}},
+    {0x1ff, 2, {0xc7,0xbe,}},
+    {0x201, 2, {0xc8,0x80,}},
+    {0x203, 2, {0xc8,0x82,}},
+    {0x205, 2, {0xc8,0x84,}},
+    {0x207, 2, {0xc8,0x86,}},
+    {0x209, 2, {0xc8,0x88,}},
+    {0x20b, 2, {0xc8,0x8a,}},
+    {0x20d, 2, {0xc8,0x8c,}},
+    {0x20f, 2, {0xc8,0x8e,}},
+    {0x211, 2, {0xc8,0x90,}},
+    {0x213, 2, {0xc8,0x92,}},
+    {0x215, 2, {0xc8,0x94,}},
+    {0x217, 2, {0xc8,0x96,}},
+    {0x219, 2, {0xc8,0x98,}},
+    {0x21b, 2, {0xc8,0x9a,}},
+    {0x21d, 2, {0xc8,0x9c,}},
+    {0x21f, 2, {0xc8,0x9e,}},
+    {0x223, 2, {0xc8,0xa2,}},
+    {0x225, 2, {0xc8,0xa4,}},
+    {0x227, 2, {0xc8,0xa6,}},
+    {0x229, 2, {0xc8,0xa8,}},
+    {0x22b, 2, {0xc8,0xaa,}},
+    {0x22d, 2, {0xc8,0xac,}},
+    {0x22f, 2, {0xc8,0xae,}},
+    {0x231, 2, {0xc8,0xb0,}},
+    {0x233, 2, {0xc8,0xb2,}},
+    {0x23c, 2, {0xc8,0xbb,}},
+    {0x23f, 3, {0xe2,0xb1,0xbe,}},
+    {0x240, 3, {0xe2,0xb1,0xbf,}},
+    {0x242, 2, {0xc9,0x81,}},
+    {0x247, 2, {0xc9,0x86,}},
+    {0x249, 2, {0xc9,0x88,}},
+    {0x24b, 2, {0xc9,0x8a,}},
+    {0x24d, 2, {0xc9,0x8c,}},
+    {0x24f, 2, {0xc9,0x8e,}},
+    {0x250, 3, {0xe2,0xb1,0xaf,}},
+    {0x251, 3, {0xe2,0xb1,0xad,}},
+    {0x252, 3, {0xe2,0xb1,0xb0,}},
+    {0x253, 2, {0xc6,0x81,}},
+    {0x254, 2, {0xc6,0x86,}},
+    {0x256, 2, {0xc6,0x89,}},
+    {0x257, 2, {0xc6,0x8a,}},
+    {0x259, 2, {0xc6,0x8f,}},
+    {0x25b, 2, {0xc6,0x90,}},
+    {0x25c, 3, {0xea,0x9e,0xab,}},
+    {0x260, 2, {0xc6,0x93,}},
+    {0x261, 3, {0xea,0x9e,0xac,}},
+    {0x263, 2, {0xc6,0x94,}},
+    {0x265, 3, {0xea,0x9e,0x8d,}},
+    {0x266, 3, {0xea,0x9e,0xaa,}},
+    {0x268, 2, {0xc6,0x97,}},
+    {0x269, 2, {0xc6,0x96,}},
+    {0x26a, 3, {0xea,0x9e,0xae,}},
+    {0x26b, 3, {0xe2,0xb1,0xa2,}},
+    {0x26c, 3, {0xea,0x9e,0xad,}},
+    {0x26f, 2, {0xc6,0x9c,}},
+    {0x271, 3, {0xe2,0xb1,0xae,}},
+    {0x272, 2, {0xc6,0x9d,}},
+    {0x275, 2, {0xc6,0x9f,}},
+    {0x27d, 3, {0xe2,0xb1,0xa4,}},
+    {0x280, 2, {0xc6,0xa6,}},
+    {0x282, 3, {0xea,0x9f,0x85,}},
+    {0x283, 2, {0xc6,0xa9,}},
+    {0x287, 3, {0xea,0x9e,0xb1,}},
+    {0x288, 2, {0xc6,0xae,}},
+    {0x289, 2, {0xc9,0x84,}},
+    {0x28a, 2, {0xc6,0xb1,}},
+    {0x28b, 2, {0xc6,0xb2,}},
+    {0x28c, 2, {0xc9,0x85,}},
+    {0x292, 2, {0xc6,0xb7,}},
+    {0x29d, 3, {0xea,0x9e,0xb2,}},
+    {0x29e, 3, {0xea,0x9e,0xb0,}},
+    {0x345, 2, {0xce,0x99,}},
+    {0x371, 2, {0xcd,0xb0,}},
+    {0x373, 2, {0xcd,0xb2,}},
+    {0x377, 2, {0xcd,0xb6,}},
+    {0x37b, 2, {0xcf,0xbd,}},
+    {0x37c, 2, {0xcf,0xbe,}},
+    {0x37d, 2, {0xcf,0xbf,}},
+    {0x390, 6, {0xce,0x99,0xcc,0x88,0xcc,0x81,}},
+    {0x3ac, 2, {0xce,0x86,}},
+    {0x3ad, 2, {0xce,0x88,}},
+    {0x3ae, 2, {0xce,0x89,}},
+    {0x3af, 2, {0xce,0x8a,}},
+    {0x3b0, 6, {0xce,0xa5,0xcc,0x88,0xcc,0x81,}},
+    {0x3b1, 2, {0xce,0x91,}},
+    {0x3b2, 2, {0xce,0x92,}},
+    {0x3b3, 2, {0xce,0x93,}},
+    {0x3b4, 2, {0xce,0x94,}},
+    {0x3b5, 2, {0xce,0x95,}},
+    {0x3b6, 2, {0xce,0x96,}},
+    {0x3b7, 2, {0xce,0x97,}},
+    {0x3b8, 2, {0xce,0x98,}},
+    {0x3b9, 2, {0xce,0x99,}},
+    {0x3ba, 2, {0xce,0x9a,}},
+    {0x3bb, 2, {0xce,0x9b,}},
+    {0x3bc, 2, {0xce,0x9c,}},
+    {0x3bd, 2, {0xce,0x9d,}},
+    {0x3be, 2, {0xce,0x9e,}},
+    {0x3bf, 2, {0xce,0x9f,}},
+    {0x3c0, 2, {0xce,0xa0,}},
+    {0x3c1, 2, {0xce,0xa1,}},
+    {0x3c2, 2, {0xce,0xa3,}},
+    {0x3c3, 2, {0xce,0xa3,}},
+    {0x3c4, 2, {0xce,0xa4,}},
+    {0x3c5, 2, {0xce,0xa5,}},
+    {0x3c6, 2, {0xce,0xa6,}},
+    {0x3c7, 2, {0xce,0xa7,}},
+    {0x3c8, 2, {0xce,0xa8,}},
+    {0x3c9, 2, {0xce,0xa9,}},
+    {0x3ca, 2, {0xce,0xaa,}},
+    {0x3cb, 2, {0xce,0xab,}},
+    {0x3cc, 2, {0xce,0x8c,}},
+    {0x3cd, 2, {0xce,0x8e,}},
+    {0x3ce, 2, {0xce,0x8f,}},
+    {0x3d0, 2, {0xce,0x92,}},
+    {0x3d1, 2, {0xce,0x98,}},
+    {0x3d5, 2, {0xce,0xa6,}},
+    {0x3d6, 2, {0xce,0xa0,}},
+    {0x3d7, 2, {0xcf,0x8f,}},
+    {0x3d9, 2, {0xcf,0x98,}},
+    {0x3db, 2, {0xcf,0x9a,}},
+    {0x3dd, 2, {0xcf,0x9c,}},
+    {0x3df, 2, {0xcf,0x9e,}},
+    {0x3e1, 2, {0xcf,0xa0,}},
+    {0x3e3, 2, {0xcf,0xa2,}},
+    {0x3e5, 2, {0xcf,0xa4,}},
+    {0x3e7, 2, {0xcf,0xa6,}},
+    {0x3e9, 2, {0xcf,0xa8,}},
+    {0x3eb, 2, {0xcf,0xaa,}},
+    {0x3ed, 2, {0xcf,0xac,}},
+    {0x3ef, 2, {0xcf,0xae,}},
+    {0x3f0, 2, {0xce,0x9a,}},
+    {0x3f1, 2, {0xce,0xa1,}},
+    {0x3f2, 2, {0xcf,0xb9,}},
+    {0x3f3, 2, {0xcd,0xbf,}},
+    {0x3f5, 2, {0xce,0x95,}},
+    {0x3f8, 2, {0xcf,0xb7,}},
+    {0x3fb, 2, {0xcf,0xba,}},
+    {0x430, 2, {0xd0,0x90,}},
+    {0x431, 2, {0xd0,0x91,}},
+    {0x432, 2, {0xd0,0x92,}},
+    {0x433, 2, {0xd0,0x93,}},
+    {0x434, 2, {0xd0,0x94,}},
+    {0x435, 2, {0xd0,0x95,}},
+    {0x436, 2, {0xd0,0x96,}},
+    {0x437, 2, {0xd0,0x97,}},
+    {0x438, 2, {0xd0,0x98,}},
+    {0x439, 2, {0xd0,0x99,}},
+    {0x43a, 2, {0xd0,0x9a,}},
+    {0x43b, 2, {0xd0,0x9b,}},
+    {0x43c, 2, {0xd0,0x9c,}},
+    {0x43d, 2, {0xd0,0x9d,}},
+    {0x43e, 2, {0xd0,0x9e,}},
+    {0x43f, 2, {0xd0,0x9f,}},
+    {0x440, 2, {0xd0,0xa0,}},
+    {0x441, 2, {0xd0,0xa1,}},
+    {0x442, 2, {0xd0,0xa2,}},
+    {0x443, 2, {0xd0,0xa3,}},
+    {0x444, 2, {0xd0,0xa4,}},
+    {0x445, 2, {0xd0,0xa5,}},
+    {0x446, 2, {0xd0,0xa6,}},
+    {0x447, 2, {0xd0,0xa7,}},
+    {0x448, 2, {0xd0,0xa8,}},
+    {0x449, 2, {0xd0,0xa9,}},
+    {0x44a, 2, {0xd0,0xaa,}},
+    {0x44b, 2, {0xd0,0xab,}},
+    {0x44c, 2, {0xd0,0xac,}},
+    {0x44d, 2, {0xd0,0xad,}},
+    {0x44e, 2, {0xd0,0xae,}},
+    {0x44f, 2, {0xd0,0xaf,}},
+    {0x450, 2, {0xd0,0x80,}},
+    {0x451, 2, {0xd0,0x81,}},
+    {0x452, 2, {0xd0,0x82,}},
+    {0x453, 2, {0xd0,0x83,}},
+    {0x454, 2, {0xd0,0x84,}},
+    {0x455, 2, {0xd0,0x85,}},
+    {0x456, 2, {0xd0,0x86,}},
+    {0x457, 2, {0xd0,0x87,}},
+    {0x458, 2, {0xd0,0x88,}},
+    {0x459, 2, {0xd0,0x89,}},
+    {0x45a, 2, {0xd0,0x8a,}},
+    {0x45b, 2, {0xd0,0x8b,}},
+    {0x45c, 2, {0xd0,0x8c,}},
+    {0x45d, 2, {0xd0,0x8d,}},
+    {0x45e, 2, {0xd0,0x8e,}},
+    {0x45f, 2, {0xd0,0x8f,}},
+    {0x461, 2, {0xd1,0xa0,}},
+    {0x463, 2, {0xd1,0xa2,}},
+    {0x465, 2, {0xd1,0xa4,}},
+    {0x467, 2, {0xd1,0xa6,}},
+    {0x469, 2, {0xd1,0xa8,}},
+    {0x46b, 2, {0xd1,0xaa,}},
+    {0x46d, 2, {0xd1,0xac,}},
+    {0x46f, 2, {0xd1,0xae,}},
+    {0x471, 2, {0xd1,0xb0,}},
+    {0x473, 2, {0xd1,0xb2,}},
+    {0x475, 2, {0xd1,0xb4,}},
+    {0x477, 2, {0xd1,0xb6,}},
+    {0x479, 2, {0xd1,0xb8,}},
+    {0x47b, 2, {0xd1,0xba,}},
+    {0x47d, 2, {0xd1,0xbc,}},
+    {0x47f, 2, {0xd1,0xbe,}},
+    {0x481, 2, {0xd2,0x80,}},
+    {0x48b, 2, {0xd2,0x8a,}},
+    {0x48d, 2, {0xd2,0x8c,}},
+    {0x48f, 2, {0xd2,0x8e,}},
+    {0x491, 2, {0xd2,0x90,}},
+    {0x493, 2, {0xd2,0x92,}},
+    {0x495, 2, {0xd2,0x94,}},
+    {0x497, 2, {0xd2,0x96,}},
+    {0x499, 2, {0xd2,0x98,}},
+    {0x49b, 2, {0xd2,0x9a,}},
+    {0x49d, 2, {0xd2,0x9c,}},
+    {0x49f, 2, {0xd2,0x9e,}},
+    {0x4a1, 2, {0xd2,0xa0,}},
+    {0x4a3, 2, {0xd2,0xa2,}},
+    {0x4a5, 2, {0xd2,0xa4,}},
+    {0x4a7, 2, {0xd2,0xa6,}},
+    {0x4a9, 2, {0xd2,0xa8,}},
+    {0x4ab, 2, {0xd2,0xaa,}},
+    {0x4ad, 2, {0xd2,0xac,}},
+    {0x4af, 2, {0xd2,0xae,}},
+    {0x4b1, 2, {0xd2,0xb0,}},
+    {0x4b3, 2, {0xd2,0xb2,}},
+    {0x4b5, 2, {0xd2,0xb4,}},
+    {0x4b7, 2, {0xd2,0xb6,}},
+    {0x4b9, 2, {0xd2,0xb8,}},
+    {0x4bb, 2, {0xd2,0xba,}},
+    {0x4bd, 2, {0xd2,0xbc,}},
+    {0x4bf, 2, {0xd2,0xbe,}},
+    {0x4c2, 2, {0xd3,0x81,}},
+    {0x4c4, 2, {0xd3,0x83,}},
+    {0x4c6, 2, {0xd3,0x85,}},
+    {0x4c8, 2, {0xd3,0x87,}},
+    {0x4ca, 2, {0xd3,0x89,}},
+    {0x4cc, 2, {0xd3,0x8b,}},
+    {0x4ce, 2, {0xd3,0x8d,}},
+    {0x4cf, 2, {0xd3,0x80,}},
+    {0x4d1, 2, {0xd3,0x90,}},
+    {0x4d3, 2, {0xd3,0x92,}},
+    {0x4d5, 2, {0xd3,0x94,}},
+    {0x4d7, 2, {0xd3,0x96,}},
+    {0x4d9, 2, {0xd3,0x98,}},
+    {0x4db, 2, {0xd3,0x9a,}},
+    {0x4dd, 2, {0xd3,0x9c,}},
+    {0x4df, 2, {0xd3,0x9e,}},
+    {0x4e1, 2, {0xd3,0xa0,}},
+    {0x4e3, 2, {0xd3,0xa2,}},
+    {0x4e5, 2, {0xd3,0xa4,}},
+    {0x4e7, 2, {0xd3,0xa6,}},
+    {0x4e9, 2, {0xd3,0xa8,}},
+    {0x4eb, 2, {0xd3,0xaa,}},
+    {0x4ed, 2, {0xd3,0xac,}},
+    {0x4ef, 2, {0xd3,0xae,}},
+    {0x4f1, 2, {0xd3,0xb0,}},
+    {0x4f3, 2, {0xd3,0xb2,}},
+    {0x4f5, 2, {0xd3,0xb4,}},
+    {0x4f7, 2, {0xd3,0xb6,}},
+    {0x4f9, 2, {0xd3,0xb8,}},
+    {0x4fb, 2, {0xd3,0xba,}},
+    {0x4fd, 2, {0xd3,0xbc,}},
+    {0x4ff, 2, {0xd3,0xbe,}},
+    {0x501, 2, {0xd4,0x80,}},
+    {0x503, 2, {0xd4,0x82,}},
+    {0x505, 2, {0xd4,0x84,}},
+    {0x507, 2, {0xd4,0x86,}},
+    {0x509, 2, {0xd4,0x88,}},
+    {0x50b, 2, {0xd4,0x8a,}},
+    {0x50d, 2, {0xd4,0x8c,}},
+    {0x50f, 2, {0xd4,0x8e,}},
+    {0x511, 2, {0xd4,0x90,}},
+    {0x513, 2, {0xd4,0x92,}},
+    {0x515, 2, {0xd4,0x94,}},
+    {0x517, 2, {0xd4,0x96,}},
+    {0x519, 2, {0xd4,0x98,}},
+    {0x51b, 2, {0xd4,0x9a,}},
+    {0x51d, 2, {0xd4,0x9c,}},
+    {0x51f, 2, {0xd4,0x9e,}},
+    {0x521, 2, {0xd4,0xa0,}},
+    {0x523, 2, {0xd4,0xa2,}},
+    {0x525, 2, {0xd4,0xa4,}},
+    {0x527, 2, {0xd4,0xa6,}},
+    {0x529, 2, {0xd4,0xa8,}},
+    {0x52b, 2, {0xd4,0xaa,}},
+    {0x52d, 2, {0xd4,0xac,}},
+    {0x52f, 2, {0xd4,0xae,}},
+    {0x561, 2, {0xd4,0xb1,}},
+    {0x562, 2, {0xd4,0xb2,}},
+    {0x563, 2, {0xd4,0xb3,}},
+    {0x564, 2, {0xd4,0xb4,}},
+    {0x565, 2, {0xd4,0xb5,}},
+    {0x566, 2, {0xd4,0xb6,}},
+    {0x567, 2, {0xd4,0xb7,}},
+    {0x568, 2, {0xd4,0xb8,}},
+    {0x569, 2, {0xd4,0xb9,}},
+    {0x56a, 2, {0xd4,0xba,}},
+    {0x56b, 2, {0xd4,0xbb,}},
+    {0x56c, 2, {0xd4,0xbc,}},
+    {0x56d, 2, {0xd4,0xbd,}},
+    {0x56e, 2, {0xd4,0xbe,}},
+    {0x56f, 2, {0xd4,0xbf,}},
+    {0x570, 2, {0xd5,0x80,}},
+    {0x571, 2, {0xd5,0x81,}},
+    {0x572, 2, {0xd5,0x82,}},
+    {0x573, 2, {0xd5,0x83,}},
+    {0x574, 2, {0xd5,0x84,}},
+    {0x575, 2, {0xd5,0x85,}},
+    {0x576, 2, {0xd5,0x86,}},
+    {0x577, 2, {0xd5,0x87,}},
+    {0x578, 2, {0xd5,0x88,}},
+    {0x579, 2, {0xd5,0x89,}},
+    {0x57a, 2, {0xd5,0x8a,}},
+    {0x57b, 2, {0xd5,0x8b,}},
+    {0x57c, 2, {0xd5,0x8c,}},
+    {0x57d, 2, {0xd5,0x8d,}},
+    {0x57e, 2, {0xd5,0x8e,}},
+    {0x57f, 2, {0xd5,0x8f,}},
+    {0x580, 2, {0xd5,0x90,}},
+    {0x581, 2, {0xd5,0x91,}},
+    {0x582, 2, {0xd5,0x92,}},
+    {0x583, 2, {0xd5,0x93,}},
+    {0x584, 2, {0xd5,0x94,}},
+    {0x585, 2, {0xd5,0x95,}},
+    {0x586, 2, {0xd5,0x96,}},
+    {0x587, 4, {0xd4,0xb5,0xd5,0x92,}},
+    {0x10d0, 3, {0xe1,0xb2,0x90,}},
+    {0x10d1, 3, {0xe1,0xb2,0x91,}},
+    {0x10d2, 3, {0xe1,0xb2,0x92,}},
+    {0x10d3, 3, {0xe1,0xb2,0x93,}},
+    {0x10d4, 3, {0xe1,0xb2,0x94,}},
+    {0x10d5, 3, {0xe1,0xb2,0x95,}},
+    {0x10d6, 3, {0xe1,0xb2,0x96,}},
+    {0x10d7, 3, {0xe1,0xb2,0x97,}},
+    {0x10d8, 3, {0xe1,0xb2,0x98,}},
+    {0x10d9, 3, {0xe1,0xb2,0x99,}},
+    {0x10da, 3, {0xe1,0xb2,0x9a,}},
+    {0x10db, 3, {0xe1,0xb2,0x9b,}},
+    {0x10dc, 3, {0xe1,0xb2,0x9c,}},
+    {0x10dd, 3, {0xe1,0xb2,0x9d,}},
+    {0x10de, 3, {0xe1,0xb2,0x9e,}},
+    {0x10df, 3, {0xe1,0xb2,0x9f,}},
+    {0x10e0, 3, {0xe1,0xb2,0xa0,}},
+    {0x10e1, 3, {0xe1,0xb2,0xa1,}},
+    {0x10e2, 3, {0xe1,0xb2,0xa2,}},
+    {0x10e3, 3, {0xe1,0xb2,0xa3,}},
+    {0x10e4, 3, {0xe1,0xb2,0xa4,}},
+    {0x10e5, 3, {0xe1,0xb2,0xa5,}},
+    {0x10e6, 3, {0xe1,0xb2,0xa6,}},
+    {0x10e7, 3, {0xe1,0xb2,0xa7,}},
+    {0x10e8, 3, {0xe1,0xb2,0xa8,}},
+    {0x10e9, 3, {0xe1,0xb2,0xa9,}},
+    {0x10ea, 3, {0xe1,0xb2,0xaa,}},
+    {0x10eb, 3, {0xe1,0xb2,0xab,}},
+    {0x10ec, 3, {0xe1,0xb2,0xac,}},
+    {0x10ed, 3, {0xe1,0xb2,0xad,}},
+    {0x10ee, 3, {0xe1,0xb2,0xae,}},
+    {0x10ef, 3, {0xe1,0xb2,0xaf,}},
+    {0x10f0, 3, {0xe1,0xb2,0xb0,}},
+    {0x10f1, 3, {0xe1,0xb2,0xb1,}},
+    {0x10f2, 3, {0xe1,0xb2,0xb2,}},
+    {0x10f3, 3, {0xe1,0xb2,0xb3,}},
+    {0x10f4, 3, {0xe1,0xb2,0xb4,}},
+    {0x10f5, 3, {0xe1,0xb2,0xb5,}},
+    {0x10f6, 3, {0xe1,0xb2,0xb6,}},
+    {0x10f7, 3, {0xe1,0xb2,0xb7,}},
+    {0x10f8, 3, {0xe1,0xb2,0xb8,}},
+    {0x10f9, 3, {0xe1,0xb2,0xb9,}},
+    {0x10fa, 3, {0xe1,0xb2,0xba,}},
+    {0x10fd, 3, {0xe1,0xb2,0xbd,}},
+    {0x10fe, 3, {0xe1,0xb2,0xbe,}},
+    {0x10ff, 3, {0xe1,0xb2,0xbf,}},
+    {0x13f8, 3, {0xe1,0x8f,0xb0,}},
+    {0x13f9, 3, {0xe1,0x8f,0xb1,}},
+    {0x13fa, 3, {0xe1,0x8f,0xb2,}},
+    {0x13fb, 3, {0xe1,0x8f,0xb3,}},
+    {0x13fc, 3, {0xe1,0x8f,0xb4,}},
+    {0x13fd, 3, {0xe1,0x8f,0xb5,}},
+    {0x1c80, 2, {0xd0,0x92,}},
+    {0x1c81, 2, {0xd0,0x94,}},
+    {0x1c82, 2, {0xd0,0x9e,}},
+    {0x1c83, 2, {0xd0,0xa1,}},
+    {0x1c84, 2, {0xd0,0xa2,}},
+    {0x1c85, 2, {0xd0,0xa2,}},
+    {0x1c86, 2, {0xd0,0xaa,}},
+    {0x1c87, 2, {0xd1,0xa2,}},
+    {0x1c88, 3, {0xea,0x99,0x8a,}},
+    {0x1d79, 3, {0xea,0x9d,0xbd,}},
+    {0x1d7d, 3, {0xe2,0xb1,0xa3,}},
+    {0x1d8e, 3, {0xea,0x9f,0x86,}},
+    {0x1e01, 3, {0xe1,0xb8,0x80,}},
+    {0x1e03, 3, {0xe1,0xb8,0x82,}},
+    {0x1e05, 3, {0xe1,0xb8,0x84,}},
+    {0x1e07, 3, {0xe1,0xb8,0x86,}},
+    {0x1e09, 3, {0xe1,0xb8,0x88,}},
+    {0x1e0b, 3, {0xe1,0xb8,0x8a,}},
+    {0x1e0d, 3, {0xe1,0xb8,0x8c,}},
+    {0x1e0f, 3, {0xe1,0xb8,0x8e,}},
+    {0x1e11, 3, {0xe1,0xb8,0x90,}},
+    {0x1e13, 3, {0xe1,0xb8,0x92,}},
+    {0x1e15, 3, {0xe1,0xb8,0x94,}},
+    {0x1e17, 3, {0xe1,0xb8,0x96,}},
+    {0x1e19, 3, {0xe1,0xb8,0x98,}},
+    {0x1e1b, 3, {0xe1,0xb8,0x9a,}},
+    {0x1e1d, 3, {0xe1,0xb8,0x9c,}},
+    {0x1e1f, 3, {0xe1,0xb8,0x9e,}},
+    {0x1e21, 3, {0xe1,0xb8,0xa0,}},
+    {0x1e23, 3, {0xe1,0xb8,0xa2,}},
+    {0x1e25, 3, {0xe1,0xb8,0xa4,}},
+    {0x1e27, 3, {0xe1,0xb8,0xa6,}},
+    {0x1e29, 3, {0xe1,0xb8,0xa8,}},
+    {0x1e2b, 3, {0xe1,0xb8,0xaa,}},
+    {0x1e2d, 3, {0xe1,0xb8,0xac,}},
+    {0x1e2f, 3, {0xe1,0xb8,0xae,}},
+    {0x1e31, 3, {0xe1,0xb8,0xb0,}},
+    {0x1e33, 3, {0xe1,0xb8,0xb2,}},
+    {0x1e35, 3, {0xe1,0xb8,0xb4,}},
+    {0x1e37, 3, {0xe1,0xb8,0xb6,}},
+    {0x1e39, 3, {0xe1,0xb8,0xb8,}},
+    {0x1e3b, 3, {0xe1,0xb8,0xba,}},
+    {0x1e3d, 3, {0xe1,0xb8,0xbc,}},
+    {0x1e3f, 3, {0xe1,0xb8,0xbe,}},
+    {0x1e41, 3, {0xe1,0xb9,0x80,}},
+    {0x1e43, 3, {0xe1,0xb9,0x82,}},
+    {0x1e45, 3, {0xe1,0xb9,0x84,}},
+    {0x1e47, 3, {0xe1,0xb9,0x86,}},
+    {0x1e49, 3, {0xe1,0xb9,0x88,}},
+    {0x1e4b, 3, {0xe1,0xb9,0x8a,}},
+    {0x1e4d, 3, {0xe1,0xb9,0x8c,}},
+    {0x1e4f, 3, {0xe1,0xb9,0x8e,}},
+    {0x1e51, 3, {0xe1,0xb9,0x90,}},
+    {0x1e53, 3, {0xe1,0xb9,0x92,}},
+    {0x1e55, 3, {0xe1,0xb9,0x94,}},
+    {0x1e57, 3, {0xe1,0xb9,0x96,}},
+    {0x1e59, 3, {0xe1,0xb9,0x98,}},
+    {0x1e5b, 3, {0xe1,0xb9,0x9a,}},
+    {0x1e5d, 3, {0xe1,0xb9,0x9c,}},
+    {0x1e5f, 3, {0xe1,0xb9,0x9e,}},
+    {0x1e61, 3, {0xe1,0xb9,0xa0,}},
+    {0x1e63, 3, {0xe1,0xb9,0xa2,}},
+    {0x1e65, 3, {0xe1,0xb9,0xa4,}},
+    {0x1e67, 3, {0xe1,0xb9,0xa6,}},
+    {0x1e69, 3, {0xe1,0xb9,0xa8,}},
+    {0x1e6b, 3, {0xe1,0xb9,0xaa,}},
+    {0x1e6d, 3, {0xe1,0xb9,0xac,}},
+    {0x1e6f, 3, {0xe1,0xb9,0xae,}},
+    {0x1e71, 3, {0xe1,0xb9,0xb0,}},
+    {0x1e73, 3, {0xe1,0xb9,0xb2,}},
+    {0x1e75, 3, {0xe1,0xb9,0xb4,}},
+    {0x1e77, 3, {0xe1,0xb9,0xb6,}},
+    {0x1e79, 3, {0xe1,0xb9,0xb8,}},
+    {0x1e7b, 3, {0xe1,0xb9,0xba,}},
+    {0x1e7d, 3, {0xe1,0xb9,0xbc,}},
+    {0x1e7f, 3, {0xe1,0xb9,0xbe,}},
+    {0x1e81, 3, {0xe1,0xba,0x80,}},
+    {0x1e83, 3, {0xe1,0xba,0x82,}},
+    {0x1e85, 3, {0xe1,0xba,0x84,}},
+    {0x1e87, 3, {0xe1,0xba,0x86,}},
+    {0x1e89, 3, {0xe1,0xba,0x88,}},
+    {0x1e8b, 3, {0xe1,0xba,0x8a,}},
+    {0x1e8d, 3, {0xe1,0xba,0x8c,}},
+    {0x1e8f, 3, {0xe1,0xba,0x8e,}},
+    {0x1e91, 3, {0xe1,0xba,0x90,}},
+    {0x1e93, 3, {0xe1,0xba,0x92,}},
+    {0x1e95, 3, {0xe1,0xba,0x94,}},
+    {0x1e96, 3, {0x48,0xcc,0xb1,}},
+    {0x1e97, 3, {0x54,0xcc,0x88,}},
+    {0x1e98, 3, {0x57,0xcc,0x8a,}},
+    {0x1e99, 3, {0x59,0xcc,0x8a,}},
+    {0x1e9a, 3, {0x41,0xca,0xbe,}},
+    {0x1e9b, 3, {0xe1,0xb9,0xa0,}},
+    {0x1ea1, 3, {0xe1,0xba,0xa0,}},
+    {0x1ea3, 3, {0xe1,0xba,0xa2,}},
+    {0x1ea5, 3, {0xe1,0xba,0xa4,}},
+    {0x1ea7, 3, {0xe1,0xba,0xa6,}},
+    {0x1ea9, 3, {0xe1,0xba,0xa8,}},
+    {0x1eab, 3, {0xe1,0xba,0xaa,}},
+    {0x1ead, 3, {0xe1,0xba,0xac,}},
+    {0x1eaf, 3, {0xe1,0xba,0xae,}},
+    {0x1eb1, 3, {0xe1,0xba,0xb0,}},
+    {0x1eb3, 3, {0xe1,0xba,0xb2,}},
+    {0x1eb5, 3, {0xe1,0xba,0xb4,}},
+    {0x1eb7, 3, {0xe1,0xba,0xb6,}},
+    {0x1eb9, 3, {0xe1,0xba,0xb8,}},
+    {0x1ebb, 3, {0xe1,0xba,0xba,}},
+    {0x1ebd, 3, {0xe1,0xba,0xbc,}},
+    {0x1ebf, 3, {0xe1,0xba,0xbe,}},
+    {0x1ec1, 3, {0xe1,0xbb,0x80,}},
+    {0x1ec3, 3, {0xe1,0xbb,0x82,}},
+    {0x1ec5, 3, {0xe1,0xbb,0x84,}},
+    {0x1ec7, 3, {0xe1,0xbb,0x86,}},
+    {0x1ec9, 3, {0xe1,0xbb,0x88,}},
+    {0x1ecb, 3, {0xe1,0xbb,0x8a,}},
+    {0x1ecd, 3, {0xe1,0xbb,0x8c,}},
+    {0x1ecf, 3, {0xe1,0xbb,0x8e,}},
+    {0x1ed1, 3, {0xe1,0xbb,0x90,}},
+    {0x1ed3, 3, {0xe1,0xbb,0x92,}},
+    {0x1ed5, 3, {0xe1,0xbb,0x94,}},
+    {0x1ed7, 3, {0xe1,0xbb,0x96,}},
+    {0x1ed9, 3, {0xe1,0xbb,0x98,}},
+    {0x1edb, 3, {0xe1,0xbb,0x9a,}},
+    {0x1edd, 3, {0xe1,0xbb,0x9c,}},
+    {0x1edf, 3, {0xe1,0xbb,0x9e,}},
+    {0x1ee1, 3, {0xe1,0xbb,0xa0,}},
+    {0x1ee3, 3, {0xe1,0xbb,0xa2,}},
+    {0x1ee5, 3, {0xe1,0xbb,0xa4,}},
+    {0x1ee7, 3, {0xe1,0xbb,0xa6,}},
+    {0x1ee9, 3, {0xe1,0xbb,0xa8,}},
+    {0x1eeb, 3, {0xe1,0xbb,0xaa,}},
+    {0x1eed, 3, {0xe1,0xbb,0xac,}},
+    {0x1eef, 3, {0xe1,0xbb,0xae,}},
+    {0x1ef1, 3, {0xe1,0xbb,0xb0,}},
+    {0x1ef3, 3, {0xe1,0xbb,0xb2,}},
+    {0x1ef5, 3, {0xe1,0xbb,0xb4,}},
+    {0x1ef7, 3, {0xe1,0xbb,0xb6,}},
+    {0x1ef9, 3, {0xe1,0xbb,0xb8,}},
+    {0x1efb, 3, {0xe1,0xbb,0xba,}},
+    {0x1efd, 3, {0xe1,0xbb,0xbc,}},
+    {0x1eff, 3, {0xe1,0xbb,0xbe,}},
+    {0x1f00, 3, {0xe1,0xbc,0x88,}},
+    {0x1f01, 3, {0xe1,0xbc,0x89,}},
+    {0x1f02, 3, {0xe1,0xbc,0x8a,}},
+    {0x1f03, 3, {0xe1,0xbc,0x8b,}},
+    {0x1f04, 3, {0xe1,0xbc,0x8c,}},
+    {0x1f05, 3, {0xe1,0xbc,0x8d,}},
+    {0x1f06, 3, {0xe1,0xbc,0x8e,}},
+    {0x1f07, 3, {0xe1,0xbc,0x8f,}},
+    {0x1f10, 3, {0xe1,0xbc,0x98,}},
+    {0x1f11, 3, {0xe1,0xbc,0x99,}},
+    {0x1f12, 3, {0xe1,0xbc,0x9a,}},
+    {0x1f13, 3, {0xe1,0xbc,0x9b,}},
+    {0x1f14, 3, {0xe1,0xbc,0x9c,}},
+    {0x1f15, 3, {0xe1,0xbc,0x9d,}},
+    {0x1f20, 3, {0xe1,0xbc,0xa8,}},
+    {0x1f21, 3, {0xe1,0xbc,0xa9,}},
+    {0x1f22, 3, {0xe1,0xbc,0xaa,}},
+    {0x1f23, 3, {0xe1,0xbc,0xab,}},
+    {0x1f24, 3, {0xe1,0xbc,0xac,}},
+    {0x1f25, 3, {0xe1,0xbc,0xad,}},
+    {0x1f26, 3, {0xe1,0xbc,0xae,}},
+    {0x1f27, 3, {0xe1,0xbc,0xaf,}},
+    {0x1f30, 3, {0xe1,0xbc,0xb8,}},
+    {0x1f31, 3, {0xe1,0xbc,0xb9,}},
+    {0x1f32, 3, {0xe1,0xbc,0xba,}},
+    {0x1f33, 3, {0xe1,0xbc,0xbb,}},
+    {0x1f34, 3, {0xe1,0xbc,0xbc,}},
+    {0x1f35, 3, {0xe1,0xbc,0xbd,}},
+    {0x1f36, 3, {0xe1,0xbc,0xbe,}},
+    {0x1f37, 3, {0xe1,0xbc,0xbf,}},
+    {0x1f40, 3, {0xe1,0xbd,0x88,}},
+    {0x1f41, 3, {0xe1,0xbd,0x89,}},
+    {0x1f42, 3, {0xe1,0xbd,0x8a,}},
+    {0x1f43, 3, {0xe1,0xbd,0x8b,}},
+    {0x1f44, 3, {0xe1,0xbd,0x8c,}},
+    {0x1f45, 3, {0xe1,0xbd,0x8d,}},
+    {0x1f50, 4, {0xce,0xa5,0xcc,0x93,}},
+    {0x1f51, 3, {0xe1,0xbd,0x99,}},
+    {0x1f52, 6, {0xce,0xa5,0xcc,0x93,0xcc,0x80,}},
+    {0x1f53, 3, {0xe1,0xbd,0x9b,}},
+    {0x1f54, 6, {0xce,0xa5,0xcc,0x93,0xcc,0x81,}},
+    {0x1f55, 3, {0xe1,0xbd,0x9d,}},
+    {0x1f56, 6, {0xce,0xa5,0xcc,0x93,0xcd,0x82,}},
+    {0x1f57, 3, {0xe1,0xbd,0x9f,}},
+    {0x1f60, 3, {0xe1,0xbd,0xa8,}},
+    {0x1f61, 3, {0xe1,0xbd,0xa9,}},
+    {0x1f62, 3, {0xe1,0xbd,0xaa,}},
+    {0x1f63, 3, {0xe1,0xbd,0xab,}},
+    {0x1f64, 3, {0xe1,0xbd,0xac,}},
+    {0x1f65, 3, {0xe1,0xbd,0xad,}},
+    {0x1f66, 3, {0xe1,0xbd,0xae,}},
+    {0x1f67, 3, {0xe1,0xbd,0xaf,}},
+    {0x1f70, 3, {0xe1,0xbe,0xba,}},
+    {0x1f71, 3, {0xe1,0xbe,0xbb,}},
+    {0x1f72, 3, {0xe1,0xbf,0x88,}},
+    {0x1f73, 3, {0xe1,0xbf,0x89,}},
+    {0x1f74, 3, {0xe1,0xbf,0x8a,}},
+    {0x1f75, 3, {0xe1,0xbf,0x8b,}},
+    {0x1f76, 3, {0xe1,0xbf,0x9a,}},
+    {0x1f77, 3, {0xe1,0xbf,0x9b,}},
+    {0x1f78, 3, {0xe1,0xbf,0xb8,}},
+    {0x1f79, 3, {0xe1,0xbf,0xb9,}},
+    {0x1f7a, 3, {0xe1,0xbf,0xaa,}},
+    {0x1f7b, 3, {0xe1,0xbf,0xab,}},
+    {0x1f7c, 3, {0xe1,0xbf,0xba,}},
+    {0x1f7d, 3, {0xe1,0xbf,0xbb,}},
+    {0x1f80, 5, {0xe1,0xbc,0x88,0xce,0x99,}},
+    {0x1f81, 5, {0xe1,0xbc,0x89,0xce,0x99,}},
+    {0x1f82, 5, {0xe1,0xbc,0x8a,0xce,0x99,}},
+    {0x1f83, 5, {0xe1,0xbc,0x8b,0xce,0x99,}},
+    {0x1f84, 5, {0xe1,0xbc,0x8c,0xce,0x99,}},
+    {0x1f85, 5, {0xe1,0xbc,0x8d,0xce,0x99,}},
+    {0x1f86, 5, {0xe1,0xbc,0x8e,0xce,0x99,}},
+    {0x1f87, 5, {0xe1,0xbc,0x8f,0xce,0x99,}},
+    {0x1f88, 5, {0xe1,0xbc,0x88,0xce,0x99,}},
+    {0x1f89, 5, {0xe1,0xbc,0x89,0xce,0x99,}},
+    {0x1f8a, 5, {0xe1,0xbc,0x8a,0xce,0x99,}},
+    {0x1f8b, 5, {0xe1,0xbc,0x8b,0xce,0x99,}},
+    {0x1f8c, 5, {0xe1,0xbc,0x8c,0xce,0x99,}},
+    {0x1f8d, 5, {0xe1,0xbc,0x8d,0xce,0x99,}},
+    {0x1f8e, 5, {0xe1,0xbc,0x8e,0xce,0x99,}},
+    {0x1f8f, 5, {0xe1,0xbc,0x8f,0xce,0x99,}},
+    {0x1f90, 5, {0xe1,0xbc,0xa8,0xce,0x99,}},
+    {0x1f91, 5, {0xe1,0xbc,0xa9,0xce,0x99,}},
+    {0x1f92, 5, {0xe1,0xbc,0xaa,0xce,0x99,}},
+    {0x1f93, 5, {0xe1,0xbc,0xab,0xce,0x99,}},
+    {0x1f94, 5, {0xe1,0xbc,0xac,0xce,0x99,}},
+    {0x1f95, 5, {0xe1,0xbc,0xad,0xce,0x99,}},
+    {0x1f96, 5, {0xe1,0xbc,0xae,0xce,0x99,}},
+    {0x1f97, 5, {0xe1,0xbc,0xaf,0xce,0x99,}},
+    {0x1f98, 5, {0xe1,0xbc,0xa8,0xce,0x99,}},
+    {0x1f99, 5, {0xe1,0xbc,0xa9,0xce,0x99,}},
+    {0x1f9a, 5, {0xe1,0xbc,0xaa,0xce,0x99,}},
+    {0x1f9b, 5, {0xe1,0xbc,0xab,0xce,0x99,}},
+    {0x1f9c, 5, {0xe1,0xbc,0xac,0xce,0x99,}},
+    {0x1f9d, 5, {0xe1,0xbc,0xad,0xce,0x99,}},
+    {0x1f9e, 5, {0xe1,0xbc,0xae,0xce,0x99,}},
+    {0x1f9f, 5, {0xe1,0xbc,0xaf,0xce,0x99,}},
+    {0x1fa0, 5, {0xe1,0xbd,0xa8,0xce,0x99,}},
+    {0x1fa1, 5, {0xe1,0xbd,0xa9,0xce,0x99,}},
+    {0x1fa2, 5, {0xe1,0xbd,0xaa,0xce,0x99,}},
+    {0x1fa3, 5, {0xe1,0xbd,0xab,0xce,0x99,}},
+    {0x1fa4, 5, {0xe1,0xbd,0xac,0xce,0x99,}},
+    {0x1fa5, 5, {0xe1,0xbd,0xad,0xce,0x99,}},
+    {0x1fa6, 5, {0xe1,0xbd,0xae,0xce,0x99,}},
+    {0x1fa7, 5, {0xe1,0xbd,0xaf,0xce,0x99,}},
+    {0x1fa8, 5, {0xe1,0xbd,0xa8,0xce,0x99,}},
+    {0x1fa9, 5, {0xe1,0xbd,0xa9,0xce,0x99,}},
+    {0x1faa, 5, {0xe1,0xbd,0xaa,0xce,0x99,}},
+    {0x1fab, 5, {0xe1,0xbd,0xab,0xce,0x99,}},
+    {0x1fac, 5, {0xe1,0xbd,0xac,0xce,0x99,}},
+    {0x1fad, 5, {0xe1,0xbd,0xad,0xce,0x99,}},
+    {0x1fae, 5, {0xe1,0xbd,0xae,0xce,0x99,}},
+    {0x1faf, 5, {0xe1,0xbd,0xaf,0xce,0x99,}},
+    {0x1fb0, 3, {0xe1,0xbe,0xb8,}},
+    {0x1fb1, 3, {0xe1,0xbe,0xb9,}},
+    {0x1fb2, 5, {0xe1,0xbe,0xba,0xce,0x99,}},
+    {0x1fb3, 4, {0xce,0x91,0xce,0x99,}},
+    {0x1fb4, 4, {0xce,0x86,0xce,0x99,}},
+    {0x1fb6, 4, {0xce,0x91,0xcd,0x82,}},
+    {0x1fb7, 6, {0xce,0x91,0xcd,0x82,0xce,0x99,}},
+    {0x1fbc, 4, {0xce,0x91,0xce,0x99,}},
+    {0x1fbe, 2, {0xce,0x99,}},
+    {0x1fc2, 5, {0xe1,0xbf,0x8a,0xce,0x99,}},
+    {0x1fc3, 4, {0xce,0x97,0xce,0x99,}},
+    {0x1fc4, 4, {0xce,0x89,0xce,0x99,}},
+    {0x1fc6, 4, {0xce,0x97,0xcd,0x82,}},
+    {0x1fc7, 6, {0xce,0x97,0xcd,0x82,0xce,0x99,}},
+    {0x1fcc, 4, {0xce,0x97,0xce,0x99,}},
+    {0x1fd0, 3, {0xe1,0xbf,0x98,}},
+    {0x1fd1, 3, {0xe1,0xbf,0x99,}},
+    {0x1fd2, 6, {0xce,0x99,0xcc,0x88,0xcc,0x80,}},
+    {0x1fd3, 6, {0xce,0x99,0xcc,0x88,0xcc,0x81,}},
+    {0x1fd6, 4, {0xce,0x99,0xcd,0x82,}},
+    {0x1fd7, 6, {0xce,0x99,0xcc,0x88,0xcd,0x82,}},
+    {0x1fe0, 3, {0xe1,0xbf,0xa8,}},
+    {0x1fe1, 3, {0xe1,0xbf,0xa9,}},
+    {0x1fe2, 6, {0xce,0xa5,0xcc,0x88,0xcc,0x80,}},
+    {0x1fe3, 6, {0xce,0xa5,0xcc,0x88,0xcc,0x81,}},
+    {0x1fe4, 4, {0xce,0xa1,0xcc,0x93,}},
+    {0x1fe5, 3, {0xe1,0xbf,0xac,}},
+    {0x1fe6, 4, {0xce,0xa5,0xcd,0x82,}},
+    {0x1fe7, 6, {0xce,0xa5,0xcc,0x88,0xcd,0x82,}},
+    {0x1ff2, 5, {0xe1,0xbf,0xba,0xce,0x99,}},
+    {0x1ff3, 4, {0xce,0xa9,0xce,0x99,}},
+    {0x1ff4, 4, {0xce,0x8f,0xce,0x99,}},
+    {0x1ff6, 4, {0xce,0xa9,0xcd,0x82,}},
+    {0x1ff7, 6, {0xce,0xa9,0xcd,0x82,0xce,0x99,}},
+    {0x1ffc, 4, {0xce,0xa9,0xce,0x99,}},
+    {0x214e, 3, {0xe2,0x84,0xb2,}},
+    {0x2170, 3, {0xe2,0x85,0xa0,}},
+    {0x2171, 3, {0xe2,0x85,0xa1,}},
+    {0x2172, 3, {0xe2,0x85,0xa2,}},
+    {0x2173, 3, {0xe2,0x85,0xa3,}},
+    {0x2174, 3, {0xe2,0x85,0xa4,}},
+    {0x2175, 3, {0xe2,0x85,0xa5,}},
+    {0x2176, 3, {0xe2,0x85,0xa6,}},
+    {0x2177, 3, {0xe2,0x85,0xa7,}},
+    {0x2178, 3, {0xe2,0x85,0xa8,}},
+    {0x2179, 3, {0xe2,0x85,0xa9,}},
+    {0x217a, 3, {0xe2,0x85,0xaa,}},
+    {0x217b, 3, {0xe2,0x85,0xab,}},
+    {0x217c, 3, {0xe2,0x85,0xac,}},
+    {0x217d, 3, {0xe2,0x85,0xad,}},
+    {0x217e, 3, {0xe2,0x85,0xae,}},
+    {0x217f, 3, {0xe2,0x85,0xaf,}},
+    {0x2184, 3, {0xe2,0x86,0x83,}},
+    {0x24d0, 3, {0xe2,0x92,0xb6,}},
+    {0x24d1, 3, {0xe2,0x92,0xb7,}},
+    {0x24d2, 3, {0xe2,0x92,0xb8,}},
+    {0x24d3, 3, {0xe2,0x92,0xb9,}},
+    {0x24d4, 3, {0xe2,0x92,0xba,}},
+    {0x24d5, 3, {0xe2,0x92,0xbb,}},
+    {0x24d6, 3, {0xe2,0x92,0xbc,}},
+    {0x24d7, 3, {0xe2,0x92,0xbd,}},
+    {0x24d8, 3, {0xe2,0x92,0xbe,}},
+    {0x24d9, 3, {0xe2,0x92,0xbf,}},
+    {0x24da, 3, {0xe2,0x93,0x80,}},
+    {0x24db, 3, {0xe2,0x93,0x81,}},
+    {0x24dc, 3, {0xe2,0x93,0x82,}},
+    {0x24dd, 3, {0xe2,0x93,0x83,}},
+    {0x24de, 3, {0xe2,0x93,0x84,}},
+    {0x24df, 3, {0xe2,0x93,0x85,}},
+    {0x24e0, 3, {0xe2,0x93,0x86,}},
+    {0x24e1, 3, {0xe2,0x93,0x87,}},
+    {0x24e2, 3, {0xe2,0x93,0x88,}},
+    {0x24e3, 3, {0xe2,0x93,0x89,}},
+    {0x24e4, 3, {0xe2,0x93,0x8a,}},
+    {0x24e5, 3, {0xe2,0x93,0x8b,}},
+    {0x24e6, 3, {0xe2,0x93,0x8c,}},
+    {0x24e7, 3, {0xe2,0x93,0x8d,}},
+    {0x24e8, 3, {0xe2,0x93,0x8e,}},
+    {0x24e9, 3, {0xe2,0x93,0x8f,}},
+    {0x2c30, 3, {0xe2,0xb0,0x80,}},
+    {0x2c31, 3, {0xe2,0xb0,0x81,}},
+    {0x2c32, 3, {0xe2,0xb0,0x82,}},
+    {0x2c33, 3, {0xe2,0xb0,0x83,}},
+    {0x2c34, 3, {0xe2,0xb0,0x84,}},
+    {0x2c35, 3, {0xe2,0xb0,0x85,}},
+    {0x2c36, 3, {0xe2,0xb0,0x86,}},
+    {0x2c37, 3, {0xe2,0xb0,0x87,}},
+    {0x2c38, 3, {0xe2,0xb0,0x88,}},
+    {0x2c39, 3, {0xe2,0xb0,0x89,}},
+    {0x2c3a, 3, {0xe2,0xb0,0x8a,}},
+    {0x2c3b, 3, {0xe2,0xb0,0x8b,}},
+    {0x2c3c, 3, {0xe2,0xb0,0x8c,}},
+    {0x2c3d, 3, {0xe2,0xb0,0x8d,}},
+    {0x2c3e, 3, {0xe2,0xb0,0x8e,}},
+    {0x2c3f, 3, {0xe2,0xb0,0x8f,}},
+    {0x2c40, 3, {0xe2,0xb0,0x90,}},
+    {0x2c41, 3, {0xe2,0xb0,0x91,}},
+    {0x2c42, 3, {0xe2,0xb0,0x92,}},
+    {0x2c43, 3, {0xe2,0xb0,0x93,}},
+    {0x2c44, 3, {0xe2,0xb0,0x94,}},
+    {0x2c45, 3, {0xe2,0xb0,0x95,}},
+    {0x2c46, 3, {0xe2,0xb0,0x96,}},
+    {0x2c47, 3, {0xe2,0xb0,0x97,}},
+    {0x2c48, 3, {0xe2,0xb0,0x98,}},
+    {0x2c49, 3, {0xe2,0xb0,0x99,}},
+    {0x2c4a, 3, {0xe2,0xb0,0x9a,}},
+    {0x2c4b, 3, {0xe2,0xb0,0x9b,}},
+    {0x2c4c, 3, {0xe2,0xb0,0x9c,}},
+    {0x2c4d, 3, {0xe2,0xb0,0x9d,}},
+    {0x2c4e, 3, {0xe2,0xb0,0x9e,}},
+    {0x2c4f, 3, {0xe2,0xb0,0x9f,}},
+    {0x2c50, 3, {0xe2,0xb0,0xa0,}},
+    {0x2c51, 3, {0xe2,0xb0,0xa1,}},
+    {0x2c52, 3, {0xe2,0xb0,0xa2,}},
+    {0x2c53, 3, {0xe2,0xb0,0xa3,}},
+    {0x2c54, 3, {0xe2,0xb0,0xa4,}},
+    {0x2c55, 3, {0xe2,0xb0,0xa5,}},
+    {0x2c56, 3, {0xe2,0xb0,0xa6,}},
+    {0x2c57, 3, {0xe2,0xb0,0xa7,}},
+    {0x2c58, 3, {0xe2,0xb0,0xa8,}},
+    {0x2c59, 3, {0xe2,0xb0,0xa9,}},
+    {0x2c5a, 3, {0xe2,0xb0,0xaa,}},
+    {0x2c5b, 3, {0xe2,0xb0,0xab,}},
+    {0x2c5c, 3, {0xe2,0xb0,0xac,}},
+    {0x2c5d, 3, {0xe2,0xb0,0xad,}},
+    {0x2c5e, 3, {0xe2,0xb0,0xae,}},
+    {0x2c5f, 3, {0xe2,0xb0,0xaf,}},
+    {0x2c61, 3, {0xe2,0xb1,0xa0,}},
+    {0x2c65, 2, {0xc8,0xba,}},
+    {0x2c66, 2, {0xc8,0xbe,}},
+    {0x2c68, 3, {0xe2,0xb1,0xa7,}},
+    {0x2c6a, 3, {0xe2,0xb1,0xa9,}},
+    {0x2c6c, 3, {0xe2,0xb1,0xab,}},
+    {0x2c73, 3, {0xe2,0xb1,0xb2,}},
+    {0x2c76, 3, {0xe2,0xb1,0xb5,}},
+    {0x2c81, 3, {0xe2,0xb2,0x80,}},
+    {0x2c83, 3, {0xe2,0xb2,0x82,}},
+    {0x2c85, 3, {0xe2,0xb2,0x84,}},
+    {0x2c87, 3, {0xe2,0xb2,0x86,}},
+    {0x2c89, 3, {0xe2,0xb2,0x88,}},
+    {0x2c8b, 3, {0xe2,0xb2,0x8a,}},
+    {0x2c8d, 3, {0xe2,0xb2,0x8c,}},
+    {0x2c8f, 3, {0xe2,0xb2,0x8e,}},
+    {0x2c91, 3, {0xe2,0xb2,0x90,}},
+    {0x2c93, 3, {0xe2,0xb2,0x92,}},
+    {0x2c95, 3, {0xe2,0xb2,0x94,}},
+    {0x2c97, 3, {0xe2,0xb2,0x96,}},
+    {0x2c99, 3, {0xe2,0xb2,0x98,}},
+    {0x2c9b, 3, {0xe2,0xb2,0x9a,}},
+    {0x2c9d, 3, {0xe2,0xb2,0x9c,}},
+    {0x2c9f, 3, {0xe2,0xb2,0x9e,}},
+    {0x2ca1, 3, {0xe2,0xb2,0xa0,}},
+    {0x2ca3, 3, {0xe2,0xb2,0xa2,}},
+    {0x2ca5, 3, {0xe2,0xb2,0xa4,}},
+    {0x2ca7, 3, {0xe2,0xb2,0xa6,}},
+    {0x2ca9, 3, {0xe2,0xb2,0xa8,}},
+    {0x2cab, 3, {0xe2,0xb2,0xaa,}},
+    {0x2cad, 3, {0xe2,0xb2,0xac,}},
+    {0x2caf, 3, {0xe2,0xb2,0xae,}},
+    {0x2cb1, 3, {0xe2,0xb2,0xb0,}},
+    {0x2cb3, 3, {0xe2,0xb2,0xb2,}},
+    {0x2cb5, 3, {0xe2,0xb2,0xb4,}},
+    {0x2cb7, 3, {0xe2,0xb2,0xb6,}},
+    {0x2cb9, 3, {0xe2,0xb2,0xb8,}},
+    {0x2cbb, 3, {0xe2,0xb2,0xba,}},
+    {0x2cbd, 3, {0xe2,0xb2,0xbc,}},
+    {0x2cbf, 3, {0xe2,0xb2,0xbe,}},
+    {0x2cc1, 3, {0xe2,0xb3,0x80,}},
+    {0x2cc3, 3, {0xe2,0xb3,0x82,}},
+    {0x2cc5, 3, {0xe2,0xb3,0x84,}},
+    {0x2cc7, 3, {0xe2,0xb3,0x86,}},
+    {0x2cc9, 3, {0xe2,0xb3,0x88,}},
+    {0x2ccb, 3, {0xe2,0xb3,0x8a,}},
+    {0x2ccd, 3, {0xe2,0xb3,0x8c,}},
+    {0x2ccf, 3, {0xe2,0xb3,0x8e,}},
+    {0x2cd1, 3, {0xe2,0xb3,0x90,}},
+    {0x2cd3, 3, {0xe2,0xb3,0x92,}},
+    {0x2cd5, 3, {0xe2,0xb3,0x94,}},
+    {0x2cd7, 3, {0xe2,0xb3,0x96,}},
+    {0x2cd9, 3, {0xe2,0xb3,0x98,}},
+    {0x2cdb, 3, {0xe2,0xb3,0x9a,}},
+    {0x2cdd, 3, {0xe2,0xb3,0x9c,}},
+    {0x2cdf, 3, {0xe2,0xb3,0x9e,}},
+    {0x2ce1, 3, {0xe2,0xb3,0xa0,}},
+    {0x2ce3, 3, {0xe2,0xb3,0xa2,}},
+    {0x2cec, 3, {0xe2,0xb3,0xab,}},
+    {0x2cee, 3, {0xe2,0xb3,0xad,}},
+    {0x2cf3, 3, {0xe2,0xb3,0xb2,}},
+    {0x2d00, 3, {0xe1,0x82,0xa0,}},
+    {0x2d01, 3, {0xe1,0x82,0xa1,}},
+    {0x2d02, 3, {0xe1,0x82,0xa2,}},
+    {0x2d03, 3, {0xe1,0x82,0xa3,}},
+    {0x2d04, 3, {0xe1,0x82,0xa4,}},
+    {0x2d05, 3, {0xe1,0x82,0xa5,}},
+    {0x2d06, 3, {0xe1,0x82,0xa6,}},
+    {0x2d07, 3, {0xe1,0x82,0xa7,}},
+    {0x2d08, 3, {0xe1,0x82,0xa8,}},
+    {0x2d09, 3, {0xe1,0x82,0xa9,}},
+    {0x2d0a, 3, {0xe1,0x82,0xaa,}},
+    {0x2d0b, 3, {0xe1,0x82,0xab,}},
+    {0x2d0c, 3, {0xe1,0x82,0xac,}},
+    {0x2d0d, 3, {0xe1,0x82,0xad,}},
+    {0x2d0e, 3, {0xe1,0x82,0xae,}},
+    {0x2d0f, 3, {0xe1,0x82,0xaf,}},
+    {0x2d10, 3, {0xe1,0x82,0xb0,}},
+    {0x2d11, 3, {0xe1,0x82,0xb1,}},
+    {0x2d12, 3, {0xe1,0x82,0xb2,}},
+    {0x2d13, 3, {0xe1,0x82,0xb3,}},
+    {0x2d14, 3, {0xe1,0x82,0xb4,}},
+    {0x2d15, 3, {0xe1,0x82,0xb5,}},
+    {0x2d16, 3, {0xe1,0x82,0xb6,}},
+    {0x2d17, 3, {0xe1,0x82,0xb7,}},
+    {0x2d18, 3, {0xe1,0x82,0xb8,}},
+    {0x2d19, 3, {0xe1,0x82,0xb9,}},
+    {0x2d1a, 3, {0xe1,0x82,0xba,}},
+    {0x2d1b, 3, {0xe1,0x82,0xbb,}},
+    {0x2d1c, 3, {0xe1,0x82,0xbc,}},
+    {0x2d1d, 3, {0xe1,0x82,0xbd,}},
+    {0x2d1e, 3, {0xe1,0x82,0xbe,}},
+    {0x2d1f, 3, {0xe1,0x82,0xbf,}},
+    {0x2d20, 3, {0xe1,0x83,0x80,}},
+    {0x2d21, 3, {0xe1,0x83,0x81,}},
+    {0x2d22, 3, {0xe1,0x83,0x82,}},
+    {0x2d23, 3, {0xe1,0x83,0x83,}},
+    {0x2d24, 3, {0xe1,0x83,0x84,}},
+    {0x2d25, 3, {0xe1,0x83,0x85,}},
+    {0x2d27, 3, {0xe1,0x83,0x87,}},
+    {0x2d2d, 3, {0xe1,0x83,0x8d,}},
+    {0xa641, 3, {0xea,0x99,0x80,}},
+    {0xa643, 3, {0xea,0x99,0x82,}},
+    {0xa645, 3, {0xea,0x99,0x84,}},
+    {0xa647, 3, {0xea,0x99,0x86,}},
+    {0xa649, 3, {0xea,0x99,0x88,}},
+    {0xa64b, 3, {0xea,0x99,0x8a,}},
+    {0xa64d, 3, {0xea,0x99,0x8c,}},
+    {0xa64f, 3, {0xea,0x99,0x8e,}},
+    {0xa651, 3, {0xea,0x99,0x90,}},
+    {0xa653, 3, {0xea,0x99,0x92,}},
+    {0xa655, 3, {0xea,0x99,0x94,}},
+    {0xa657, 3, {0xea,0x99,0x96,}},
+    {0xa659, 3, {0xea,0x99,0x98,}},
+    {0xa65b, 3, {0xea,0x99,0x9a,}},
+    {0xa65d, 3, {0xea,0x99,0x9c,}},
+    {0xa65f, 3, {0xea,0x99,0x9e,}},
+    {0xa661, 3, {0xea,0x99,0xa0,}},
+    {0xa663, 3, {0xea,0x99,0xa2,}},
+    {0xa665, 3, {0xea,0x99,0xa4,}},
+    {0xa667, 3, {0xea,0x99,0xa6,}},
+    {0xa669, 3, {0xea,0x99,0xa8,}},
+    {0xa66b, 3, {0xea,0x99,0xaa,}},
+    {0xa66d, 3, {0xea,0x99,0xac,}},
+    {0xa681, 3, {0xea,0x9a,0x80,}},
+    {0xa683, 3, {0xea,0x9a,0x82,}},
+    {0xa685, 3, {0xea,0x9a,0x84,}},
+    {0xa687, 3, {0xea,0x9a,0x86,}},
+    {0xa689, 3, {0xea,0x9a,0x88,}},
+    {0xa68b, 3, {0xea,0x9a,0x8a,}},
+    {0xa68d, 3, {0xea,0x9a,0x8c,}},
+    {0xa68f, 3, {0xea,0x9a,0x8e,}},
+    {0xa691, 3, {0xea,0x9a,0x90,}},
+    {0xa693, 3, {0xea,0x9a,0x92,}},
+    {0xa695, 3, {0xea,0x9a,0x94,}},
+    {0xa697, 3, {0xea,0x9a,0x96,}},
+    {0xa699, 3, {0xea,0x9a,0x98,}},
+    {0xa69b, 3, {0xea,0x9a,0x9a,}},
+    {0xa723, 3, {0xea,0x9c,0xa2,}},
+    {0xa725, 3, {0xea,0x9c,0xa4,}},
+    {0xa727, 3, {0xea,0x9c,0xa6,}},
+    {0xa729, 3, {0xea,0x9c,0xa8,}},
+    {0xa72b, 3, {0xea,0x9c,0xaa,}},
+    {0xa72d, 3, {0xea,0x9c,0xac,}},
+    {0xa72f, 3, {0xea,0x9c,0xae,}},
+    {0xa733, 3, {0xea,0x9c,0xb2,}},
+    {0xa735, 3, {0xea,0x9c,0xb4,}},
+    {0xa737, 3, {0xea,0x9c,0xb6,}},
+    {0xa739, 3, {0xea,0x9c,0xb8,}},
+    {0xa73b, 3, {0xea,0x9c,0xba,}},
+    {0xa73d, 3, {0xea,0x9c,0xbc,}},
+    {0xa73f, 3, {0xea,0x9c,0xbe,}},
+    {0xa741, 3, {0xea,0x9d,0x80,}},
+    {0xa743, 3, {0xea,0x9d,0x82,}},
+    {0xa745, 3, {0xea,0x9d,0x84,}},
+    {0xa747, 3, {0xea,0x9d,0x86,}},
+    {0xa749, 3, {0xea,0x9d,0x88,}},
+    {0xa74b, 3, {0xea,0x9d,0x8a,}},
+    {0xa74d, 3, {0xea,0x9d,0x8c,}},
+    {0xa74f, 3, {0xea,0x9d,0x8e,}},
+    {0xa751, 3, {0xea,0x9d,0x90,}},
+    {0xa753, 3, {0xea,0x9d,0x92,}},
+    {0xa755, 3, {0xea,0x9d,0x94,}},
+    {0xa757, 3, {0xea,0x9d,0x96,}},
+    {0xa759, 3, {0xea,0x9d,0x98,}},
+    {0xa75b, 3, {0xea,0x9d,0x9a,}},
+    {0xa75d, 3, {0xea,0x9d,0x9c,}},
+    {0xa75f, 3, {0xea,0x9d,0x9e,}},
+    {0xa761, 3, {0xea,0x9d,0xa0,}},
+    {0xa763, 3, {0xea,0x9d,0xa2,}},
+    {0xa765, 3, {0xea,0x9d,0xa4,}},
+    {0xa767, 3, {0xea,0x9d,0xa6,}},
+    {0xa769, 3, {0xea,0x9d,0xa8,}},
+    {0xa76b, 3, {0xea,0x9d,0xaa,}},
+    {0xa76d, 3, {0xea,0x9d,0xac,}},
+    {0xa76f, 3, {0xea,0x9d,0xae,}},
+    {0xa77a, 3, {0xea,0x9d,0xb9,}},
+    {0xa77c, 3, {0xea,0x9d,0xbb,}},
+    {0xa77f, 3, {0xea,0x9d,0xbe,}},
+    {0xa781, 3, {0xea,0x9e,0x80,}},
+    {0xa783, 3, {0xea,0x9e,0x82,}},
+    {0xa785, 3, {0xea,0x9e,0x84,}},
+    {0xa787, 3, {0xea,0x9e,0x86,}},
+    {0xa78c, 3, {0xea,0x9e,0x8b,}},
+    {0xa791, 3, {0xea,0x9e,0x90,}},
+    {0xa793, 3, {0xea,0x9e,0x92,}},
+    {0xa794, 3, {0xea,0x9f,0x84,}},
+    {0xa797, 3, {0xea,0x9e,0x96,}},
+    {0xa799, 3, {0xea,0x9e,0x98,}},
+    {0xa79b, 3, {0xea,0x9e,0x9a,}},
+    {0xa79d, 3, {0xea,0x9e,0x9c,}},
+    {0xa79f, 3, {0xea,0x9e,0x9e,}},
+    {0xa7a1, 3, {0xea,0x9e,0xa0,}},
+    {0xa7a3, 3, {0xea,0x9e,0xa2,}},
+    {0xa7a5, 3, {0xea,0x9e,0xa4,}},
+    {0xa7a7, 3, {0xea,0x9e,0xa6,}},
+    {0xa7a9, 3, {0xea,0x9e,0xa8,}},
+    {0xa7b5, 3, {0xea,0x9e,0xb4,}},
+    {0xa7b7, 3, {0xea,0x9e,0xb6,}},
+    {0xa7b9, 3, {0xea,0x9e,0xb8,}},
+    {0xa7bb, 3, {0xea,0x9e,0xba,}},
+    {0xa7bd, 3, {0xea,0x9e,0xbc,}},
+    {0xa7bf, 3, {0xea,0x9e,0xbe,}},
+    {0xa7c1, 3, {0xea,0x9f,0x80,}},
+    {0xa7c3, 3, {0xea,0x9f,0x82,}},
+    {0xa7c8, 3, {0xea,0x9f,0x87,}},
+    {0xa7ca, 3, {0xea,0x9f,0x89,}},
+    {0xa7d1, 3, {0xea,0x9f,0x90,}},
+    {0xa7d7, 3, {0xea,0x9f,0x96,}},
+    {0xa7d9, 3, {0xea,0x9f,0x98,}},
+    {0xa7f6, 3, {0xea,0x9f,0xb5,}},
+    {0xab53, 3, {0xea,0x9e,0xb3,}},
+    {0xab70, 3, {0xe1,0x8e,0xa0,}},
+    {0xab71, 3, {0xe1,0x8e,0xa1,}},
+    {0xab72, 3, {0xe1,0x8e,0xa2,}},
+    {0xab73, 3, {0xe1,0x8e,0xa3,}},
+    {0xab74, 3, {0xe1,0x8e,0xa4,}},
+    {0xab75, 3, {0xe1,0x8e,0xa5,}},
+    {0xab76, 3, {0xe1,0x8e,0xa6,}},
+    {0xab77, 3, {0xe1,0x8e,0xa7,}},
+    {0xab78, 3, {0xe1,0x8e,0xa8,}},
+    {0xab79, 3, {0xe1,0x8e,0xa9,}},
+    {0xab7a, 3, {0xe1,0x8e,0xaa,}},
+    {0xab7b, 3, {0xe1,0x8e,0xab,}},
+    {0xab7c, 3, {0xe1,0x8e,0xac,}},
+    {0xab7d, 3, {0xe1,0x8e,0xad,}},
+    {0xab7e, 3, {0xe1,0x8e,0xae,}},
+    {0xab7f, 3, {0xe1,0x8e,0xaf,}},
+    {0xab80, 3, {0xe1,0x8e,0xb0,}},
+    {0xab81, 3, {0xe1,0x8e,0xb1,}},
+    {0xab82, 3, {0xe1,0x8e,0xb2,}},
+    {0xab83, 3, {0xe1,0x8e,0xb3,}},
+    {0xab84, 3, {0xe1,0x8e,0xb4,}},
+    {0xab85, 3, {0xe1,0x8e,0xb5,}},
+    {0xab86, 3, {0xe1,0x8e,0xb6,}},
+    {0xab87, 3, {0xe1,0x8e,0xb7,}},
+    {0xab88, 3, {0xe1,0x8e,0xb8,}},
+    {0xab89, 3, {0xe1,0x8e,0xb9,}},
+    {0xab8a, 3, {0xe1,0x8e,0xba,}},
+    {0xab8b, 3, {0xe1,0x8e,0xbb,}},
+    {0xab8c, 3, {0xe1,0x8e,0xbc,}},
+    {0xab8d, 3, {0xe1,0x8e,0xbd,}},
+    {0xab8e, 3, {0xe1,0x8e,0xbe,}},
+    {0xab8f, 3, {0xe1,0x8e,0xbf,}},
+    {0xab90, 3, {0xe1,0x8f,0x80,}},
+    {0xab91, 3, {0xe1,0x8f,0x81,}},
+    {0xab92, 3, {0xe1,0x8f,0x82,}},
+    {0xab93, 3, {0xe1,0x8f,0x83,}},
+    {0xab94, 3, {0xe1,0x8f,0x84,}},
+    {0xab95, 3, {0xe1,0x8f,0x85,}},
+    {0xab96, 3, {0xe1,0x8f,0x86,}},
+    {0xab97, 3, {0xe1,0x8f,0x87,}},
+    {0xab98, 3, {0xe1,0x8f,0x88,}},
+    {0xab99, 3, {0xe1,0x8f,0x89,}},
+    {0xab9a, 3, {0xe1,0x8f,0x8a,}},
+    {0xab9b, 3, {0xe1,0x8f,0x8b,}},
+    {0xab9c, 3, {0xe1,0x8f,0x8c,}},
+    {0xab9d, 3, {0xe1,0x8f,0x8d,}},
+    {0xab9e, 3, {0xe1,0x8f,0x8e,}},
+    {0xab9f, 3, {0xe1,0x8f,0x8f,}},
+    {0xaba0, 3, {0xe1,0x8f,0x90,}},
+    {0xaba1, 3, {0xe1,0x8f,0x91,}},
+    {0xaba2, 3, {0xe1,0x8f,0x92,}},
+    {0xaba3, 3, {0xe1,0x8f,0x93,}},
+    {0xaba4, 3, {0xe1,0x8f,0x94,}},
+    {0xaba5, 3, {0xe1,0x8f,0x95,}},
+    {0xaba6, 3, {0xe1,0x8f,0x96,}},
+    {0xaba7, 3, {0xe1,0x8f,0x97,}},
+    {0xaba8, 3, {0xe1,0x8f,0x98,}},
+    {0xaba9, 3, {0xe1,0x8f,0x99,}},
+    {0xabaa, 3, {0xe1,0x8f,0x9a,}},
+    {0xabab, 3, {0xe1,0x8f,0x9b,}},
+    {0xabac, 3, {0xe1,0x8f,0x9c,}},
+    {0xabad, 3, {0xe1,0x8f,0x9d,}},
+    {0xabae, 3, {0xe1,0x8f,0x9e,}},
+    {0xabaf, 3, {0xe1,0x8f,0x9f,}},
+    {0xabb0, 3, {0xe1,0x8f,0xa0,}},
+    {0xabb1, 3, {0xe1,0x8f,0xa1,}},
+    {0xabb2, 3, {0xe1,0x8f,0xa2,}},
+    {0xabb3, 3, {0xe1,0x8f,0xa3,}},
+    {0xabb4, 3, {0xe1,0x8f,0xa4,}},
+    {0xabb5, 3, {0xe1,0x8f,0xa5,}},
+    {0xabb6, 3, {0xe1,0x8f,0xa6,}},
+    {0xabb7, 3, {0xe1,0x8f,0xa7,}},
+    {0xabb8, 3, {0xe1,0x8f,0xa8,}},
+    {0xabb9, 3, {0xe1,0x8f,0xa9,}},
+    {0xabba, 3, {0xe1,0x8f,0xaa,}},
+    {0xabbb, 3, {0xe1,0x8f,0xab,}},
+    {0xabbc, 3, {0xe1,0x8f,0xac,}},
+    {0xabbd, 3, {0xe1,0x8f,0xad,}},
+    {0xabbe, 3, {0xe1,0x8f,0xae,}},
+    {0xabbf, 3, {0xe1,0x8f,0xaf,}},
+    {0xfb00, 2, {0x46,0x46,}},
+    {0xfb01, 2, {0x46,0x49,}},
+    {0xfb02, 2, {0x46,0x4c,}},
+    {0xfb03, 3, {0x46,0x46,0x49,}},
+    {0xfb04, 3, {0x46,0x46,0x4c,}},
+    {0xfb05, 2, {0x53,0x54,}},
+    {0xfb06, 2, {0x53,0x54,}},
+    {0xfb13, 4, {0xd5,0x84,0xd5,0x86,}},
+    {0xfb14, 4, {0xd5,0x84,0xd4,0xb5,}},
+    {0xfb15, 4, {0xd5,0x84,0xd4,0xbb,}},
+    {0xfb16, 4, {0xd5,0x8e,0xd5,0x86,}},
+    {0xfb17, 4, {0xd5,0x84,0xd4,0xbd,}},
+    {0xff41, 3, {0xef,0xbc,0xa1,}},
+    {0xff42, 3, {0xef,0xbc,0xa2,}},
+    {0xff43, 3, {0xef,0xbc,0xa3,}},
+    {0xff44, 3, {0xef,0xbc,0xa4,}},
+    {0xff45, 3, {0xef,0xbc,0xa5,}},
+    {0xff46, 3, {0xef,0xbc,0xa6,}},
+    {0xff47, 3, {0xef,0xbc,0xa7,}},
+    {0xff48, 3, {0xef,0xbc,0xa8,}},
+    {0xff49, 3, {0xef,0xbc,0xa9,}},
+    {0xff4a, 3, {0xef,0xbc,0xaa,}},
+    {0xff4b, 3, {0xef,0xbc,0xab,}},
+    {0xff4c, 3, {0xef,0xbc,0xac,}},
+    {0xff4d, 3, {0xef,0xbc,0xad,}},
+    {0xff4e, 3, {0xef,0xbc,0xae,}},
+    {0xff4f, 3, {0xef,0xbc,0xaf,}},
+    {0xff50, 3, {0xef,0xbc,0xb0,}},
+    {0xff51, 3, {0xef,0xbc,0xb1,}},
+    {0xff52, 3, {0xef,0xbc,0xb2,}},
+    {0xff53, 3, {0xef,0xbc,0xb3,}},
+    {0xff54, 3, {0xef,0xbc,0xb4,}},
+    {0xff55, 3, {0xef,0xbc,0xb5,}},
+    {0xff56, 3, {0xef,0xbc,0xb6,}},
+    {0xff57, 3, {0xef,0xbc,0xb7,}},
+    {0xff58, 3, {0xef,0xbc,0xb8,}},
+    {0xff59, 3, {0xef,0xbc,0xb9,}},
+    {0xff5a, 3, {0xef,0xbc,0xba,}},
+    {0x10428, 4, {0xf0,0x90,0x90,0x80,}},
+    {0x10429, 4, {0xf0,0x90,0x90,0x81,}},
+    {0x1042a, 4, {0xf0,0x90,0x90,0x82,}},
+    {0x1042b, 4, {0xf0,0x90,0x90,0x83,}},
+    {0x1042c, 4, {0xf0,0x90,0x90,0x84,}},
+    {0x1042d, 4, {0xf0,0x90,0x90,0x85,}},
+    {0x1042e, 4, {0xf0,0x90,0x90,0x86,}},
+    {0x1042f, 4, {0xf0,0x90,0x90,0x87,}},
+    {0x10430, 4, {0xf0,0x90,0x90,0x88,}},
+    {0x10431, 4, {0xf0,0x90,0x90,0x89,}},
+    {0x10432, 4, {0xf0,0x90,0x90,0x8a,}},
+    {0x10433, 4, {0xf0,0x90,0x90,0x8b,}},
+    {0x10434, 4, {0xf0,0x90,0x90,0x8c,}},
+    {0x10435, 4, {0xf0,0x90,0x90,0x8d,}},
+    {0x10436, 4, {0xf0,0x90,0x90,0x8e,}},
+    {0x10437, 4, {0xf0,0x90,0x90,0x8f,}},
+    {0x10438, 4, {0xf0,0x90,0x90,0x90,}},
+    {0x10439, 4, {0xf0,0x90,0x90,0x91,}},
+    {0x1043a, 4, {0xf0,0x90,0x90,0x92,}},
+    {0x1043b, 4, {0xf0,0x90,0x90,0x93,}},
+    {0x1043c, 4, {0xf0,0x90,0x90,0x94,}},
+    {0x1043d, 4, {0xf0,0x90,0x90,0x95,}},
+    {0x1043e, 4, {0xf0,0x90,0x90,0x96,}},
+    {0x1043f, 4, {0xf0,0x90,0x90,0x97,}},
+    {0x10440, 4, {0xf0,0x90,0x90,0x98,}},
+    {0x10441, 4, {0xf0,0x90,0x90,0x99,}},
+    {0x10442, 4, {0xf0,0x90,0x90,0x9a,}},
+    {0x10443, 4, {0xf0,0x90,0x90,0x9b,}},
+    {0x10444, 4, {0xf0,0x90,0x90,0x9c,}},
+    {0x10445, 4, {0xf0,0x90,0x90,0x9d,}},
+    {0x10446, 4, {0xf0,0x90,0x90,0x9e,}},
+    {0x10447, 4, {0xf0,0x90,0x90,0x9f,}},
+    {0x10448, 4, {0xf0,0x90,0x90,0xa0,}},
+    {0x10449, 4, {0xf0,0x90,0x90,0xa1,}},
+    {0x1044a, 4, {0xf0,0x90,0x90,0xa2,}},
+    {0x1044b, 4, {0xf0,0x90,0x90,0xa3,}},
+    {0x1044c, 4, {0xf0,0x90,0x90,0xa4,}},
+    {0x1044d, 4, {0xf0,0x90,0x90,0xa5,}},
+    {0x1044e, 4, {0xf0,0x90,0x90,0xa6,}},
+    {0x1044f, 4, {0xf0,0x90,0x90,0xa7,}},
+    {0x104d8, 4, {0xf0,0x90,0x92,0xb0,}},
+    {0x104d9, 4, {0xf0,0x90,0x92,0xb1,}},
+    {0x104da, 4, {0xf0,0x90,0x92,0xb2,}},
+    {0x104db, 4, {0xf0,0x90,0x92,0xb3,}},
+    {0x104dc, 4, {0xf0,0x90,0x92,0xb4,}},
+    {0x104dd, 4, {0xf0,0x90,0x92,0xb5,}},
+    {0x104de, 4, {0xf0,0x90,0x92,0xb6,}},
+    {0x104df, 4, {0xf0,0x90,0x92,0xb7,}},
+    {0x104e0, 4, {0xf0,0x90,0x92,0xb8,}},
+    {0x104e1, 4, {0xf0,0x90,0x92,0xb9,}},
+    {0x104e2, 4, {0xf0,0x90,0x92,0xba,}},
+    {0x104e3, 4, {0xf0,0x90,0x92,0xbb,}},
+    {0x104e4, 4, {0xf0,0x90,0x92,0xbc,}},
+    {0x104e5, 4, {0xf0,0x90,0x92,0xbd,}},
+    {0x104e6, 4, {0xf0,0x90,0x92,0xbe,}},
+    {0x104e7, 4, {0xf0,0x90,0x92,0xbf,}},
+    {0x104e8, 4, {0xf0,0x90,0x93,0x80,}},
+    {0x104e9, 4, {0xf0,0x90,0x93,0x81,}},
+    {0x104ea, 4, {0xf0,0x90,0x93,0x82,}},
+    {0x104eb, 4, {0xf0,0x90,0x93,0x83,}},
+    {0x104ec, 4, {0xf0,0x90,0x93,0x84,}},
+    {0x104ed, 4, {0xf0,0x90,0x93,0x85,}},
+    {0x104ee, 4, {0xf0,0x90,0x93,0x86,}},
+    {0x104ef, 4, {0xf0,0x90,0x93,0x87,}},
+    {0x104f0, 4, {0xf0,0x90,0x93,0x88,}},
+    {0x104f1, 4, {0xf0,0x90,0x93,0x89,}},
+    {0x104f2, 4, {0xf0,0x90,0x93,0x8a,}},
+    {0x104f3, 4, {0xf0,0x90,0x93,0x8b,}},
+    {0x104f4, 4, {0xf0,0x90,0x93,0x8c,}},
+    {0x104f5, 4, {0xf0,0x90,0x93,0x8d,}},
+    {0x104f6, 4, {0xf0,0x90,0x93,0x8e,}},
+    {0x104f7, 4, {0xf0,0x90,0x93,0x8f,}},
+    {0x104f8, 4, {0xf0,0x90,0x93,0x90,}},
+    {0x104f9, 4, {0xf0,0x90,0x93,0x91,}},
+    {0x104fa, 4, {0xf0,0x90,0x93,0x92,}},
+    {0x104fb, 4, {0xf0,0x90,0x93,0x93,}},
+    {0x10597, 4, {0xf0,0x90,0x95,0xb0,}},
+    {0x10598, 4, {0xf0,0x90,0x95,0xb1,}},
+    {0x10599, 4, {0xf0,0x90,0x95,0xb2,}},
+    {0x1059a, 4, {0xf0,0x90,0x95,0xb3,}},
+    {0x1059b, 4, {0xf0,0x90,0x95,0xb4,}},
+    {0x1059c, 4, {0xf0,0x90,0x95,0xb5,}},
+    {0x1059d, 4, {0xf0,0x90,0x95,0xb6,}},
+    {0x1059e, 4, {0xf0,0x90,0x95,0xb7,}},
+    {0x1059f, 4, {0xf0,0x90,0x95,0xb8,}},
+    {0x105a0, 4, {0xf0,0x90,0x95,0xb9,}},
+    {0x105a1, 4, {0xf0,0x90,0x95,0xba,}},
+    {0x105a3, 4, {0xf0,0x90,0x95,0xbc,}},
+    {0x105a4, 4, {0xf0,0x90,0x95,0xbd,}},
+    {0x105a5, 4, {0xf0,0x90,0x95,0xbe,}},
+    {0x105a6, 4, {0xf0,0x90,0x95,0xbf,}},
+    {0x105a7, 4, {0xf0,0x90,0x96,0x80,}},
+    {0x105a8, 4, {0xf0,0x90,0x96,0x81,}},
+    {0x105a9, 4, {0xf0,0x90,0x96,0x82,}},
+    {0x105aa, 4, {0xf0,0x90,0x96,0x83,}},
+    {0x105ab, 4, {0xf0,0x90,0x96,0x84,}},
+    {0x105ac, 4, {0xf0,0x90,0x96,0x85,}},
+    {0x105ad, 4, {0xf0,0x90,0x96,0x86,}},
+    {0x105ae, 4, {0xf0,0x90,0x96,0x87,}},
+    {0x105af, 4, {0xf0,0x90,0x96,0x88,}},
+    {0x105b0, 4, {0xf0,0x90,0x96,0x89,}},
+    {0x105b1, 4, {0xf0,0x90,0x96,0x8a,}},
+    {0x105b3, 4, {0xf0,0x90,0x96,0x8c,}},
+    {0x105b4, 4, {0xf0,0x90,0x96,0x8d,}},
+    {0x105b5, 4, {0xf0,0x90,0x96,0x8e,}},
+    {0x105b6, 4, {0xf0,0x90,0x96,0x8f,}},
+    {0x105b7, 4, {0xf0,0x90,0x96,0x90,}},
+    {0x105b8, 4, {0xf0,0x90,0x96,0x91,}},
+    {0x105b9, 4, {0xf0,0x90,0x96,0x92,}},
+    {0x105bb, 4, {0xf0,0x90,0x96,0x94,}},
+    {0x105bc, 4, {0xf0,0x90,0x96,0x95,}},
+    {0x10cc0, 4, {0xf0,0x90,0xb2,0x80,}},
+    {0x10cc1, 4, {0xf0,0x90,0xb2,0x81,}},
+    {0x10cc2, 4, {0xf0,0x90,0xb2,0x82,}},
+    {0x10cc3, 4, {0xf0,0x90,0xb2,0x83,}},
+    {0x10cc4, 4, {0xf0,0x90,0xb2,0x84,}},
+    {0x10cc5, 4, {0xf0,0x90,0xb2,0x85,}},
+    {0x10cc6, 4, {0xf0,0x90,0xb2,0x86,}},
+    {0x10cc7, 4, {0xf0,0x90,0xb2,0x87,}},
+    {0x10cc8, 4, {0xf0,0x90,0xb2,0x88,}},
+    {0x10cc9, 4, {0xf0,0x90,0xb2,0x89,}},
+    {0x10cca, 4, {0xf0,0x90,0xb2,0x8a,}},
+    {0x10ccb, 4, {0xf0,0x90,0xb2,0x8b,}},
+    {0x10ccc, 4, {0xf0,0x90,0xb2,0x8c,}},
+    {0x10ccd, 4, {0xf0,0x90,0xb2,0x8d,}},
+    {0x10cce, 4, {0xf0,0x90,0xb2,0x8e,}},
+    {0x10ccf, 4, {0xf0,0x90,0xb2,0x8f,}},
+    {0x10cd0, 4, {0xf0,0x90,0xb2,0x90,}},
+    {0x10cd1, 4, {0xf0,0x90,0xb2,0x91,}},
+    {0x10cd2, 4, {0xf0,0x90,0xb2,0x92,}},
+    {0x10cd3, 4, {0xf0,0x90,0xb2,0x93,}},
+    {0x10cd4, 4, {0xf0,0x90,0xb2,0x94,}},
+    {0x10cd5, 4, {0xf0,0x90,0xb2,0x95,}},
+    {0x10cd6, 4, {0xf0,0x90,0xb2,0x96,}},
+    {0x10cd7, 4, {0xf0,0x90,0xb2,0x97,}},
+    {0x10cd8, 4, {0xf0,0x90,0xb2,0x98,}},
+    {0x10cd9, 4, {0xf0,0x90,0xb2,0x99,}},
+    {0x10cda, 4, {0xf0,0x90,0xb2,0x9a,}},
+    {0x10cdb, 4, {0xf0,0x90,0xb2,0x9b,}},
+    {0x10cdc, 4, {0xf0,0x90,0xb2,0x9c,}},
+    {0x10cdd, 4, {0xf0,0x90,0xb2,0x9d,}},
+    {0x10cde, 4, {0xf0,0x90,0xb2,0x9e,}},
+    {0x10cdf, 4, {0xf0,0x90,0xb2,0x9f,}},
+    {0x10ce0, 4, {0xf0,0x90,0xb2,0xa0,}},
+    {0x10ce1, 4, {0xf0,0x90,0xb2,0xa1,}},
+    {0x10ce2, 4, {0xf0,0x90,0xb2,0xa2,}},
+    {0x10ce3, 4, {0xf0,0x90,0xb2,0xa3,}},
+    {0x10ce4, 4, {0xf0,0x90,0xb2,0xa4,}},
+    {0x10ce5, 4, {0xf0,0x90,0xb2,0xa5,}},
+    {0x10ce6, 4, {0xf0,0x90,0xb2,0xa6,}},
+    {0x10ce7, 4, {0xf0,0x90,0xb2,0xa7,}},
+    {0x10ce8, 4, {0xf0,0x90,0xb2,0xa8,}},
+    {0x10ce9, 4, {0xf0,0x90,0xb2,0xa9,}},
+    {0x10cea, 4, {0xf0,0x90,0xb2,0xaa,}},
+    {0x10ceb, 4, {0xf0,0x90,0xb2,0xab,}},
+    {0x10cec, 4, {0xf0,0x90,0xb2,0xac,}},
+    {0x10ced, 4, {0xf0,0x90,0xb2,0xad,}},
+    {0x10cee, 4, {0xf0,0x90,0xb2,0xae,}},
+    {0x10cef, 4, {0xf0,0x90,0xb2,0xaf,}},
+    {0x10cf0, 4, {0xf0,0x90,0xb2,0xb0,}},
+    {0x10cf1, 4, {0xf0,0x90,0xb2,0xb1,}},
+    {0x10cf2, 4, {0xf0,0x90,0xb2,0xb2,}},
+    {0x118c0, 4, {0xf0,0x91,0xa2,0xa0,}},
+    {0x118c1, 4, {0xf0,0x91,0xa2,0xa1,}},
+    {0x118c2, 4, {0xf0,0x91,0xa2,0xa2,}},
+    {0x118c3, 4, {0xf0,0x91,0xa2,0xa3,}},
+    {0x118c4, 4, {0xf0,0x91,0xa2,0xa4,}},
+    {0x118c5, 4, {0xf0,0x91,0xa2,0xa5,}},
+    {0x118c6, 4, {0xf0,0x91,0xa2,0xa6,}},
+    {0x118c7, 4, {0xf0,0x91,0xa2,0xa7,}},
+    {0x118c8, 4, {0xf0,0x91,0xa2,0xa8,}},
+    {0x118c9, 4, {0xf0,0x91,0xa2,0xa9,}},
+    {0x118ca, 4, {0xf0,0x91,0xa2,0xaa,}},
+    {0x118cb, 4, {0xf0,0x91,0xa2,0xab,}},
+    {0x118cc, 4, {0xf0,0x91,0xa2,0xac,}},
+    {0x118cd, 4, {0xf0,0x91,0xa2,0xad,}},
+    {0x118ce, 4, {0xf0,0x91,0xa2,0xae,}},
+    {0x118cf, 4, {0xf0,0x91,0xa2,0xaf,}},
+    {0x118d0, 4, {0xf0,0x91,0xa2,0xb0,}},
+    {0x118d1, 4, {0xf0,0x91,0xa2,0xb1,}},
+    {0x118d2, 4, {0xf0,0x91,0xa2,0xb2,}},
+    {0x118d3, 4, {0xf0,0x91,0xa2,0xb3,}},
+    {0x118d4, 4, {0xf0,0x91,0xa2,0xb4,}},
+    {0x118d5, 4, {0xf0,0x91,0xa2,0xb5,}},
+    {0x118d6, 4, {0xf0,0x91,0xa2,0xb6,}},
+    {0x118d7, 4, {0xf0,0x91,0xa2,0xb7,}},
+    {0x118d8, 4, {0xf0,0x91,0xa2,0xb8,}},
+    {0x118d9, 4, {0xf0,0x91,0xa2,0xb9,}},
+    {0x118da, 4, {0xf0,0x91,0xa2,0xba,}},
+    {0x118db, 4, {0xf0,0x91,0xa2,0xbb,}},
+    {0x118dc, 4, {0xf0,0x91,0xa2,0xbc,}},
+    {0x118dd, 4, {0xf0,0x91,0xa2,0xbd,}},
+    {0x118de, 4, {0xf0,0x91,0xa2,0xbe,}},
+    {0x118df, 4, {0xf0,0x91,0xa2,0xbf,}},
+    {0x16e60, 4, {0xf0,0x96,0xb9,0x80,}},
+    {0x16e61, 4, {0xf0,0x96,0xb9,0x81,}},
+    {0x16e62, 4, {0xf0,0x96,0xb9,0x82,}},
+    {0x16e63, 4, {0xf0,0x96,0xb9,0x83,}},
+    {0x16e64, 4, {0xf0,0x96,0xb9,0x84,}},
+    {0x16e65, 4, {0xf0,0x96,0xb9,0x85,}},
+    {0x16e66, 4, {0xf0,0x96,0xb9,0x86,}},
+    {0x16e67, 4, {0xf0,0x96,0xb9,0x87,}},
+    {0x16e68, 4, {0xf0,0x96,0xb9,0x88,}},
+    {0x16e69, 4, {0xf0,0x96,0xb9,0x89,}},
+    {0x16e6a, 4, {0xf0,0x96,0xb9,0x8a,}},
+    {0x16e6b, 4, {0xf0,0x96,0xb9,0x8b,}},
+    {0x16e6c, 4, {0xf0,0x96,0xb9,0x8c,}},
+    {0x16e6d, 4, {0xf0,0x96,0xb9,0x8d,}},
+    {0x16e6e, 4, {0xf0,0x96,0xb9,0x8e,}},
+    {0x16e6f, 4, {0xf0,0x96,0xb9,0x8f,}},
+    {0x16e70, 4, {0xf0,0x96,0xb9,0x90,}},
+    {0x16e71, 4, {0xf0,0x96,0xb9,0x91,}},
+    {0x16e72, 4, {0xf0,0x96,0xb9,0x92,}},
+    {0x16e73, 4, {0xf0,0x96,0xb9,0x93,}},
+    {0x16e74, 4, {0xf0,0x96,0xb9,0x94,}},
+    {0x16e75, 4, {0xf0,0x96,0xb9,0x95,}},
+    {0x16e76, 4, {0xf0,0x96,0xb9,0x96,}},
+    {0x16e77, 4, {0xf0,0x96,0xb9,0x97,}},
+    {0x16e78, 4, {0xf0,0x96,0xb9,0x98,}},
+    {0x16e79, 4, {0xf0,0x96,0xb9,0x99,}},
+    {0x16e7a, 4, {0xf0,0x96,0xb9,0x9a,}},
+    {0x16e7b, 4, {0xf0,0x96,0xb9,0x9b,}},
+    {0x16e7c, 4, {0xf0,0x96,0xb9,0x9c,}},
+    {0x16e7d, 4, {0xf0,0x96,0xb9,0x9d,}},
+    {0x16e7e, 4, {0xf0,0x96,0xb9,0x9e,}},
+    {0x16e7f, 4, {0xf0,0x96,0xb9,0x9f,}},
+    {0x1e922, 4, {0xf0,0x9e,0xa4,0x80,}},
+    {0x1e923, 4, {0xf0,0x9e,0xa4,0x81,}},
+    {0x1e924, 4, {0xf0,0x9e,0xa4,0x82,}},
+    {0x1e925, 4, {0xf0,0x9e,0xa4,0x83,}},
+    {0x1e926, 4, {0xf0,0x9e,0xa4,0x84,}},
+    {0x1e927, 4, {0xf0,0x9e,0xa4,0x85,}},
+    {0x1e928, 4, {0xf0,0x9e,0xa4,0x86,}},
+    {0x1e929, 4, {0xf0,0x9e,0xa4,0x87,}},
+    {0x1e92a, 4, {0xf0,0x9e,0xa4,0x88,}},
+    {0x1e92b, 4, {0xf0,0x9e,0xa4,0x89,}},
+    {0x1e92c, 4, {0xf0,0x9e,0xa4,0x8a,}},
+    {0x1e92d, 4, {0xf0,0x9e,0xa4,0x8b,}},
+    {0x1e92e, 4, {0xf0,0x9e,0xa4,0x8c,}},
+    {0x1e92f, 4, {0xf0,0x9e,0xa4,0x8d,}},
+    {0x1e930, 4, {0xf0,0x9e,0xa4,0x8e,}},
+    {0x1e931, 4, {0xf0,0x9e,0xa4,0x8f,}},
+    {0x1e932, 4, {0xf0,0x9e,0xa4,0x90,}},
+    {0x1e933, 4, {0xf0,0x9e,0xa4,0x91,}},
+    {0x1e934, 4, {0xf0,0x9e,0xa4,0x92,}},
+    {0x1e935, 4, {0xf0,0x9e,0xa4,0x93,}},
+    {0x1e936, 4, {0xf0,0x9e,0xa4,0x94,}},
+    {0x1e937, 4, {0xf0,0x9e,0xa4,0x95,}},
+    {0x1e938, 4, {0xf0,0x9e,0xa4,0x96,}},
+    {0x1e939, 4, {0xf0,0x9e,0xa4,0x97,}},
+    {0x1e93a, 4, {0xf0,0x9e,0xa4,0x98,}},
+    {0x1e93b, 4, {0xf0,0x9e,0xa4,0x99,}},
+    {0x1e93c, 4, {0xf0,0x9e,0xa4,0x9a,}},
+    {0x1e93d, 4, {0xf0,0x9e,0xa4,0x9b,}},
+    {0x1e93e, 4, {0xf0,0x9e,0xa4,0x9c,}},
+    {0x1e93f, 4, {0xf0,0x9e,0xa4,0x9d,}},
+    {0x1e940, 4, {0xf0,0x9e,0xa4,0x9e,}},
+    {0x1e941, 4, {0xf0,0x9e,0xa4,0x9f,}},
+    {0x1e942, 4, {0xf0,0x9e,0xa4,0xa0,}},
+    {0x1e943, 4, {0xf0,0x9e,0xa4,0xa1,}},
+};
+
+/* Included after the String and variant helpers and the Unicode tables. */
+
+// Every native String already holds validated UTF-8.
+static uint32_t next_scalar(const String *string, size_t *offset) {
+    unsigned char lead = string->bytes[(*offset)++];
+    if (lead < 0x80) {
+        return lead;
+    }
+    unsigned remaining = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+    uint32_t scalar = lead & (0x7fU >> (remaining + 1));
+    while (remaining--) {
+        scalar = (scalar << 6) | (string->bytes[(*offset)++] & 0x3fU);
+    }
+    return scalar;
+}
+
+static const String *copy_range(const String *input, size_t start, size_t end) {
+    if (start == 0 && end == input->length) {
+        necrosis_rt_retain(input);
+        return input;
+    }
+    String *output = string_alloc(end - start);
+    memcpy(output->bytes, input->bytes + start, end - start);
+    return output;
+}
+
+static int is_space(uint32_t code) {
+    for (size_t index = 0; index < sizeof(whitespace_table) / sizeof(*whitespace_table); ++index) {
+        if (whitespace_table[index] >= code) {
+            return whitespace_table[index] == code;
+        }
+    }
+    return 0;
+}
+
+const void *necrosis_rt_str_trim(const void *handle) {
+    const String *input = handle;
+    size_t start = input->length;
+    size_t end = start;
+    for (size_t offset = 0; offset < input->length;) {
+        size_t previous = offset;
+        if (!is_space(next_scalar(input, &offset))) {
+            if (start == input->length) {
+                start = previous;
+            }
+            end = offset;
+        }
+    }
+    return copy_range(input, start, end);
+}
+
+static int is_boundary(const String *input, size_t offset) {
+    return offset == input->length || (input->bytes[offset] & 0xc0U) != 0x80;
+}
+
+const void *necrosis_rt_str_slice(const void *handle, int64_t start, int64_t end) {
+    const String *input = handle;
+    if (start < 0 || end < start || (uint64_t)end > input->length
+            || !is_boundary(input, (size_t)start) || !is_boundary(input, (size_t)end)) {
+        return necrosis_rt_option_none();
+    }
+    const String *slice = copy_range(input, (size_t)start, (size_t)end);
+    return necrosis_rt_option_wrap(PAYLOAD_STR, (uintptr_t)slice);
+}
+
+const void *necrosis_rt_str_byte_at(const void *handle, int64_t index) {
+    const String *input = handle;
+    if (index < 0 || (uint64_t)index >= input->length) {
+        return necrosis_rt_option_none();
+    }
+    return some_int(input->bytes[index]);
+}
+
+void *necrosis_rt_str_split(const void *handle, const void *separator) {
+    const String *input = handle;
+    const String *delimiter = separator;
+    Vector *parts = necrosis_rt_vec_new(PAYLOAD_STR);
+    if (!delimiter->length) {
+        necrosis_rt_str_vec_push(parts, copy_range(input, 0, 0));
+        for (size_t offset = 0; offset < input->length;) {
+            size_t start = offset;
+            next_scalar(input, &offset);
+            necrosis_rt_str_vec_push(parts, copy_range(input, start, offset));
+        }
+        necrosis_rt_str_vec_push(parts, copy_range(input, input->length, input->length));
+        return parts;
+    }
+
+    size_t start = 0;
+    for (size_t offset = 0; delimiter->length <= input->length - offset;) {
+        size_t candidates = input->length - offset - delimiter->length + 1;
+        const unsigned char *next = memchr(input->bytes + offset, delimiter->bytes[0], candidates);
+        if (!next) {
+            break;
+        }
+        offset = (size_t)(next - input->bytes);
+        if (memcmp(next, delimiter->bytes, delimiter->length) == 0) {
+            necrosis_rt_str_vec_push(parts, copy_range(input, start, offset));
+            offset += delimiter->length;
+            start = offset;
+        } else {
+            ++offset;
+        }
+    }
+    necrosis_rt_str_vec_push(parts, copy_range(input, start, input->length));
+    return parts;
+}
+
+const void *necrosis_rt_str_parse(const void *handle) {
+    const String *input = handle;
+    if (!input->length) {
+        return necrosis_rt_option_none();
+    }
+    unsigned char first = input->bytes[0];
+    int negative = first == '-';
+    size_t offset = negative || first == '+';
+    if (offset == input->length) {
+        return necrosis_rt_option_none();
+    }
+    uint64_t limit = (uint64_t)INT64_MAX + (unsigned)negative;
+    uint64_t magnitude = 0;
+    for (; offset < input->length; ++offset) {
+        unsigned char byte = input->bytes[offset];
+        if (byte < '0' || byte > '9') {
+            return necrosis_rt_option_none();
+        }
+        unsigned digit = byte - '0';
+        if (magnitude > (limit - digit) / 10) {
+            return necrosis_rt_option_none();
+        }
+        magnitude = magnitude * 10 + digit;
+    }
+    int64_t value = !negative ? (int64_t)magnitude
+        : magnitude == limit ? INT64_MIN : -(int64_t)magnitude;
+    return some_int(value);
+}
+
+static const struct UppercaseMapping *find_uppercase(uint32_t code) {
+    size_t low = 0;
+    size_t high = sizeof(uppercase_table) / sizeof(*uppercase_table);
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const struct UppercaseMapping *candidate = &uppercase_table[middle];
+        if (candidate->code == code) {
+            return candidate;
+        }
+        if (candidate->code < code) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return NULL;
+}
+
+static size_t uppercase_bytes(const String *input, unsigned char *output) {
+    size_t length = 0;
+    for (size_t offset = 0; offset < input->length;) {
+        size_t start = offset;
+        uint32_t code = next_scalar(input, &offset);
+        const struct UppercaseMapping *mapping = find_uppercase(code);
+        const unsigned char *bytes = mapping ? mapping->bytes : input->bytes + start;
+        size_t count = mapping ? mapping->length : offset - start;
+        if (count > SIZE_MAX - length) {
+            necrosis_rt_lesion_exit("lesion: uppercase string exceeds native size");
+        }
+        if (output) {
+            memcpy(output + length, bytes, count);
+        }
+        length += count;
+    }
+    return length;
+}
+
+const void *necrosis_rt_str_uppercase(const void *handle) {
+    const String *input = handle;
+    String *output = string_alloc(uppercase_bytes(input, NULL));
+    uppercase_bytes(input, output->bytes);
+    return output;
+}
+
+void *necrosis_rt_read_line(void) {
+    unsigned char *buffer = NULL;
+    size_t length = 0;
+    size_t capacity = 0;
+    int error = 0;
+    for (;;) {
+        int byte = fgetc(stdin);
+        if (byte == EOF) {
+            if (ferror(stdin)) {
+                error = errno ? errno : EIO;
+            }
+            break;
+        }
+        if (length == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                error = EOVERFLOW;
+                break;
+            }
+            capacity = capacity ? capacity * 2 : 128;
+            unsigned char *expanded = realloc(buffer, capacity);
+            if (!expanded) {
+                error = ENOMEM;
+                break;
+            }
+            buffer = expanded;
+        }
+        buffer[length++] = (unsigned char)byte;
+        if (byte == '\n') {
+            break;
+        }
+    }
+    if (!error && !valid_utf8(buffer, length)) {
+        error = EILSEQ;
+    }
+    if (error) {
+        free(buffer);
+        return file_error(error);
+    }
+    String *line = string_alloc(length);
+    if (length) {
+        memcpy(line->bytes, buffer, length);
+    }
+    free(buffer);
+    return necrosis_rt_result_ok_str(line);
+}
+
+static int argument_count;
+static char **argument_values;
+
+void necrosis_rt_set_args(int count, char **values) {
+    argument_count = count;
+    argument_values = values;
+}
+
+/* The arguments after the program's own name. */
+void *necrosis_rt_args(void) {
+    Vector *arguments = necrosis_rt_vec_new(PAYLOAD_STR);
+    for (int index = 1; index < argument_count; ++index) {
+        const char *argument = argument_values[index];
+        if (!valid_utf8((const unsigned char *)argument, strlen(argument))) {
+            necrosis_rt_lesion_exit("lesion: command-line argument is not valid UTF-8");
+        }
+        necrosis_rt_str_vec_push(arguments, string_copy(argument));
+    }
+    return arguments;
+}
+
+int64_t necrosis_rt_str_len(const void *handle) {
+    const String *string = handle;
+    if (string->length > INT64_MAX) {
+        necrosis_rt_lesion_exit("lesion: string length exceeds int range");
+    }
+    return (int64_t)string->length;
+}
+
+const void *necrosis_rt_display_int(int64_t value) {
+    char bytes[32];
+    snprintf(bytes, sizeof(bytes), "%" PRId64, value);
+    return string_copy(bytes);
+}
+
+const void *necrosis_rt_display_float(uint64_t bits) {
+    char bytes[32];
+    snprintf(bytes, sizeof(bytes), "%.17g", float_from_bits(bits));
+    return string_copy(bytes);
+}
+
+const void *necrosis_rt_display_char(uint64_t value) {
+    unsigned char bytes[4];
+    size_t length = encode_char(value, bytes);
+    String *text = string_alloc(length);
+    memcpy(text->bytes, bytes, length);
+    return text;
+}
+
+const void *necrosis_rt_display_bool(int64_t value) {
+    return string_copy(value ? "true" : "false");
+}
+
+const void *necrosis_rt_display_str(const void *handle) {
+    necrosis_rt_retain(handle);
+    return handle;
+}
+
+const void *necrosis_rt_format_join(const void *handle) {
+    const Vector *pieces = handle;
+    size_t length = 0;
+    for (size_t i = 0; i < pieces->length; ++i) {
+        const String *piece = (const String *)(uintptr_t)pieces->values[i];
+        if (piece->length > SIZE_MAX - length) {
+            necrosis_rt_lesion_exit("lesion: formatted string exceeds native size");
+        }
+        length += piece->length;
+    }
+    String *text = string_alloc(length);
+    size_t offset = 0;
+    for (size_t i = 0; i < pieces->length; ++i) {
+        const String *piece = (const String *)(uintptr_t)pieces->values[i];
+        memcpy(text->bytes + offset, piece->bytes, piece->length);
+        offset += piece->length;
+    }
+    return text;
+}
+
+typedef struct {
+    int64_t tag;
+    uint64_t bits;
+} RecordField;
+
+typedef struct {
+    size_t length;
+    RecordField fields[];
+} Record;
+
+void *necrosis_rt_own_record(const Record *source) {
+    return own_copy(source, sizeof(Record) + source->length * sizeof(RecordField), KIND_RECORD);
+}
+
+void *necrosis_rt_read_owned_record(const OwnerAllocation *owner) {
+    const Record *source = owner->value;
+    return read_owner_copy(owner, sizeof(Record) + source->length * sizeof(RecordField));
+}
+
+void *necrosis_rt_record_new(int64_t count) {
+    if (count < 0 || (uint64_t)count > (SIZE_MAX - sizeof(Record)) / sizeof(RecordField)) {
+        necrosis_rt_lesion_exit("lesion: invalid record size");
+    }
+    size_t length = (size_t)count;
+    size_t bytes = length * sizeof(RecordField);
+    Record *record = object_alloc(sizeof(Record) + bytes, KIND_RECORD);
+    record->length = length;
+    memset(record->fields, 0, bytes);
+    return record;
+}
+
+static RecordField *record_field(Record *record, int64_t index) {
+    if (index < 0 || (uint64_t)index >= record->length) {
+        necrosis_rt_lesion_exit("lesion: record field index is out of bounds");
+    }
+    return &record->fields[index];
+}
+
+/* Takes over one reference to a counted field. */
+void necrosis_rt_record_set(void *handle, int64_t index, int64_t tag, uint64_t bits) {
+    RecordField *field = record_field(handle, index);
+    if (field->tag != 0) {
+        necrosis_rt_lesion_exit("lesion: record field is already initialized");
+    }
+    *field = (RecordField){.tag = tag, .bits = bits};
+}
+
+uint64_t necrosis_rt_record_get(void *handle, int64_t index, int64_t tag) {
+    const RecordField *field = record_field(handle, index);
+    if (field->tag != tag) {
+        necrosis_rt_lesion_exit("lesion: record field tissue does not match");
+    }
+    return field->bits;
+}
+
+/* Included last: walks the handles stored inside each native object. */
+
+typedef void (*Visitor)(const void *handle, ObjectHeader **pending);
+
+static void visit_payload(int64_t tag, uint64_t bits, Visitor visit, ObjectHeader **pending) {
+    if (is_counted(tag)) {
+        visit((const void *)(uintptr_t)bits, pending);
+    }
+}
+
+static void visit_children(void *value, ObjectKind kind, Visitor visit, ObjectHeader **pending) {
+    switch (kind) {
+    case KIND_NONE:
+    case KIND_STRING:
+        break;
+    case KIND_RECORD: {
+        const Record *record = value;
+        for (size_t i = 0; i < record->length; i++) {
+            visit_payload(record->fields[i].tag, record->fields[i].bits, visit, pending);
+        }
+        break;
+    }
+    case KIND_OPTION: {
+        const Option *option = value;
+        visit_payload(option->tag, option->bits, visit, pending);
+        break;
+    }
+    case KIND_RESULT: {
+        const Result *result = value;
+        visit_payload(result->tag, result->bits, visit, pending);
+        break;
+    }
+    case KIND_VECTOR: {
+        const Vector *vector = value;
+        for (size_t i = 0; is_counted(vector->tag) && i < vector->length; i++) {
+            visit_payload(vector->tag, vector->values[i], visit, pending);
+        }
+        break;
+    }
+    case KIND_MAP: {
+        const Map *map = value;
+        if (!is_counted(map->key_tag) && !is_counted(map->value_tag)) {
+            break;
+        }
+        for (size_t i = 0; i < map->capacity; i++) {
+            const MapEntry *entry = &map->entries[i];
+            if (entry->occupied) {
+                visit_payload(map->key_tag, entry->key, visit, pending);
+                visit_payload(map->value_tag, entry->value, visit, pending);
+            }
+        }
+        break;
+    }
+    case KIND_QUEUE: {
+        const Queue *queue = value;
+        for (size_t i = 0; is_counted(queue->tag) && i < queue->length; i++) {
+            uint64_t bits = queue->values[(queue->head + i) % queue->capacity];
+            visit_payload(queue->tag, bits, visit, pending);
+        }
+        break;
+    }
+    }
+}
+
+static void retain_child(const void *handle, ObjectHeader **pending) {
+    (void)pending;
+    necrosis_rt_retain(handle);
+}
+
+static void retain_children(void *value, ObjectKind kind) {
+    visit_children(value, kind, retain_child, NULL);
+}
+
+static void release_children(void *value, ObjectKind kind, ObjectHeader **pending) {
+    visit_children(value, kind, drop_reference, pending);
+}
+
+/* Only unowned collections reach this; owners free their region instead. */
+static void release_buffers(void *value, ObjectKind kind) {
+    if (kind == KIND_VECTOR) {
+        const Vector *vector = value;
+        block_free(vector->values, vector->capacity * sizeof(*vector->values));
+    } else if (kind == KIND_MAP) {
+        const Map *map = value;
+        block_free(map->entries, map->capacity * sizeof(*map->entries));
+    } else if (kind == KIND_QUEUE) {
+        const Queue *queue = value;
+        block_free(queue->values, queue->capacity * sizeof(*queue->values));
+    }
+}
+static inline int64_t necrosis_bootstrap_signed_value(uint64_t bits) {
+  int64_t value;
   memcpy(&value, &bits, sizeof(value));
   return value;
 }
-static inline uint64_t necrosis_bootstrap_float_bits(double value) {
-  uint64_t bits;
-  memcpy(&bits, &value, sizeof(bits));
-  return bits;
+static inline void *necrosis_bootstrap_hold(const void *handle) {
+  return (void *)(uintptr_t)handle;
 }
-static inline size_t necrosis_bootstrap_encode_char(uint64_t value, unsigned char bytes[4]) {
-  size_t length = value <= 0x7f ? 1 : value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;
-  static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
-  for (size_t i = length - 1; i > 0; --i) {
-    bytes[i] = (unsigned char)(0x80 | (value & 0x3f));
-    value >>= 6;
-  }
-  bytes[0] = (unsigned char)(lead[length] | value);
-  return length;
+static inline void *necrosis_bootstrap_share(const void *handle) {
+  necrosis_rt_retain(handle);
+  return (void *)(uintptr_t)handle;
 }
-static inline void necrosis_bootstrap_print_char(uint64_t value) {
-  unsigned char bytes[4];
-  size_t length = necrosis_bootstrap_encode_char(value, bytes);
-  fwrite(bytes, 1, length, stdout);
-  fputc('\n', stdout);
+static inline void necrosis_bootstrap_set(void **slot, const void *handle) {
+  const void *previous = *slot;
+  *slot = (void *)(uintptr_t)handle;
+  necrosis_rt_release(previous);
 }
-typedef struct { const unsigned char *bytes; size_t length; } mir_string;
-static inline int necrosis_bootstrap_string_equal(mir_string a, mir_string b) {
-  return a.length == b.length && memcmp(a.bytes, b.bytes, a.length) == 0;
-}
-static inline int necrosis_bootstrap_string_compare(mir_string a, mir_string b) {
-  int order = memcmp(a.bytes, b.bytes, a.length < b.length ? a.length : b.length);
-  return order ? order : (a.length > b.length) - (a.length < b.length);
-}
-static inline void necrosis_bootstrap_print_string(FILE *stream, mir_string value) {
-  fwrite(value.bytes, 1, value.length, stream);
-  fputc('\n', stream);
-}
-static inline _Noreturn void necrosis_bootstrap_string_panic(mir_string message) {
-  fputs("lesion: ", stderr);
-  necrosis_bootstrap_print_string(stderr, message);
-  exit(1);
-}
-static inline uint64_t necrosis_bootstrap_string_length(mir_string value) {
-  if (value.length > INT64_MAX) {
-    fputs("lesion: string length exceeds int range\n", stderr); exit(1);
-  }
-  return (uint64_t)value.length;
-}
-typedef union mir_allocation mir_allocation;
-union mir_allocation {
-  mir_allocation *next;
-  max_align_t align;
-};
-static mir_allocation *necrosis_bootstrap_allocations;
-static inline void necrosis_bootstrap_free_allocations(void) {
-  while (necrosis_bootstrap_allocations) {
-    mir_allocation *next = necrosis_bootstrap_allocations->next;
-    free(necrosis_bootstrap_allocations);
-    necrosis_bootstrap_allocations = next;
-  }
-}
-static inline _Noreturn void necrosis_bootstrap_fail(const char *message) {
-  fputs(message, stderr);
-  exit(1);
-}
-static inline void *necrosis_bootstrap_allocate(size_t length) {
-  if (length > SIZE_MAX - sizeof(mir_allocation)) {
-    necrosis_bootstrap_fail("lesion: allocation is too large\n");
-  }
-  if (!necrosis_bootstrap_allocations && atexit(necrosis_bootstrap_free_allocations) != 0) {
-    necrosis_bootstrap_fail("lesion: could not register native allocation cleanup\n");
-  }
-  mir_allocation *item = malloc(sizeof(*item) + length);
-  if (!item) necrosis_bootstrap_fail("lesion: could not allocate native value\n");
-  item->next = necrosis_bootstrap_allocations;
-  necrosis_bootstrap_allocations = item;
-  return item + 1;
-}
-static inline mir_string necrosis_bootstrap_string_concat(mir_string a, mir_string b) {
-  if (a.length > SIZE_MAX - b.length) necrosis_bootstrap_fail("lesion: string is too large\n");
-  size_t length = a.length + b.length;
-  unsigned char *bytes = necrosis_bootstrap_allocate(length);
-  memcpy(bytes, a.bytes, a.length);
-  memcpy(bytes + a.length, b.bytes, b.length);
-  return (mir_string){bytes, length};
-}
-typedef struct mir_record mir_record;
-typedef struct mir_variant mir_variant;
-typedef struct mir_vector mir_vector;
-typedef union {
-  uint64_t bits;
-  mir_string string;
-  mir_record *record;
-  mir_variant *variant;
-  mir_vector *vector;
-  void *reference;
-} mir_payload;
-typedef struct { unsigned tag; mir_payload value; } mir_field;
-struct mir_record { size_t size; mir_field fields[]; };
-struct mir_variant { int error; mir_field payload; };
-static inline mir_record *necrosis_bootstrap_record_new(uint64_t count) {
-  if (count > (SIZE_MAX - sizeof(mir_record)) / sizeof(mir_field)) {
-    necrosis_bootstrap_fail("lesion: invalid record size\n");
-  }
-  size_t size = (size_t)count;
-  mir_record *record = necrosis_bootstrap_allocate(sizeof(*record) + size * sizeof(mir_field));
-  record->size = size;
-  for (size_t i = 0; i < size; ++i) record->fields[i].tag = 0;
-  return record;
-}
-static inline void necrosis_bootstrap_record_set(mir_record *record, uint64_t index,
-                                                unsigned tag, mir_payload value) {
-  if (index >= record->size) necrosis_bootstrap_fail("lesion: record field index is out of bounds\n");
-  if (record->fields[index].tag) necrosis_bootstrap_fail("lesion: record field is already initialized\n");
-  record->fields[index] = (mir_field){tag, value};
-}
-static inline mir_payload necrosis_bootstrap_record_get(mir_record *record, uint64_t index,
-                                                       unsigned tag) {
-  if (index >= record->size) necrosis_bootstrap_fail("lesion: record field index is out of bounds\n");
-  if (record->fields[index].tag != tag) {
-    necrosis_bootstrap_fail("lesion: record field tissue does not match\n");
-  }
-  return record->fields[index].value;
-}
-static inline mir_variant *necrosis_bootstrap_variant(int error, unsigned tag, mir_payload value) {
-  mir_variant *variant = necrosis_bootstrap_allocate(sizeof(*variant));
-  *variant = (mir_variant){error, {tag, value}};
-  return variant;
-}
-static inline mir_payload necrosis_bootstrap_payload(const mir_variant *variant, int error,
-                                                    unsigned tag, int option) {
-  if (!variant) necrosis_bootstrap_fail("lesion: accessed an absent Option payload\n");
-  if (variant->error != error || variant->payload.tag != tag) {
-    necrosis_bootstrap_fail(option ? "lesion: invalid native Option payload\n" :
-                                    "lesion: invalid native Result payload\n");
-  }
-  return variant->payload.value;
-}
-struct mir_vector { size_t length, capacity; mir_payload *values; int owned; };
-static inline mir_vector *necrosis_bootstrap_vector_new(void) {
-  mir_vector *vector = necrosis_bootstrap_allocate(sizeof(*vector));
-  *vector = (mir_vector){0};
-  return vector;
-}
-static inline void necrosis_bootstrap_vector_push(mir_vector *vector, mir_payload value) {
-  if (vector->length == vector->capacity) {
-    if (vector->capacity > SIZE_MAX / sizeof(mir_payload) / 2) {
-      necrosis_bootstrap_fail("lesion: vector capacity overflow\n");
-    }
-    size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
-    size_t bytes = capacity * sizeof(mir_payload);
-    mir_payload *values;
-    if (vector->owned) {
-      values = realloc(vector->values, bytes);
-      if (!values) necrosis_bootstrap_fail("lesion: could not grow owned vector\n");
-    } else {
-      values = necrosis_bootstrap_allocate(bytes);
-      if (vector->length) memcpy(values, vector->values, vector->length * sizeof(*values));
-    }
-    vector->values = values;
-    vector->capacity = capacity;
-  }
-  vector->values[vector->length++] = value;
-}
-static inline mir_payload necrosis_bootstrap_vector_index(mir_vector *vector, uint64_t index) {
-  if (index >= vector->length) necrosis_bootstrap_fail("lesion: index out of bounds\n");
-  return vector->values[index];
-}
-static inline void necrosis_bootstrap_vector_set(mir_vector *vector, uint64_t index, mir_payload value) {
-  if (index >= vector->length) necrosis_bootstrap_fail("lesion: index out of bounds\n");
-  vector->values[index] = value;
-}
-static inline mir_variant *necrosis_bootstrap_vector_get(mir_vector *vector, uint64_t index, unsigned tag) {
-  return index < vector->length ? necrosis_bootstrap_variant(0, tag, vector->values[index]) : NULL;
-}
-static inline mir_variant *necrosis_bootstrap_vector_pop(mir_vector *vector, unsigned tag) {
-  return vector->length ? necrosis_bootstrap_variant(0, tag, vector->values[--vector->length]) : NULL;
-}
-enum mir_owner_kind { OWNER_VALUE, OWNER_VECTOR, OWNER_RECORD, OWNER_VARIANT };
-typedef struct { mir_payload value; enum mir_owner_kind kind; } mir_owner;
-static size_t necrosis_bootstrap_live_owners;
-static inline mir_owner *necrosis_bootstrap_owner(mir_payload value, enum mir_owner_kind kind) {
-  mir_owner *owner = malloc(sizeof(*owner));
-  if (!owner) necrosis_bootstrap_fail("lesion: could not allocate native owner\n");
-  *owner = (mir_owner){value, kind};
-  ++necrosis_bootstrap_live_owners;
-  return owner;
-}
-static inline mir_vector *necrosis_bootstrap_vector_copy(const mir_vector *source, int owned) {
-  mir_vector *copy = owned ? malloc(sizeof(*copy)) : necrosis_bootstrap_allocate(sizeof(*copy));
-  if (!copy) necrosis_bootstrap_fail("lesion: could not allocate owned vector\n");
-  *copy = (mir_vector){.owned = owned};
-  if (source && source->length) {
-    size_t bytes = source->length * sizeof(mir_payload);
-    copy->values = owned ? malloc(bytes) : necrosis_bootstrap_allocate(bytes);
-    if (!copy->values) necrosis_bootstrap_fail("lesion: could not allocate owned vector\n");
-    memcpy(copy->values, source->values, bytes);
-    copy->length = copy->capacity = source->length;
-  }
-  return copy;
-}
-static inline void *necrosis_bootstrap_copy(const void *source, size_t bytes, int owned) {
-  void *copy = owned ? malloc(bytes) : necrosis_bootstrap_allocate(bytes);
-  if (!copy) necrosis_bootstrap_fail("lesion: could not allocate owned aggregate\n");
-  memcpy(copy, source, bytes);
-  return copy;
-}
-static inline mir_record *necrosis_bootstrap_record_copy(mir_record *record, int owned) {
-  size_t bytes = sizeof(*record) + record->size * sizeof(mir_field);
-  return necrosis_bootstrap_copy(record, bytes, owned);
-}
-static inline mir_variant *necrosis_bootstrap_variant_copy(mir_variant *variant, int owned) {
-  return variant ? necrosis_bootstrap_copy(variant, sizeof(*variant), owned) : NULL;
-}
-static inline mir_owner *necrosis_bootstrap_take(mir_owner **slot) {
-  mir_owner *owner = *slot;
+static inline void *necrosis_bootstrap_take(void **slot) {
+  void *value = *slot;
   *slot = NULL;
-  return owner;
+  return value;
 }
-static inline void necrosis_bootstrap_drop(mir_owner **slot) {
-  mir_owner *owner = necrosis_bootstrap_take(slot);
-  if (!owner) return;
-  if (owner->kind == OWNER_VECTOR) {
-    free(owner->value.vector->values);
-    free(owner->value.vector);
-  }
-  if (owner->kind == OWNER_RECORD) free(owner->value.record);
-  if (owner->kind == OWNER_VARIANT) free(owner->value.variant);
-  free(owner);
-  --necrosis_bootstrap_live_owners;
-}
-static inline void necrosis_bootstrap_replace(mir_owner **slot, mir_owner *value) {
-  necrosis_bootstrap_drop(slot);
-  *slot = value;
-}
-static inline void necrosis_bootstrap_check_owners(void) {
-  if (necrosis_bootstrap_live_owners) necrosis_bootstrap_fail("lesion: native owners survived scope cleanup\n");
-}
-static inline int64_t necrosis_bootstrap_signed_value(uint64_t v) {
-  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);
-}
-static inline uint64_t necrosis_bootstrap_divide(uint64_t a, uint64_t b, int rem) {
-  int64_t x = necrosis_bootstrap_signed_value(a), y = necrosis_bootstrap_signed_value(b);
-  if (!y) { fputs("division by zero\n", stderr); exit(1); }
-  if (x == INT64_MIN && y == -1) return rem ? 0 : a;
-  return (uint64_t)(rem ? x % y : x / y);
-}
-static inline mir_string necrosis_bootstrap_text_copy(const unsigned char *bytes, size_t length) {
-  unsigned char *copy = necrosis_bootstrap_allocate(length);
-  memcpy(copy, bytes, length);
-  return (mir_string){copy, length};
-}
-static inline mir_string necrosis_bootstrap_display_int(uint64_t value) {
-  char bytes[32];
-  int length = snprintf(bytes, sizeof(bytes), "%" PRId64, necrosis_bootstrap_signed_value(value));
-  return necrosis_bootstrap_text_copy((const unsigned char *)bytes, (size_t)length);
-}
-static inline mir_string necrosis_bootstrap_display_float(uint64_t value) {
-  char bytes[32];
-  int length = snprintf(bytes, sizeof(bytes), "%.17g", necrosis_bootstrap_float_value(value));
-  return necrosis_bootstrap_text_copy((const unsigned char *)bytes, (size_t)length);
-}
-static inline mir_string necrosis_bootstrap_display_bool(uint64_t value) {
-  return value ? (mir_string){(const unsigned char *)"true", 4}
-               : (mir_string){(const unsigned char *)"false", 5};
-}
-static inline mir_string necrosis_bootstrap_display_char(uint64_t value) {
-  unsigned char bytes[4];
-  size_t length = necrosis_bootstrap_encode_char(value, bytes);
-  return necrosis_bootstrap_text_copy(bytes, length);
-}
-static inline mir_string necrosis_bootstrap_format_join(const mir_vector *pieces) {
-  size_t length = 0;
-  for (size_t i = 0; i < pieces->length; ++i) {
-    size_t bytes = pieces->values[i].string.length;
-    if (bytes > SIZE_MAX - length) necrosis_bootstrap_fail("lesion: formatted string exceeds native size\n");
-    length += bytes;
-  }
-  unsigned char *bytes = necrosis_bootstrap_allocate(length);
-  size_t offset = 0;
-  for (size_t i = 0; i < pieces->length; ++i) {
-    mir_string piece = pieces->values[i].string;
-    memcpy(bytes + offset, piece.bytes, piece.length);
-    offset += piece.length;
-  }
-  return (mir_string){bytes, length};
-}
-static int necrosis_bootstrap_argument_count;
-static char **necrosis_bootstrap_argument_values;
-static inline int necrosis_bootstrap_utf8(const unsigned char *bytes, size_t length) {
-  for (size_t i = 0; i < length;) {
-    unsigned char lead = bytes[i++];
-    if (lead < 0x80) continue;
-    if (lead < 0xc2 || lead > 0xf4) return 0;
-    size_t trailing = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
-    if (length - i < trailing) return 0;
-    unsigned char first = bytes[i];
-    if ((lead == 0xe0 && first < 0xa0) || (lead == 0xed && first >= 0xa0) ||
-        (lead == 0xf0 && first < 0x90) || (lead == 0xf4 && first >= 0x90)) return 0;
-    while (trailing--) {
-      if ((bytes[i++] & 0xc0) != 0x80) return 0;
-    }
-  }
-  return 1;
-}
-static inline mir_vector *necrosis_bootstrap_args(void) {
-  mir_vector *arguments = necrosis_bootstrap_vector_new();
-  for (int i = 1; i < necrosis_bootstrap_argument_count; ++i) {
-    const unsigned char *bytes = (const unsigned char *)necrosis_bootstrap_argument_values[i];
-    size_t length = strlen(necrosis_bootstrap_argument_values[i]);
-    if (!necrosis_bootstrap_utf8(bytes, length)) {
-      necrosis_bootstrap_fail("lesion: command-line argument is not valid UTF-8\n");
-    }
-    necrosis_bootstrap_vector_push(arguments, (mir_payload){.string = {bytes, length}});
-  }
-  return arguments;
-}
-static inline mir_variant *necrosis_bootstrap_read_error(const char *message) {
-  mir_string text = necrosis_bootstrap_text_copy((const unsigned char *)message, strlen(message));
-  return necrosis_bootstrap_variant(1, 6, (mir_payload){.string = text});
-}
-static inline mir_variant *necrosis_bootstrap_read_all(void) {
-  unsigned char *bytes = NULL, chunk[4096];
-  size_t length = 0, capacity = 0, count;
-  while ((count = fread(chunk, 1, sizeof(chunk), stdin)) != 0) {
-    if (count > capacity - length) {
-      if (capacity > (SIZE_MAX - sizeof(chunk)) / 2) {
-        free(bytes);
-        return necrosis_bootstrap_read_error(strerror(EOVERFLOW));
-      }
-      capacity = capacity * 2 + sizeof(chunk);
-      unsigned char *expanded = realloc(bytes, capacity);
-      if (!expanded) {
-        free(bytes);
-        return necrosis_bootstrap_read_error(strerror(ENOMEM));
-      }
-      bytes = expanded;
-    }
-    memcpy(bytes + length, chunk, count);
-    length += count;
-  }
-  if (ferror(stdin)) {
-    int error = errno ? errno : EIO;
-    free(bytes);
-    return necrosis_bootstrap_read_error(strerror(error));
-  }
-  if (!necrosis_bootstrap_utf8(bytes, length)) {
-    free(bytes);
-    return necrosis_bootstrap_read_error("standard input is not valid UTF-8");
-  }
-  mir_string text = necrosis_bootstrap_text_copy(bytes ? bytes : (const unsigned char *)"", length);
-  free(bytes);
-  return necrosis_bootstrap_variant(0, 6, (mir_payload){.string = text});
-}
-static inline mir_variant *necrosis_bootstrap_byte_at(mir_string value, uint64_t index) {
-  return index < value.length
-    ? necrosis_bootstrap_variant(0, 2, (mir_payload){.bits = value.bytes[index]}) : NULL;
+static inline void necrosis_bootstrap_replace(void **slot, void *owner) {
+  void *previous = *slot;
+  *slot = owner;
+  necrosis_rt_drop_owned(previous);
 }
 static uint64_t necrosis_bootstrap_rite_0(void);
 static uint64_t necrosis_bootstrap_rite_1(uint64_t, uint64_t);
@@ -561,12 +3573,12 @@ static uint64_t necrosis_bootstrap_rite_57(uint64_t l0, uint64_t l1) {
   uint64_t t34;
   uint64_t t35;
   uint64_t t36;
-  mir_vector * t37;
-  mir_string t38;
+  void * t37;
+  void * t38;
   uint64_t t39;
-  mir_string t40;
-  mir_string t41;
-  mir_string t42;
+  void * t40;
+  void * t41;
+  void * t42;
   t0 = l1;
   t1 = necrosis_bootstrap_rite_53(UINT64_C(4), t0);
   l2 = t1;
@@ -682,18 +3694,27 @@ b28: ;
 b29: ;
   return UINT64_C(3);
 b30: ;
-  t37 = necrosis_bootstrap_vector_new();
-  t38 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t37, (mir_payload){.string = t38});
+  t37 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t38 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t37, (uintptr_t)t38);
   t39 = l1;
-  t40 = necrosis_bootstrap_display_int(t39);
-  necrosis_bootstrap_vector_push(t37, (mir_payload){.string = t40});
-  t41 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\142\151\156\141\162\171\040\157\160\145\162\141\156\144\040\164\151\163\163\165\145", 31};
-  necrosis_bootstrap_vector_push(t37, (mir_payload){.string = t41});
-  t42 = necrosis_bootstrap_format_join(t37);
-  necrosis_bootstrap_string_panic(t42);
+  t40 = necrosis_bootstrap_hold(necrosis_rt_display_int(t39));
+  necrosis_rt_vec_push_bits(t37, (uintptr_t)t40);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\072\040\151\156\166\141\154\151\144\040\142\151\156\141\162\171\040\157\160\145\162\141\156\144\040\164\151\163\163\165\145"};
+    t41 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t37, (uintptr_t)t41);
+  t42 = necrosis_bootstrap_hold(necrosis_rt_format_join(t37));
+  necrosis_rt_release(t37);
+  necrosis_rt_panic(t42);
 }
 extern int64_t necrosis_bootstrap_import_44(int64_t, int64_t, int64_t) __asm__(NECROSIS_BOOTSTRAP_C_PREFIX "bootstrap_add_signature");
 static uint64_t necrosis_bootstrap_rite_44(uint64_t l0, uint64_t l1, uint64_t l2) {
@@ -965,7 +3986,7 @@ b1: ;
   t4 = l3;
   t5 = l1;
   t6 = necrosis_bootstrap_rite_52(UINT64_C(1), t4, t5);
-  t7 = necrosis_bootstrap_divide(t6, UINT64_C(32768), 1);
+  t7 = necrosis_rt_rem(t6, UINT64_C(32768));
   l4 = t7;
   t8 = l4;
   t9 = necrosis_bootstrap_signed_value(t8) > necrosis_bootstrap_signed_value(UINT64_C(6));
@@ -1004,12 +4025,12 @@ static void necrosis_bootstrap_rite_55(uint64_t l0, uint64_t l1, uint64_t * l2) 
   uint64_t t4;
   uint64_t t5;
   uint64_t t6;
-  mir_vector * t7;
-  mir_string t8;
+  void * t7;
+  void * t8;
   uint64_t t9;
-  mir_string t10;
-  mir_string t11;
-  mir_string t12;
+  void * t10;
+  void * t11;
+  void * t12;
   uint64_t t13;
   uint64_t t14;
   uint64_t t15;
@@ -1029,12 +4050,12 @@ static void necrosis_bootstrap_rite_55(uint64_t l0, uint64_t l1, uint64_t * l2) 
   uint64_t t29;
   uint64_t t30;
   uint64_t t31;
-  mir_vector * t32;
-  mir_string t33;
+  void * t32;
+  void * t33;
   uint64_t t34;
-  mir_string t35;
-  mir_string t36;
-  mir_string t37;
+  void * t35;
+  void * t36;
+  void * t37;
   uint64_t * t38;
   uint64_t t39;
   uint64_t t40;
@@ -1050,19 +4071,28 @@ static void necrosis_bootstrap_rite_55(uint64_t l0, uint64_t l1, uint64_t * l2) 
   t6 = necrosis_bootstrap_signed_value(t5) >= necrosis_bootstrap_signed_value(UINT64_C(32768));
   if (t6) goto b1; else goto b2;
 b1: ;
-  t7 = necrosis_bootstrap_vector_new();
-  t8 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t7, (mir_payload){.string = t8});
+  t7 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t8 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t7, (uintptr_t)t8);
   t9 = l1;
-  t10 = necrosis_bootstrap_display_int(t9);
-  necrosis_bootstrap_vector_push(t7, (mir_payload){.string = t10});
-  t11 = (mir_string){(const unsigned char *)
-    "\072\040\164\145\155\160\157\162\141\162\171\040\144\145\146\151\156\145\144\040\155\157\162\145\040\164\150\141\156\040\157\156"
-    "\143\145", 34};
-  necrosis_bootstrap_vector_push(t7, (mir_payload){.string = t11});
-  t12 = necrosis_bootstrap_format_join(t7);
-  necrosis_bootstrap_string_panic(t12);
+  t10 = necrosis_bootstrap_hold(necrosis_rt_display_int(t9));
+  necrosis_rt_vec_push_bits(t7, (uintptr_t)t10);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\072\040\164\145\155\160\157\162\141\162\171\040\144\145\146\151\156\145\144\040\155\157\162\145\040\164\150\141\156\040\157\156"
+      "\143\145"};
+    t11 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t7, (uintptr_t)t11);
+  t12 = necrosis_bootstrap_hold(necrosis_rt_format_join(t7));
+  necrosis_rt_release(t7);
+  necrosis_rt_panic(t12);
 b2: ;
   t13 = l0;
   t14 = t13 != UINT64_C(0);
@@ -1106,18 +4136,27 @@ b10: ;
   t31 = t30 == UINT64_C(0);
   if (t31) goto b11; else goto b12;
 b11: ;
-  t32 = necrosis_bootstrap_vector_new();
-  t33 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t32, (mir_payload){.string = t33});
+  t32 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t33 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t32, (uintptr_t)t33);
   t34 = l1;
-  t35 = necrosis_bootstrap_display_int(t34);
-  necrosis_bootstrap_vector_push(t32, (mir_payload){.string = t35});
-  t36 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\162\145\143\157\162\144\040\164\145\155\160\157\162\141\162\171", 28};
-  necrosis_bootstrap_vector_push(t32, (mir_payload){.string = t36});
-  t37 = necrosis_bootstrap_format_join(t32);
-  necrosis_bootstrap_string_panic(t37);
+  t35 = necrosis_bootstrap_hold(necrosis_rt_display_int(t34));
+  necrosis_rt_vec_push_bits(t32, (uintptr_t)t35);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[29]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 28,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\162\145\143\157\162\144\040\164\145\155\160\157\162\141\162\171"};
+    t36 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t32, (uintptr_t)t36);
+  t37 = necrosis_bootstrap_hold(necrosis_rt_format_join(t32));
+  necrosis_rt_release(t32);
+  necrosis_rt_panic(t37);
 b12: ;
   t38 = l2;
   t39 = *t38;
@@ -1133,12 +4172,12 @@ static void necrosis_bootstrap_rite_76(uint64_t l0, uint64_t l1, uint64_t * l2) 
   uint64_t t2;
   uint64_t t3;
   uint64_t t4;
-  mir_vector * t5;
-  mir_string t6;
+  void * t5;
+  void * t6;
   uint64_t t7;
-  mir_string t8;
-  mir_string t9;
-  mir_string t10;
+  void * t8;
+  void * t9;
+  void * t10;
   uint64_t t11;
   uint64_t t12;
   uint64_t * t13;
@@ -1154,18 +4193,27 @@ static void necrosis_bootstrap_rite_76(uint64_t l0, uint64_t l1, uint64_t * l2) 
   t4 = t3 == UINT64_C(0);
   if (t4) goto b1; else goto b2;
 b1: ;
-  t5 = necrosis_bootstrap_vector_new();
-  t6 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t6});
+  t5 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t6 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t6);
   t7 = l1;
-  t8 = necrosis_bootstrap_display_int(t7);
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t8});
-  t9 = (mir_string){(const unsigned char *)
-    "\072\040\145\144\147\145\040\145\156\164\145\162\163\040\164\150\145\040\145\156\164\162\171\040\142\154\157\143\153", 29};
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t9});
-  t10 = necrosis_bootstrap_format_join(t5);
-  necrosis_bootstrap_string_panic(t10);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_display_int(t7));
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t8);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[30]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 29,
+      "\072\040\145\144\147\145\040\145\156\164\145\162\163\040\164\150\145\040\145\156\164\162\171\040\142\154\157\143\153"};
+    t9 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t9);
+  t10 = necrosis_bootstrap_hold(necrosis_rt_format_join(t5));
+  necrosis_rt_release(t5);
+  necrosis_rt_panic(t10);
 b2: ;
   t11 = l3;
   necrosis_bootstrap_rite_95(t11);
@@ -1201,10 +4249,10 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t l15;
   uint64_t t0;
   uint64_t t1;
-  mir_string t2;
+  void * t2;
   uint64_t t3;
   uint64_t t4;
-  mir_string t5;
+  void * t5;
   uint64_t * t6;
   uint64_t * t7;
   uint64_t t8;
@@ -1223,12 +4271,12 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t t21;
   uint64_t t22;
   uint64_t t23;
-  mir_vector * t24;
-  mir_string t25;
+  void * t24;
+  void * t25;
   uint64_t t26;
-  mir_string t27;
-  mir_string t28;
-  mir_string t29;
+  void * t27;
+  void * t28;
+  void * t29;
   uint64_t * t30;
   uint64_t t31;
   uint64_t t32;
@@ -1248,12 +4296,12 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t t46;
   uint64_t t47;
   uint64_t t48;
-  mir_vector * t49;
-  mir_string t50;
+  void * t49;
+  void * t50;
   uint64_t t51;
-  mir_string t52;
-  mir_string t53;
-  mir_string t54;
+  void * t52;
+  void * t53;
+  void * t54;
   uint64_t * t55;
   uint64_t t56;
   uint64_t t57;
@@ -1262,12 +4310,12 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t t60;
   uint64_t t61;
   uint64_t t62;
-  mir_vector * t63;
-  mir_string t64;
+  void * t63;
+  void * t64;
   uint64_t t65;
-  mir_string t66;
-  mir_string t67;
-  mir_string t68;
+  void * t66;
+  void * t67;
+  void * t68;
   uint64_t t69;
   uint64_t t70;
   uint64_t t71;
@@ -1277,23 +4325,23 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t t75;
   uint64_t t76;
   uint64_t t77;
-  mir_vector * t78;
-  mir_string t79;
+  void * t78;
+  void * t79;
   uint64_t t80;
-  mir_string t81;
-  mir_string t82;
-  mir_string t83;
+  void * t81;
+  void * t82;
+  void * t83;
   uint64_t * t84;
   uint64_t t85;
   uint64_t t86;
   uint64_t t87;
   uint64_t t88;
-  mir_vector * t89;
-  mir_string t90;
+  void * t89;
+  void * t90;
   uint64_t t91;
-  mir_string t92;
-  mir_string t93;
-  mir_string t94;
+  void * t92;
+  void * t93;
+  void * t94;
   uint64_t * t95;
   uint64_t t96;
   uint64_t t97;
@@ -1307,34 +4355,42 @@ static void necrosis_bootstrap_rite_83(void) {
   uint64_t t105;
   uint64_t t106;
   uint64_t t107;
-  mir_vector * t108;
-  mir_string t109;
+  void * t108;
+  void * t109;
   uint64_t t110;
-  mir_string t111;
-  mir_string t112;
-  mir_string t113;
+  void * t111;
+  void * t112;
+  void * t113;
   uint64_t * t114;
   uint64_t t115;
   uint64_t t116;
   uint64_t t117;
-  mir_string t118;
+  void * t118;
   t0 = necrosis_bootstrap_rite_10();
   t1 = t0 == UINT64_C(0);
   if (t1) goto b1; else goto b2;
 b1: ;
-  t2 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\103\040\142\141\143\153\145\156\144\072\040\162\145\161\165\151\162\145\163\040\163\165\160\160\157\162\164\145"
-    "\144\040\163\151\147\156\141\164\165\162\145\163\040\141\156\144\040\141\156\040\157\165\164\160\165\164\040\146\151\154\145", 63};
-  necrosis_bootstrap_string_panic(t2);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[64]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 63,
+      "\115\111\122\040\103\040\142\141\143\153\145\156\144\072\040\162\145\161\165\151\162\145\163\040\163\165\160\160\157\162\164\145"
+      "\144\040\163\151\147\156\141\164\165\162\145\163\040\141\156\144\040\141\156\040\157\165\164\160\165\164\040\146\151\154\145"};
+    t2 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t2);
 b2: ;
   t3 = necrosis_bootstrap_rite_42();
   t4 = t3 == UINT64_C(0);
   if (t4) goto b3; else goto b4;
 b3: ;
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\163\164\162\145"
-    "\141\155\040\146\157\162\040\103\040\145\155\151\163\163\151\157\156", 49};
-  necrosis_bootstrap_string_panic(t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[50]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 49,
+      "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\163\164\162\145"
+      "\141\155\040\146\157\162\040\103\040\145\155\151\163\163\151\157\156"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t5);
 b4: ;
   l0 = UINT64_C(0);
   t6 = &l0;
@@ -1369,19 +4425,28 @@ b6: ;
   t23 = t22 == UINT64_C(0);
   if (t23) goto b7; else goto b8;
 b7: ;
-  t24 = necrosis_bootstrap_vector_new();
-  t25 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t24, (mir_payload){.string = t25});
+  t24 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t25 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t24, (uintptr_t)t25);
   t26 = l0;
-  t27 = necrosis_bootstrap_display_int(t26);
-  necrosis_bootstrap_vector_push(t24, (mir_payload){.string = t27});
-  t28 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\163\141\166\145\040\145\170\164\145\162\156\141\154\040\163\171\155\142\157\154"
-    "\040\156\141\155\145", 37};
-  necrosis_bootstrap_vector_push(t24, (mir_payload){.string = t28});
-  t29 = necrosis_bootstrap_format_join(t24);
-  necrosis_bootstrap_string_panic(t29);
+  t27 = necrosis_bootstrap_hold(necrosis_rt_display_int(t26));
+  necrosis_rt_vec_push_bits(t24, (uintptr_t)t27);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[38]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 37,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\163\141\166\145\040\145\170\164\145\162\156\141\154\040\163\171\155\142\157\154"
+      "\040\156\141\155\145"};
+    t28 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t24, (uintptr_t)t28);
+  t29 = necrosis_bootstrap_hold(necrosis_rt_format_join(t24));
+  necrosis_rt_release(t24);
+  necrosis_rt_panic(t29);
 b8: ;
   t30 = &l0;
   t31 = necrosis_bootstrap_rite_59(t30);
@@ -1412,19 +4477,28 @@ b9: ;
   t48 = t47 == UINT64_C(0);
   if (t48) goto b10; else goto b11;
 b10: ;
-  t49 = necrosis_bootstrap_vector_new();
-  t50 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t50});
+  t49 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t50 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t50);
   t51 = l0;
-  t52 = necrosis_bootstrap_display_int(t51);
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t52});
-  t53 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\157\162\040\162\145\163\145\162\166\145\144\040\145\170\164\145\162\156\141\154\040\103"
-    "\040\163\171\155\142\157\154", 39};
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t53});
-  t54 = necrosis_bootstrap_format_join(t49);
-  necrosis_bootstrap_string_panic(t54);
+  t52 = necrosis_bootstrap_hold(necrosis_rt_display_int(t51));
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t52);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[40]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 39,
+      "\072\040\151\156\166\141\154\151\144\040\157\162\040\162\145\163\145\162\166\145\144\040\145\170\164\145\162\156\141\154\040\103"
+      "\040\163\171\155\142\157\154"};
+    t53 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t53);
+  t54 = necrosis_bootstrap_hold(necrosis_rt_format_join(t49));
+  necrosis_rt_release(t49);
+  necrosis_rt_panic(t54);
 b11: ;
   t55 = &l0;
   t56 = necrosis_bootstrap_rite_59(t55);
@@ -1439,21 +4513,30 @@ b12: ;
   t62 = t61 == UINT64_C(0);
   if (t62) goto b13; else goto b14;
 b13: ;
-  t63 = necrosis_bootstrap_vector_new();
-  t64 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t63, (mir_payload){.string = t64});
+  t63 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t64 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t63, (uintptr_t)t64);
   t65 = l0;
-  t66 = necrosis_bootstrap_display_int(t65);
-  necrosis_bootstrap_vector_push(t63, (mir_payload){.string = t66});
-  t67 = (mir_string){(const unsigned char *)
-    "\072\040\103\040\142\141\143\153\145\156\144\040\162\145\161\165\151\162\145\163\040\163\165\160\160\157\162\164\145\144\040\163"
-    "\154\157\164\163\040\141\156\144\040\141\040\163\151\156\147\154\145\040\160\141\162\141\155\145\164\145\162\154\145\163\163\040"
-    "\155\141\151\156\040\162\145\164\165\162\156\151\156\147\040\166\157\151\144\054\040\151\156\164\054\040\157\162\040\122\145\163"
-    "\165\154\164", 99};
-  necrosis_bootstrap_vector_push(t63, (mir_payload){.string = t67});
-  t68 = necrosis_bootstrap_format_join(t63);
-  necrosis_bootstrap_string_panic(t68);
+  t66 = necrosis_bootstrap_hold(necrosis_rt_display_int(t65));
+  necrosis_rt_vec_push_bits(t63, (uintptr_t)t66);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[100]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 99,
+      "\072\040\103\040\142\141\143\153\145\156\144\040\162\145\161\165\151\162\145\163\040\163\165\160\160\157\162\164\145\144\040\163"
+      "\154\157\164\163\040\141\156\144\040\141\040\163\151\156\147\154\145\040\160\141\162\141\155\145\164\145\162\154\145\163\163\040"
+      "\155\141\151\156\040\162\145\164\165\162\156\151\156\147\040\166\157\151\144\054\040\151\156\164\054\040\157\162\040\122\145\163"
+      "\165\154\164"};
+    t67 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t63, (uintptr_t)t67);
+  t68 = necrosis_bootstrap_hold(necrosis_rt_format_join(t63));
+  necrosis_rt_release(t63);
+  necrosis_rt_panic(t68);
 b14: ;
   l14 = UINT64_C(0);
   goto b15;
@@ -1477,19 +4560,28 @@ b18: ;
   t77 = t76 == UINT64_C(0);
   if (t77) goto b19; else goto b20;
 b19: ;
-  t78 = necrosis_bootstrap_vector_new();
-  t79 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t78, (mir_payload){.string = t79});
+  t78 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t79 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t78, (uintptr_t)t79);
   t80 = l0;
-  t81 = necrosis_bootstrap_display_int(t80);
-  necrosis_bootstrap_vector_push(t78, (mir_payload){.string = t81});
-  t82 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\163\165\160\160\157\162\164\145\144\040\103\040\142\141\143\153\145\156\144\040\151\156\163\164\162\165\143\164"
-    "\151\157\156", 35};
-  necrosis_bootstrap_vector_push(t78, (mir_payload){.string = t82});
-  t83 = necrosis_bootstrap_format_join(t78);
-  necrosis_bootstrap_string_panic(t83);
+  t81 = necrosis_bootstrap_hold(necrosis_rt_display_int(t80));
+  necrosis_rt_vec_push_bits(t78, (uintptr_t)t81);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[36]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 35,
+      "\072\040\165\156\163\165\160\160\157\162\164\145\144\040\103\040\142\141\143\153\145\156\144\040\151\156\163\164\162\165\143\164"
+      "\151\157\156"};
+    t82 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t78, (uintptr_t)t82);
+  t83 = necrosis_bootstrap_hold(necrosis_rt_format_join(t78));
+  necrosis_rt_release(t78);
+  necrosis_rt_panic(t83);
 b20: ;
   t84 = &l0;
   t85 = necrosis_bootstrap_rite_59(t84);
@@ -1501,19 +4593,28 @@ b21: ;
   t88 = t87 == UINT64_C(0);
   if (t88) goto b22; else goto b23;
 b22: ;
-  t89 = necrosis_bootstrap_vector_new();
-  t90 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t90});
+  t89 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t90 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t90);
   t91 = l0;
-  t92 = necrosis_bootstrap_display_int(t91);
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t92});
-  t93 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\163\165\160\160\157\162\164\145\144\040\103\040\142\141\143\153\145\156\144\040\164\145\162\155\151\156\141\164"
-    "\157\162", 34};
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t93});
-  t94 = necrosis_bootstrap_format_join(t89);
-  necrosis_bootstrap_string_panic(t94);
+  t92 = necrosis_bootstrap_hold(necrosis_rt_display_int(t91));
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t92);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\072\040\165\156\163\165\160\160\157\162\164\145\144\040\103\040\142\141\143\153\145\156\144\040\164\145\162\155\151\156\141\164"
+      "\157\162"};
+    t93 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t93);
+  t94 = necrosis_bootstrap_hold(necrosis_rt_format_join(t89));
+  necrosis_rt_release(t89);
+  necrosis_rt_panic(t94);
 b23: ;
   t95 = &l0;
   t96 = necrosis_bootstrap_rite_59(t95);
@@ -1547,18 +4648,27 @@ b29: ;
   t107 = l15;
   if (t107) goto b30; else goto b31;
 b30: ;
-  t108 = necrosis_bootstrap_vector_new();
-  t109 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t108, (mir_payload){.string = t109});
+  t108 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t109 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t108, (uintptr_t)t109);
   t110 = l0;
-  t111 = necrosis_bootstrap_display_int(t110);
-  necrosis_bootstrap_vector_push(t108, (mir_payload){.string = t111});
-  t112 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\145\155\151\164\040\103\040\145\170\160\157\162\164", 25};
-  necrosis_bootstrap_vector_push(t108, (mir_payload){.string = t112});
-  t113 = necrosis_bootstrap_format_join(t108);
-  necrosis_bootstrap_string_panic(t113);
+  t111 = necrosis_bootstrap_hold(necrosis_rt_display_int(t110));
+  necrosis_rt_vec_push_bits(t108, (uintptr_t)t111);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 25,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\145\155\151\164\040\103\040\145\170\160\157\162\164"};
+    t112 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t108, (uintptr_t)t112);
+  t113 = necrosis_bootstrap_hold(necrosis_rt_format_join(t108));
+  necrosis_rt_release(t108);
+  necrosis_rt_panic(t113);
 b31: ;
   goto b32;
 b32: ;
@@ -1571,10 +4681,14 @@ b33: ;
   t117 = t116 == UINT64_C(0);
   if (t117) goto b34; else goto b35;
 b34: ;
-  t118 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\103\040\142\141\143\153\145\156\144\072\040\155\151\163\163\151\156\147\040\155\141\151\156\040\157\162\040\143"
-    "\157\165\154\144\040\156\157\164\040\167\162\151\164\145\040\157\165\164\160\165\164", 53};
-  necrosis_bootstrap_string_panic(t118);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[54]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 53,
+      "\115\111\122\040\103\040\142\141\143\153\145\156\144\072\040\155\151\163\163\151\156\147\040\155\141\151\156\040\157\162\040\143"
+      "\157\165\154\144\040\156\157\164\040\167\162\151\164\145\040\157\165\164\160\165\164"};
+    t118 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t118);
 b35: ;
   return;
 }
@@ -1590,13 +4704,13 @@ static void necrosis_bootstrap_rite_80(uint64_t * l0) {
   uint64_t t6;
   uint64_t t7;
   uint64_t t8;
-  mir_vector * t9;
-  mir_string t10;
+  void * t9;
+  void * t10;
   uint64_t * t11;
   uint64_t t12;
-  mir_string t13;
-  mir_string t14;
-  mir_string t15;
+  void * t13;
+  void * t14;
+  void * t15;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_59(t0);
   t2 = t1 != UINT64_C(1);
@@ -1624,19 +4738,28 @@ b6: ;
   t8 = l2;
   if (t8) goto b7; else goto b8;
 b7: ;
-  t9 = necrosis_bootstrap_vector_new();
-  t10 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t10});
+  t9 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t10);
   t11 = l0;
   t12 = *t11;
-  t13 = necrosis_bootstrap_display_int(t12);
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t13});
-  t14 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\115\111\122\040\146\157\162\155\141\164\040\166\145\162\163\151\157\156\040\061", 31};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t14});
-  t15 = necrosis_bootstrap_format_join(t9);
-  necrosis_bootstrap_string_panic(t15);
+  t13 = necrosis_bootstrap_hold(necrosis_rt_display_int(t12));
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t13);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\072\040\145\170\160\145\143\164\145\144\040\115\111\122\040\146\157\162\155\141\164\040\166\145\162\163\151\157\156\040\061"};
+    t14 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t14);
+  t15 = necrosis_bootstrap_hold(necrosis_rt_format_join(t9));
+  necrosis_rt_release(t9);
+  necrosis_rt_panic(t15);
 b8: ;
   return;
 }
@@ -1658,12 +4781,12 @@ static uint64_t necrosis_bootstrap_rite_63(uint64_t l0, uint64_t l1) {
   uint64_t t9;
   uint64_t t10;
   uint64_t t11;
-  mir_vector * t12;
-  mir_string t13;
+  void * t12;
+  void * t13;
   uint64_t t14;
-  mir_string t15;
-  mir_string t16;
-  mir_string t17;
+  void * t15;
+  void * t16;
+  void * t17;
   uint64_t t18;
   uint64_t t19;
   uint64_t t20;
@@ -1708,18 +4831,27 @@ b9: ;
   t11 = l3;
   if (t11) goto b10; else goto b11;
 b10: ;
-  t12 = necrosis_bootstrap_vector_new();
-  t13 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t13});
+  t12 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t13 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t13);
   t14 = l1;
-  t15 = necrosis_bootstrap_display_int(t14);
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t15});
-  t16 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\162\151\164\145\040\150\145\141\144\145\162", 22};
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t16});
-  t17 = necrosis_bootstrap_format_join(t12);
-  necrosis_bootstrap_string_panic(t17);
+  t15 = necrosis_bootstrap_hold(necrosis_rt_display_int(t14));
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t15);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[23]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 22,
+      "\072\040\145\170\160\145\143\164\145\144\040\162\151\164\145\040\150\145\141\144\145\162"};
+    t16 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t16);
+  t17 = necrosis_bootstrap_hold(necrosis_rt_format_join(t12));
+  necrosis_rt_release(t12);
+  necrosis_rt_panic(t17);
 b11: ;
   t18 = l1;
   t19 = necrosis_bootstrap_rite_61(UINT64_C(1), UINT64_C(18446744073709551615), t18);
@@ -1752,12 +4884,12 @@ static void necrosis_bootstrap_rite_81(void) {
   uint64_t t10;
   uint64_t t11;
   uint64_t t12;
-  mir_vector * t13;
-  mir_string t14;
+  void * t13;
+  void * t14;
   uint64_t t15;
-  mir_string t16;
-  mir_string t17;
-  mir_string t18;
+  void * t16;
+  void * t17;
+  void * t18;
   uint64_t t19;
   uint64_t * t20;
   uint64_t t21;
@@ -1766,12 +4898,12 @@ static void necrosis_bootstrap_rite_81(void) {
   uint64_t t24;
   uint64_t t25;
   uint64_t t26;
-  mir_vector * t27;
-  mir_string t28;
+  void * t27;
+  void * t28;
   uint64_t t29;
-  mir_string t30;
-  mir_string t31;
-  mir_string t32;
+  void * t30;
+  void * t31;
+  void * t32;
   uint64_t * t33;
   uint64_t t34;
   uint64_t t35;
@@ -1785,26 +4917,26 @@ static void necrosis_bootstrap_rite_81(void) {
   uint64_t t43;
   uint64_t t44;
   uint64_t t45;
-  mir_vector * t46;
-  mir_string t47;
+  void * t46;
+  void * t47;
   uint64_t t48;
-  mir_string t49;
-  mir_string t50;
-  mir_string t51;
+  void * t49;
+  void * t50;
+  void * t51;
   uint64_t t52;
   uint64_t t53;
   uint64_t t54;
-  mir_vector * t55;
-  mir_string t56;
+  void * t55;
+  void * t56;
   uint64_t t57;
-  mir_string t58;
-  mir_string t59;
+  void * t58;
+  void * t59;
   uint64_t t60;
-  mir_string t61;
-  mir_string t62;
+  void * t61;
+  void * t62;
   uint64_t t63;
   uint64_t t64;
-  mir_string t65;
+  void * t65;
   l0 = UINT64_C(0);
   t0 = &l0;
   necrosis_bootstrap_rite_80(t0);
@@ -1830,18 +4962,27 @@ b2: ;
   t12 = t11 == UINT64_C(0);
   if (t12) goto b3; else goto b4;
 b3: ;
-  t13 = necrosis_bootstrap_vector_new();
-  t14 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t14});
+  t13 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t14 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t14);
   t15 = l0;
-  t16 = necrosis_bootstrap_display_int(t15);
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t16});
-  t17 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\162\145\164\165\162\156\040\164\151\163\163\165\145", 23};
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t17});
-  t18 = necrosis_bootstrap_format_join(t13);
-  necrosis_bootstrap_string_panic(t18);
+  t16 = necrosis_bootstrap_hold(necrosis_rt_display_int(t15));
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t16);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[24]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 23,
+      "\072\040\151\156\166\141\154\151\144\040\162\145\164\165\162\156\040\164\151\163\163\165\145"};
+    t17 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t17);
+  t18 = necrosis_bootstrap_hold(necrosis_rt_format_join(t13));
+  necrosis_rt_release(t13);
+  necrosis_rt_panic(t18);
 b4: ;
   t19 = l2;
   t20 = &l0;
@@ -1854,18 +4995,27 @@ b4: ;
   t26 = t25 == UINT64_C(0);
   if (t26) goto b5; else goto b6;
 b5: ;
-  t27 = necrosis_bootstrap_vector_new();
-  t28 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t28});
+  t27 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t28 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t28);
   t29 = l0;
-  t30 = necrosis_bootstrap_display_int(t29);
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t30});
-  t31 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\163\164\157\162\145\040\162\151\164\145\040\163\151\147\156\141\164\165\162\145", 32};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t31});
-  t32 = necrosis_bootstrap_format_join(t27);
-  necrosis_bootstrap_string_panic(t32);
+  t30 = necrosis_bootstrap_hold(necrosis_rt_display_int(t29));
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t30);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[33]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 32,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\163\164\157\162\145\040\162\151\164\145\040\163\151\147\156\141\164\165\162\145"};
+    t31 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t31);
+  t32 = necrosis_bootstrap_hold(necrosis_rt_format_join(t27));
+  necrosis_rt_release(t27);
+  necrosis_rt_panic(t32);
 b6: ;
   t33 = &l0;
   t34 = necrosis_bootstrap_rite_59(t33);
@@ -1901,18 +5051,27 @@ b13: ;
   t45 = t44 == UINT64_C(0);
   if (t45) goto b14; else goto b15;
 b14: ;
-  t46 = necrosis_bootstrap_vector_new();
-  t47 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t46, (mir_payload){.string = t47});
+  t46 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t47 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t46, (uintptr_t)t47);
   t48 = l0;
-  t49 = necrosis_bootstrap_display_int(t48);
-  necrosis_bootstrap_vector_push(t46, (mir_payload){.string = t49});
-  t50 = (mir_string){(const unsigned char *)
-    "\072\040\144\165\160\154\151\143\141\164\145\040\103\040\145\170\160\157\162\164\040\156\141\155\145", 25};
-  necrosis_bootstrap_vector_push(t46, (mir_payload){.string = t50});
-  t51 = necrosis_bootstrap_format_join(t46);
-  necrosis_bootstrap_string_panic(t51);
+  t49 = necrosis_bootstrap_hold(necrosis_rt_display_int(t48));
+  necrosis_rt_vec_push_bits(t46, (uintptr_t)t49);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 25,
+      "\072\040\144\165\160\154\151\143\141\164\145\040\103\040\145\170\160\157\162\164\040\156\141\155\145"};
+    t50 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t46, (uintptr_t)t50);
+  t51 = necrosis_bootstrap_hold(necrosis_rt_format_join(t46));
+  necrosis_rt_release(t46);
+  necrosis_rt_panic(t51);
 b15: ;
   t52 = necrosis_bootstrap_rite_45();
   l7 = t52;
@@ -1920,30 +5079,43 @@ b15: ;
   t54 = necrosis_bootstrap_signed_value(t53) >= necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t54) goto b16; else goto b17;
 b16: ;
-  t55 = necrosis_bootstrap_vector_new();
-  t56 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t55, (mir_payload){.string = t56});
+  t55 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t56 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t55, (uintptr_t)t56);
   t57 = l0;
-  t58 = necrosis_bootstrap_display_int(t57);
-  necrosis_bootstrap_vector_push(t55, (mir_payload){.string = t58});
-  t59 = (mir_string){(const unsigned char *)
-    "\072\040\144\165\160\154\151\143\141\164\145\040\162\151\164\145\040\163\171\155\142\157\154\040", 24};
-  necrosis_bootstrap_vector_push(t55, (mir_payload){.string = t59});
+  t58 = necrosis_bootstrap_hold(necrosis_rt_display_int(t57));
+  necrosis_rt_vec_push_bits(t55, (uintptr_t)t58);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[25]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 24,
+      "\072\040\144\165\160\154\151\143\141\164\145\040\162\151\164\145\040\163\171\155\142\157\154\040"};
+    t59 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t55, (uintptr_t)t59);
   t60 = l7;
-  t61 = necrosis_bootstrap_display_int(t60);
-  necrosis_bootstrap_vector_push(t55, (mir_payload){.string = t61});
-  t62 = necrosis_bootstrap_format_join(t55);
-  necrosis_bootstrap_string_panic(t62);
+  t61 = necrosis_bootstrap_hold(necrosis_rt_display_int(t60));
+  necrosis_rt_vec_push_bits(t55, (uintptr_t)t61);
+  t62 = necrosis_bootstrap_hold(necrosis_rt_format_join(t55));
+  necrosis_rt_release(t55);
+  necrosis_rt_panic(t62);
 b17: ;
   t63 = necrosis_bootstrap_rite_0();
   t64 = t63 == UINT64_C(0);
   if (t64) goto b18; else goto b19;
 b18: ;
-  t65 = (mir_string){(const unsigned char *)
-    "\115\111\122\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\142\157\162\162\157\167\040\163"
-    "\165\155\155\141\162\151\145\163", 40};
-  necrosis_bootstrap_string_panic(t65);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[41]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 40,
+      "\115\111\122\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\142\157\162\162\157\167\040\163"
+      "\165\155\155\141\162\151\145\163"};
+    t65 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t65);
 b19: ;
   return;
 }
@@ -2008,12 +5180,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
-  mir_vector * t3;
-  mir_string t4;
+  void * t3;
+  void * t4;
   uint64_t t5;
-  mir_string t6;
-  mir_string t7;
-  mir_string t8;
+  void * t6;
+  void * t7;
+  void * t8;
   uint64_t t9;
   uint64_t t10;
   uint64_t t11;
@@ -2035,12 +5207,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t27;
   uint64_t t28;
   uint64_t t29;
-  mir_vector * t30;
-  mir_string t31;
+  void * t30;
+  void * t31;
   uint64_t t32;
-  mir_string t33;
-  mir_string t34;
-  mir_string t35;
+  void * t33;
+  void * t34;
+  void * t35;
   uint64_t t36;
   uint64_t t37;
   uint64_t t38;
@@ -2112,12 +5284,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t104;
   uint64_t t105;
   uint64_t t106;
-  mir_vector * t107;
-  mir_string t108;
+  void * t107;
+  void * t108;
   uint64_t t109;
-  mir_string t110;
-  mir_string t111;
-  mir_string t112;
+  void * t110;
+  void * t111;
+  void * t112;
   uint64_t t113;
   uint64_t t114;
   uint64_t * t115;
@@ -2142,12 +5314,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t134;
   uint64_t t135;
   uint64_t t136;
-  mir_vector * t137;
-  mir_string t138;
+  void * t137;
+  void * t138;
   uint64_t t139;
-  mir_string t140;
-  mir_string t141;
-  mir_string t142;
+  void * t140;
+  void * t141;
+  void * t142;
   uint64_t t143;
   uint64_t * t144;
   uint64_t t145;
@@ -2172,12 +5344,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t164;
   uint64_t t165;
   uint64_t t166;
-  mir_vector * t167;
-  mir_string t168;
+  void * t167;
+  void * t168;
   uint64_t t169;
-  mir_string t170;
-  mir_string t171;
-  mir_string t172;
+  void * t170;
+  void * t171;
+  void * t172;
   uint64_t t173;
   uint64_t t174;
   uint64_t * t175;
@@ -2209,12 +5381,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t201;
   uint64_t t202;
   uint64_t t203;
-  mir_vector * t204;
-  mir_string t205;
+  void * t204;
+  void * t205;
   uint64_t t206;
-  mir_string t207;
-  mir_string t208;
-  mir_string t209;
+  void * t207;
+  void * t208;
+  void * t209;
   uint64_t t210;
   uint64_t t211;
   uint64_t * t212;
@@ -2234,12 +5406,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t226;
   uint64_t t227;
   uint64_t t228;
-  mir_vector * t229;
-  mir_string t230;
+  void * t229;
+  void * t230;
   uint64_t t231;
-  mir_string t232;
-  mir_string t233;
-  mir_string t234;
+  void * t232;
+  void * t233;
+  void * t234;
   uint64_t t235;
   uint64_t t236;
   uint64_t * t237;
@@ -2320,12 +5492,12 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t312;
   uint64_t t313;
   uint64_t t314;
-  mir_vector * t315;
-  mir_string t316;
+  void * t315;
+  void * t316;
   uint64_t t317;
-  mir_string t318;
-  mir_string t319;
-  mir_string t320;
+  void * t318;
+  void * t319;
+  void * t320;
   uint64_t t321;
   uint64_t t322;
   uint64_t t323;
@@ -2339,36 +5511,45 @@ static void necrosis_bootstrap_rite_75(uint64_t l0, uint64_t * l1, uint64_t l2) 
   uint64_t t331;
   uint64_t t332;
   uint64_t t333;
-  mir_vector * t334;
-  mir_string t335;
+  void * t334;
+  void * t335;
   uint64_t t336;
-  mir_string t337;
-  mir_string t338;
-  mir_string t339;
-  mir_vector * t340;
-  mir_string t341;
+  void * t337;
+  void * t338;
+  void * t339;
+  void * t340;
+  void * t341;
   uint64_t t342;
-  mir_string t343;
-  mir_string t344;
-  mir_string t345;
+  void * t343;
+  void * t344;
+  void * t345;
   t0 = necrosis_bootstrap_rite_26();
   l3 = t0;
   t1 = l3;
   t2 = necrosis_bootstrap_signed_value(t1) < necrosis_bootstrap_signed_value(UINT64_C(3));
   if (t2) goto b1; else goto b2;
 b1: ;
-  t3 = necrosis_bootstrap_vector_new();
-  t4 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t4});
+  t3 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t4 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t4);
   t5 = l0;
-  t6 = necrosis_bootstrap_display_int(t5);
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t6});
-  t7 = (mir_string){(const unsigned char *)
-    "\072\040\155\151\163\163\151\156\147\040\151\156\163\164\162\165\143\164\151\157\156", 21};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t7});
-  t8 = necrosis_bootstrap_format_join(t3);
-  necrosis_bootstrap_string_panic(t8);
+  t6 = necrosis_bootstrap_hold(necrosis_rt_display_int(t5));
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t6);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 21,
+      "\072\040\155\151\163\163\151\156\147\040\151\156\163\164\162\165\143\164\151\157\156"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t7);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_format_join(t3));
+  necrosis_rt_release(t3);
+  necrosis_rt_panic(t8);
 b2: ;
   t9 = l0;
   necrosis_bootstrap_rite_62(UINT64_C(1), t9);
@@ -2419,19 +5600,28 @@ b11: ;
   t29 = t28 == UINT64_C(0);
   if (t29) goto b12; else goto b13;
 b12: ;
-  t30 = necrosis_bootstrap_vector_new();
-  t31 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t30, (mir_payload){.string = t31});
+  t30 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t31 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t30, (uintptr_t)t31);
   t32 = l0;
-  t33 = necrosis_bootstrap_display_int(t32);
-  necrosis_bootstrap_vector_push(t30, (mir_payload){.string = t33});
-  t34 = (mir_string){(const unsigned char *)
-    "\072\040\162\145\154\145\141\163\145\040\162\145\161\165\151\162\145\163\040\141\040\143\157\165\156\164\145\144\040\154\157\143"
-    "\141\154", 34};
-  necrosis_bootstrap_vector_push(t30, (mir_payload){.string = t34});
-  t35 = necrosis_bootstrap_format_join(t30);
-  necrosis_bootstrap_string_panic(t35);
+  t33 = necrosis_bootstrap_hold(necrosis_rt_display_int(t32));
+  necrosis_rt_vec_push_bits(t30, (uintptr_t)t33);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\072\040\162\145\154\145\141\163\145\040\162\145\161\165\151\162\145\163\040\141\040\143\157\165\156\164\145\144\040\154\157\143"
+      "\141\154"};
+    t34 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t30, (uintptr_t)t34);
+  t35 = necrosis_bootstrap_hold(necrosis_rt_format_join(t30));
+  necrosis_rt_release(t30);
+  necrosis_rt_panic(t35);
 b13: ;
   t36 = l8;
   necrosis_bootstrap_rite_101(t36);
@@ -2614,19 +5804,28 @@ b52: ;
   t106 = l22;
   if (t106) goto b53; else goto b54;
 b53: ;
-  t107 = necrosis_bootstrap_vector_new();
-  t108 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t107, (mir_payload){.string = t108});
+  t107 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t108 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t107, (uintptr_t)t108);
   t109 = l0;
-  t110 = necrosis_bootstrap_display_int(t109);
-  necrosis_bootstrap_vector_push(t107, (mir_payload){.string = t110});
-  t111 = (mir_string){(const unsigned char *)
-    "\072\040\157\167\156\145\144\040\154\157\143\141\154\163\040\162\145\161\165\151\162\145\040\164\141\153\145\137\157\167\156\145"
-    "\144\040\157\162\040\162\145\141\144\137\157\167\156\145\144", 47};
-  necrosis_bootstrap_vector_push(t107, (mir_payload){.string = t111});
-  t112 = necrosis_bootstrap_format_join(t107);
-  necrosis_bootstrap_string_panic(t112);
+  t110 = necrosis_bootstrap_hold(necrosis_rt_display_int(t109));
+  necrosis_rt_vec_push_bits(t107, (uintptr_t)t110);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[48]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 47,
+      "\072\040\157\167\156\145\144\040\154\157\143\141\154\163\040\162\145\161\165\151\162\145\040\164\141\153\145\137\157\167\156\145"
+      "\144\040\157\162\040\162\145\141\144\137\157\167\156\145\144"};
+    t111 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t107, (uintptr_t)t111);
+  t112 = necrosis_bootstrap_hold(necrosis_rt_format_join(t107));
+  necrosis_rt_release(t107);
+  necrosis_rt_panic(t112);
 b54: ;
   t113 = l21;
   t114 = l0;
@@ -2696,19 +5895,28 @@ b70: ;
   t136 = t135 == UINT64_C(0);
   if (t136) goto b71; else goto b72;
 b71: ;
-  t137 = necrosis_bootstrap_vector_new();
-  t138 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t137, (mir_payload){.string = t138});
+  t137 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t138 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t137, (uintptr_t)t138);
   t139 = l0;
-  t140 = necrosis_bootstrap_display_int(t139);
-  necrosis_bootstrap_vector_push(t137, (mir_payload){.string = t140});
-  t141 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\125\124\106\055\070\040\163\164\162\151\156\147\040\154\151\164\145\162\141\154\040\145"
-    "\156\143\157\144\151\156\147", 39};
-  necrosis_bootstrap_vector_push(t137, (mir_payload){.string = t141});
-  t142 = necrosis_bootstrap_format_join(t137);
-  necrosis_bootstrap_string_panic(t142);
+  t140 = necrosis_bootstrap_hold(necrosis_rt_display_int(t139));
+  necrosis_rt_vec_push_bits(t137, (uintptr_t)t140);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[40]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 39,
+      "\072\040\151\156\166\141\154\151\144\040\125\124\106\055\070\040\163\164\162\151\156\147\040\154\151\164\145\162\141\154\040\145"
+      "\156\143\157\144\151\156\147"};
+    t141 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t137, (uintptr_t)t141);
+  t142 = necrosis_bootstrap_hold(necrosis_rt_format_join(t137));
+  necrosis_rt_release(t137);
+  necrosis_rt_panic(t142);
 b72: ;
   t143 = l0;
   t144 = l1;
@@ -2782,18 +5990,27 @@ b89: ;
   t166 = l31;
   if (t166) goto b90; else goto b91;
 b90: ;
-  t167 = necrosis_bootstrap_vector_new();
-  t168 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t167, (mir_payload){.string = t168});
+  t167 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t168 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t167, (uintptr_t)t168);
   t169 = l0;
-  t170 = necrosis_bootstrap_display_int(t169);
-  necrosis_bootstrap_vector_push(t167, (mir_payload){.string = t170});
-  t171 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\165\156\141\162\171\040\157\160\145\162\141\156\144\040\164\151\163\163\165\145", 30};
-  necrosis_bootstrap_vector_push(t167, (mir_payload){.string = t171});
-  t172 = necrosis_bootstrap_format_join(t167);
-  necrosis_bootstrap_string_panic(t172);
+  t170 = necrosis_bootstrap_hold(necrosis_rt_display_int(t169));
+  necrosis_rt_vec_push_bits(t167, (uintptr_t)t170);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[31]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 30,
+      "\072\040\151\156\166\141\154\151\144\040\165\156\141\162\171\040\157\160\145\162\141\156\144\040\164\151\163\163\165\145"};
+    t171 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t167, (uintptr_t)t171);
+  t172 = necrosis_bootstrap_hold(necrosis_rt_format_join(t167));
+  necrosis_rt_release(t167);
+  necrosis_rt_panic(t172);
 b91: ;
   t173 = l29;
   t174 = l0;
@@ -2871,19 +6088,28 @@ b107: ;
   t203 = t202 == UINT64_C(0);
   if (t203) goto b108; else goto b109;
 b108: ;
-  t204 = necrosis_bootstrap_vector_new();
-  t205 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t204, (mir_payload){.string = t205});
+  t204 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t205 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t204, (uintptr_t)t205);
   t206 = l0;
-  t207 = necrosis_bootstrap_display_int(t206);
-  necrosis_bootstrap_vector_push(t204, (mir_payload){.string = t207});
-  t208 = (mir_string){(const unsigned char *)
-    "\072\040\154\157\143\141\154\040\164\151\163\163\165\145\040\143\141\156\156\157\164\040\142\145\040\155\165\164\141\142\154\171"
-    "\040\142\157\162\162\157\167\145\144", 41};
-  necrosis_bootstrap_vector_push(t204, (mir_payload){.string = t208});
-  t209 = necrosis_bootstrap_format_join(t204);
-  necrosis_bootstrap_string_panic(t209);
+  t207 = necrosis_bootstrap_hold(necrosis_rt_display_int(t206));
+  necrosis_rt_vec_push_bits(t204, (uintptr_t)t207);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[42]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 41,
+      "\072\040\154\157\143\141\154\040\164\151\163\163\165\145\040\143\141\156\156\157\164\040\142\145\040\155\165\164\141\142\154\171"
+      "\040\142\157\162\162\157\167\145\144"};
+    t208 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t204, (uintptr_t)t208);
+  t209 = necrosis_bootstrap_hold(necrosis_rt_format_join(t204));
+  necrosis_rt_release(t204);
+  necrosis_rt_panic(t209);
 b109: ;
   t210 = l37;
   t211 = l0;
@@ -2933,19 +6159,28 @@ b119: ;
   t228 = l40;
   if (t228) goto b120; else goto b121;
 b120: ;
-  t229 = necrosis_bootstrap_vector_new();
-  t230 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t229, (mir_payload){.string = t230});
+  t229 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t230 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t229, (uintptr_t)t230);
   t231 = l0;
-  t232 = necrosis_bootstrap_display_int(t231);
-  necrosis_bootstrap_vector_push(t229, (mir_payload){.string = t232});
-  t233 = (mir_string){(const unsigned char *)
-    "\072\040\141\040\162\145\146\145\162\145\156\143\145\144\040\157\167\156\145\162\040\162\145\161\165\151\162\145\163\040\162\145"
-    "\141\144\137\157\167\156\145\144", 40};
-  necrosis_bootstrap_vector_push(t229, (mir_payload){.string = t233});
-  t234 = necrosis_bootstrap_format_join(t229);
-  necrosis_bootstrap_string_panic(t234);
+  t232 = necrosis_bootstrap_hold(necrosis_rt_display_int(t231));
+  necrosis_rt_vec_push_bits(t229, (uintptr_t)t232);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[41]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 40,
+      "\072\040\141\040\162\145\146\145\162\145\156\143\145\144\040\157\167\156\145\162\040\162\145\161\165\151\162\145\163\040\162\145"
+      "\141\144\137\157\167\156\145\144"};
+    t233 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t229, (uintptr_t)t233);
+  t234 = necrosis_bootstrap_hold(necrosis_rt_format_join(t229));
+  necrosis_rt_release(t229);
+  necrosis_rt_panic(t234);
 b121: ;
   t235 = l39;
   t236 = l0;
@@ -3140,19 +6375,28 @@ b160: ;
   t314 = t313 == UINT64_C(0);
   if (t314) goto b161; else goto b162;
 b161: ;
-  t315 = necrosis_bootstrap_vector_new();
-  t316 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t315, (mir_payload){.string = t316});
+  t315 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t316 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t315, (uintptr_t)t316);
   t317 = l0;
-  t318 = necrosis_bootstrap_display_int(t317);
-  necrosis_bootstrap_vector_push(t315, (mir_payload){.string = t318});
-  t319 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\157\167\156\145\144\040\157\160\145\162\141\164\151\157\156\040\163\151\147\156\141\164"
-    "\165\162\145", 35};
-  necrosis_bootstrap_vector_push(t315, (mir_payload){.string = t319});
-  t320 = necrosis_bootstrap_format_join(t315);
-  necrosis_bootstrap_string_panic(t320);
+  t318 = necrosis_bootstrap_hold(necrosis_rt_display_int(t317));
+  necrosis_rt_vec_push_bits(t315, (uintptr_t)t318);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[36]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 35,
+      "\072\040\151\156\166\141\154\151\144\040\157\167\156\145\144\040\157\160\145\162\141\164\151\157\156\040\163\151\147\156\141\164"
+      "\165\162\145"};
+    t319 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t315, (uintptr_t)t319);
+  t320 = necrosis_bootstrap_hold(necrosis_rt_format_join(t315));
+  necrosis_rt_release(t315);
+  necrosis_rt_panic(t320);
 b162: ;
   t321 = l54;
   t322 = t321 != UINT64_C(1);
@@ -3192,43 +6436,61 @@ b171: ;
   t333 = l59;
   if (t333) goto b172; else goto b173;
 b172: ;
-  t334 = necrosis_bootstrap_vector_new();
-  t335 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t334, (mir_payload){.string = t335});
+  t334 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t335 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t334, (uintptr_t)t335);
   t336 = l0;
-  t337 = necrosis_bootstrap_display_int(t336);
-  necrosis_bootstrap_vector_push(t334, (mir_payload){.string = t337});
-  t338 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\153\156\157\167\156\040\151\156\163\164\162\165\143\164\151\157\156", 21};
-  necrosis_bootstrap_vector_push(t334, (mir_payload){.string = t338});
-  t339 = necrosis_bootstrap_format_join(t334);
-  necrosis_bootstrap_string_panic(t339);
+  t337 = necrosis_bootstrap_hold(necrosis_rt_display_int(t336));
+  necrosis_rt_vec_push_bits(t334, (uintptr_t)t337);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 21,
+      "\072\040\165\156\153\156\157\167\156\040\151\156\163\164\162\165\143\164\151\157\156"};
+    t338 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t334, (uintptr_t)t338);
+  t339 = necrosis_bootstrap_hold(necrosis_rt_format_join(t334));
+  necrosis_rt_release(t334);
+  necrosis_rt_panic(t339);
 b173: ;
-  t340 = necrosis_bootstrap_vector_new();
-  t341 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t340, (mir_payload){.string = t341});
+  t340 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t341 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t340, (uintptr_t)t341);
   t342 = l0;
-  t343 = necrosis_bootstrap_display_int(t342);
-  necrosis_bootstrap_vector_push(t340, (mir_payload){.string = t343});
-  t344 = (mir_string){(const unsigned char *)
-    "\072\040\167\162\157\156\147\040\151\156\163\164\162\165\143\164\151\157\156\040\141\162\151\164\171", 25};
-  necrosis_bootstrap_vector_push(t340, (mir_payload){.string = t344});
-  t345 = necrosis_bootstrap_format_join(t340);
-  necrosis_bootstrap_string_panic(t345);
+  t343 = necrosis_bootstrap_hold(necrosis_rt_display_int(t342));
+  necrosis_rt_vec_push_bits(t340, (uintptr_t)t343);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 25,
+      "\072\040\167\162\157\156\147\040\151\156\163\164\162\165\143\164\151\157\156\040\141\162\151\164\171"};
+    t344 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t340, (uintptr_t)t344);
+  t345 = necrosis_bootstrap_hold(necrosis_rt_format_join(t340));
+  necrosis_rt_release(t340);
+  necrosis_rt_panic(t345);
 }
 static uint64_t necrosis_bootstrap_rite_60(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
   uint64_t t3;
-  mir_vector * t4;
-  mir_string t5;
+  void * t4;
+  void * t5;
   uint64_t t6;
-  mir_string t7;
-  mir_string t8;
-  mir_string t9;
+  void * t7;
+  void * t8;
+  void * t9;
   uint64_t t10;
   t0 = l0;
   t1 = l1;
@@ -3236,18 +6498,27 @@ static uint64_t necrosis_bootstrap_rite_60(uint64_t l0, uint64_t l1, uint64_t l2
   t3 = t2 == UINT64_C(0);
   if (t3) goto b1; else goto b2;
 b1: ;
-  t4 = necrosis_bootstrap_vector_new();
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t5});
+  t4 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t5);
   t6 = l2;
-  t7 = necrosis_bootstrap_display_int(t6);
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t7});
-  t8 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\151\156\164\145\147\145\162", 17};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t8});
-  t9 = necrosis_bootstrap_format_join(t4);
-  necrosis_bootstrap_string_panic(t9);
+  t7 = necrosis_bootstrap_hold(necrosis_rt_display_int(t6));
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t7);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[18]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 17,
+      "\072\040\151\156\166\141\154\151\144\040\151\156\164\145\147\145\162"};
+    t8 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t8);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_format_join(t4));
+  necrosis_rt_release(t4);
+  necrosis_rt_panic(t9);
 b2: ;
   t10 = necrosis_bootstrap_rite_30();
   return t10;
@@ -3264,12 +6535,12 @@ static uint64_t necrosis_bootstrap_rite_51(uint64_t l0, uint64_t l1) {
   uint64_t t3;
   uint64_t t4;
   uint64_t t5;
-  mir_vector * t6;
-  mir_string t7;
+  void * t6;
+  void * t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
+  void * t9;
+  void * t10;
+  void * t11;
   uint64_t t12;
   uint64_t t13;
   uint64_t t14;
@@ -3285,12 +6556,12 @@ static uint64_t necrosis_bootstrap_rite_51(uint64_t l0, uint64_t l1) {
   uint64_t t24;
   uint64_t t25;
   uint64_t t26;
-  mir_vector * t27;
-  mir_string t28;
+  void * t27;
+  void * t28;
   uint64_t t29;
-  mir_string t30;
-  mir_string t31;
-  mir_string t32;
+  void * t30;
+  void * t31;
+  void * t32;
   uint64_t t33;
   uint64_t t34;
   uint64_t t35;
@@ -3303,18 +6574,27 @@ static uint64_t necrosis_bootstrap_rite_51(uint64_t l0, uint64_t l1) {
   t5 = t4 == UINT64_C(0);
   if (t5) goto b1; else goto b2;
 b1: ;
-  t6 = necrosis_bootstrap_vector_new();
-  t7 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t7});
+  t6 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t7);
   t8 = l1;
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\163\154\157\164\040\164\141\142\154\145", 31};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t6);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\163\154\157\164\040\164\141\142\154\145"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t6));
+  necrosis_rt_release(t6);
+  necrosis_rt_panic(t11);
 b2: ;
   t12 = l2;
   l3 = UINT64_C(0);
@@ -3348,18 +6628,27 @@ b7: ;
   t26 = l6;
   if (t26) goto b8; else goto b9;
 b8: ;
-  t27 = necrosis_bootstrap_vector_new();
-  t28 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t28});
+  t27 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t28 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t28);
   t29 = l1;
-  t30 = necrosis_bootstrap_display_int(t29);
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t30});
-  t31 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\163\154\157\164\040\164\151\163\163\165\145", 21};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t31});
-  t32 = necrosis_bootstrap_format_join(t27);
-  necrosis_bootstrap_string_panic(t32);
+  t30 = necrosis_bootstrap_hold(necrosis_rt_display_int(t29));
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t30);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 21,
+      "\072\040\151\156\166\141\154\151\144\040\163\154\157\164\040\164\151\163\163\165\145"};
+    t31 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t31);
+  t32 = necrosis_bootstrap_hold(necrosis_rt_format_join(t27));
+  necrosis_rt_release(t27);
+  necrosis_rt_panic(t32);
 b9: ;
   goto b10;
 b10: ;
@@ -3401,10 +6690,10 @@ static void necrosis_bootstrap_rite_84(void) {
   uint64_t l8;
   uint64_t t0;
   uint64_t t1;
-  mir_string t2;
+  void * t2;
   uint64_t t3;
   uint64_t t4;
-  mir_string t5;
+  void * t5;
   uint64_t * t6;
   uint64_t * t7;
   uint64_t t8;
@@ -3428,12 +6717,12 @@ static void necrosis_bootstrap_rite_84(void) {
   uint64_t t26;
   uint64_t t27;
   uint64_t t28;
-  mir_vector * t29;
-  mir_string t30;
+  void * t29;
+  void * t30;
   uint64_t t31;
-  mir_string t32;
-  mir_string t33;
-  mir_string t34;
+  void * t32;
+  void * t33;
+  void * t34;
   uint64_t t35;
   uint64_t t36;
   uint64_t t37;
@@ -3449,35 +6738,43 @@ static void necrosis_bootstrap_rite_84(void) {
   uint64_t t47;
   uint64_t t48;
   uint64_t t49;
-  mir_string t50;
+  void * t50;
   uint64_t t51;
   uint64_t t52;
   uint64_t t53;
   uint64_t t54;
-  mir_string t55;
+  void * t55;
   uint64_t t56;
   uint64_t t57;
-  mir_string t58;
+  void * t58;
   uint64_t t59;
   uint64_t t60;
   t0 = necrosis_bootstrap_rite_41();
   t1 = t0 == UINT64_C(0);
   if (t1) goto b1; else goto b2;
 b1: ;
-  t2 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\157\160\145\156\040\162\145\160\154\141\171"
-    "\040\142\165\146\146\145\162", 39};
-  necrosis_bootstrap_string_panic(t2);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[40]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 39,
+      "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\157\160\145\156\040\162\145\160\154\141\171"
+      "\040\142\165\146\146\145\162"};
+    t2 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t2);
 b2: ;
   necrosis_bootstrap_rite_81();
   t3 = necrosis_bootstrap_rite_42();
   t4 = t3 == UINT64_C(0);
   if (t4) goto b3; else goto b4;
 b3: ;
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\163\164\162\145"
-    "\141\155", 34};
-  necrosis_bootstrap_string_panic(t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\163\164\162\145"
+      "\141\155"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t5);
 b4: ;
   l0 = UINT64_C(0);
   t6 = &l0;
@@ -3533,18 +6830,27 @@ b13: ;
   t28 = t27 == UINT64_C(0);
   if (t28) goto b14; else goto b15;
 b14: ;
-  t29 = necrosis_bootstrap_vector_new();
-  t30 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t30});
+  t29 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t30 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t30);
   t31 = l0;
-  t32 = necrosis_bootstrap_display_int(t31);
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t32});
-  t33 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\164\162\141\143\153\040\142\157\162\162\157\167\145\144\040\162\151\164\145", 31};
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t33});
-  t34 = necrosis_bootstrap_format_join(t29);
-  necrosis_bootstrap_string_panic(t34);
+  t32 = necrosis_bootstrap_hold(necrosis_rt_display_int(t31));
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t32);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\164\162\141\143\153\040\142\157\162\162\157\167\145\144\040\162\151\164\145"};
+    t33 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t33);
+  t34 = necrosis_bootstrap_hold(necrosis_rt_format_join(t29));
+  necrosis_rt_release(t29);
+  necrosis_rt_panic(t34);
 b15: ;
   goto b16;
 b16: ;
@@ -3580,9 +6886,13 @@ b20: ;
   t49 = l8;
   if (t49) goto b21; else goto b22;
 b21: ;
-  t50 = (mir_string){(const unsigned char *)
-    "\143\150\157\157\163\145\040\157\156\145\040\157\146\040\103\040\157\162\040\115\111\122\040\157\165\164\160\165\164", 29};
-  necrosis_bootstrap_string_panic(t50);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[30]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 29,
+      "\143\150\157\157\163\145\040\157\156\145\040\157\146\040\103\040\157\162\040\115\111\122\040\157\165\164\160\165\164"};
+    t50 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t50);
 b22: ;
   t51 = necrosis_bootstrap_rite_7();
   t52 = t51 != UINT64_C(0);
@@ -3592,10 +6902,14 @@ b23: ;
   t54 = t53 == UINT64_C(0);
   if (t54) goto b24; else goto b25;
 b24: ;
-  t55 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\157\165\164\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\167\162\151\164\145\040\163\164\162\145"
-    "\141\155", 34};
-  necrosis_bootstrap_string_panic(t55);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\115\111\122\040\157\165\164\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\167\162\151\164\145\040\163\164\162\145"
+      "\141\155"};
+    t55 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t55);
 b25: ;
   necrosis_bootstrap_rite_43();
   return;
@@ -3609,13 +6923,18 @@ b27: ;
   return;
 b28: ;
   necrosis_bootstrap_rite_43();
-  t58 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\163\164\162\165\143\164\165\162\145\040\141\143\143\145\160\164\145\144", 22};
-  necrosis_bootstrap_print_string(stdout, t58);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[23]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 22,
+      "\115\111\122\040\163\164\162\165\143\164\165\162\145\040\141\143\143\145\160\164\145\144"};
+    t58 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_print_str(t58);
+  necrosis_rt_release(t58);
   t59 = l2;
-  printf("%" PRId64 "\n", necrosis_bootstrap_signed_value(t59));
+  necrosis_rt_print_int(t59);
   t60 = l3;
-  printf("%" PRId64 "\n", necrosis_bootstrap_signed_value(t60));
+  necrosis_rt_print_int(t60);
   return;
 }
 static uint64_t necrosis_bootstrap_rite_61(uint64_t l0, uint64_t l1, uint64_t l2) {
@@ -3626,12 +6945,12 @@ static uint64_t necrosis_bootstrap_rite_61(uint64_t l0, uint64_t l1, uint64_t l2
   uint64_t t3;
   uint64_t t4;
   uint64_t t5;
-  mir_vector * t6;
-  mir_string t7;
+  void * t6;
+  void * t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
+  void * t9;
+  void * t10;
+  void * t11;
   uint64_t t12;
   t0 = l0;
   t1 = l1;
@@ -3642,18 +6961,27 @@ static uint64_t necrosis_bootstrap_rite_61(uint64_t l0, uint64_t l1, uint64_t l2
   t5 = necrosis_bootstrap_signed_value(t4) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t5) goto b1; else goto b2;
 b1: ;
-  t6 = necrosis_bootstrap_vector_new();
-  t7 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t7});
+  t6 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t7);
   t8 = l2;
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\141\040\156\157\156\156\145\147\141\164\151\166\145\040\151\156\164\145\147\145\162", 32};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t6);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[33]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 32,
+      "\072\040\145\170\160\145\143\164\145\144\040\141\040\156\157\156\156\145\147\141\164\151\166\145\040\151\156\164\145\147\145\162"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t6));
+  necrosis_rt_release(t6);
+  necrosis_rt_panic(t11);
 b2: ;
   t12 = l3;
   return t12;
@@ -3669,22 +6997,22 @@ static uint64_t necrosis_bootstrap_rite_58(uint64_t * l0) {
   uint64_t * t6;
   uint64_t t7;
   uint64_t t8;
-  mir_vector * t9;
-  mir_string t10;
+  void * t9;
+  void * t10;
   uint64_t * t11;
   uint64_t t12;
-  mir_string t13;
-  mir_string t14;
-  mir_string t15;
+  void * t13;
+  void * t14;
+  void * t15;
   uint64_t t16;
   uint64_t t17;
-  mir_vector * t18;
-  mir_string t19;
+  void * t18;
+  void * t19;
   uint64_t * t20;
   uint64_t t21;
-  mir_string t22;
-  mir_string t23;
-  mir_string t24;
+  void * t22;
+  void * t23;
+  void * t24;
   uint64_t t25;
   uint64_t t26;
   uint64_t t27;
@@ -3709,37 +7037,55 @@ b4: ;
   t8 = t7 == UINT64_C(18446744073709551614);
   if (t8) goto b5; else goto b6;
 b5: ;
-  t9 = necrosis_bootstrap_vector_new();
-  t10 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t10});
+  t9 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t10);
   t11 = l0;
   t12 = *t11;
-  t13 = necrosis_bootstrap_display_int(t12);
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t13});
-  t14 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\125\124\106\055\070\040\157\162\040\116\125\114\040\142\171\164\145", 27};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t14});
-  t15 = necrosis_bootstrap_format_join(t9);
-  necrosis_bootstrap_string_panic(t15);
+  t13 = necrosis_bootstrap_hold(necrosis_rt_display_int(t12));
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t13);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[28]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 27,
+      "\072\040\151\156\166\141\154\151\144\040\125\124\106\055\070\040\157\162\040\116\125\114\040\142\171\164\145"};
+    t14 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t14);
+  t15 = necrosis_bootstrap_hold(necrosis_rt_format_join(t9));
+  necrosis_rt_release(t9);
+  necrosis_rt_panic(t15);
 b6: ;
   t16 = l1;
   t17 = necrosis_bootstrap_signed_value(t16) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t17) goto b7; else goto b8;
 b7: ;
-  t18 = necrosis_bootstrap_vector_new();
-  t19 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t18, (mir_payload){.string = t19});
+  t18 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t19 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t18, (uintptr_t)t19);
   t20 = l0;
   t21 = *t20;
-  t22 = necrosis_bootstrap_display_int(t21);
-  necrosis_bootstrap_vector_push(t18, (mir_payload){.string = t22});
-  t23 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\162\145\141\144\040\151\156\160\165\164", 22};
-  necrosis_bootstrap_vector_push(t18, (mir_payload){.string = t23});
-  t24 = necrosis_bootstrap_format_join(t18);
-  necrosis_bootstrap_string_panic(t24);
+  t22 = necrosis_bootstrap_hold(necrosis_rt_display_int(t21));
+  necrosis_rt_vec_push_bits(t18, (uintptr_t)t22);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[23]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 22,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\162\145\141\144\040\151\156\160\165\164"};
+    t23 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t18, (uintptr_t)t23);
+  t24 = necrosis_bootstrap_hold(necrosis_rt_format_join(t18));
+  necrosis_rt_release(t18);
+  necrosis_rt_panic(t24);
 b8: ;
   t25 = necrosis_bootstrap_rite_26();
   t26 = t25 != UINT64_C(0);
@@ -3801,12 +7147,12 @@ static uint64_t necrosis_bootstrap_rite_53(uint64_t l0, uint64_t l1) {
   uint64_t t19;
   uint64_t t20;
   uint64_t t21;
-  mir_vector * t22;
-  mir_string t23;
+  void * t22;
+  void * t23;
   uint64_t t24;
-  mir_string t25;
-  mir_string t26;
-  mir_string t27;
+  void * t25;
+  void * t26;
+  void * t27;
   uint64_t t28;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_39(t0);
@@ -3820,7 +7166,7 @@ b1: ;
   t5 = l3;
   t6 = l1;
   t7 = necrosis_bootstrap_rite_52(UINT64_C(1), t5, t6);
-  t8 = necrosis_bootstrap_divide(t7, UINT64_C(32768), 1);
+  t8 = necrosis_rt_rem(t7, UINT64_C(32768));
   l4 = t8;
   t9 = l4;
   t10 = necrosis_bootstrap_signed_value(t9) > necrosis_bootstrap_signed_value(UINT64_C(6));
@@ -3855,18 +7201,27 @@ b8: ;
   t21 = t20 == UINT64_C(0);
   if (t21) goto b9; else goto b10;
 b9: ;
-  t22 = necrosis_bootstrap_vector_new();
-  t23 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t23});
+  t22 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t23 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t23);
   t24 = l1;
-  t25 = necrosis_bootstrap_display_int(t24);
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t25});
-  t26 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\157\160\145\162\141\156\144", 17};
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t26});
-  t27 = necrosis_bootstrap_format_join(t22);
-  necrosis_bootstrap_string_panic(t27);
+  t25 = necrosis_bootstrap_hold(necrosis_rt_display_int(t24));
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t25);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[18]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 17,
+      "\072\040\151\156\166\141\154\151\144\040\157\160\145\162\141\156\144"};
+    t26 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t26);
+  t27 = necrosis_bootstrap_hold(necrosis_rt_format_join(t22));
+  necrosis_rt_release(t22);
+  necrosis_rt_panic(t27);
 b10: ;
   t28 = l2;
   return t28;
@@ -3896,12 +7251,12 @@ static uint64_t necrosis_bootstrap_rite_71(uint64_t l0, uint64_t l1) {
   uint64_t t1;
   uint64_t t2;
   uint64_t t3;
-  mir_vector * t4;
-  mir_string t5;
+  void * t4;
+  void * t5;
   uint64_t t6;
-  mir_string t7;
-  mir_string t8;
-  mir_string t9;
+  void * t7;
+  void * t8;
+  void * t9;
   uint64_t t10;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_37(t0);
@@ -3910,19 +7265,28 @@ static uint64_t necrosis_bootstrap_rite_71(uint64_t l0, uint64_t l1) {
   t3 = t2 == UINT64_C(0);
   if (t3) goto b1; else goto b2;
 b1: ;
-  t4 = necrosis_bootstrap_vector_new();
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t5});
+  t4 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t5);
   t6 = l1;
-  t7 = necrosis_bootstrap_display_int(t6);
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t7});
-  t8 = (mir_string){(const unsigned char *)
-    "\072\040\157\160\145\162\141\164\151\157\156\040\162\145\161\165\151\162\145\163\040\141\156\040\157\167\156\145\144\040\163\154"
-    "\157\164", 34};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t8});
-  t9 = necrosis_bootstrap_format_join(t4);
-  necrosis_bootstrap_string_panic(t9);
+  t7 = necrosis_bootstrap_hold(necrosis_rt_display_int(t6));
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t7);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[35]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 34,
+      "\072\040\157\160\145\162\141\164\151\157\156\040\162\145\161\165\151\162\145\163\040\141\156\040\157\167\156\145\144\040\163\154"
+      "\157\164"};
+    t8 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t8);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_format_join(t4));
+  necrosis_rt_release(t4);
+  necrosis_rt_panic(t9);
 b2: ;
   t10 = l2;
   return t10;
@@ -3942,12 +7306,12 @@ static uint64_t necrosis_bootstrap_rite_72(uint64_t l0, uint64_t l1, uint64_t l2
   uint64_t t3;
   uint64_t t4;
   uint64_t t5;
-  mir_vector * t6;
-  mir_string t7;
+  void * t6;
+  void * t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
+  void * t9;
+  void * t10;
+  void * t11;
   uint64_t t12;
   uint64_t t13;
   uint64_t t14;
@@ -4000,24 +7364,33 @@ b1: ;
   t5 = !t4;
   if (t5) goto b2; else goto b3;
 b2: ;
-  t6 = necrosis_bootstrap_vector_new();
-  t7 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t7});
+  t6 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t7);
   t8 = l1;
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\072\040\141\040\162\145\146\145\162\145\156\143\145\144\040\157\167\156\145\162\040\143\141\156\040\157\156\154\171\040\142\145"
-    "\040\144\162\157\160\160\145\144\040\142\171\040\151\164\163\040\157\167\156\040\163\154\157\164", 56};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t6);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[57]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 56,
+      "\072\040\141\040\162\145\146\145\162\145\156\143\145\144\040\157\167\156\145\162\040\143\141\156\040\157\156\154\171\040\142\145"
+      "\040\144\162\157\160\160\145\144\040\142\171\040\151\164\163\040\157\167\156\040\163\154\157\164"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t6));
+  necrosis_rt_release(t6);
+  necrosis_rt_panic(t11);
 b3: ;
   t12 = l3;
   t13 = l1;
   t14 = necrosis_bootstrap_rite_52(UINT64_C(1), t12, t13);
-  t15 = necrosis_bootstrap_divide(t14, UINT64_C(32768), 1);
+  t15 = necrosis_rt_rem(t14, UINT64_C(32768));
   l4 = t15;
   t16 = l3;
   t17 = l1;
@@ -4040,7 +7413,7 @@ b5: ;
   t27 = l6;
   t28 = l1;
   t29 = necrosis_bootstrap_rite_52(UINT64_C(1), t27, t28);
-  t30 = necrosis_bootstrap_divide(t29, UINT64_C(32768), 1);
+  t30 = necrosis_rt_rem(t29, UINT64_C(32768));
   l7 = t30;
   t31 = l7;
   t32 = l1;
@@ -4100,34 +7473,34 @@ static uint64_t necrosis_bootstrap_rite_78(uint64_t l0, uint64_t * l1, uint64_t 
   uint64_t t5;
   uint64_t t6;
   uint64_t t7;
-  mir_vector * t8;
-  mir_string t9;
+  void * t8;
+  void * t9;
   uint64_t * t10;
   uint64_t t11;
-  mir_string t12;
-  mir_string t13;
-  mir_string t14;
+  void * t12;
+  void * t13;
+  void * t14;
   uint64_t t15;
   uint64_t t16;
   uint64_t t17;
   uint64_t t18;
   uint64_t t19;
-  mir_vector * t20;
-  mir_string t21;
+  void * t20;
+  void * t21;
   uint64_t * t22;
   uint64_t t23;
-  mir_string t24;
-  mir_string t25;
-  mir_string t26;
+  void * t24;
+  void * t25;
+  void * t26;
   uint64_t t27;
   uint64_t t28;
-  mir_vector * t29;
-  mir_string t30;
+  void * t29;
+  void * t30;
   uint64_t * t31;
   uint64_t t32;
-  mir_string t33;
-  mir_string t34;
-  mir_string t35;
+  void * t33;
+  void * t34;
+  void * t35;
   uint64_t * t36;
   uint64_t t37;
   uint64_t t38;
@@ -4136,13 +7509,13 @@ static uint64_t necrosis_bootstrap_rite_78(uint64_t l0, uint64_t * l1, uint64_t 
   uint64_t t41;
   uint64_t t42;
   uint64_t t43;
-  mir_vector * t44;
-  mir_string t45;
+  void * t44;
+  void * t45;
   uint64_t * t46;
   uint64_t t47;
-  mir_string t48;
-  mir_string t49;
-  mir_string t50;
+  void * t48;
+  void * t49;
+  void * t50;
   uint64_t * t51;
   uint64_t t52;
   uint64_t t53;
@@ -4165,19 +7538,28 @@ b3: ;
   t7 = l4;
   if (t7) goto b4; else goto b5;
 b4: ;
-  t8 = necrosis_bootstrap_vector_new();
-  t9 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t8, (mir_payload){.string = t9});
+  t8 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t9 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t8, (uintptr_t)t9);
   t10 = l1;
   t11 = *t10;
-  t12 = necrosis_bootstrap_display_int(t11);
-  necrosis_bootstrap_vector_push(t8, (mir_payload){.string = t12});
-  t13 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\162\151\164\145\040\156\141\155\145", 20};
-  necrosis_bootstrap_vector_push(t8, (mir_payload){.string = t13});
-  t14 = necrosis_bootstrap_format_join(t8);
-  necrosis_bootstrap_string_panic(t14);
+  t12 = necrosis_bootstrap_hold(necrosis_rt_display_int(t11));
+  necrosis_rt_vec_push_bits(t8, (uintptr_t)t12);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[21]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 20,
+      "\072\040\145\170\160\145\143\164\145\144\040\162\151\164\145\040\156\141\155\145"};
+    t13 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t8, (uintptr_t)t13);
+  t14 = necrosis_bootstrap_hold(necrosis_rt_format_join(t8));
+  necrosis_rt_release(t8);
+  necrosis_rt_panic(t14);
 b5: ;
   t15 = l3;
   if (t15) goto b6; else goto b7;
@@ -4196,38 +7578,56 @@ b9: ;
   t19 = t18 == UINT64_C(0);
   if (t19) goto b10; else goto b11;
 b10: ;
-  t20 = necrosis_bootstrap_vector_new();
-  t21 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t21});
+  t20 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t21 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t21);
   t22 = l1;
   t23 = *t22;
-  t24 = necrosis_bootstrap_display_int(t23);
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t24});
-  t25 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\157\162\040\162\145\163\145\162\166\145\144\040\103\040\145\170\160\157\162\164\040\156"
-    "\141\155\145", 35};
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t25});
-  t26 = necrosis_bootstrap_format_join(t20);
-  necrosis_bootstrap_string_panic(t26);
+  t24 = necrosis_bootstrap_hold(necrosis_rt_display_int(t23));
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t24);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[36]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 35,
+      "\072\040\151\156\166\141\154\151\144\040\157\162\040\162\145\163\145\162\166\145\144\040\103\040\145\170\160\157\162\164\040\156"
+      "\141\155\145"};
+    t25 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t25);
+  t26 = necrosis_bootstrap_hold(necrosis_rt_format_join(t20));
+  necrosis_rt_release(t20);
+  necrosis_rt_panic(t26);
 b11: ;
   t27 = necrosis_bootstrap_rite_13();
   t28 = t27 == UINT64_C(0);
   if (t28) goto b12; else goto b13;
 b12: ;
-  t29 = necrosis_bootstrap_vector_new();
-  t30 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t30});
+  t29 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t30 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t30);
   t31 = l1;
   t32 = *t31;
-  t33 = necrosis_bootstrap_display_int(t32);
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t33});
-  t34 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\163\141\166\145\040\103\040\145\170\160\157\162\164\040\156\141\155\145", 30};
-  necrosis_bootstrap_vector_push(t29, (mir_payload){.string = t34});
-  t35 = necrosis_bootstrap_format_join(t29);
-  necrosis_bootstrap_string_panic(t35);
+  t33 = necrosis_bootstrap_hold(necrosis_rt_display_int(t32));
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t33);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[31]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 30,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\163\141\166\145\040\103\040\145\170\160\157\162\164\040\156\141\155\145"};
+    t34 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t29, (uintptr_t)t34);
+  t35 = necrosis_bootstrap_hold(necrosis_rt_format_join(t29));
+  necrosis_rt_release(t29);
+  necrosis_rt_panic(t35);
 b13: ;
   goto b14;
 b14: ;
@@ -4249,19 +7649,28 @@ b17: ;
   t43 = l6;
   if (t43) goto b18; else goto b19;
 b18: ;
-  t44 = necrosis_bootstrap_vector_new();
-  t45 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t44, (mir_payload){.string = t45});
+  t44 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t45 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t44, (uintptr_t)t45);
   t46 = l1;
   t47 = *t46;
-  t48 = necrosis_bootstrap_display_int(t47);
-  necrosis_bootstrap_vector_push(t44, (mir_payload){.string = t48});
-  t49 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\154\157\143\141\154\163\040\164\141\142\154\145", 22};
-  necrosis_bootstrap_vector_push(t44, (mir_payload){.string = t49});
-  t50 = necrosis_bootstrap_format_join(t44);
-  necrosis_bootstrap_string_panic(t50);
+  t48 = necrosis_bootstrap_hold(necrosis_rt_display_int(t47));
+  necrosis_rt_vec_push_bits(t44, (uintptr_t)t48);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[23]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 22,
+      "\072\040\151\156\166\141\154\151\144\040\154\157\143\141\154\163\040\164\141\142\154\145"};
+    t49 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t44, (uintptr_t)t49);
+  t50 = necrosis_bootstrap_hold(necrosis_rt_format_join(t44));
+  necrosis_rt_release(t44);
+  necrosis_rt_panic(t50);
 b19: ;
   t51 = l1;
   t52 = *t51;
@@ -4306,13 +7715,13 @@ static uint64_t necrosis_bootstrap_rite_79(uint64_t l0, uint64_t l1, uint64_t * 
   uint64_t t6;
   uint64_t t7;
   uint64_t t8;
-  mir_vector * t9;
-  mir_string t10;
+  void * t9;
+  void * t10;
   uint64_t * t11;
   uint64_t t12;
-  mir_string t13;
-  mir_string t14;
-  mir_string t15;
+  void * t13;
+  void * t14;
+  void * t15;
   uint64_t t16;
   uint64_t * t17;
   uint64_t t18;
@@ -4332,13 +7741,13 @@ static uint64_t necrosis_bootstrap_rite_79(uint64_t l0, uint64_t l1, uint64_t * 
   uint64_t * t32;
   uint64_t t33;
   uint64_t t34;
-  mir_vector * t35;
-  mir_string t36;
+  void * t35;
+  void * t36;
   uint64_t * t37;
   uint64_t t38;
-  mir_string t39;
-  mir_string t40;
-  mir_string t41;
+  void * t39;
+  void * t40;
+  void * t41;
   uint64_t * t42;
   uint64_t t43;
   uint64_t t44;
@@ -4399,13 +7808,13 @@ static uint64_t necrosis_bootstrap_rite_79(uint64_t l0, uint64_t l1, uint64_t * 
   uint64_t t99;
   uint64_t t100;
   uint64_t t101;
-  mir_vector * t102;
-  mir_string t103;
+  void * t102;
+  void * t103;
   uint64_t * t104;
   uint64_t t105;
-  mir_string t106;
-  mir_string t107;
-  mir_string t108;
+  void * t106;
+  void * t107;
+  void * t108;
   uint64_t t109;
   uint64_t t110;
   uint64_t t111;
@@ -4429,13 +7838,13 @@ static uint64_t necrosis_bootstrap_rite_79(uint64_t l0, uint64_t l1, uint64_t * 
   uint64_t t129;
   uint64_t t130;
   uint64_t t131;
-  mir_vector * t132;
-  mir_string t133;
+  void * t132;
+  void * t133;
   uint64_t * t134;
   uint64_t t135;
-  mir_string t136;
-  mir_string t137;
-  mir_string t138;
+  void * t136;
+  void * t137;
+  void * t138;
   uint64_t t139;
   uint64_t t140;
   uint64_t t141;
@@ -4444,32 +7853,32 @@ static uint64_t necrosis_bootstrap_rite_79(uint64_t l0, uint64_t l1, uint64_t * 
   uint64_t t144;
   uint64_t t145;
   uint64_t t146;
-  mir_vector * t147;
-  mir_string t148;
+  void * t147;
+  void * t148;
   uint64_t * t149;
   uint64_t t150;
-  mir_string t151;
-  mir_string t152;
-  mir_string t153;
+  void * t151;
+  void * t152;
+  void * t153;
   uint64_t t154;
   uint64_t t155;
   uint64_t t156;
-  mir_vector * t157;
-  mir_string t158;
+  void * t157;
+  void * t158;
   uint64_t * t159;
   uint64_t t160;
-  mir_string t161;
-  mir_string t162;
-  mir_string t163;
+  void * t161;
+  void * t162;
+  void * t163;
   uint64_t t164;
   uint64_t t165;
-  mir_vector * t166;
-  mir_string t167;
+  void * t166;
+  void * t167;
   uint64_t * t168;
   uint64_t t169;
-  mir_string t170;
-  mir_string t171;
-  mir_string t172;
+  void * t170;
+  void * t171;
+  void * t172;
   uint64_t * t173;
   uint64_t t174;
   uint64_t t175;
@@ -4502,20 +7911,29 @@ b6: ;
   t8 = l5;
   if (t8) goto b7; else goto b8;
 b7: ;
-  t9 = necrosis_bootstrap_vector_new();
-  t10 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t10});
+  t9 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t10);
   t11 = l2;
   t12 = *t11;
-  t13 = necrosis_bootstrap_display_int(t12);
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t13});
-  t14 = (mir_string){(const unsigned char *)
-    "\072\040\103\040\145\170\160\157\162\164\040\162\145\161\165\151\162\145\163\040\141\156\040\151\156\164\145\147\145\162\057\166"
-    "\157\151\144\040\163\151\147\156\141\164\165\162\145", 45};
-  necrosis_bootstrap_vector_push(t9, (mir_payload){.string = t14});
-  t15 = necrosis_bootstrap_format_join(t9);
-  necrosis_bootstrap_string_panic(t15);
+  t13 = necrosis_bootstrap_hold(necrosis_rt_display_int(t12));
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t13);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[46]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 45,
+      "\072\040\103\040\145\170\160\157\162\164\040\162\145\161\165\151\162\145\163\040\141\156\040\151\156\164\145\147\145\162\057\166"
+      "\157\151\144\040\163\151\147\156\141\164\165\162\145"};
+    t14 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t9, (uintptr_t)t14);
+  t15 = necrosis_bootstrap_hold(necrosis_rt_format_join(t9));
+  necrosis_rt_release(t9);
+  necrosis_rt_panic(t15);
 b8: ;
   t16 = l0;
   t17 = l2;
@@ -4555,19 +7973,28 @@ b14: ;
   t34 = t33 != UINT64_C(5);
   if (t34) goto b15; else goto b16;
 b15: ;
-  t35 = necrosis_bootstrap_vector_new();
-  t36 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t35, (mir_payload){.string = t36});
+  t35 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t36 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t35, (uintptr_t)t36);
   t37 = l2;
   t38 = *t37;
-  t39 = necrosis_bootstrap_display_int(t38);
-  necrosis_bootstrap_vector_push(t35, (mir_payload){.string = t39});
-  t40 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\164\145\155\160\163\040\164\141\142\154\145", 22};
-  necrosis_bootstrap_vector_push(t35, (mir_payload){.string = t40});
-  t41 = necrosis_bootstrap_format_join(t35);
-  necrosis_bootstrap_string_panic(t41);
+  t39 = necrosis_bootstrap_hold(necrosis_rt_display_int(t38));
+  necrosis_rt_vec_push_bits(t35, (uintptr_t)t39);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[23]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 22,
+      "\072\040\145\170\160\145\143\164\145\144\040\164\145\155\160\163\040\164\141\142\154\145"};
+    t40 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t35, (uintptr_t)t40);
+  t41 = necrosis_bootstrap_hold(necrosis_rt_format_join(t35));
+  necrosis_rt_release(t35);
+  necrosis_rt_panic(t41);
 b16: ;
   t42 = l2;
   t43 = *t42;
@@ -4729,20 +8156,29 @@ b49: ;
   t101 = l24;
   if (t101) goto b50; else goto b51;
 b50: ;
-  t102 = necrosis_bootstrap_vector_new();
-  t103 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t102, (mir_payload){.string = t103});
+  t102 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t103 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t102, (uintptr_t)t103);
   t104 = l2;
   t105 = *t104;
-  t106 = necrosis_bootstrap_display_int(t105);
-  necrosis_bootstrap_vector_push(t102, (mir_payload){.string = t106});
-  t107 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\164\145\162\156\141\154\040\103\040\162\151\164\145\040\162\145\161\165\151\162\145\163\040\141\156\040\151\156"
-    "\164\145\147\145\162\057\166\157\151\144\040\163\151\147\156\141\164\165\162\145\040\141\156\144\040\156\157\040\142\157\144\171", 64};
-  necrosis_bootstrap_vector_push(t102, (mir_payload){.string = t107});
-  t108 = necrosis_bootstrap_format_join(t102);
-  necrosis_bootstrap_string_panic(t108);
+  t106 = necrosis_bootstrap_hold(necrosis_rt_display_int(t105));
+  necrosis_rt_vec_push_bits(t102, (uintptr_t)t106);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[65]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 64,
+      "\072\040\145\170\164\145\162\156\141\154\040\103\040\162\151\164\145\040\162\145\161\165\151\162\145\163\040\141\156\040\151\156"
+      "\164\145\147\145\162\057\166\157\151\144\040\163\151\147\156\141\164\165\162\145\040\141\156\144\040\156\157\040\142\157\144\171"};
+    t107 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t102, (uintptr_t)t107);
+  t108 = necrosis_bootstrap_hold(necrosis_rt_format_join(t102));
+  necrosis_rt_release(t102);
+  necrosis_rt_panic(t108);
 b51: ;
   t109 = l0;
   l26 = UINT64_C(0);
@@ -4793,20 +8229,29 @@ b59: ;
   t131 = l28;
   if (t131) goto b60; else goto b61;
 b60: ;
-  t132 = necrosis_bootstrap_vector_new();
-  t133 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t132, (mir_payload){.string = t133});
+  t132 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t133 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t132, (uintptr_t)t133);
   t134 = l2;
   t135 = *t134;
-  t136 = necrosis_bootstrap_display_int(t135);
-  necrosis_bootstrap_vector_push(t132, (mir_payload){.string = t136});
-  t137 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\164\145\162\156\141\154\040\103\040\162\151\164\145\040\143\141\156\156\157\164\040\150\141\166\145\040\155\157"
-    "\162\145\040\142\154\157\143\153\163", 41};
-  necrosis_bootstrap_vector_push(t132, (mir_payload){.string = t137});
-  t138 = necrosis_bootstrap_format_join(t132);
-  necrosis_bootstrap_string_panic(t138);
+  t136 = necrosis_bootstrap_hold(necrosis_rt_display_int(t135));
+  necrosis_rt_vec_push_bits(t132, (uintptr_t)t136);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[42]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 41,
+      "\072\040\145\170\164\145\162\156\141\154\040\103\040\162\151\164\145\040\143\141\156\156\157\164\040\150\141\166\145\040\155\157"
+      "\162\145\040\142\154\157\143\153\163"};
+    t137 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t132, (uintptr_t)t137);
+  t138 = necrosis_bootstrap_hold(necrosis_rt_format_join(t132));
+  necrosis_rt_release(t132);
+  necrosis_rt_panic(t138);
 b61: ;
   goto b23;
 b62: ;
@@ -4836,56 +8281,83 @@ b68: ;
   t146 = l30;
   if (t146) goto b69; else goto b70;
 b69: ;
-  t147 = necrosis_bootstrap_vector_new();
-  t148 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t147, (mir_payload){.string = t148});
+  t147 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t148 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t147, (uintptr_t)t148);
   t149 = l2;
   t150 = *t149;
-  t151 = necrosis_bootstrap_display_int(t150);
-  necrosis_bootstrap_vector_push(t147, (mir_payload){.string = t151});
-  t152 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\142\154\157\143\153\040\157\162\040\145\156\144", 23};
-  necrosis_bootstrap_vector_push(t147, (mir_payload){.string = t152});
-  t153 = necrosis_bootstrap_format_join(t147);
-  necrosis_bootstrap_string_panic(t153);
+  t151 = necrosis_bootstrap_hold(necrosis_rt_display_int(t150));
+  necrosis_rt_vec_push_bits(t147, (uintptr_t)t151);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[24]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 23,
+      "\072\040\145\170\160\145\143\164\145\144\040\142\154\157\143\153\040\157\162\040\145\156\144"};
+    t152 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t147, (uintptr_t)t152);
+  t153 = necrosis_bootstrap_hold(necrosis_rt_format_join(t147));
+  necrosis_rt_release(t147);
+  necrosis_rt_panic(t153);
 b70: ;
   t154 = l15;
   t155 = l14;
   t156 = necrosis_bootstrap_signed_value(t154) >= necrosis_bootstrap_signed_value(t155);
   if (t156) goto b71; else goto b72;
 b71: ;
-  t157 = necrosis_bootstrap_vector_new();
-  t158 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t157, (mir_payload){.string = t158});
+  t157 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t158 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t157, (uintptr_t)t158);
   t159 = l2;
   t160 = *t159;
-  t161 = necrosis_bootstrap_display_int(t160);
-  necrosis_bootstrap_vector_push(t157, (mir_payload){.string = t161});
-  t162 = (mir_string){(const unsigned char *)
-    "\072\040\142\154\157\143\153\040\164\141\162\147\145\164\040\157\165\164\040\157\146\040\162\141\156\147\145", 27};
-  necrosis_bootstrap_vector_push(t157, (mir_payload){.string = t162});
-  t163 = necrosis_bootstrap_format_join(t157);
-  necrosis_bootstrap_string_panic(t163);
+  t161 = necrosis_bootstrap_hold(necrosis_rt_display_int(t160));
+  necrosis_rt_vec_push_bits(t157, (uintptr_t)t161);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[28]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 27,
+      "\072\040\142\154\157\143\153\040\164\141\162\147\145\164\040\157\165\164\040\157\146\040\162\141\156\147\145"};
+    t162 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t157, (uintptr_t)t162);
+  t163 = necrosis_bootstrap_hold(necrosis_rt_format_join(t157));
+  necrosis_rt_release(t157);
+  necrosis_rt_panic(t163);
 b72: ;
   t164 = l10;
   t165 = t164 != UINT64_C(0);
   if (t165) goto b73; else goto b74;
 b73: ;
-  t166 = necrosis_bootstrap_vector_new();
-  t167 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t166, (mir_payload){.string = t167});
+  t166 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t167 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t166, (uintptr_t)t167);
   t168 = l2;
   t169 = *t168;
-  t170 = necrosis_bootstrap_display_int(t169);
-  necrosis_bootstrap_vector_push(t166, (mir_payload){.string = t170});
-  t171 = (mir_string){(const unsigned char *)
-    "\072\040\164\145\155\160\157\162\141\162\171\040\150\141\163\040\156\157\040\144\145\146\151\156\151\164\151\157\156", 29};
-  necrosis_bootstrap_vector_push(t166, (mir_payload){.string = t171});
-  t172 = necrosis_bootstrap_format_join(t166);
-  necrosis_bootstrap_string_panic(t172);
+  t170 = necrosis_bootstrap_hold(necrosis_rt_display_int(t169));
+  necrosis_rt_vec_push_bits(t166, (uintptr_t)t170);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[30]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 29,
+      "\072\040\164\145\155\160\157\162\141\162\171\040\150\141\163\040\156\157\040\144\145\146\151\156\151\164\151\157\156"};
+    t171 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t166, (uintptr_t)t171);
+  t172 = necrosis_bootstrap_hold(necrosis_rt_format_join(t166));
+  necrosis_rt_release(t166);
+  necrosis_rt_panic(t172);
 b74: ;
   t173 = l2;
   t174 = *t173;
@@ -4898,31 +8370,40 @@ static uint64_t necrosis_bootstrap_rite_74(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
-  mir_vector * t3;
-  mir_string t4;
+  void * t3;
+  void * t4;
   uint64_t t5;
-  mir_string t6;
-  mir_string t7;
-  mir_string t8;
+  void * t6;
+  void * t7;
+  void * t8;
   uint64_t t9;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_39(t0);
   t2 = necrosis_bootstrap_signed_value(t1) >= necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t2) goto b1; else goto b2;
 b1: ;
-  t3 = necrosis_bootstrap_vector_new();
-  t4 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t4});
+  t3 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t4 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t4);
   t5 = l1;
-  t6 = necrosis_bootstrap_display_int(t5);
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t6});
-  t7 = (mir_string){(const unsigned char *)
-    "\072\040\155\165\164\141\142\154\145\040\162\145\146\145\162\145\156\143\145\040\155\165\163\164\040\142\145\040\141\040\164\145"
-    "\155\160\157\162\141\162\171", 39};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t7});
-  t8 = necrosis_bootstrap_format_join(t3);
-  necrosis_bootstrap_string_panic(t8);
+  t6 = necrosis_bootstrap_hold(necrosis_rt_display_int(t5));
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t6);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[40]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 39,
+      "\072\040\155\165\164\141\142\154\145\040\162\145\146\145\162\145\156\143\145\040\155\165\163\164\040\142\145\040\141\040\164\145"
+      "\155\160\157\162\141\162\171"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t7);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_format_join(t3));
+  necrosis_rt_release(t3);
+  necrosis_rt_panic(t8);
 b2: ;
   t9 = necrosis_bootstrap_rite_30();
   return t9;
@@ -4935,12 +8416,12 @@ static uint64_t necrosis_bootstrap_rite_73(uint64_t l0, uint64_t l1) {
   uint64_t t3;
   uint64_t t4;
   uint64_t t5;
-  mir_vector * t6;
-  mir_string t7;
+  void * t6;
+  void * t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
+  void * t9;
+  void * t10;
+  void * t11;
   uint64_t t12;
   t0 = l0;
   t1 = l1;
@@ -4951,19 +8432,28 @@ static uint64_t necrosis_bootstrap_rite_73(uint64_t l0, uint64_t l1) {
   t5 = t4 == UINT64_C(0);
   if (t5) goto b1; else goto b2;
 b1: ;
-  t6 = necrosis_bootstrap_vector_new();
-  t7 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t7});
+  t6 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t7);
   t8 = l1;
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\072\040\157\160\145\162\141\164\151\157\156\040\162\145\161\165\151\162\145\163\040\141\040\155\165\164\141\142\154\145\040\162"
-    "\145\146\145\162\145\156\143\145", 40};
-  necrosis_bootstrap_vector_push(t6, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t6);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[41]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 40,
+      "\072\040\157\160\145\162\141\164\151\157\156\040\162\145\161\165\151\162\145\163\040\141\040\155\165\164\141\142\154\145\040\162"
+      "\145\146\145\162\145\156\143\145"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t6, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t6));
+  necrosis_rt_release(t6);
+  necrosis_rt_panic(t11);
 b2: ;
   t12 = l2;
   return t12;
@@ -4974,14 +8464,14 @@ static uint64_t necrosis_bootstrap_rite_59(uint64_t * l0) {
   uint64_t t1;
   uint64_t t2;
   uint64_t t3;
-  mir_vector * t4;
-  mir_string t5;
+  void * t4;
+  void * t5;
   uint64_t * t6;
   uint64_t t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
+  void * t9;
+  void * t10;
+  void * t11;
   uint64_t t12;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_58(t0);
@@ -4990,20 +8480,29 @@ static uint64_t necrosis_bootstrap_rite_59(uint64_t * l0) {
   t3 = t2 == UINT64_C(0);
   if (t3) goto b1; else goto b2;
 b1: ;
-  t4 = necrosis_bootstrap_vector_new();
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t5});
+  t4 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t5);
   t6 = l0;
   t7 = *t6;
   t8 = t7 + UINT64_C(1);
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\145\170\160\145\143\164\145\144\040\145\156\144\040\157\146\040\115\111\122", 23};
-  necrosis_bootstrap_vector_push(t4, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t4);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[24]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 23,
+      "\072\040\165\156\145\170\160\145\143\164\145\144\040\145\156\144\040\157\146\040\115\111\122"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t4, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t4));
+  necrosis_rt_release(t4);
+  necrosis_rt_panic(t11);
 b2: ;
   t12 = l1;
   return t12;
@@ -5026,37 +8525,46 @@ b2: ;
   t3 = necrosis_bootstrap_rite_61(UINT64_C(3), UINT64_C(18446744073709551615), t2);
   t4 = l0;
   t5 = necrosis_bootstrap_rite_52(UINT64_C(1), t3, t4);
-  t6 = necrosis_bootstrap_divide(t5, UINT64_C(32768), 1);
+  t6 = necrosis_rt_rem(t5, UINT64_C(32768));
   return t6;
 }
 static void necrosis_bootstrap_rite_54(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
-  mir_vector * t3;
-  mir_string t4;
+  void * t3;
+  void * t4;
   uint64_t t5;
-  mir_string t6;
-  mir_string t7;
-  mir_string t8;
+  void * t6;
+  void * t7;
+  void * t8;
   t0 = l0;
   t1 = l1;
   t2 = t0 != t1;
   if (t2) goto b1; else goto b2;
 b1: ;
-  t3 = necrosis_bootstrap_vector_new();
-  t4 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t4});
+  t3 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t4 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t4);
   t5 = l2;
-  t6 = necrosis_bootstrap_display_int(t5);
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t6});
-  t7 = (mir_string){(const unsigned char *)
-    "\072\040\157\160\145\162\141\156\144\040\157\162\040\163\154\157\164\040\164\151\163\163\165\145\040\155\151\163\155\141\164\143"
-    "\150", 33};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t7});
-  t8 = necrosis_bootstrap_format_join(t3);
-  necrosis_bootstrap_string_panic(t8);
+  t6 = necrosis_bootstrap_hold(necrosis_rt_display_int(t5));
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t6);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[34]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 33,
+      "\072\040\157\160\145\162\141\156\144\040\157\162\040\163\154\157\164\040\164\151\163\163\165\145\040\155\151\163\155\141\164\143"
+      "\150"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t7);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_format_join(t3));
+  necrosis_rt_release(t3);
+  necrosis_rt_panic(t8);
 b2: ;
   return;
 }
@@ -5085,7 +8593,7 @@ static void necrosis_bootstrap_rite_82(void) {
   uint64_t t15;
   uint64_t t16;
   uint64_t t17;
-  mir_string t18;
+  void * t18;
   t0 = necrosis_bootstrap_rite_4();
   l0 = t0;
   goto b1;
@@ -5119,10 +8627,14 @@ b3: ;
   t17 = necrosis_bootstrap_signed_value(t16) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t17) goto b4; else goto b5;
 b4: ;
-  t18 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\142\157\162\162"
-    "\157\167\145\144\040\162\151\164\145", 41};
-  necrosis_bootstrap_string_panic(t18);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[42]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 41,
+      "\115\111\122\040\151\156\160\165\164\072\040\143\157\165\154\144\040\156\157\164\040\162\145\160\154\141\171\040\142\157\162\162"
+      "\157\167\145\144\040\162\151\164\145"};
+    t18 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t18);
 b5: ;
   return;
 }
@@ -5133,12 +8645,12 @@ static uint64_t necrosis_bootstrap_rite_52(uint64_t l0, uint64_t l1, uint64_t l2
   uint64_t t2;
   uint64_t t3;
   uint64_t t4;
-  mir_vector * t5;
-  mir_string t6;
+  void * t5;
+  void * t6;
   uint64_t t7;
-  mir_string t8;
-  mir_string t9;
-  mir_string t10;
+  void * t8;
+  void * t9;
+  void * t10;
   uint64_t t11;
   t0 = l0;
   t1 = l1;
@@ -5148,18 +8660,27 @@ static uint64_t necrosis_bootstrap_rite_52(uint64_t l0, uint64_t l1, uint64_t l2
   t4 = necrosis_bootstrap_signed_value(t3) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t4) goto b1; else goto b2;
 b1: ;
-  t5 = necrosis_bootstrap_vector_new();
-  t6 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t6});
+  t5 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t6 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t6);
   t7 = l2;
-  t8 = necrosis_bootstrap_display_int(t7);
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t8});
-  t9 = (mir_string){(const unsigned char *)
-    "\072\040\163\154\157\164\040\151\156\144\145\170\040\157\165\164\040\157\146\040\162\141\156\147\145", 25};
-  necrosis_bootstrap_vector_push(t5, (mir_payload){.string = t9});
-  t10 = necrosis_bootstrap_format_join(t5);
-  necrosis_bootstrap_string_panic(t10);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_display_int(t7));
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t8);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 25,
+      "\072\040\163\154\157\164\040\151\156\144\145\170\040\157\165\164\040\157\146\040\162\141\156\147\145"};
+    t9 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t5, (uintptr_t)t9);
+  t10 = necrosis_bootstrap_hold(necrosis_rt_format_join(t5));
+  necrosis_rt_release(t5);
+  necrosis_rt_panic(t10);
 b2: ;
   t11 = l3;
   return t11;
@@ -5173,12 +8694,12 @@ static void necrosis_bootstrap_rite_62(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
-  mir_vector * t3;
-  mir_string t4;
+  void * t3;
+  void * t4;
   uint64_t t5;
-  mir_string t6;
-  mir_string t7;
-  mir_string t8;
+  void * t6;
+  void * t7;
+  void * t8;
   uint64_t t9;
   uint64_t t10;
   uint64_t t11;
@@ -5197,29 +8718,38 @@ static void necrosis_bootstrap_rite_62(uint64_t l0, uint64_t l1) {
   uint64_t t24;
   uint64_t t25;
   uint64_t t26;
-  mir_vector * t27;
-  mir_string t28;
+  void * t27;
+  void * t28;
   uint64_t t29;
-  mir_string t30;
-  mir_string t31;
-  mir_string t32;
+  void * t30;
+  void * t31;
+  void * t32;
   t0 = l0;
   t1 = necrosis_bootstrap_rite_28(t0);
   t2 = t1 != UINT64_C(2);
   if (t2) goto b1; else goto b2;
 b1: ;
-  t3 = necrosis_bootstrap_vector_new();
-  t4 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t4});
+  t3 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t4 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t4);
   t5 = l1;
-  t6 = necrosis_bootstrap_display_int(t5);
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t6});
-  t7 = (mir_string){(const unsigned char *)
-    "\072\040\145\170\160\145\143\164\145\144\040\146\151\154\145\072\163\164\141\162\164\072\145\156\144", 25};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t7});
-  t8 = necrosis_bootstrap_format_join(t3);
-  necrosis_bootstrap_string_panic(t8);
+  t6 = necrosis_bootstrap_hold(necrosis_rt_display_int(t5));
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t6);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 25,
+      "\072\040\145\170\160\145\143\164\145\144\040\146\151\154\145\072\163\164\141\162\164\072\145\156\144"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t7);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_format_join(t3));
+  necrosis_rt_release(t3);
+  necrosis_rt_panic(t8);
 b2: ;
   t9 = l0;
   t10 = l1;
@@ -5260,18 +8790,27 @@ b8: ;
   t26 = l6;
   if (t26) goto b9; else goto b10;
 b9: ;
-  t27 = necrosis_bootstrap_vector_new();
-  t28 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t28});
+  t27 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t28 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t28);
   t29 = l1;
-  t30 = necrosis_bootstrap_display_int(t29);
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t30});
-  t31 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\163\157\165\162\143\145\040\163\160\141\156", 21};
-  necrosis_bootstrap_vector_push(t27, (mir_payload){.string = t31});
-  t32 = necrosis_bootstrap_format_join(t27);
-  necrosis_bootstrap_string_panic(t32);
+  t30 = necrosis_bootstrap_hold(necrosis_rt_display_int(t29));
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t30);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 21,
+      "\072\040\151\156\166\141\154\151\144\040\163\157\165\162\143\145\040\163\160\141\156"};
+    t31 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t27, (uintptr_t)t31);
+  t32 = necrosis_bootstrap_hold(necrosis_rt_format_join(t27));
+  necrosis_rt_release(t27);
+  necrosis_rt_panic(t32);
 b10: ;
   return;
 }
@@ -5369,21 +8908,21 @@ static void necrosis_bootstrap_rite_77(uint64_t l0, uint64_t l1, uint64_t l2, ui
   uint64_t t76;
   uint64_t t77;
   uint64_t t78;
-  mir_vector * t79;
-  mir_string t80;
+  void * t79;
+  void * t80;
   uint64_t t81;
-  mir_string t82;
-  mir_string t83;
-  mir_string t84;
+  void * t82;
+  void * t83;
+  void * t84;
   uint64_t t85;
   uint64_t t86;
   uint64_t t87;
-  mir_vector * t88;
-  mir_string t89;
+  void * t88;
+  void * t89;
   uint64_t t90;
-  mir_string t91;
-  mir_string t92;
-  mir_string t93;
+  void * t91;
+  void * t92;
+  void * t93;
   uint64_t t94;
   uint64_t * t95;
   uint64_t t96;
@@ -5400,18 +8939,18 @@ static void necrosis_bootstrap_rite_77(uint64_t l0, uint64_t l1, uint64_t l2, ui
   uint64_t t107;
   uint64_t t108;
   uint64_t t109;
-  mir_vector * t110;
-  mir_string t111;
+  void * t110;
+  void * t111;
   uint64_t t112;
-  mir_string t113;
-  mir_string t114;
-  mir_string t115;
-  mir_vector * t116;
-  mir_string t117;
+  void * t113;
+  void * t114;
+  void * t115;
+  void * t116;
+  void * t117;
   uint64_t t118;
-  mir_string t119;
-  mir_string t120;
-  mir_string t121;
+  void * t119;
+  void * t120;
+  void * t121;
   t0 = necrosis_bootstrap_rite_26();
   l4 = t0;
   t1 = l0;
@@ -5591,7 +9130,7 @@ b41: ;
   if (t67) goto b42; else goto b43;
 b42: ;
   t68 = l4;
-  t69 = necrosis_bootstrap_divide(t68, UINT64_C(2), 1);
+  t69 = necrosis_rt_rem(t68, UINT64_C(2));
   t70 = t69 == UINT64_C(1);
   l13 = t70;
   goto b44;
@@ -5620,37 +9159,55 @@ b48: ;
   t78 = l15;
   if (t78) goto b49; else goto b50;
 b49: ;
-  t79 = necrosis_bootstrap_vector_new();
-  t80 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t79, (mir_payload){.string = t80});
+  t79 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t80 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t79, (uintptr_t)t80);
   t81 = l2;
-  t82 = necrosis_bootstrap_display_int(t81);
-  necrosis_bootstrap_vector_push(t79, (mir_payload){.string = t82});
-  t83 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\163\167\151\164\143\150\040\164\151\163\163\165\145", 23};
-  necrosis_bootstrap_vector_push(t79, (mir_payload){.string = t83});
-  t84 = necrosis_bootstrap_format_join(t79);
-  necrosis_bootstrap_string_panic(t84);
+  t82 = necrosis_bootstrap_hold(necrosis_rt_display_int(t81));
+  necrosis_rt_vec_push_bits(t79, (uintptr_t)t82);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[24]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 23,
+      "\072\040\151\156\166\141\154\151\144\040\163\167\151\164\143\150\040\164\151\163\163\165\145"};
+    t83 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t79, (uintptr_t)t83);
+  t84 = necrosis_bootstrap_hold(necrosis_rt_format_join(t79));
+  necrosis_rt_release(t79);
+  necrosis_rt_panic(t84);
 b50: ;
   t85 = l14;
   t86 = necrosis_bootstrap_rite_5(t85);
   t87 = t86 != UINT64_C(1);
   if (t87) goto b51; else goto b52;
 b51: ;
-  t88 = necrosis_bootstrap_vector_new();
-  t89 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t88, (mir_payload){.string = t89});
+  t88 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t89 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t88, (uintptr_t)t89);
   t90 = l2;
-  t91 = necrosis_bootstrap_display_int(t90);
-  necrosis_bootstrap_vector_push(t88, (mir_payload){.string = t91});
-  t92 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\157\162\040\144\165\160\154\151\143\141\164\145\040\163\167\151\164\143\150\040\153\145"
-    "\171", 33};
-  necrosis_bootstrap_vector_push(t88, (mir_payload){.string = t92});
-  t93 = necrosis_bootstrap_format_join(t88);
-  necrosis_bootstrap_string_panic(t93);
+  t91 = necrosis_bootstrap_hold(necrosis_rt_display_int(t90));
+  necrosis_rt_vec_push_bits(t88, (uintptr_t)t91);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[34]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 33,
+      "\072\040\151\156\166\141\154\151\144\040\157\162\040\144\165\160\154\151\143\141\164\145\040\163\167\151\164\143\150\040\153\145"
+      "\171"};
+    t92 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t88, (uintptr_t)t92);
+  t93 = necrosis_bootstrap_hold(necrosis_rt_format_join(t88));
+  necrosis_rt_release(t88);
+  necrosis_rt_panic(t93);
 b52: ;
   t94 = l2;
   t95 = l3;
@@ -5690,31 +9247,49 @@ b59: ;
   t109 = l17;
   if (t109) goto b60; else goto b61;
 b60: ;
-  t110 = necrosis_bootstrap_vector_new();
-  t111 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t110, (mir_payload){.string = t111});
+  t110 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t111 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t110, (uintptr_t)t111);
   t112 = l2;
-  t113 = necrosis_bootstrap_display_int(t112);
-  necrosis_bootstrap_vector_push(t110, (mir_payload){.string = t113});
-  t114 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\153\156\157\167\156\040\164\145\162\155\151\156\141\164\157\162", 20};
-  necrosis_bootstrap_vector_push(t110, (mir_payload){.string = t114});
-  t115 = necrosis_bootstrap_format_join(t110);
-  necrosis_bootstrap_string_panic(t115);
+  t113 = necrosis_bootstrap_hold(necrosis_rt_display_int(t112));
+  necrosis_rt_vec_push_bits(t110, (uintptr_t)t113);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[21]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 20,
+      "\072\040\165\156\153\156\157\167\156\040\164\145\162\155\151\156\141\164\157\162"};
+    t114 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t110, (uintptr_t)t114);
+  t115 = necrosis_bootstrap_hold(necrosis_rt_format_join(t110));
+  necrosis_rt_release(t110);
+  necrosis_rt_panic(t115);
 b61: ;
-  t116 = necrosis_bootstrap_vector_new();
-  t117 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t116, (mir_payload){.string = t117});
+  t116 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t117 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t116, (uintptr_t)t117);
   t118 = l2;
-  t119 = necrosis_bootstrap_display_int(t118);
-  necrosis_bootstrap_vector_push(t116, (mir_payload){.string = t119});
-  t120 = (mir_string){(const unsigned char *)
-    "\072\040\167\162\157\156\147\040\164\145\162\155\151\156\141\164\157\162\040\141\162\151\164\171", 24};
-  necrosis_bootstrap_vector_push(t116, (mir_payload){.string = t120});
-  t121 = necrosis_bootstrap_format_join(t116);
-  necrosis_bootstrap_string_panic(t121);
+  t119 = necrosis_bootstrap_hold(necrosis_rt_display_int(t118));
+  necrosis_rt_vec_push_bits(t116, (uintptr_t)t119);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[25]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 24,
+      "\072\040\167\162\157\156\147\040\164\145\162\155\151\156\141\164\157\162\040\141\162\151\164\171"};
+    t120 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t116, (uintptr_t)t120);
+  t121 = necrosis_bootstrap_hold(necrosis_rt_format_join(t116));
+  necrosis_rt_release(t116);
+  necrosis_rt_panic(t121);
 }
 static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t l2;
@@ -5733,12 +9308,12 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
-  mir_vector * t3;
-  mir_string t4;
+  void * t3;
+  void * t4;
   uint64_t t5;
-  mir_string t6;
-  mir_string t7;
-  mir_string t8;
+  void * t6;
+  void * t7;
+  void * t8;
   uint64_t t9;
   uint64_t t10;
   uint64_t t11;
@@ -5750,23 +9325,23 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t t17;
   uint64_t t18;
   uint64_t t19;
-  mir_vector * t20;
-  mir_string t21;
+  void * t20;
+  void * t21;
   uint64_t t22;
-  mir_string t23;
-  mir_string t24;
+  void * t23;
+  void * t24;
   uint64_t t25;
-  mir_string t26;
-  mir_string t27;
+  void * t26;
+  void * t27;
   uint64_t t28;
   uint64_t t29;
   uint64_t t30;
-  mir_vector * t31;
-  mir_string t32;
+  void * t31;
+  void * t32;
   uint64_t t33;
-  mir_string t34;
-  mir_string t35;
-  mir_string t36;
+  void * t34;
+  void * t35;
+  void * t36;
   uint64_t t37;
   uint64_t t38;
   uint64_t t39;
@@ -5779,12 +9354,12 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t t46;
   uint64_t t47;
   uint64_t t48;
-  mir_vector * t49;
-  mir_string t50;
+  void * t49;
+  void * t50;
   uint64_t t51;
-  mir_string t52;
-  mir_string t53;
-  mir_string t54;
+  void * t52;
+  void * t53;
+  void * t54;
   uint64_t t55;
   uint64_t t56;
   uint64_t t57;
@@ -5795,12 +9370,12 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t t62;
   uint64_t t63;
   uint64_t t64;
-  mir_vector * t65;
-  mir_string t66;
+  void * t65;
+  void * t66;
   uint64_t t67;
-  mir_string t68;
-  mir_string t69;
-  mir_string t70;
+  void * t68;
+  void * t69;
+  void * t70;
   uint64_t t71;
   uint64_t t72;
   uint64_t t73;
@@ -5819,12 +9394,12 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   uint64_t t86;
   uint64_t t87;
   uint64_t t88;
-  mir_vector * t89;
-  mir_string t90;
+  void * t89;
+  void * t90;
   uint64_t t91;
-  mir_string t92;
-  mir_string t93;
-  mir_string t94;
+  void * t92;
+  void * t93;
+  void * t94;
   uint64_t t95;
   uint64_t t96;
   uint64_t t97;
@@ -5856,18 +9431,27 @@ static uint64_t necrosis_bootstrap_rite_69(uint64_t l0, uint64_t l1) {
   t2 = t1 == UINT64_C(18446744073709551614);
   if (t2) goto b1; else goto b2;
 b1: ;
-  t3 = necrosis_bootstrap_vector_new();
-  t4 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t4});
+  t3 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t4 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t4);
   t5 = l0;
-  t6 = necrosis_bootstrap_display_int(t5);
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t6});
-  t7 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\162\151\164\145\040\163\171\155\142\157\154", 21};
-  necrosis_bootstrap_vector_push(t3, (mir_payload){.string = t7});
-  t8 = necrosis_bootstrap_format_join(t3);
-  necrosis_bootstrap_string_panic(t8);
+  t6 = necrosis_bootstrap_hold(necrosis_rt_display_int(t5));
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t6);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 21,
+      "\072\040\151\156\166\141\154\151\144\040\162\151\164\145\040\163\171\155\142\157\154"};
+    t7 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t3, (uintptr_t)t7);
+  t8 = necrosis_bootstrap_hold(necrosis_rt_format_join(t3));
+  necrosis_rt_release(t3);
+  necrosis_rt_panic(t8);
 b2: ;
   t9 = necrosis_bootstrap_rite_26();
   t10 = t9 - UINT64_C(5);
@@ -5888,39 +9472,57 @@ b4: ;
   t19 = necrosis_bootstrap_signed_value(t18) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t19) goto b5; else goto b6;
 b5: ;
-  t20 = necrosis_bootstrap_vector_new();
-  t21 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t21});
+  t20 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t21 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t21);
   t22 = l0;
-  t23 = necrosis_bootstrap_display_int(t22);
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t23});
-  t24 = (mir_string){(const unsigned char *)
-    "\072\040\143\141\154\154\040\164\141\162\147\145\164\163\040\165\156\153\156\157\167\156\040\162\151\164\145\040", 28};
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t24});
+  t23 = necrosis_bootstrap_hold(necrosis_rt_display_int(t22));
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t23);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[29]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 28,
+      "\072\040\143\141\154\154\040\164\141\162\147\145\164\163\040\165\156\153\156\157\167\156\040\162\151\164\145\040"};
+    t24 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t24);
   t25 = l2;
-  t26 = necrosis_bootstrap_display_int(t25);
-  necrosis_bootstrap_vector_push(t20, (mir_payload){.string = t26});
-  t27 = necrosis_bootstrap_format_join(t20);
-  necrosis_bootstrap_string_panic(t27);
+  t26 = necrosis_bootstrap_hold(necrosis_rt_display_int(t25));
+  necrosis_rt_vec_push_bits(t20, (uintptr_t)t26);
+  t27 = necrosis_bootstrap_hold(necrosis_rt_format_join(t20));
+  necrosis_rt_release(t20);
+  necrosis_rt_panic(t27);
 b6: ;
   t28 = l4;
   t29 = l3;
   t30 = t28 != t29;
   if (t30) goto b7; else goto b8;
 b7: ;
-  t31 = necrosis_bootstrap_vector_new();
-  t32 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t31, (mir_payload){.string = t32});
+  t31 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t32 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t31, (uintptr_t)t32);
   t33 = l0;
-  t34 = necrosis_bootstrap_display_int(t33);
-  necrosis_bootstrap_vector_push(t31, (mir_payload){.string = t34});
-  t35 = (mir_string){(const unsigned char *)
-    "\072\040\167\162\157\156\147\040\162\151\164\145\040\141\162\147\165\155\145\156\164\040\143\157\165\156\164", 27};
-  necrosis_bootstrap_vector_push(t31, (mir_payload){.string = t35});
-  t36 = necrosis_bootstrap_format_join(t31);
-  necrosis_bootstrap_string_panic(t36);
+  t34 = necrosis_bootstrap_hold(necrosis_rt_display_int(t33));
+  necrosis_rt_vec_push_bits(t31, (uintptr_t)t34);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[28]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 27,
+      "\072\040\167\162\157\156\147\040\162\151\164\145\040\141\162\147\165\155\145\156\164\040\143\157\165\156\164"};
+    t35 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t31, (uintptr_t)t35);
+  t36 = necrosis_bootstrap_hold(necrosis_rt_format_join(t31));
+  necrosis_rt_release(t31);
+  necrosis_rt_panic(t36);
 b8: ;
   t37 = l3;
   l5 = UINT64_C(0);
@@ -5942,18 +9544,27 @@ b10: ;
   t48 = t44 != t47;
   if (t48) goto b11; else goto b12;
 b11: ;
-  t49 = necrosis_bootstrap_vector_new();
-  t50 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t50});
+  t49 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t50 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t50);
   t51 = l0;
-  t52 = necrosis_bootstrap_display_int(t51);
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t52});
-  t53 = (mir_string){(const unsigned char *)
-    "\072\040\162\151\164\145\040\141\162\147\165\155\145\156\164\040\164\151\163\163\165\145\040\155\151\163\155\141\164\143\150", 31};
-  necrosis_bootstrap_vector_push(t49, (mir_payload){.string = t53});
-  t54 = necrosis_bootstrap_format_join(t49);
-  necrosis_bootstrap_string_panic(t54);
+  t52 = necrosis_bootstrap_hold(necrosis_rt_display_int(t51));
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t52);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\072\040\162\151\164\145\040\141\162\147\165\155\145\156\164\040\164\151\163\163\165\145\040\155\151\163\155\141\164\143\150"};
+    t53 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t49, (uintptr_t)t53);
+  t54 = necrosis_bootstrap_hold(necrosis_rt_format_join(t49));
+  necrosis_rt_release(t49);
+  necrosis_rt_panic(t54);
 b12: ;
   goto b13;
 b13: ;
@@ -5974,19 +9585,28 @@ b14: ;
   t64 = t61 != t63;
   if (t64) goto b15; else goto b16;
 b15: ;
-  t65 = necrosis_bootstrap_vector_new();
-  t66 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t65, (mir_payload){.string = t66});
+  t65 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t66 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t65, (uintptr_t)t66);
   t67 = l0;
-  t68 = necrosis_bootstrap_display_int(t67);
-  necrosis_bootstrap_vector_push(t65, (mir_payload){.string = t68});
-  t69 = (mir_string){(const unsigned char *)
-    "\072\040\143\141\154\154\040\162\145\163\165\154\164\040\144\157\145\163\040\156\157\164\040\155\141\164\143\150\040\162\151\164"
-    "\145\040\163\151\147\156\141\164\165\162\145", 43};
-  necrosis_bootstrap_vector_push(t65, (mir_payload){.string = t69});
-  t70 = necrosis_bootstrap_format_join(t65);
-  necrosis_bootstrap_string_panic(t70);
+  t68 = necrosis_bootstrap_hold(necrosis_rt_display_int(t67));
+  necrosis_rt_vec_push_bits(t65, (uintptr_t)t68);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[44]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 43,
+      "\072\040\143\141\154\154\040\162\145\163\165\154\164\040\144\157\145\163\040\156\157\164\040\155\141\164\143\150\040\162\151\164"
+      "\145\040\163\151\147\156\141\164\165\162\145"};
+    t69 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t65, (uintptr_t)t69);
+  t70 = necrosis_bootstrap_hold(necrosis_rt_format_join(t65));
+  necrosis_rt_release(t65);
+  necrosis_rt_panic(t70);
 b16: ;
   t71 = l7;
   t72 = t71 == UINT64_C(8);
@@ -6039,19 +9659,28 @@ b28: ;
   t88 = t87 == UINT64_C(0);
   if (t88) goto b29; else goto b30;
 b29: ;
-  t89 = necrosis_bootstrap_vector_new();
-  t90 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t90});
+  t89 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t90 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t90);
   t91 = l0;
-  t92 = necrosis_bootstrap_display_int(t91);
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t92});
-  t93 = (mir_string){(const unsigned char *)
-    "\072\040\143\157\165\154\144\040\156\157\164\040\164\162\141\143\153\040\142\157\162\162\157\167\145\144\040\143\141\154\154\040"
-    "\162\145\163\165\154\164", 38};
-  necrosis_bootstrap_vector_push(t89, (mir_payload){.string = t93});
-  t94 = necrosis_bootstrap_format_join(t89);
-  necrosis_bootstrap_string_panic(t94);
+  t92 = necrosis_bootstrap_hold(necrosis_rt_display_int(t91));
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t92);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[39]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 38,
+      "\072\040\143\157\165\154\144\040\156\157\164\040\164\162\141\143\153\040\142\157\162\162\157\167\145\144\040\143\141\154\154\040"
+      "\162\145\163\165\154\164"};
+    t93 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t89, (uintptr_t)t93);
+  t94 = necrosis_bootstrap_hold(necrosis_rt_format_join(t89));
+  necrosis_rt_release(t89);
+  necrosis_rt_panic(t94);
 b30: ;
   t95 = l0;
   t96 = necrosis_bootstrap_rite_61(UINT64_C(3), UINT64_C(18446744073709551615), t95);
@@ -6117,12 +9746,12 @@ static uint64_t necrosis_bootstrap_rite_68(uint64_t l0, uint64_t l1) {
   uint64_t l15;
   uint64_t t0;
   uint64_t t1;
-  mir_vector * t2;
-  mir_string t3;
+  void * t2;
+  void * t3;
   uint64_t t4;
-  mir_string t5;
-  mir_string t6;
-  mir_string t7;
+  void * t5;
+  void * t6;
+  void * t7;
   uint64_t t8;
   uint64_t t9;
   uint64_t t10;
@@ -6137,12 +9766,12 @@ static uint64_t necrosis_bootstrap_rite_68(uint64_t l0, uint64_t l1) {
   uint64_t t19;
   uint64_t t20;
   uint64_t t21;
-  mir_vector * t22;
-  mir_string t23;
+  void * t22;
+  void * t23;
   uint64_t t24;
-  mir_string t25;
-  mir_string t26;
-  mir_string t27;
+  void * t25;
+  void * t26;
+  void * t27;
   uint64_t t28;
   uint64_t t29;
   uint64_t t30;
@@ -6204,18 +9833,27 @@ static uint64_t necrosis_bootstrap_rite_68(uint64_t l0, uint64_t l1) {
   t1 = necrosis_bootstrap_signed_value(t0) > necrosis_bootstrap_signed_value(UINT64_C(8));
   if (t1) goto b1; else goto b2;
 b1: ;
-  t2 = necrosis_bootstrap_vector_new();
-  t3 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t3});
+  t2 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t3 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t3);
   t4 = l0;
-  t5 = necrosis_bootstrap_display_int(t4);
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t5});
-  t6 = (mir_string){(const unsigned char *)
-    "\072\040\167\162\157\156\147\040\151\156\164\162\151\156\163\151\143\040\141\162\147\165\155\145\156\164\040\143\157\165\156\164", 32};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t6});
-  t7 = necrosis_bootstrap_format_join(t2);
-  necrosis_bootstrap_string_panic(t7);
+  t5 = necrosis_bootstrap_hold(necrosis_rt_display_int(t4));
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[33]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 32,
+      "\072\040\167\162\157\156\147\040\151\156\164\162\151\156\163\151\143\040\141\162\147\165\155\145\156\164\040\143\157\165\156\164"};
+    t6 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t6);
+  t7 = necrosis_bootstrap_hold(necrosis_rt_format_join(t2));
+  necrosis_rt_release(t2);
+  necrosis_rt_panic(t7);
 b2: ;
   t8 = l0;
   t9 = necrosis_bootstrap_rite_66(t8);
@@ -6237,18 +9875,27 @@ b2: ;
   t21 = t20 == UINT64_C(0);
   if (t21) goto b3; else goto b4;
 b3: ;
-  t22 = necrosis_bootstrap_vector_new();
-  t23 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t23});
+  t22 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t23 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t23);
   t24 = l0;
-  t25 = necrosis_bootstrap_display_int(t24);
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t25});
-  t26 = (mir_string){(const unsigned char *)
-    "\072\040\151\156\166\141\154\151\144\040\151\156\164\162\151\156\163\151\143\040\163\151\147\156\141\164\165\162\145", 29};
-  necrosis_bootstrap_vector_push(t22, (mir_payload){.string = t26});
-  t27 = necrosis_bootstrap_format_join(t22);
-  necrosis_bootstrap_string_panic(t27);
+  t25 = necrosis_bootstrap_hold(necrosis_rt_display_int(t24));
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t25);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[30]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 29,
+      "\072\040\151\156\166\141\154\151\144\040\151\156\164\162\151\156\163\151\143\040\163\151\147\156\141\164\165\162\145"};
+    t26 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t22, (uintptr_t)t26);
+  t27 = necrosis_bootstrap_hold(necrosis_rt_format_join(t22));
+  necrosis_rt_release(t22);
+  necrosis_rt_panic(t27);
 b4: ;
   t28 = l2;
   t29 = t28 == UINT64_C(8);
@@ -7067,13 +10714,13 @@ b21: ;
   t59 = necrosis_bootstrap_rite_88(UINT64_C(8), t58);
   l15 = t59;
   t60 = l15;
-  t61 = necrosis_bootstrap_divide(t60, UINT64_C(3), 0);
+  t61 = necrosis_rt_div_wrapping(t60, UINT64_C(3));
   t62 = l1;
   t63 = t61 == t62;
   if (t63) goto b22; else goto b23;
 b22: ;
   t64 = l15;
-  t65 = necrosis_bootstrap_divide(t64, UINT64_C(3), 1);
+  t65 = necrosis_rt_rem(t64, UINT64_C(3));
   l14 = t65;
   goto b23;
 b23: ;
@@ -7150,12 +10797,12 @@ static void necrosis_bootstrap_rite_104(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t10;
   uint64_t t11;
   uint64_t t12;
-  mir_vector * t13;
-  mir_string t14;
+  void * t13;
+  void * t14;
   uint64_t t15;
-  mir_string t16;
-  mir_string t17;
-  mir_string t18;
+  void * t16;
+  void * t17;
+  void * t18;
   uint64_t t19;
   uint64_t t20;
   t0 = l2;
@@ -7184,19 +10831,28 @@ b4: ;
   t12 = l4;
   if (t12) goto b5; else goto b6;
 b5: ;
-  t13 = necrosis_bootstrap_vector_new();
-  t14 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t14});
+  t13 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t14 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t14);
   t15 = l1;
-  t16 = necrosis_bootstrap_display_int(t15);
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t16});
-  t17 = (mir_string){(const unsigned char *)
-    "\072\040\157\167\156\145\162\040\151\163\040\155\157\166\145\144\040\155\157\162\145\040\164\150\141\156\040\157\156\143\145\040"
-    "\151\156\040\164\150\145\040\143\141\154\154", 43};
-  necrosis_bootstrap_vector_push(t13, (mir_payload){.string = t17});
-  t18 = necrosis_bootstrap_format_join(t13);
-  necrosis_bootstrap_string_panic(t18);
+  t16 = necrosis_bootstrap_hold(necrosis_rt_display_int(t15));
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t16);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[44]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 43,
+      "\072\040\157\167\156\145\162\040\151\163\040\155\157\166\145\144\040\155\157\162\145\040\164\150\141\156\040\157\156\143\145\040"
+      "\151\156\040\164\150\145\040\143\141\154\154"};
+    t17 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t13, (uintptr_t)t17);
+  t18 = necrosis_bootstrap_hold(necrosis_rt_format_join(t13));
+  necrosis_rt_release(t13);
+  necrosis_rt_panic(t18);
 b6: ;
   goto b7;
 b7: ;
@@ -7841,7 +11497,7 @@ b1: ;
   return;
 b2: ;
   t4 = necrosis_bootstrap_rite_87(UINT64_C(26));
-  t5 = necrosis_bootstrap_divide(t4, UINT64_C(2), 0);
+  t5 = necrosis_rt_div_wrapping(t4, UINT64_C(2));
   l2 = UINT64_C(0);
   l3 = t5;
   goto b3;
@@ -7872,7 +11528,7 @@ b5: ;
   goto b3;
 b6: ;
   t21 = l1;
-  t22 = necrosis_bootstrap_divide(t21, UINT64_C(6), 0);
+  t22 = necrosis_rt_div_wrapping(t21, UINT64_C(6));
   l6 = UINT64_C(0);
   l7 = t22;
   goto b7;
@@ -7949,7 +11605,7 @@ b18: ;
   goto b16;
 b19: ;
   t56 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t57 = necrosis_bootstrap_divide(t56, UINT64_C(4), 0);
+  t57 = necrosis_rt_div_wrapping(t56, UINT64_C(4));
   l13 = UINT64_C(0);
   l14 = t57;
   goto b20;
@@ -7968,7 +11624,7 @@ b22: ;
   goto b20;
 b23: ;
   t63 = l0;
-  t64 = necrosis_bootstrap_divide(t63, UINT64_C(6), 0);
+  t64 = necrosis_rt_div_wrapping(t63, UINT64_C(6));
   l15 = UINT64_C(0);
   l16 = t64;
   goto b24;
@@ -7995,7 +11651,7 @@ b26: ;
   goto b24;
 b27: ;
   t77 = l1;
-  t78 = necrosis_bootstrap_divide(t77, UINT64_C(6), 0);
+  t78 = necrosis_rt_div_wrapping(t77, UINT64_C(6));
   l18 = UINT64_C(0);
   l19 = t78;
   goto b28;
@@ -8030,7 +11686,7 @@ static uint64_t necrosis_bootstrap_rite_94(void) {
   uint64_t t1;
   uint64_t t2;
   t0 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t1 = necrosis_bootstrap_divide(t0, UINT64_C(4), 0);
+  t1 = necrosis_rt_div_wrapping(t0, UINT64_C(4));
   t2 = t1 - UINT64_C(1);
   return t2;
 }
@@ -8472,7 +12128,7 @@ static void necrosis_bootstrap_rite_113(void) {
   uint64_t t55;
   uint64_t t56;
   t0 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t1 = necrosis_bootstrap_divide(t0, UINT64_C(4), 0);
+  t1 = necrosis_rt_div_wrapping(t0, UINT64_C(4));
   l0 = t1;
   t2 = l0;
   l1 = UINT64_C(0);
@@ -8697,8 +12353,8 @@ static void necrosis_bootstrap_rite_125(uint64_t l0, uint64_t l1, uint64_t * l2)
   l4 = t3;
   t4 = l4;
   t5 = l1;
-  t6 = necrosis_bootstrap_divide(t4, t5, 0);
-  t7 = necrosis_bootstrap_divide(t6, UINT64_C(2), 1);
+  t6 = necrosis_rt_div_wrapping(t4, t5);
+  t7 = necrosis_rt_rem(t6, UINT64_C(2));
   t8 = t7 == UINT64_C(0);
   if (t8) goto b1; else goto b2;
 b1: ;
@@ -8770,12 +12426,12 @@ static void necrosis_bootstrap_rite_110(uint64_t l0) {
   uint64_t t38;
   uint64_t t39;
   uint64_t t40;
-  mir_vector * t41;
-  mir_string t42;
+  void * t41;
+  void * t42;
   uint64_t t43;
-  mir_string t44;
-  mir_string t45;
-  mir_string t46;
+  void * t44;
+  void * t45;
+  void * t46;
   l1 = UINT64_C(1);
   necrosis_bootstrap_rite_90(UINT64_C(2), UINT64_C(0), UINT64_C(0));
   necrosis_bootstrap_rite_90(UINT64_C(0), UINT64_C(2), UINT64_C(18446744073709551614));
@@ -8844,22 +12500,31 @@ b7: ;
 b8: ;
   t37 = necrosis_bootstrap_rite_87(UINT64_C(3));
   t38 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t39 = necrosis_bootstrap_divide(t38, UINT64_C(4), 0);
+  t39 = necrosis_rt_div_wrapping(t38, UINT64_C(4));
   t40 = t37 != t39;
   if (t40) goto b9; else goto b10;
 b9: ;
-  t41 = necrosis_bootstrap_vector_new();
-  t42 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t41, (mir_payload){.string = t42});
+  t41 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t42 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t41, (uintptr_t)t42);
   t43 = l0;
-  t44 = necrosis_bootstrap_display_int(t43);
-  necrosis_bootstrap_vector_push(t41, (mir_payload){.string = t44});
-  t45 = (mir_string){(const unsigned char *)
-    "\072\040\165\156\162\145\141\143\150\141\142\154\145\040\142\154\157\143\153", 19};
-  necrosis_bootstrap_vector_push(t41, (mir_payload){.string = t45});
-  t46 = necrosis_bootstrap_format_join(t41);
-  necrosis_bootstrap_string_panic(t46);
+  t44 = necrosis_bootstrap_hold(necrosis_rt_display_int(t43));
+  necrosis_rt_vec_push_bits(t41, (uintptr_t)t44);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[20]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 19,
+      "\072\040\165\156\162\145\141\143\150\141\142\154\145\040\142\154\157\143\153"};
+    t45 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t41, (uintptr_t)t45);
+  t46 = necrosis_bootstrap_hold(necrosis_rt_format_join(t41));
+  necrosis_rt_release(t41);
+  necrosis_rt_panic(t46);
 b10: ;
   return;
 }
@@ -8869,7 +12534,7 @@ static void necrosis_bootstrap_rite_90(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t2;
   uint64_t t3;
   uint64_t t4;
-  mir_string t5;
+  void * t5;
   t0 = l0;
   t1 = l1;
   t2 = l2;
@@ -8877,10 +12542,14 @@ static void necrosis_bootstrap_rite_90(uint64_t l0, uint64_t l1, uint64_t l2) {
   t4 = t3 == UINT64_C(0);
   if (t4) goto b1; else goto b2;
 b1: ;
-  t5 = (mir_string){(const unsigned char *)
-    "\115\111\122\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\143\157\156\164\162\157\154\055"
-    "\146\154\157\167\040\163\143\162\141\164\143\150", 44};
-  necrosis_bootstrap_string_panic(t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[45]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 44,
+      "\115\111\122\072\040\143\157\165\154\144\040\156\157\164\040\141\154\154\157\143\141\164\145\040\143\157\156\164\162\157\154\055"
+      "\146\154\157\167\040\163\143\162\141\164\143\150"};
+    t5 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_panic(t5);
 b2: ;
   return;
 }
@@ -9402,68 +13071,94 @@ b2: ;
 static void necrosis_bootstrap_rite_105(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
-  mir_vector * t2;
-  mir_string t3;
+  void * t2;
+  void * t3;
   uint64_t t4;
-  mir_string t5;
-  mir_string t6;
+  void * t5;
+  void * t6;
   uint64_t t7;
   uint64_t t8;
-  mir_string t9;
-  mir_string t10;
-  mir_string t11;
-  mir_vector * t12;
-  mir_string t13;
+  void * t9;
+  void * t10;
+  void * t11;
+  void * t12;
+  void * t13;
   uint64_t t14;
-  mir_string t15;
-  mir_string t16;
+  void * t15;
+  void * t16;
   uint64_t t17;
-  mir_string t18;
-  mir_string t19;
-  mir_string t20;
+  void * t18;
+  void * t19;
+  void * t20;
   t0 = l0;
   t1 = necrosis_bootstrap_signed_value(t0) < necrosis_bootstrap_signed_value(UINT64_C(0));
   if (t1) goto b1; else goto b2;
 b1: ;
-  t2 = necrosis_bootstrap_vector_new();
-  t3 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t3});
+  t2 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t3 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t3);
   t4 = l1;
-  t5 = necrosis_bootstrap_display_int(t4);
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t5});
-  t6 = (mir_string){(const unsigned char *)
-    "\072\040\157\167\156\145\144\040\164\145\155\160\157\162\141\162\171\040", 18};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t6});
+  t5 = necrosis_bootstrap_hold(necrosis_rt_display_int(t4));
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[19]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 18,
+      "\072\040\157\167\156\145\144\040\164\145\155\160\157\162\141\162\171\040"};
+    t6 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t6);
   t7 = l0;
   t8 = UINT64_C(18446744073709551615) - t7;
-  t9 = necrosis_bootstrap_display_int(t8);
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t9});
-  t10 = (mir_string){(const unsigned char *)
-    "\040\151\163\040\156\157\164\040\141\166\141\151\154\141\142\154\145\040\157\156\040\145\166\145\162\171\040\160\141\164\150", 31};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t10});
-  t11 = necrosis_bootstrap_format_join(t2);
-  necrosis_bootstrap_string_panic(t11);
+  t9 = necrosis_bootstrap_hold(necrosis_rt_display_int(t8));
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t9);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\040\151\163\040\156\157\164\040\141\166\141\151\154\141\142\154\145\040\157\156\040\145\166\145\162\171\040\160\141\164\150"};
+    t10 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t10);
+  t11 = necrosis_bootstrap_hold(necrosis_rt_format_join(t2));
+  necrosis_rt_release(t2);
+  necrosis_rt_panic(t11);
 b2: ;
-  t12 = necrosis_bootstrap_vector_new();
-  t13 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t13});
+  t12 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t13 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t13);
   t14 = l1;
-  t15 = necrosis_bootstrap_display_int(t14);
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t15});
-  t16 = (mir_string){(const unsigned char *)
-    "\072\040\154\157\143\141\154\040", 8};
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t16});
+  t15 = necrosis_bootstrap_hold(necrosis_rt_display_int(t14));
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t15);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[9]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 8,
+      "\072\040\154\157\143\141\154\040"};
+    t16 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t16);
   t17 = l0;
-  t18 = necrosis_bootstrap_display_int(t17);
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t18});
-  t19 = (mir_string){(const unsigned char *)
-    "\040\151\163\040\156\157\164\040\151\156\151\164\151\141\154\151\172\145\144\040\157\156\040\145\166\145\162\171\040\160\141\164"
-    "\150", 33};
-  necrosis_bootstrap_vector_push(t12, (mir_payload){.string = t19});
-  t20 = necrosis_bootstrap_format_join(t12);
-  necrosis_bootstrap_string_panic(t20);
+  t18 = necrosis_bootstrap_hold(necrosis_rt_display_int(t17));
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t18);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[34]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 33,
+      "\040\151\163\040\156\157\164\040\151\156\151\164\151\141\154\151\172\145\144\040\157\156\040\145\166\145\162\171\040\160\141\164"
+      "\150"};
+    t19 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t12, (uintptr_t)t19);
+  t20 = necrosis_bootstrap_hold(necrosis_rt_format_join(t12));
+  necrosis_rt_release(t12);
+  necrosis_rt_panic(t20);
 }
 static void necrosis_bootstrap_rite_138(uint64_t l0) {
   uint64_t l1;
@@ -9576,7 +13271,7 @@ b8: ;
   if (t9) goto b9; else goto b20;
 b9: ;
   t10 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t11 = necrosis_bootstrap_divide(t10, UINT64_C(4), 0);
+  t11 = necrosis_rt_div_wrapping(t10, UINT64_C(4));
   t12 = t11 * UINT64_C(3);
   l3 = UINT64_C(0);
   l4 = t12;
@@ -9630,7 +13325,7 @@ b20: ;
   necrosis_bootstrap_rite_126();
   necrosis_bootstrap_rite_136();
   t31 = necrosis_bootstrap_rite_87(UINT64_C(15));
-  t32 = necrosis_bootstrap_divide(t31, UINT64_C(2), 0);
+  t32 = necrosis_rt_div_wrapping(t31, UINT64_C(2));
   l8 = UINT64_C(0);
   l9 = t32;
   goto b21;
@@ -9751,15 +13446,15 @@ static void necrosis_bootstrap_rite_139(uint64_t l0, uint64_t l1) {
   uint64_t t42;
   uint64_t t43;
   uint64_t t44;
-  mir_vector * t45;
-  mir_string t46;
+  void * t45;
+  void * t46;
   uint64_t t47;
-  mir_string t48;
-  mir_string t49;
+  void * t48;
+  void * t49;
   uint64_t t50;
-  mir_string t51;
-  mir_string t52;
-  mir_string t53;
+  void * t51;
+  void * t52;
+  void * t53;
   uint64_t t54;
   uint64_t t55;
   uint64_t t56;
@@ -9850,24 +13545,37 @@ b11: ;
   t44 = l11;
   if (t44) goto b12; else goto b13;
 b12: ;
-  t45 = necrosis_bootstrap_vector_new();
-  t46 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t45, (mir_payload){.string = t46});
+  t45 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t46 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t45, (uintptr_t)t46);
   t47 = l5;
-  t48 = necrosis_bootstrap_display_int(t47);
-  necrosis_bootstrap_vector_push(t45, (mir_payload){.string = t48});
-  t49 = (mir_string){(const unsigned char *)
-    "\072\040\164\145\155\160\157\162\141\162\171\040", 12};
-  necrosis_bootstrap_vector_push(t45, (mir_payload){.string = t49});
+  t48 = necrosis_bootstrap_hold(necrosis_rt_display_int(t47));
+  necrosis_rt_vec_push_bits(t45, (uintptr_t)t48);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[13]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 12,
+      "\072\040\164\145\155\160\157\162\141\162\171\040"};
+    t49 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t45, (uintptr_t)t49);
   t50 = l3;
-  t51 = necrosis_bootstrap_display_int(t50);
-  necrosis_bootstrap_vector_push(t45, (mir_payload){.string = t51});
-  t52 = (mir_string){(const unsigned char *)
-    "\040\151\163\040\156\157\164\040\141\166\141\151\154\141\142\154\145\040\157\156\040\145\166\145\162\171\040\160\141\164\150", 31};
-  necrosis_bootstrap_vector_push(t45, (mir_payload){.string = t52});
-  t53 = necrosis_bootstrap_format_join(t45);
-  necrosis_bootstrap_string_panic(t53);
+  t51 = necrosis_bootstrap_hold(necrosis_rt_display_int(t50));
+  necrosis_rt_vec_push_bits(t45, (uintptr_t)t51);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 31,
+      "\040\151\163\040\156\157\164\040\141\166\141\151\154\141\142\154\145\040\157\156\040\145\166\145\162\171\040\160\141\164\150"};
+    t52 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t45, (uintptr_t)t52);
+  t53 = necrosis_bootstrap_hold(necrosis_rt_format_join(t45));
+  necrosis_rt_release(t45);
+  necrosis_rt_panic(t53);
 b13: ;
   t54 = l2;
   t55 = t54 + UINT64_C(3);
@@ -9978,12 +13686,12 @@ static void necrosis_bootstrap_rite_126(void) {
   uint64_t t78;
   uint64_t t79;
   uint64_t t80;
-  mir_vector * t81;
-  mir_string t82;
+  void * t81;
+  void * t82;
   uint64_t t83;
-  mir_string t84;
-  mir_string t85;
-  mir_string t86;
+  void * t84;
+  void * t85;
+  void * t86;
   uint64_t t87;
   uint64_t t88;
   t0 = necrosis_bootstrap_rite_87(UINT64_C(16));
@@ -10098,11 +13806,11 @@ b20: ;
   t47 = necrosis_bootstrap_rite_88(UINT64_C(2), t46);
   l11 = t47;
   t48 = l11;
-  t49 = necrosis_bootstrap_divide(t48, UINT64_C(2), 1);
+  t49 = necrosis_rt_rem(t48, UINT64_C(2));
   t50 = t49 + UINT64_C(1);
   l12 = t50;
   t51 = l11;
-  t52 = necrosis_bootstrap_divide(t51, UINT64_C(2), 0);
+  t52 = necrosis_rt_div_wrapping(t51, UINT64_C(2));
   t53 = t52 * UINT64_C(2);
   t54 = t53 + UINT64_C(1);
   t55 = necrosis_bootstrap_rite_88(UINT64_C(17), t54);
@@ -10127,7 +13835,7 @@ b23: ;
   goto b19;
 b24: ;
   t65 = l0;
-  t66 = necrosis_bootstrap_divide(t65, UINT64_C(2), 0);
+  t66 = necrosis_rt_div_wrapping(t65, UINT64_C(2));
   l14 = UINT64_C(0);
   l15 = t66;
   goto b25;
@@ -10152,20 +13860,29 @@ b27: ;
   t79 = t78 + UINT64_C(1);
   t80 = necrosis_bootstrap_rite_88(UINT64_C(16), t79);
   l17 = t80;
-  t81 = necrosis_bootstrap_vector_new();
-  t82 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t81, (mir_payload){.string = t82});
+  t81 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t82 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t81, (uintptr_t)t82);
   t83 = l17;
-  t84 = necrosis_bootstrap_display_int(t83);
-  necrosis_bootstrap_vector_push(t81, (mir_payload){.string = t84});
-  t85 = (mir_string){(const unsigned char *)
-    "\072\040\163\164\141\143\153\040\162\145\146\145\162\145\156\143\145\163\040\143\141\156\040\157\156\154\171\040\151\156\151\164"
-    "\151\141\154\151\172\145\040\141\040\162\145\143\157\162\144\040\143\162\145\141\164\145\144\040\151\156\040\164\150\145\040\143"
-    "\165\162\162\145\156\164\040\162\151\164\145", 75};
-  necrosis_bootstrap_vector_push(t81, (mir_payload){.string = t85});
-  t86 = necrosis_bootstrap_format_join(t81);
-  necrosis_bootstrap_string_panic(t86);
+  t84 = necrosis_bootstrap_hold(necrosis_rt_display_int(t83));
+  necrosis_rt_vec_push_bits(t81, (uintptr_t)t84);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[76]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 75,
+      "\072\040\163\164\141\143\153\040\162\145\146\145\162\145\156\143\145\163\040\143\141\156\040\157\156\154\171\040\151\156\151\164"
+      "\151\141\154\151\172\145\040\141\040\162\145\143\157\162\144\040\143\162\145\141\164\145\144\040\151\156\040\164\150\145\040\143"
+      "\165\162\162\145\156\164\040\162\151\164\145"};
+    t85 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t81, (uintptr_t)t85);
+  t86 = necrosis_bootstrap_hold(necrosis_rt_format_join(t81));
+  necrosis_rt_release(t81);
+  necrosis_rt_panic(t86);
 b28: ;
   goto b29;
 b29: ;
@@ -10259,7 +13976,7 @@ b4: ;
   return;
 b5: ;
   t7 = necrosis_bootstrap_rite_87(UINT64_C(0));
-  t8 = necrosis_bootstrap_divide(t7, UINT64_C(4), 0);
+  t8 = necrosis_rt_div_wrapping(t7, UINT64_C(4));
   t9 = t8 * UINT64_C(2);
   l4 = UINT64_C(0);
   l5 = t9;
@@ -10352,12 +14069,12 @@ static void necrosis_bootstrap_rite_137(uint64_t l0, uint64_t l1, uint64_t * l2)
   uint64_t l3;
   uint64_t t0;
   uint64_t t1;
-  mir_vector * t2;
-  mir_string t3;
+  void * t2;
+  void * t3;
   uint64_t t4;
-  mir_string t5;
-  mir_string t6;
-  mir_string t7;
+  void * t5;
+  void * t6;
+  void * t7;
   uint64_t t8;
   uint64_t t9;
   uint64_t t10;
@@ -10378,19 +14095,28 @@ static void necrosis_bootstrap_rite_137(uint64_t l0, uint64_t l1, uint64_t * l2)
   t1 = t0 == UINT64_C(0);
   if (t1) goto b1; else goto b2;
 b1: ;
-  t2 = necrosis_bootstrap_vector_new();
-  t3 = (mir_string){(const unsigned char *)
-    "\115\111\122\040\154\151\156\145\040", 9};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t3});
+  t2 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 9,
+      "\115\111\122\040\154\151\156\145\040"};
+    t3 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t3);
   t4 = l1;
-  t5 = necrosis_bootstrap_display_int(t4);
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t5});
-  t6 = (mir_string){(const unsigned char *)
-    "\072\040\162\145\164\165\162\156\040\166\141\154\165\145\040\142\157\162\162\157\167\163\040\141\040\154\157\143\141\154\040\151"
-    "\156\040\164\150\145\040\143\165\162\162\145\156\164\040\146\162\141\155\145", 51};
-  necrosis_bootstrap_vector_push(t2, (mir_payload){.string = t6});
-  t7 = necrosis_bootstrap_format_join(t2);
-  necrosis_bootstrap_string_panic(t7);
+  t5 = necrosis_bootstrap_hold(necrosis_rt_display_int(t4));
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t5);
+  {
+    static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[52]; } text = {
+      {.count = IMMORTAL, .kind = KIND_STRING}, 51,
+      "\072\040\162\145\164\165\162\156\040\166\141\154\165\145\040\142\157\162\162\157\167\163\040\141\040\154\157\143\141\154\040\151"
+      "\156\040\164\150\145\040\143\165\162\162\145\156\164\040\146\162\141\155\145"};
+    t6 = necrosis_bootstrap_hold(&text.length);
+  }
+  necrosis_rt_vec_push_bits(t2, (uintptr_t)t6);
+  t7 = necrosis_bootstrap_hold(necrosis_rt_format_join(t2));
+  necrosis_rt_release(t2);
+  necrosis_rt_panic(t7);
 b2: ;
   t8 = l0;
   t9 = necrosis_bootstrap_signed_value(t8) < necrosis_bootstrap_signed_value(UINT64_C(0));
@@ -10635,7 +14361,9 @@ b29: ;
   return;
 }
 int main(int argc, char **argv) {
-  necrosis_bootstrap_argument_count = argc;
-  necrosis_bootstrap_argument_values = argv;
-  necrosis_bootstrap_rite_84(); necrosis_bootstrap_check_owners(); return 0;
+  necrosis_rt_set_args(argc, argv);
+  necrosis_bootstrap_rite_84();
+  necrosis_rt_check_owners();
+  necrosis_rt_check_live();
+  return 0;
 }
