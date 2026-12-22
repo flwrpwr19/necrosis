@@ -12,7 +12,7 @@
 
 enum token {
     END = 0, IDENT = 256, INTEGER, DECIMAL, CHARACTER, STRING, ARROW, SCOPE, RANGE,
-    EQ, NE, LE, GE, AND, OR, CONCAT
+    EQ, NE, LE, GE, AND, OR, CONCAT, FAT_ARROW
 };
 enum tissue { VOID, INT, BOOL, STR, FLOAT, CHAR, MUT_INT, MUT_BOOL, MUT_STR, MUT_FLOAT, MUT_CHAR, FORMAT_VECTOR };
 static const char *const tissue_name[] = {
@@ -196,7 +196,7 @@ static void next(Lexer *lex) {
     }
     static const struct { int first, second, token; } pairs[] = {
         {'-', '>', ARROW}, {':', ':', SCOPE}, {'.', '.', RANGE},
-        {'=', '=', EQ}, {'!', '=', NE}, {'<', '=', LE}, {'>', '=', GE},
+        {'=', '=', EQ}, {'=', '>', FAT_ARROW}, {'!', '=', NE}, {'<', '=', LE}, {'>', '=', GE},
         {'&', '&', AND}, {'|', '|', OR}, {'+', '+', CONCAT}
     };
     for (size_t i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i) {
@@ -693,6 +693,7 @@ static Branch branch(Parser *parser, Value condition, Position at) {
 }
 
 static Value expression(Parser *parser, unsigned minimum);
+static Value scalar_match(Parser *parser, Position location, bool *live, bool value_context);
 
 /* References in the seed are scoped to calls. A parameter may be
  * dereferenced or reborrowed, but cannot be stored or returned. */
@@ -991,6 +992,12 @@ static Value atom(Parser *parser) {
         next(lex);
         return result;
     }
+    if (accept_word(lex, "match")) {
+        bool live;
+        Value result = scalar_match(parser, location, &live, true);
+        if (!live) source_error(location, "seed match expression requires a reachable value");
+        return result;
+    }
     if (accept(lex, '(')) {
         Value result = expression(parser, 1);
         expect(lex, ')', "expected ')'");
@@ -1113,14 +1120,14 @@ static Value expression(Parser *parser, unsigned minimum) {
     return result;
 }
 
-static bool block(Parser *parser);
+static bool block(Parser *parser, Value *tail);
 
 static void conditional(Parser *parser, Position location, bool *live) {
     Value condition = expression(parser, 1);
     Branch edges = branch(parser, condition, location);
     patch(parser, edges.yes, parser->blocks);
     begin_block(parser);
-    bool yes_live = block(parser);
+    bool yes_live = block(parser, NULL);
     off_t yes_join = yes_live ? jump_hole(parser) : -1;
     bool no_live = true;
     patch(parser, edges.no, parser->blocks);
@@ -1131,7 +1138,7 @@ static void conditional(Parser *parser, Position location, bool *live) {
             conditional(parser, location, &no_live);
             --parser->depth;
         } else {
-            no_live = block(parser);
+            no_live = block(parser, NULL);
         }
         if (no_live) jump(parser, parser->blocks);
     }
@@ -1173,7 +1180,7 @@ static void loop(Parser *parser, Position location, bool range) {
     begin_block(parser);
     Loop active = {.parent = parser->loop, .check = check, .range = range};
     parser->loop = &active;
-    bool live = block(parser);
+    bool live = block(parser, NULL);
     parser->loop = active.parent;
     if (range && (live || active.continues.count)) {
         if (live) jump(parser, parser->blocks);
@@ -1202,7 +1209,133 @@ static void return_value(Parser *parser, Position location, Value value) {
     fputc('\n', parser->instructions);
 }
 
-static bool statement(Parser *parser) {
+static void panic_terminator(Parser *parser, Position location) {
+    Lexer *lex = parser->lex;
+    expect(lex, '(', "expected '(' after panic");
+    Value message = formatted_argument(parser, location, false);
+    require_type(message, STR, location);
+    expect(lex, ')', "expected ')' after panic message");
+    fputs("  panic ", parser->instructions);
+    operand(parser->instructions, message);
+    fputc('\n', parser->instructions);
+}
+
+typedef struct { int64_t key; size_t target; Position pattern; } MatchCase;
+
+static int compare_cases(const void *left, const void *right) {
+    int64_t first = ((const MatchCase *)left)->key, second = ((const MatchCase *)right)->key;
+    return (first > second) - (first < second);
+}
+
+static bool match_arm(Parser *parser, Value *result) {
+    Lexer *lex = parser->lex;
+    Position location = lex->start;
+    if (lex->token == '{') return block(parser, result);
+    if (accept_word(lex, "return")) {
+        return_value(parser, location, expression(parser, 1));
+        return false;
+    }
+    if (accept_word(lex, "panic")) {
+        panic_terminator(parser, location);
+        return false;
+    }
+    *result = expression(parser, 1);
+    return true;
+}
+
+static Value scalar_match(Parser *parser, Position location, bool *live, bool value_context) {
+    enter(parser);
+    Lexer *lex = parser->lex;
+    Value input = expression(parser, 1);
+    if (input.type != INT && input.type != BOOL)
+        source_error(location, "seed match requires an int or bool scrutinee");
+    expect(lex, '{', "expected '{' after match scrutinee");
+
+    /* Put the switch after the arm bodies. Only case keys and block IDs
+     * stay in memory. Arm instructions go directly into the rite spool. */
+    off_t dispatch = jump_hole(parser);
+    MatchCase *cases = NULL;
+    size_t count = 0, capacity = 0, fallback = SIZE_MAX, output = 0;
+    enum tissue result_type = VOID;
+    unsigned boolean_cases = 0;
+    Fixups exits = {0};
+    while (lex->token != '}') {
+        Position pattern = lex->start;
+        if (fallback != SIZE_MAX) source_error(pattern, "unreachable match arm");
+        char *binding = NULL;
+        if (accept_word(lex, "_")) {
+            fallback = parser->blocks;
+        } else if (lex->token == IDENT && !word(lex, "true") && !word(lex, "false")) {
+            binding = identifier(lex);
+            fallback = parser->blocks;
+        } else {
+            bool negative = accept(lex, '-');
+            Value key = literal(lex, negative);
+            require_type(key, input.type, pattern);
+            if (input.type == BOOL) {
+                unsigned bit = 1u << key.integer;
+                if (boolean_cases & bit) source_error(pattern, "duplicate match pattern");
+                boolean_cases |= bit;
+                if (boolean_cases == 3) fallback = parser->blocks;
+            }
+            if (fallback == SIZE_MAX) {
+                if (count == capacity) cases = grow(cases, &capacity, sizeof(*cases), 8);
+                cases[count++] = (MatchCase){key.integer, parser->blocks, pattern};
+            }
+        }
+        expect(lex, FAT_ARROW, "expected '=>' after match pattern");
+        begin_block(parser);
+        size_t scope = parser->active.count;
+        if (binding) store(parser, pattern, bind(parser, binding, input.type, false), input);
+        Value value = immediate(VOID, 0);
+        if (match_arm(parser, &value)) {
+            if (value_context) {
+                if (!exits.count) {
+                    result_type = value.type;
+                    if (result_type != VOID) output = slot(&parser->locals, result_type);
+                } else {
+                    require_type(value, result_type, pattern);
+                }
+                if (result_type != VOID) store(parser, pattern, output, value);
+            }
+            defer_jump(parser, &exits);
+        }
+        end_scope(parser, scope);
+        expect(lex, ',', "expected ',' after match arm");
+    }
+    expect(lex, '}', "expected '}' after match arms");
+    if (fallback == SIZE_MAX) source_error(location, "match is not exhaustive");
+    if (count > 1) qsort(cases, count, sizeof(*cases), compare_cases);
+    for (size_t i = 1; i < count; ++i) {
+        if (cases[i - 1].key == cases[i].key) source_error(cases[i].pattern, "duplicate match pattern");
+    }
+
+    patch(parser, dispatch, parser->blocks);
+    begin_block(parser);
+    fputs("  switch ", parser->instructions);
+    operand(parser->instructions, input);
+    fprintf(parser->instructions, " %zu", fallback);
+    for (size_t i = 0; i < count; ++i)
+        fprintf(parser->instructions, " %" PRId64 " %zu", cases[i].key, cases[i].target);
+    fputc('\n', parser->instructions);
+    free(cases);
+    *live = exits.count != 0;
+    patch_jumps(parser, &exits);
+    if (*live) begin_block(parser);
+    --parser->depth;
+    return result_type == VOID ? immediate(VOID, 0) : load(parser, location, output);
+}
+
+static bool expression_statement(Parser *parser, Value value, Value *tail) {
+    if (tail && parser->lex->token == '}') {
+        *tail = value;
+    } else {
+        expect(parser->lex, ';', "expected ';' after expression");
+    }
+    return true;
+}
+
+static bool statement(Parser *parser, Value *tail) {
     Lexer *lex = parser->lex;
     Position location = lex->start;
     if (accept_word(lex, "vessel")) {
@@ -1223,6 +1356,11 @@ static bool statement(Parser *parser) {
         bool live;
         conditional(parser, location, &live);
         return live;
+    } else if (accept_word(lex, "match")) {
+        bool live;
+        Value result = scalar_match(parser, location, &live, tail != NULL);
+        if (!accept(lex, ';') && live && tail && lex->token == '}') *tail = result;
+        return live;
     } else if (accept_word(lex, "while")) {
         loop(parser, location, false);
         return true;
@@ -1240,22 +1378,16 @@ static bool statement(Parser *parser) {
         else jump(parser, active->check);
         return false;
     } else if (accept_word(lex, "panic")) {
-        expect(lex, '(', "expected '(' after panic");
-        Value message = formatted_argument(parser, location, false);
-        require_type(message, STR, location);
-        expect(lex, ')', "expected ')' after panic message");
-        expect(lex, ';', "expected ';' after panic");
-        fputs("  panic ", parser->instructions);
-        operand(parser->instructions, message);
-        fputc('\n', parser->instructions);
+        panic_terminator(parser, location);
+        if (!tail || lex->token != '}') expect(lex, ';', "expected ';' after panic");
         return false;
     } else if (lex->token == '{') {
-        return block(parser);
+        return block(parser, NULL);
     } else if (accept(lex, '*')) {
         Local place = reference_parameter(parser, location);
         if (!accept(lex, '=')) {
             Value value = dereference(parser, location, place);
-            (void)expression_rest(parser, value, 1);
+            return expression_statement(parser, expression_rest(parser, value, 1), tail);
         } else {
             Value value = expression(parser, 1);
             require_type(value, referent(parser->locals.items[place.index]), location);
@@ -1279,16 +1411,16 @@ static bool statement(Parser *parser) {
         } else {
             Value value = named_value(parser, location, name);
             free(name);
-            (void)expression_rest(parser, value, 1);
+            return expression_statement(parser, expression_rest(parser, value, 1), tail);
         }
     } else {
-        (void)expression(parser, 1);
+        return expression_statement(parser, expression(parser, 1), tail);
     }
     expect(lex, ';', "expected ';' after statement");
     return true;
 }
 
-static bool block(Parser *parser) {
+static bool block(Parser *parser, Value *tail) {
     enter(parser);
     Lexer *lex = parser->lex;
     size_t mark = parser->active.count;
@@ -1296,7 +1428,7 @@ static bool block(Parser *parser) {
     bool live = true;
     while (lex->token != '}') {
         if (!live) source_error(lex->start, "unreachable statement in source seed");
-        live = statement(parser);
+        live = statement(parser, tail);
     }
     next(lex);
     end_scope(parser, mark);
@@ -1334,7 +1466,7 @@ static void lower_rite(Parser *parser, const Rite *rite, FILE *out) {
         fputs("  extern\n", parser->instructions);
     } else {
         seek_lexer(parser->lex, rite->body);
-        if (block(parser)) {
+        if (block(parser, NULL)) {
             if (rite->result != VOID) source_error(rite->declaration, "rite can finish without a result");
             fputs("  return\n", parser->instructions);
         }

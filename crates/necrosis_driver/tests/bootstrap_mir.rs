@@ -79,6 +79,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
     verify_source_rebuild(root, &bootstrap, &reader);
+    verify_source_matches(root, &reader);
     verify_c_emission(root, &reader);
     verify_c_reference_emission(root, &reader);
     verify_c_string_emission(root, &reader, &sample);
@@ -611,6 +612,99 @@ fn verify_source_rebuild(root: &Path, bootstrap: &Path, seed: &Path) {
     let ran = Command::new(executable).output().unwrap();
     success(&ran);
     assert_eq!(ran.stdout, b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n");
+}
+
+fn verify_source_matches(root: &Path, reader: &Path) {
+    let source = r#"
+        graft std::io;
+        rite classify(n: int) -> int {
+            return match n {
+                -9223372036854775808 => 1,
+                0 => return 2,
+                1 => { vessel offset = 6; offset * 7 },
+                2 => panic("unexpected match input"),
+                other => match other < 0 { true => -other, false => other, },
+            };
+        }
+        rite next(value: &mut int) -> int {
+            *value = *value + 1;
+            return *value;
+        }
+        rite choose(flag: bool) -> int {
+            match flag { false => return 6, true => return 7, }
+        }
+        rite main() {
+            vessel mut calls = 0;
+            vessel label = match next(&mut calls) { 1 => "yes", _ => "no", };
+            io::println(label);
+            io::println(calls);
+            io::println(classify(-9223372036854775808));
+            io::println(classify(0));
+            io::println(classify(1));
+            io::println(classify(-8));
+            io::println(classify(9));
+            io::println(choose(false));
+            io::println(choose(true));
+            for n in 0..4 {
+                match n {
+                    0 => { continue; },
+                    2 => { break; },
+                    _ => io::println(n),
+                }
+            }
+        }
+    "#;
+    let mir = run_bootstrap(reader, source, true, false, true);
+    success(&mir);
+    let mir = String::from_utf8(mir.stdout).unwrap();
+    agree(root, reader, &root.join("source-match.mir"), &mir);
+    assert!(mir
+        .lines()
+        .any(|line| line.trim_start().starts_with("switch %")));
+    let path = root.join("source-match.nc");
+    fs::write(&path, source).unwrap();
+    compare_native_output(root, reader, &path, &mir, 0);
+
+    for (invalid, expected) in [
+        (
+            "rite main() { match 0 { 0 => {}, } }",
+            "match is not exhaustive",
+        ),
+        (
+            "rite main() { match true { false => {}, } }",
+            "match is not exhaustive",
+        ),
+        (
+            "rite main() { match 0 { 0 => {}, -0 => {}, _ => {}, } }",
+            "duplicate match pattern",
+        ),
+        (
+            "rite main() { match true { true => {}, true => {}, _ => {}, } }",
+            "duplicate match pattern",
+        ),
+        (
+            "rite main() { match 0 { _ => {}, 0 => {}, } }",
+            "unreachable match arm",
+        ),
+        (
+            "rite main() { match true { 0 => {}, _ => {}, } }",
+            "tissue mismatch",
+        ),
+        (
+            "rite main() { vessel value = match 0 { 0 => 1, _ => false, }; }",
+            "tissue mismatch",
+        ),
+        (
+            "rite main() { match 0 { binding => {}, } io::println(binding); }",
+            "unknown local name",
+        ),
+    ] {
+        let rejected = run_bootstrap(reader, invalid, true, true, false);
+        assert!(!rejected.status.success(), "{invalid}");
+        assert!(rejected.stdout.is_empty(), "{invalid}");
+        let stderr = String::from_utf8_lossy(&rejected.stderr);
+        assert!(stderr.contains(expected), "{invalid} produced {stderr}");
+    }
 }
 
 fn verify_source_types_and_loans(root: &Path, reader: &Path) {

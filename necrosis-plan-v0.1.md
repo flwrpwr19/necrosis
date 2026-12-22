@@ -344,7 +344,8 @@ bootstrap compiler directly from Necrosis source. Two successive C-built
 generations reproduce byte-identical C and the second compiles and runs
 Fibonacci. The [C-only bootstrap build](bootstrap/README.md#rebuild-the-bootstrap-executable-from-necrosis-source)
 starts from checked-in generated C and verifies reproduction from a clean
-source archive. Rust retirement still requires the release dependency audit,
+source archive. The C front end also lowers exhaustive integer and Boolean
+pattern matches to verified MIR switches. Rust retirement still requires the release dependency audit,
 full front-end and toolchain parity, and qualification under the
 [memory and throughput gates](docs/compiler-scaling.md).
 

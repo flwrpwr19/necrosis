@@ -72,7 +72,10 @@ the existing backend.
 The seed accepts integer, Boolean, string, binary64 float, and Unicode
 character expressions. It supports local variables, scalar fossils, direct
 calls and recursion, explicit returns, control flow, scalar output,
-literal formatting, and integer or void C imports and exports. Mutable
+literal formatting, and integer or void C imports and exports. Integer and
+Boolean `match` can produce a value or act as a statement. Patterns can
+be literals, a wildcard, or a binding for the remaining cases. The seed
+requires exhaustive arms and diagnoses duplicate and unreachable arms. Mutable
 reference parameters can be dereferenced and reborrowed for a call.
 
 ```sh
