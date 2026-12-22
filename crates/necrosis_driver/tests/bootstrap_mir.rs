@@ -109,6 +109,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_c_emission(root, &reader);
     verify_c_reference_emission(root, &reader);
     verify_c_string_emission(root, &reader, &sample);
+    verify_c_import_emission(root, &reader);
 }
 
 fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
@@ -310,6 +311,74 @@ fn verify_c_string_emission(root: &Path, reader: &Path, sample: &Path) {
                 "invalid UTF-8 string literal encoding",
             )
         }),
+    );
+}
+
+fn verify_c_import_emission(root: &Path, reader: &Path) {
+    let project = root.join("c-imports");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("Necrosis.toml"),
+        "[native]\nsources = [\"bridge.c\"]\n",
+    )
+    .unwrap();
+    let source = project.join("main.nc");
+    fs::write(
+        &source,
+        r#"
+        extern "C" rite bridge_set(n: int);
+        extern "C" rite bridge_get() -> int;
+        extern "C" rite bridge_subtract(left: int, right: int) -> int;
+        rite main() {
+            bridge_set(-9223372036854775807 - 1);
+            io::println(bridge_get());
+            io::println(bridge_subtract(-12, 4));
+        }
+        "#,
+    )
+    .unwrap();
+    let bridge = project.join("bridge.c");
+    fs::write(
+        &bridge,
+        "#include <stdint.h>\nstatic int64_t saved;\nvoid bridge_set(int64_t n) { saved = n; }\n\
+         int64_t bridge_get(void) { return saved; }\n\
+         int64_t bridge_subtract(int64_t left, int64_t right) { return left - right; }\n",
+    )
+    .unwrap();
+    let mir = export(&source);
+    let emitted = run_reader(reader, &mir, true);
+    success(&emitted);
+    let generated = project.join("generated.c");
+    let executable = project.join("generated");
+    fs::write(&generated, emitted.stdout).unwrap();
+    success(
+        &Command::new("clang")
+            .args(["-std=c11", "-O2", "-Werror"])
+            .arg(generated)
+            .arg(bridge)
+            .args(["-lm", "-o"])
+            .arg(&executable)
+            .output()
+            .unwrap(),
+    );
+    let actual = Command::new(executable).output().unwrap();
+    let rust = Command::new(DRIVER)
+        .arg("run")
+        .arg("--release")
+        .arg(&project)
+        .output()
+        .unwrap();
+    success(&actual);
+    success(&rust);
+    assert_eq!(actual.stdout, b"-9223372036854775808\n-16\n");
+    assert_eq!(actual.stdout, rust.stdout);
+    let invalid = mir.replace("name bridge_set", "name bridge.set");
+    assert_ne!(mir, invalid);
+    let rejected = run_reader(reader, &invalid, true);
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("invalid or reserved external C symbol")
     );
 }
 

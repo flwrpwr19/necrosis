@@ -814,6 +814,9 @@ int64_t bootstrap_borrow_next(void) {
 /* C11 bootstrap backend for checked scalars and mutable scalar references. Generated source is
  * staged until every rite has been lowered successfully. */
 static FILE *generated;
+static char *import_name;
+static size_t import_capacity;
+static bool import_name_valid;
 static int64_t entry_symbol = -1;
 
 int64_t bootstrap_emit_requested(void) {
@@ -858,20 +861,25 @@ int64_t bootstrap_emit_begin(void) {
     fputs(
         "#include <float.h>\n#include <inttypes.h>\n#include <math.h>\n"
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+        "#ifdef __APPLE__\n"
+        "#define NECROSIS_BOOTSTRAP_C_PREFIX \"_\"\n"
+        "#else\n"
+        "#define NECROSIS_BOOTSTRAP_C_PREFIX \"\"\n"
+        "#endif\n"
         "#pragma STDC FP_CONTRACT OFF\n"
         "_Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&\n"
         "               DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, \"binary64 double required\");\n"
-        "static inline double float_value(uint64_t bits) {\n"
+        "static inline double necrosis_bootstrap_float_value(uint64_t bits) {\n"
         "  double value;\n"
         "  memcpy(&value, &bits, sizeof(value));\n"
         "  return value;\n"
         "}\n"
-        "static inline uint64_t float_bits(double value) {\n"
+        "static inline uint64_t necrosis_bootstrap_float_bits(double value) {\n"
         "  uint64_t bits;\n"
         "  memcpy(&bits, &value, sizeof(bits));\n"
         "  return bits;\n"
         "}\n"
-        "static inline void print_char(uint64_t value) {\n"
+        "static inline void necrosis_bootstrap_print_char(uint64_t value) {\n"
         "  unsigned char bytes[4];\n"
         "  size_t length = value <= 0x7f ? 1 : value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4;\n"
         "  static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};\n"
@@ -884,19 +892,19 @@ int64_t bootstrap_emit_begin(void) {
         "  fputc('\\n', stdout);\n"
         "}\n"
         "typedef struct { const unsigned char *bytes; size_t length; } mir_string;\n"
-        "static inline int string_equal(mir_string a, mir_string b) {\n"
+        "static inline int necrosis_bootstrap_string_equal(mir_string a, mir_string b) {\n"
         "  return a.length == b.length && memcmp(a.bytes, b.bytes, a.length) == 0;\n"
         "}\n"
-        "static inline void print_string(FILE *stream, mir_string value) {\n"
+        "static inline void necrosis_bootstrap_print_string(FILE *stream, mir_string value) {\n"
         "  fwrite(value.bytes, 1, value.length, stream);\n"
         "  fputc('\\n', stream);\n"
         "}\n"
-        "static inline _Noreturn void string_panic(mir_string message) {\n"
+        "static inline _Noreturn void necrosis_bootstrap_string_panic(mir_string message) {\n"
         "  fputs(\"lesion: \", stderr);\n"
-        "  print_string(stderr, message);\n"
+        "  necrosis_bootstrap_print_string(stderr, message);\n"
         "  exit(1);\n"
         "}\n"
-        "static inline uint64_t string_length(mir_string value) {\n"
+        "static inline uint64_t necrosis_bootstrap_string_length(mir_string value) {\n"
         "  if (value.length > INT64_MAX) {\n"
         "    fputs(\"lesion: string length exceeds int range\\n\", stderr); exit(1);\n"
         "  }\n"
@@ -906,42 +914,42 @@ int64_t bootstrap_emit_begin(void) {
         "  struct string_allocation *next;\n"
         "  unsigned char bytes[];\n"
         "} string_allocation;\n"
-        "static string_allocation *strings;\n"
-        "static inline void free_strings(void) {\n"
-        "  while (strings) {\n"
-        "    string_allocation *next = strings->next;\n"
-        "    free(strings);\n"
-        "    strings = next;\n"
+        "static string_allocation *necrosis_bootstrap_strings;\n"
+        "static inline void necrosis_bootstrap_free_strings(void) {\n"
+        "  while (necrosis_bootstrap_strings) {\n"
+        "    string_allocation *next = necrosis_bootstrap_strings->next;\n"
+        "    free(necrosis_bootstrap_strings);\n"
+        "    necrosis_bootstrap_strings = next;\n"
         "  }\n"
         "}\n"
-        "static inline mir_string string_concat(mir_string a, mir_string b) {\n"
+        "static inline mir_string necrosis_bootstrap_string_concat(mir_string a, mir_string b) {\n"
         "  if (a.length > SIZE_MAX - b.length || a.length + b.length > SIZE_MAX - sizeof(string_allocation)) {\n"
         "    fputs(\"lesion: string is too large\\n\", stderr); exit(1);\n"
         "  }\n"
-        "  if (!strings && atexit(free_strings) != 0) {\n"
+        "  if (!necrosis_bootstrap_strings && atexit(necrosis_bootstrap_free_strings) != 0) {\n"
         "    fputs(\"lesion: could not register native allocation cleanup\\n\", stderr); exit(1);\n"
         "  }\n"
         "  size_t length = a.length + b.length;\n"
         "  string_allocation *item = malloc(sizeof(*item) + length);\n"
         "  if (!item) { fputs(\"lesion: could not allocate string\\n\", stderr); exit(1); }\n"
-        "  item->next = strings;\n"
-        "  strings = item;\n"
+        "  item->next = necrosis_bootstrap_strings;\n"
+        "  necrosis_bootstrap_strings = item;\n"
         "  memcpy(item->bytes, a.bytes, a.length);\n"
         "  memcpy(item->bytes + a.length, b.bytes, b.length);\n"
         "  return (mir_string){item->bytes, length};\n"
         "}\n"
-        "static inline int64_t signed_value(uint64_t v) {\n"
+        "static inline int64_t necrosis_bootstrap_signed_value(uint64_t v) {\n"
         "  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);\n"
         "}\n"
-        "static inline uint64_t divide(uint64_t a, uint64_t b, int rem) {\n"
-        "  int64_t x = signed_value(a), y = signed_value(b);\n"
+        "static inline uint64_t necrosis_bootstrap_divide(uint64_t a, uint64_t b, int rem) {\n"
+        "  int64_t x = necrosis_bootstrap_signed_value(a), y = necrosis_bootstrap_signed_value(b);\n"
         "  if (!y) { fputs(\"division by zero\\n\", stderr); exit(1); }\n"
         "  if (x == INT64_MIN && y == -1) return rem ? 0 : a;\n"
         "  return (uint64_t)(rem ? x % y : x / y);\n"
         "}\n", generated);
     for (size_t i = 0; i < signature_count; ++i) {
         const struct signature *sig = &signatures[i];
-        fprintf(generated, "static %s r%" PRId64 "(",
+        fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(",
                 signature_tags[sig->offset] == VOID ? "void" : c_slot_type(signature_tags[sig->offset]), sig->symbol);
         emit_parameters(signature_tags + (size_t)sig->offset + 1, sig->parameters, false);
         fputs(");\n", generated);
@@ -951,6 +959,55 @@ int64_t bootstrap_emit_begin(void) {
 
 int64_t bootstrap_emit_entry_name(void) {
     return field_count == 2 && strcmp(field(1), "main") == 0;
+}
+
+static bool c_symbol_start(unsigned char byte) {
+    return byte == '_' || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
+}
+
+int64_t bootstrap_capture_import_name(void) {
+    const char *name = field(1);
+    import_name_valid = false;
+    if (field_count != 2 || !c_symbol_start((unsigned char)*name) ||
+        strcmp(name, "main") == 0 || strncmp(name, "necrosis_bootstrap_", 19) == 0) return 1;
+    for (const unsigned char *byte = (const unsigned char *)name + 1; *byte; ++byte) {
+        if (!c_symbol_start(*byte) && (*byte < '0' || *byte > '9')) return 1;
+    }
+    size_t length = strlen(name) + 1;
+    if (length > import_capacity) {
+        char *expanded = realloc(import_name, length);
+        if (!expanded) return 0;
+        import_name = expanded;
+        import_capacity = length;
+    }
+    memcpy(import_name, name, length);
+    import_name_valid = true;
+    return 1;
+}
+
+int64_t bootstrap_emit_import(int64_t symbol, int64_t parameters, int64_t result) {
+    if (!import_name_valid) return 0;
+    const char *foreign_result = result == VOID ? "void" : "int64_t";
+    const char *wrapper_result = result == VOID ? "void" : "uint64_t";
+    /* Use separate C identifiers for declarations, so the imported name
+     * can coincide with a keyword or a declaration from a system header. */
+    fprintf(generated, "extern %s necrosis_bootstrap_import_%" PRId64 "(", foreign_result, symbol);
+    if (parameters == 0) fputs("void", generated);
+    for (int64_t i = 0; i < parameters; ++i) {
+        if (i) fputs(", ", generated);
+        fputs("int64_t", generated);
+    }
+    fprintf(generated, ") __asm__(NECROSIS_BOOTSTRAP_C_PREFIX \"%s\");\n", import_name);
+    fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(", wrapper_result, symbol);
+    emit_parameters(slots[0], (uint32_t)parameters, true);
+    fputs(result == VOID ? ") {\n  " : ") {\n  return (uint64_t)", generated);
+    fprintf(generated, "necrosis_bootstrap_import_%" PRId64 "(", symbol);
+    for (int64_t i = 0; i < parameters; ++i) {
+        if (i) fputs(", ", generated);
+        fprintf(generated, "necrosis_bootstrap_signed_value(l%" PRId64 ")", i);
+    }
+    fputs(");\n}\n", generated);
+    return !ferror(generated);
 }
 
 int64_t bootstrap_emit_rite(int64_t symbol, int64_t parameters, int64_t result, int64_t is_entry) {
@@ -963,7 +1020,7 @@ int64_t bootstrap_emit_rite(int64_t symbol, int64_t parameters, int64_t result, 
             if (!c_slot_type(slots[table][i])) return 0;
         }
     }
-    fprintf(generated, "static %s r%" PRId64 "(", result == VOID ? "void" : c_slot_type(result), symbol);
+    fprintf(generated, "static %s necrosis_bootstrap_rite_%" PRId64 "(", result == VOID ? "void" : c_slot_type(result), symbol);
     emit_parameters(slots[0], (uint32_t)parameters, true);
     fputs(") {\n", generated);
     for (size_t i = (size_t)parameters; i < slot_count[0]; ++i) {
@@ -1018,7 +1075,7 @@ static bool emit_call(void) {
             emit_index("t", 3);
             fputs(" = ", generated);
         }
-        fprintf(generated, "r%" PRId64 "(", callee);
+        fprintf(generated, "necrosis_bootstrap_rite_%" PRId64 "(", callee);
         for (size_t i = 5; i < field_count; ++i) {
             if (i != 5) fputs(", ", generated);
             if (!c_slot_type(emit_value((int64_t)i))) return false;
@@ -1030,7 +1087,7 @@ static bool emit_call(void) {
     if (output && (strcmp(name, "str_len") == 0 || strcmp(name, "str_concat") == 0)) {
         bool concat = strcmp(name, "str_concat") == 0;
         emit_index("t", 3);
-        fprintf(generated, " = %s(", concat ? "string_concat" : "string_length");
+        fprintf(generated, " = %s(", concat ? "necrosis_bootstrap_string_concat" : "necrosis_bootstrap_string_length");
         if (emit_value(5) != STR) return false;
         if (concat) {
             fputs(", ", generated);
@@ -1040,7 +1097,7 @@ static bool emit_call(void) {
         return true;
     }
     if (!output && strcmp(name, "eprintln") == 0) {
-        fputs("print_string(stderr, ", generated);
+        fputs("necrosis_bootstrap_print_string(stderr, ", generated);
         if (emit_value(5) != STR) return false;
         fputc(')', generated);
         return true;
@@ -1052,19 +1109,19 @@ static bool emit_call(void) {
         emit_value(5);
         fputs(" ? \"true\" : \"false\")", generated);
     } else if (type == INT) {
-        fputs("printf(\"%\" PRId64 \"\\n\", signed_value(", generated);
+        fputs("printf(\"%\" PRId64 \"\\n\", necrosis_bootstrap_signed_value(", generated);
         emit_value(5);
         fputs("))", generated);
     } else if (type == FLOAT) {
-        fputs("printf(\"%.17g\\n\", float_value(", generated);
+        fputs("printf(\"%.17g\\n\", necrosis_bootstrap_float_value(", generated);
         emit_value(5);
         fputs("))", generated);
     } else if (type == STR) {
-        fputs("print_string(stdout, ", generated);
+        fputs("necrosis_bootstrap_print_string(stdout, ", generated);
         emit_value(5);
         fputc(')', generated);
     } else if (type == CHAR) {
-        fputs("print_char(", generated);
+        fputs("necrosis_bootstrap_print_char(", generated);
         emit_value(5);
         fputc(')', generated);
     } else {
@@ -1089,7 +1146,7 @@ static bool emit_binary(int64_t op) {
     int64_t type = emit_operand_type(4);
     if (type == STR && op == EQUALITY) {
         if (strcmp(word, "ne") == 0) fputc('!', generated);
-        fputs("string_equal(", generated);
+        fputs("necrosis_bootstrap_string_equal(", generated);
         if (emit_value(4) != STR) return false;
         fputs(", ", generated);
         if (emit_value(5) != STR) return false;
@@ -1099,16 +1156,16 @@ static bool emit_binary(int64_t op) {
     if (!scalar_c(type)) return false;
     bool remainder = strcmp(word, "rem") == 0;
     if (type == INT && (remainder || strcmp(word, "div") == 0)) {
-        fputs("divide(", generated);
+        fputs("necrosis_bootstrap_divide(", generated);
         if (emit_value(4) != INT) return false;
         fputs(", ", generated);
         if (emit_value(5) != INT) return false;
         fprintf(generated, ", %d)", remainder);
         return true;
     }
-    const char *wrapper = type == FLOAT ? "float_value" :
-                          type == INT && op == RELATIONAL ? "signed_value" : NULL;
-    if (type == FLOAT && op == BINARY) fputs("float_bits(", generated);
+    const char *wrapper = type == FLOAT ? "necrosis_bootstrap_float_value" :
+                          type == INT && op == RELATIONAL ? "necrosis_bootstrap_signed_value" : NULL;
+    if (type == FLOAT && op == BINARY) fputs("necrosis_bootstrap_float_bits(", generated);
     if (remainder) {
         if (type != FLOAT) return false;
         fputs("fmod(", generated);
@@ -1195,7 +1252,7 @@ int64_t bootstrap_emit_terminator(int64_t op) {
         }
         fputs(";\n", generated);
     } else if (op == PANIC) {
-        fputs("  string_panic(", generated);
+        fputs("  necrosis_bootstrap_string_panic(", generated);
         if (emit_value(1) != STR) return 0;
         fputs(");\n", generated);
     } else if (op == JUMP) {
@@ -1233,7 +1290,7 @@ void bootstrap_emit_end_rite(void) {
 
 int64_t bootstrap_emit_finish(void) {
     if (entry_symbol < 0) return 0;
-    fprintf(generated, "int main(void) { r%" PRId64 "(); return 0; }\n", entry_symbol);
+    fprintf(generated, "int main(void) { necrosis_bootstrap_rite_%" PRId64 "(); return 0; }\n", entry_symbol);
     if (fflush(generated) != 0 || fseeko(generated, 0, SEEK_SET) != 0) return 0;
     char buffer[8192];
     size_t count;
@@ -1245,6 +1302,7 @@ int64_t bootstrap_emit_finish(void) {
 
 void bootstrap_close_input(void) {
     if (generated) fclose(generated);
+    free(import_name);
     free(borrow_origins);
     free(borrow_rites);
     free(borrow_callers);

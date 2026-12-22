@@ -67,6 +67,11 @@ the entire input has been lowered. Clang compiles and links the
 generated source. The regular
 `necrosis build` and `necrosis run` commands still use the existing backend.
 
+External C declarations can take `int` arguments and return `int` or
+`void`. Link the generated file with the C sources or objects that define
+the imported symbols. Supporting C exports requires adding export metadata
+to the MIR handoff.
+
 On macOS ARM64, verifying and emitting 25,001 scalar rites took 230.28 ms
 median and 2.42 MiB peak RSS over five runs. This measures the bootstrap
 process through C output. Clang runs separately.

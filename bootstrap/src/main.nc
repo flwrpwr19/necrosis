@@ -30,6 +30,8 @@ extern "C" rite bootstrap_switch_keys(type_tag: int) -> int;
 extern "C" rite bootstrap_string_valid() -> int;
 extern "C" rite bootstrap_emit_requested() -> int;
 extern "C" rite bootstrap_emit_begin() -> int;
+extern "C" rite bootstrap_capture_import_name() -> int;
+extern "C" rite bootstrap_emit_import(symbol: int, parameters: int, result: int) -> int;
 extern "C" rite bootstrap_emit_entry_name() -> int;
 extern "C" rite bootstrap_emit_rite(symbol: int, parameters: int, result: int, entry: int) -> int;
 extern "C" rite bootstrap_emit_block(block: int);
@@ -732,7 +734,7 @@ rite settle_borrows() {
 
 rite emit_c() {
     if bootstrap_emit_begin() == 0 {
-        panic("MIR C backend: requires supported scalar signatures and an output file");
+        panic("MIR C backend: requires supported signatures and an output file");
     }
     if bootstrap_replay_input() == 0 {
         panic("MIR input: could not replay stream for C emission");
@@ -746,31 +748,44 @@ rite emit_c() {
         vessel result = bootstrap_tissue(3);
         vessel _name = required_line(&mut cursor);
         vessel entry = bootstrap_emit_entry_name();
+        if bootstrap_capture_import_name() == 0 {
+            panic("MIR line {}: could not save external symbol name", cursor);
+        }
         vessel _locals = required_line(&mut cursor);
         vessel _local_count = load_slots(LOCALS_TABLE, cursor);
         vessel _temps = required_line(&mut cursor);
         vessel _temp_count = load_slots(TEMPS_TABLE, cursor);
-        if bootstrap_emit_rite(symbol, parameters, result, entry) == 0 {
-            panic("MIR line {}: C backend requires supported slots and a single parameterless void main", cursor);
-        }
+        vessel _first_block = required_line(&mut cursor);
         kind = required_line(&mut cursor);
-        vessel mut block = 0;
-        while kind == BLOCK {
-            bootstrap_emit_block(block);
-            block = block + 1;
-            kind = required_line(&mut cursor);
-            while kind == AT {
-                if bootstrap_emit_instruction() == 0 {
-                    panic("MIR line {}: unsupported C backend instruction", cursor);
+        if kind == EXTERN {
+            if bootstrap_emit_import(symbol, parameters, result) == 0 {
+                panic("MIR line {}: invalid or reserved external C symbol", cursor);
+            }
+            vessel _end = required_line(&mut cursor);
+        } else {
+            if bootstrap_emit_rite(symbol, parameters, result, entry) == 0 {
+                panic("MIR line {}: C backend requires supported slots and a single parameterless void main", cursor);
+            }
+            vessel mut block = 0;
+            while kind != END {
+                bootstrap_emit_block(block);
+                block = block + 1;
+                while kind == AT {
+                    if bootstrap_emit_instruction() == 0 {
+                        panic("MIR line {}: unsupported C backend instruction", cursor);
+                    }
+                    kind = required_line(&mut cursor);
+                }
+                if bootstrap_emit_terminator(kind) == 0 {
+                    panic("MIR line {}: unsupported C backend terminator", cursor);
                 }
                 kind = required_line(&mut cursor);
+                if kind == BLOCK {
+                    kind = required_line(&mut cursor);
+                }
             }
-            if bootstrap_emit_terminator(kind) == 0 {
-                panic("MIR line {}: unsupported C backend terminator", cursor);
-            }
-            kind = required_line(&mut cursor);
+            bootstrap_emit_end_rite();
         }
-        bootstrap_emit_end_rite();
         kind = next_line(&mut cursor);
     }
     if bootstrap_emit_finish() == 0 {
