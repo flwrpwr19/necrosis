@@ -93,35 +93,60 @@ the second-generation bootstrap executables and compares the emitted C.
 
 ### Rebuild the bootstrap executable from Necrosis source
 
-Set `NECROSIS_BOOTSTRAP_MODULE_DIR` to resolve flat `graft module::member;`
-imports from sibling `module.nc` files. A graft requires an `expose`
-declaration in its target module. The root source is read from standard
-input, and the seed indexes the reachable graph before lowering bodies.
+Build the bootstrap from a fresh checkout with a POSIX shell, a C11
+compiler compatible with Clang or GCC, and the host C library and linker.
+The script defaults to `cc`. Set `CC` to select a compiler executable.
 
 ```sh
-target/debug/necrosis build --release bootstrap
-export NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1
-export NECROSIS_BOOTSTRAP_MODULE_DIR=bootstrap/src
-work=$(mktemp -d)
-bootstrap/target/release/mir-reader < bootstrap/src/main.nc > "$work/stage1.c"
-clang -std=c11 -O2 "$work/stage1.c" bootstrap/src/stream.c \
-  bootstrap/src/source.c -lm -o "$work/stage1"
-"$work/stage1" < bootstrap/src/main.nc > "$work/stage2.c"
-cmp "$work/stage1.c" "$work/stage2.c"
-clang -std=c11 -O2 "$work/stage2.c" bootstrap/src/stream.c \
-  bootstrap/src/source.c -lm -o "$work/stage2"
-"$work/stage2" < bootstrap/src/main.nc > "$work/stage3.c"
-cmp "$work/stage2.c" "$work/stage3.c"
-unset NECROSIS_BOOTSTRAP_SOURCE NECROSIS_BOOTSTRAP_EMIT_C NECROSIS_BOOTSTRAP_MODULE_DIR
+./bootstrap/build.sh bootstrap/target/release
 ```
 
-The integration suite checks the source-derived MIR with both verifiers,
-requires byte-identical C over the two rebuilds, and compiles and runs
-Fibonacci using the second generation. The first seed executable still
-comes from the Rust toolchain. The seed source subset covers the bootstrap
-compiler's source. General source with higher-level module forms, generics,
-aggregates, and reference or ownership patterns outside call-scoped mutable
-parameters uses the Rust front end.
+The build compiles the checked-in [C seed](seed/mir-reader.c) together with
+`src/source.c` and `src/stream.c`. It rebuilds twice from `src/main.nc`
+and its imports, checks byte-for-byte reproduction, then tests valid and
+invalid source with the last generation. The output is
+`bootstrap/target/release/mir-reader`. CI runs the build on Linux x64 and
+macOS ARM64 from a source archive with a fresh home directory and a
+system-only path.
+
+Set `NECROSIS_BOOTSTRAP_MODULE_DIR` when invoking the compiler directly
+to resolve flat `graft module::member;` imports from sibling `module.nc`
+files. A graft requires an `expose` declaration in its target module.
+The root source is read from standard input, and the seed indexes the
+reachable graph before lowering bodies. The seed covers the bootstrap
+compiler's source subset. General source with higher-level module forms,
+generics, aggregates, and reference or ownership patterns outside
+call-scoped mutable parameters uses the Rust front end.
+
+#### C seed provenance and regeneration
+
+`seed/mir-reader.c` is the unmodified C11 emitter output for
+`src/main.nc` and `src/flow.nc`. The first snapshot came from a native
+generation rebuilt from Necrosis source at commit `0ebdbfd`. The script
+checks the snapshot against current sources on every build. The seed's
+inputs are the checked-in C and Necrosis files, the Fibonacci test fixture,
+and the host C toolchain. The build uses no downloaded seed or cached
+compiler executable.
+
+When a bootstrap source or emitter change alters its C output, regenerate
+the snapshot with a compatible seed. For changes that keep the C support
+interface compatible, compile the previous snapshot against the current
+support files and use it to emit the new translation.
+
+```sh
+work=$(mktemp -d)
+cc -std=c11 -O2 -Werror bootstrap/seed/mir-reader.c \
+  bootstrap/src/stream.c bootstrap/src/source.c -lm -o "$work/seed"
+NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1 NECROSIS_BOOTSTRAP_EMIT_MIR=0 \
+  NECROSIS_BOOTSTRAP_MODULE_DIR=bootstrap/src "$work/seed" \
+  < bootstrap/src/main.nc > "$work/mir-reader.c" &&
+  cp "$work/mir-reader.c" bootstrap/seed/mir-reader.c &&
+  ./bootstrap/build.sh "$work/verified"
+```
+
+Review the snapshot diff alongside the corresponding Necrosis or emitter
+changes. Changes to the support interface may require staging a compatible
+seed before updating that interface.
 
 Measured with a C-built generation on macOS ARM64, using five runs per
 fixture from opening source through verified C output. Peak RSS excludes

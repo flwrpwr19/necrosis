@@ -342,11 +342,11 @@ handoff preserves C export metadata and the emitter generates both import
 and export wrappers. The C seed front end now builds the two-module
 bootstrap compiler directly from Necrosis source. Two successive C-built
 generations reproduce byte-identical C and the second compiles and runs
-Fibonacci. The initial seed executable still comes from the Rust
-toolchain. A clean-room starting point and the remaining language and
-toolchain coverage are required for retirement. The
-[scaling design](docs/compiler-scaling.md) defines the memory and throughput
-measurements.
+Fibonacci. The [C-only bootstrap build](bootstrap/README.md#rebuild-the-bootstrap-executable-from-necrosis-source)
+starts from checked-in generated C and verifies reproduction from a clean
+source archive. Rust retirement still requires the release dependency audit,
+full front-end and toolchain parity, and qualification under the
+[memory and throughput gates](docs/compiler-scaling.md).
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 

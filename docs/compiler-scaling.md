@@ -72,9 +72,9 @@ Owned slots clear on move, release displaced values, and clean up on return.
 
 The bootstrap compiles its full two-module Necrosis source through the C
 seed front end and the native verifier. Two successive C-built generations
-produce identical C from that source. The initial executable still comes
-from the Rust toolchain. The clean-room seed procedure and whole-toolchain
-memory gate remain open.
+produce identical C from that source. The C-only build starts from a
+checked-in generated C seed whose translation is checked at each rebuild.
+The memory gate for the full release toolchain remains open.
 
 The seed indexes rite signatures, scalar fossils, and exposed imports
 across the reachable module graph, then lowers one body at a time. It

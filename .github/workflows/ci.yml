@@ -52,6 +52,32 @@ jobs:
           cargo run --locked -q -p necrosis_driver --features native-preview -- preview --native --no-open --surface FieldNotes showcase
           timeout 45s xvfb-run -a python3 scripts/native-watch-smoke.py target/debug/necrosis
 
+  clean-bootstrap:
+    name: C-only bootstrap (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rebuild twice from a clean source archive
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/src" "$work/home"
+          git archive HEAD bootstrap crates/necrosis_syntax/tests/cases/positive/fib.nc |
+            tar -x -C "$work/src"
+          env -i PATH=/usr/bin:/bin HOME="$work/home" /bin/sh -eu -c '
+            if command -v cargo || command -v rustc; then
+              exit 1
+            fi
+            exec "$1/bootstrap/build.sh" "$2"
+          ' sh "$work/src" "$work/out"
+
   macos-toolchain:
     name: macOS ARM64 toolchain
     runs-on: macos-15
