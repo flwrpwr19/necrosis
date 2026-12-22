@@ -337,7 +337,9 @@ It verifies allocation origins before writing references into record fields
 and follows those writes to projections and returns, including through
 record arguments and results. The first native prototype lowers verified
 integer, Boolean, floating-point, and character MIR to C11, including
-mutable references to these types. Clang compiles the generated source. The regular build
+mutable references to these types. It also handles strings and
+length-aware output, comparisons, and concatenation. Clang compiles the
+generated source. The regular build
 and run commands still use the Rust backend. The [scaling design](docs/compiler-scaling.md)
 sets the boundaries and measurements for the self-hosted implementation.
 

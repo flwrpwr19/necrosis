@@ -27,6 +27,7 @@ extern "C" rite bootstrap_borrow_argument(parameter: int) -> int;
 extern "C" rite bootstrap_borrow_next() -> int;
 
 extern "C" rite bootstrap_switch_keys(type_tag: int) -> int;
+extern "C" rite bootstrap_string_valid() -> int;
 extern "C" rite bootstrap_emit_requested() -> int;
 extern "C" rite bootstrap_emit_begin() -> int;
 extern "C" rite bootstrap_emit_entry_name() -> int;
@@ -474,6 +475,9 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         return;
     }
     if op == STRING && size == 5 {
+        if bootstrap_string_valid() == 0 {
+            panic("MIR line {}: invalid UTF-8 string literal encoding", line);
+        }
         define(STR, line, &mut *remaining);
         return;
     }
@@ -747,7 +751,7 @@ rite emit_c() {
         vessel _temps = required_line(&mut cursor);
         vessel _temp_count = load_slots(TEMPS_TABLE, cursor);
         if bootstrap_emit_rite(symbol, parameters, result, entry) == 0 {
-            panic("MIR line {}: C backend requires scalar slots and a single parameterless void main", cursor);
+            panic("MIR line {}: C backend requires supported slots and a single parameterless void main", cursor);
         }
         kind = required_line(&mut cursor);
         vessel mut block = 0;

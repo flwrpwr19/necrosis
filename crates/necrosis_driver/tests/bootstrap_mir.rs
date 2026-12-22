@@ -108,6 +108,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
     verify_c_emission(root, &reader);
     verify_c_reference_emission(root, &reader);
+    verify_c_string_emission(root, &reader, &sample);
 }
 
 fn verify_switches(root: &Path, reader: &Path, sample: &Path) {
@@ -182,7 +183,7 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     )
     .unwrap();
     let mir = export(&source);
-    compare_native_output(root, reader, &source, &mir);
+    compare_native_output(root, reader, &source, &mir, 0);
 
     let unsupported = mir.replacen(
         "  return\nend",
@@ -202,7 +203,7 @@ fn verify_c_emission(root: &Path, reader: &Path) {
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("C backend"));
 }
 
-fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str) {
+fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str, exit: i32) {
     let lowered = run_reader(reader, mir, true);
     success(&lowered);
     let c_source = root.join("scalar.c");
@@ -223,9 +224,10 @@ fn compare_native_output(root: &Path, reader: &Path, source: &Path, mir: &str) {
         .arg(source)
         .output()
         .unwrap();
-    success(&generated);
-    success(&incumbent);
+    assert_eq!(generated.status.code(), Some(exit));
+    assert_eq!(incumbent.status.code(), Some(exit));
     assert_eq!(generated.stdout, incumbent.stdout);
+    assert_eq!(generated.stderr, incumbent.stderr);
 }
 
 fn verify_c_reference_emission(root: &Path, reader: &Path) {
@@ -260,7 +262,7 @@ fn verify_c_reference_emission(root: &Path, reader: &Path) {
         ",
     )
     .unwrap();
-    compare_native_output(root, reader, &source, &export(&source));
+    compare_native_output(root, reader, &source, &export(&source), 0);
 
     let escaping = "mir 1\nrite 0 1 mut_int_ref 0:0:1\nname escape\nlocals int\ntemps mut_int_ref\nblock\n  at 0:0:1 borrow_local 0 0\n  return %0\nend\n";
     let rejected = run_reader(reader, escaping, true);
@@ -268,6 +270,46 @@ fn verify_c_reference_emission(root: &Path, reader: &Path) {
     assert!(rejected.stdout.is_empty());
     assert!(
         String::from_utf8_lossy(&rejected.stderr).contains("borrows a local in the current frame")
+    );
+}
+
+fn verify_c_string_emission(root: &Path, reader: &Path, sample: &Path) {
+    let source = root.join("strings.nc");
+    fs::write(
+        &source,
+        r#"
+        rite join(left: str, right: str) -> str { return left ++ right; }
+        rite change(value: &mut str) { *value = *value ++ "尾"; }
+        rite main() {
+            vessel mut value = join("a\0", "é🦠");
+            io::println(value);
+            io::println(value.len());
+            io::println(value == "a\0é🦠");
+            io::println(value != "a\0é界");
+            io::println("a\0" != "a");
+            change(&mut value);
+            io::println(value);
+            io::println("" ++ "");
+            io::println("\"\\?,} /*");
+            io::eprintln("stderr\0");
+            panic("panic é\0");
+        }
+        "#,
+    )
+    .unwrap();
+    compare_native_output(root, reader, &source, &export(&source), 1);
+
+    let literal = "mir 1\nrite 0 0 void 0:0:1\nname main\nlocals\ntemps str\nblock\n  at 0:0:1 string 0 -6869\n  return\nend\n";
+    success(&read(reader, literal));
+    rejects(
+        reader,
+        sample,
+        ["-0", "-ff", "-c080", "-eda080", "-f4908080", "6869"].map(|token| {
+            (
+                literal.replace("-6869", token),
+                "invalid UTF-8 string literal encoding",
+            )
+        }),
     );
 }
 

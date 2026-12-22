@@ -57,9 +57,14 @@ characters across slots and direct calls. It implements release integer
 arithmetic, IEEE floating-point operations, scalar comparisons and
 `println`, local loads and stores, and control flow. Mutable references to
 these four scalar types use C pointers through local copies, direct
-calls, and returns. The emitter requires a parameterless void `main`. Link with `-lm` for floating-point remainder.
+calls, and returns. Strings carry a byte length and support literals,
+concatenation, equality, byte length, printing, panic messages, and
+mutable references. Literals use static storage. Concatenations live
+until process exit. The emitter requires a parameterless void `main`.
+Link with `-lm` for floating-point remainder.
 The emitter stages source in a temporary file and copies it to stdout after
-the entire input has been lowered. Clang compiles and links the generated source. The regular
+the entire input has been lowered. Clang compiles and links the
+generated source. The regular
 `necrosis build` and `necrosis run` commands still use the existing backend.
 
 On macOS ARM64, verifying and emitting 25,001 scalar rites took 230.28 ms

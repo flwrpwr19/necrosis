@@ -47,11 +47,11 @@ int64_t bootstrap_replay_input(void) {
     return fseeko(input, start, SEEK_SET) == 0;
 }
 
-static bool utf8(const unsigned char *input, size_t length) {
+static bool utf8(const unsigned char *input, size_t length, bool allow_nul) {
     for (size_t i = 0; i < length;) {
         unsigned char lead = input[i++];
         if (lead < 0x80) {
-            if (!lead) return false;
+            if (!lead && !allow_nul) return false;
             continue;
         }
         if (lead < 0xc2 || lead > 0xf4) return false;
@@ -81,7 +81,7 @@ int64_t bootstrap_next_line(void) {
     next_offset += length;
     if (spool && input == stdin &&
         fwrite(line, 1, (size_t)length, spool) != (size_t)length) return -1;
-    if (!utf8((const unsigned char *)line, (size_t)length)) return -2;
+    if (!utf8((const unsigned char *)line, (size_t)length, false)) return -2;
     for (size_t offset = 0; offset < (size_t)length;) {
         if (whitespace(line[offset])) {
             ++offset;
@@ -524,21 +524,42 @@ int64_t bootstrap_record_op(int64_t index) {
     return 0;
 }
 
+static int hex_digit(unsigned char byte) {
+    if (byte >= '0' && byte <= '9') return byte - '0';
+    if (byte >= 'a' && byte <= 'f') return byte - 'a' + 10;
+    if (byte >= 'A' && byte <= 'F') return byte - 'A' + 10;
+    return -1;
+}
+
 static bool hex_value(const char *word, size_t max_digits, uint64_t *scalar) {
     size_t digits = 0;
     uint64_t value = 0;
     while (*word) {
-        char byte = *word++;
-        unsigned digit;
-        if (byte >= '0' && byte <= '9') digit = (unsigned)(byte - '0');
-        else if (byte >= 'a' && byte <= 'f') digit = (unsigned)(byte - 'a') + 10;
-        else if (byte >= 'A' && byte <= 'F') digit = (unsigned)(byte - 'A') + 10;
-        else return false;
-        if (++digits > max_digits) return false;
-        value = value * 16 + digit;
+        int digit = hex_digit((unsigned char)*word++);
+        if (digit < 0 || ++digits > max_digits) return false;
+        value = value * 16 + (unsigned)digit;
     }
     if (scalar) *scalar = value;
     return digits != 0;
+}
+
+/* Consume the literal token in the current line buffer. Other fields keep
+ * their positions. The source is read again for code generation. */
+static int64_t decode_string(void) {
+    if (field_count != 5) return -1;
+    unsigned char *token = (unsigned char *)line + fields[4];
+    if (*token != '-') return -1;
+    size_t count = 0;
+    for (const unsigned char *hex = token + 1; *hex; hex += 2) {
+        int high = hex_digit(hex[0]), low = hex_digit(hex[1]);
+        if (high < 0 || low < 0) return -1;
+        token[count++] = (unsigned char)(high * 16 + low);
+    }
+    return utf8(token, count, true) ? (int64_t)count : -1;
+}
+
+int64_t bootstrap_string_valid(void) {
+    return decode_string() >= 0;
 }
 
 /* Negative tags distinguish temporary references from literal tissues. */
@@ -808,6 +829,8 @@ static bool scalar_c(int64_t tag) {
  * of borrows across local slots, temporary slots, and rite signatures. */
 static const char *c_slot_type(int64_t tag) {
     if (scalar_c(tag)) return "uint64_t";
+    if (tag == STR) return "mir_string";
+    if (tag == MUT_STR_REF) return "mir_string *";
     if (scalar_c(bootstrap_referent(tag))) return "uint64_t *";
     return NULL;
 }
@@ -859,6 +882,53 @@ int64_t bootstrap_emit_begin(void) {
         "  bytes[0] = (unsigned char)(lead[length] | value);\n"
         "  fwrite(bytes, 1, length, stdout);\n"
         "  fputc('\\n', stdout);\n"
+        "}\n"
+        "typedef struct { const unsigned char *bytes; size_t length; } mir_string;\n"
+        "static inline int string_equal(mir_string a, mir_string b) {\n"
+        "  return a.length == b.length && memcmp(a.bytes, b.bytes, a.length) == 0;\n"
+        "}\n"
+        "static inline void print_string(FILE *stream, mir_string value) {\n"
+        "  fwrite(value.bytes, 1, value.length, stream);\n"
+        "  fputc('\\n', stream);\n"
+        "}\n"
+        "static inline _Noreturn void string_panic(mir_string message) {\n"
+        "  fputs(\"lesion: \", stderr);\n"
+        "  print_string(stderr, message);\n"
+        "  exit(1);\n"
+        "}\n"
+        "static inline uint64_t string_length(mir_string value) {\n"
+        "  if (value.length > INT64_MAX) {\n"
+        "    fputs(\"lesion: string length exceeds int range\\n\", stderr); exit(1);\n"
+        "  }\n"
+        "  return (uint64_t)value.length;\n"
+        "}\n"
+        "typedef struct string_allocation {\n"
+        "  struct string_allocation *next;\n"
+        "  unsigned char bytes[];\n"
+        "} string_allocation;\n"
+        "static string_allocation *strings;\n"
+        "static inline void free_strings(void) {\n"
+        "  while (strings) {\n"
+        "    string_allocation *next = strings->next;\n"
+        "    free(strings);\n"
+        "    strings = next;\n"
+        "  }\n"
+        "}\n"
+        "static inline mir_string string_concat(mir_string a, mir_string b) {\n"
+        "  if (a.length > SIZE_MAX - b.length || a.length + b.length > SIZE_MAX - sizeof(string_allocation)) {\n"
+        "    fputs(\"lesion: string is too large\\n\", stderr); exit(1);\n"
+        "  }\n"
+        "  if (!strings && atexit(free_strings) != 0) {\n"
+        "    fputs(\"lesion: could not register native allocation cleanup\\n\", stderr); exit(1);\n"
+        "  }\n"
+        "  size_t length = a.length + b.length;\n"
+        "  string_allocation *item = malloc(sizeof(*item) + length);\n"
+        "  if (!item) { fputs(\"lesion: could not allocate string\\n\", stderr); exit(1); }\n"
+        "  item->next = strings;\n"
+        "  strings = item;\n"
+        "  memcpy(item->bytes, a.bytes, a.length);\n"
+        "  memcpy(item->bytes + a.length, b.bytes, b.length);\n"
+        "  return (mir_string){item->bytes, length};\n"
         "}\n"
         "static inline int64_t signed_value(uint64_t v) {\n"
         "  return v <= INT64_MAX ? (int64_t)v : -1 - (int64_t)(UINT64_MAX - v);\n"
@@ -956,6 +1026,25 @@ static bool emit_call(void) {
         fputc(')', generated);
         return true;
     }
+    const char *name = field(4);
+    if (output && (strcmp(name, "str_len") == 0 || strcmp(name, "str_concat") == 0)) {
+        bool concat = strcmp(name, "str_concat") == 0;
+        emit_index("t", 3);
+        fprintf(generated, " = %s(", concat ? "string_concat" : "string_length");
+        if (emit_value(5) != STR) return false;
+        if (concat) {
+            fputs(", ", generated);
+            if (emit_value(6) != STR) return false;
+        }
+        fputc(')', generated);
+        return true;
+    }
+    if (!output && strcmp(name, "eprintln") == 0) {
+        fputs("print_string(stderr, ", generated);
+        if (emit_value(5) != STR) return false;
+        fputc(')', generated);
+        return true;
+    }
     if (strcmp(field(4), "println") != 0 || field_count != 6 || output) return false;
     int64_t type = emit_operand_type(5);
     if (type == BOOL) {
@@ -970,6 +1059,10 @@ static bool emit_call(void) {
         fputs("printf(\"%.17g\\n\", float_value(", generated);
         emit_value(5);
         fputs("))", generated);
+    } else if (type == STR) {
+        fputs("print_string(stdout, ", generated);
+        emit_value(5);
+        fputc(')', generated);
     } else if (type == CHAR) {
         fputs("print_char(", generated);
         emit_value(5);
@@ -994,6 +1087,15 @@ static bool emit_binary(int64_t op) {
     };
     const char *word = field(2);
     int64_t type = emit_operand_type(4);
+    if (type == STR && op == EQUALITY) {
+        if (strcmp(word, "ne") == 0) fputc('!', generated);
+        fputs("string_equal(", generated);
+        if (emit_value(4) != STR) return false;
+        fputs(", ", generated);
+        if (emit_value(5) != STR) return false;
+        fputc(')', generated);
+        return true;
+    }
     if (!scalar_c(type)) return false;
     bool remainder = strcmp(word, "rem") == 0;
     if (type == INT && (remainder || strcmp(word, "div") == 0)) {
@@ -1030,14 +1132,25 @@ static bool emit_binary(int64_t op) {
 int64_t bootstrap_emit_instruction(void) {
     int64_t op = bootstrap_keyword(2);
     fputs("  ", generated);
-    if (op == STORE) {
+    if (op == STRING) {
+        int64_t length = decode_string();
+        if (length < 0) return 0;
+        emit_index("t", 3);
+        fputs(" = (mir_string){(const unsigned char *)\n    \"", generated);
+        const unsigned char *bytes = (const unsigned char *)line + fields[4];
+        for (int64_t i = 0; i < length; ++i) {
+            if (i && i % 32 == 0) fputs("\"\n    \"", generated);
+            fprintf(generated, "\\%03o", (unsigned)bytes[i]);
+        }
+        fprintf(generated, "\", %" PRId64 "}", length);
+    } else if (op == STORE) {
         emit_index("l", 3);
         fputs(" = ", generated);
         if (!c_slot_type(emit_value(4))) return 0;
     } else if (op == STORE_REF) {
         fputc('*', generated);
         int64_t referent = bootstrap_referent(emit_value(3));
-        if (!scalar_c(referent)) return 0;
+        if (!scalar_c(referent) && referent != STR) return 0;
         fputs(" = ", generated);
         if (emit_value(4) != referent) return 0;
     } else if (op == CALL) {
@@ -1052,7 +1165,8 @@ int64_t bootstrap_emit_instruction(void) {
             emit_index("&l", 4);
         } else if (op == LOAD_REF) {
             fputc('*', generated);
-            if (!scalar_c(bootstrap_referent(emit_value(4)))) return 0;
+            int64_t referent = bootstrap_referent(emit_value(4));
+            if (!scalar_c(referent) && referent != STR) return 0;
         } else if (op == NEG || op == NOT) {
             int64_t type = emit_operand_type(4);
             if (op == NEG && type == FLOAT) {
@@ -1080,6 +1194,10 @@ int64_t bootstrap_emit_terminator(int64_t op) {
             if (!c_slot_type(emit_value(1))) return 0;
         }
         fputs(";\n", generated);
+    } else if (op == PANIC) {
+        fputs("  string_panic(", generated);
+        if (emit_value(1) != STR) return 0;
+        fputs(");\n", generated);
     } else if (op == JUMP) {
         emit_index("  goto b", 1);
         fputs(";\n", generated);
