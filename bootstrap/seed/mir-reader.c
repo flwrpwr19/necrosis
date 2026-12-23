@@ -609,6 +609,11 @@ void necrosis_rt_print_str(const void *handle) {
     fputc('\n', stdout);
 }
 
+void necrosis_rt_print(const void *handle) {
+    const String *string = handle;
+    fwrite(string->bytes, 1, string->length, stdout);
+}
+
 void necrosis_rt_eprint_str(const void *handle) {
     const String *string = handle;
     fwrite(string->bytes, 1, string->length, stderr);
