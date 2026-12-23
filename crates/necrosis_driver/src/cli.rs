@@ -175,6 +175,7 @@ pub(crate) enum Command {
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum Stage {
     Tokens,
+    Tree,
 }
 
 // Each boolean represents an independent command-line switch.

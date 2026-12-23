@@ -350,10 +350,10 @@ full front-end and toolchain parity, and qualification under the
 
 The retirement gate covers Necrosis’s active sources, build and test infrastructure, and shipped artifacts, including transitive libraries. It allows a documented non-Rust toolchain and platform SDKs. Historical Rust releases remain in the Git history.
 
-The [compiler in Necrosis](compiler/README.md) has started with its lexer.
-`scripts/compiler-parity.py` checks in CI that its tokens and lesions match the
-Rust lexer's over source files, native goldens, documentation examples and
-malformed text.
+The [compiler in Necrosis](compiler/README.md) has its lexer and parser.
+`scripts/compiler-parity.py` checks in CI that its tokens, syntax trees and
+lesions match the Rust compiler's over source files, native goldens,
+documentation examples, and malformed and damaged programs.
 
 The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
 

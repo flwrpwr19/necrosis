@@ -1,10 +1,19 @@
 // The wording of every lesion. The tables hold only a kind and a span.
 
 graft std::fmt;
+graft kind;
 graft lexer;
 
+// An empty cause or prognosis is left out.
 rite message(code: str, start: int, end: int, title: str, cause: str, prognosis: str) -> str {
-    return fmt::format("{} {} {} {}\n  cause: {}\n  prognosis: {}", code, start, end, title, cause, prognosis);
+    vessel mut lines = fmt::format("{} {} {} {}", code, start, end, title);
+    if cause.len() != 0 {
+        lines = fmt::format("{}\n  cause: {}", lines, cause);
+    }
+    if prognosis.len() != 0 {
+        lines = fmt::format("{}\n  prognosis: {}", lines, prognosis);
+    }
+    return lines;
 }
 
 rite unterminated(start: int, end: int, what: str, quote: str) -> str {
@@ -26,4 +35,82 @@ expose rite lexical(text: &str, fault: int, start: int, end: int) -> str {
     }
     vessel found = lexer::piece(text, start, end);
     return message("E002", start, end, fmt::format("unknown character `{}`", found), fmt::format("no token starts with `{}`", found), "remove the character");
+}
+
+expose fossil EXPECTED_TOKEN: int = 0;
+expose fossil EXPECTED_IDENTIFIER: int = 1;
+expose fossil NESTING_LIMIT: int = 2;
+expose fossil CHAIN_LIMIT: int = 3;
+expose fossil EXPECTED_ITEM: int = 4;
+expose fossil EXPECTED_COPY: int = 5;
+expose fossil EXPECTED_C: int = 6;
+expose fossil BORROWED_PARAMETER: int = 7;
+expose fossil SHORT_VESSEL_TUPLE: int = 8;
+expose fossil EXPECTED_SURFACE_ITEM: int = 9;
+expose fossil EXPECTED_EXPRESSION: int = 10;
+expose fossil EXPECTED_PATTERN: int = 11;
+expose fossil EXPECTED_NUMBER: int = 12;
+expose fossil NUMBER_RANGE: int = 13;
+expose fossil BAD_ESCAPE: int = 14;
+expose fossil BAD_CHARACTER: int = 15;
+
+rite title(fault: int) -> str {
+    return match fault {
+        1 => "expected an identifier",
+        2 => "syntax nesting limit exceeded",
+        3 => "expression chain limit exceeded",
+        4 => "expected a tome item",
+        5 => "expected `Copy` after `derive`",
+        6 => "expected `\"C\"` after `extern`",
+        7 => "only a self receiver may start with a reference",
+        8 => "a vessel tuple needs at least two parts",
+        9 => "expected surface item",
+        10 => "expected an expression",
+        11 => "expected a pattern",
+        12 => "expected a number after `-` in a pattern",
+        13 => "numeric literal is out of range",
+        14 => "unknown literal escape",
+        15 => "character literal must contain one character",
+        _ => "unknown lesion",
+    };
+}
+
+rite cause(fault: int) -> str {
+    return match fault {
+        1 => "identifiers start with a letter or underscore",
+        4 => "items start with `rite`, `culture`, `extern`, `tissue`, `graft`, `impl`, `expose`, `fossil`, `vessel`, `token`, or `surface`",
+        9 => "surface items are `derived`, `vessel`, `ambient`, `when`, properties, or elements",
+        10 => "expressions start with literals, identifiers, or operators",
+        11 => "patterns are identifiers, literals, tuples, or `_`",
+        _ => "",
+    };
+}
+
+rite prognosis(fault: int) -> str {
+    return match fault {
+        1 => "write a name like `x` or `my_rite`",
+        2 => "split this construct into smaller parts",
+        3 => "split the expression into smaller parts",
+        4 => "start a new item",
+        8 => "write `vessel name = value;` for a single value",
+        9 => "start a new item",
+        10 => "write a value like `42`, `x`, or `f()`",
+        11 => "write something like `x`, `42`, or `(a, b)`",
+        _ => "",
+    };
+}
+
+/// A fault of the parser, at the token with this kind and span.
+expose rite syntactic(text: &str, fault: int, expected: int, found: int, start: int, end: int) -> str {
+    if fault != EXPECTED_TOKEN {
+        return message("E003", start, end, title(fault), cause(fault), prognosis(fault));
+    }
+    vessel mut seen = kind::spelling(found);
+    if found == kind::EOF {
+        seen = "end of input";
+    } else if seen.len() == 0 {
+        seen = lexer::piece(text, start, end);
+    }
+    vessel wanted = kind::spelling(expected);
+    return message("E003", start, end, fmt::format("expected `{}`, found `{}`", wanted, seen), fmt::format("the parser was looking for `{}` here", wanted), fmt::format("write `{}`", wanted));
 }

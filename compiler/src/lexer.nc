@@ -14,7 +14,7 @@ expose fossil UNKNOWN_CHARACTER: int = 3;
 expose fossil MALFORMED_COLOR: int = 4;
 
 // A byte of the text, or -1 past its end.
-rite byte(text: &str, at: int) -> int {
+expose rite byte(text: &str, at: int) -> int {
     match text.byte_at(at) {
         Some(value) => {
             return value;
@@ -25,7 +25,7 @@ rite byte(text: &str, at: int) -> int {
     }
 }
 
-rite is_digit(b: int) -> bool {
+expose rite is_digit(b: int) -> bool {
     return b >= 48 && b <= 57;
 }
 
@@ -38,7 +38,7 @@ rite is_ascii_letter(b: int) -> bool {
 }
 
 // The offset after the scalar that starts here.
-rite after_scalar(text: &str, at: int) -> int {
+expose rite after_scalar(text: &str, at: int) -> int {
     vessel b = byte(text, at);
     if b < 192 {
         return at + 1;
