@@ -23,11 +23,11 @@ rite words(names: &Vec[str], tokens: &Vec[int], first: int) -> str {
     if first < 0 {
         return names[0 - first];
     }
-    vessel mut path = names[tokens[first * project::TOKEN + 3]];
+    vessel mut path = names[project::name_at(tokens, first)];
     vessel mut word = first;
-    while tokens[(word + 1) * project::TOKEN] == kind::PATH_SEP {
+    while project::is_kind(tokens, word + 1, kind::PATH_SEP) {
         word = word + 2;
-        path = fmt::format("{}::{}", path, names[tokens[word * project::TOKEN + 3]]);
+        path = fmt::format("{}::{}", path, names[project::name_at(tokens, word)]);
     }
     return path;
 }

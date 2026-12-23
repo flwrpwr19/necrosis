@@ -18,8 +18,8 @@ rite token_name(ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[int]
     vessel mut path = "token";
     vessel mut at = first;
     while true {
-        path = fmt::format("{}.{}", path, names[tokens[at * project::TOKEN + 3]]);
-        if tokens[(at + 1) * project::TOKEN] != kind::DOT {
+        path = fmt::format("{}.{}", path, names[project::name_at(tokens, at)]);
+        if !project::is_kind(tokens, at + 1, kind::DOT) {
             break;
         }
         at = at + 2;
@@ -78,7 +78,7 @@ rite declare_item(ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[in
         sort = tree::VESSEL;
     }
     vessel detail = nodes[node + tree::DETAIL];
-    vessel mut name = tokens[detail * project::TOKEN + 3];
+    vessel mut name = project::name_at(tokens, detail);
     if sort == tree::TOKEN {
         name = token_name(&mut *ids, &mut *names, tokens, detail);
     } else if sort != tree::RITE && sort != tree::CULTURE && sort != tree::TISSUE && sort != tree::ENUM && sort != tree::TYPE_ALIAS && sort != tree::GRAFT && sort != tree::FOSSIL && sort != tree::VESSEL && sort != tree::SURFACE {
@@ -135,13 +135,9 @@ expose rite report(rows: &mut Vec[int], tome: int, start: int, end: int, words: 
     arena::reckon(&mut *rows, private, owner, declared_start, declared_end);
 }
 
-rite name_at(tokens: &Vec[int], word: int) -> int {
-    return tokens[word * project::TOKEN + 3];
-}
-
 // The token of the next name in a path, or -1 after the last one.
 rite next_name(tokens: &Vec[int], word: int) -> int {
-    if tokens[(word + 1) * project::TOKEN] == kind::PATH_SEP {
+    if project::is_kind(tokens, word + 1, kind::PATH_SEP) {
         return word + 2;
     }
     return -1;
@@ -153,7 +149,7 @@ expose rite follow(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], fr
     vessel mut target = from;
     vessel mut word = next_name(tokens, first);
     while word != -1 && target != arena::NONE && !is_binding(rows, target) {
-        target = member(rows, links, target, name_at(tokens, word));
+        target = member(rows, links, target, project::name_at(tokens, word));
         word = next_name(tokens, word);
     }
     return target;
@@ -166,7 +162,7 @@ rite longest(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], root: in
     vessel mut step = root;
     vessel mut word = words;
     while word != -1 {
-        step = arena::find(links, step, name_at(tokens, word));
+        step = arena::find(links, step, project::name_at(tokens, word));
         if step == arena::NONE {
             break;
         }
@@ -181,7 +177,7 @@ rite longest(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], root: in
 
 // Where an import starts: a tome, `std` or `intrinsic`, and the last word of it.
 rite base(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], tome: int, words: int) -> (int, int) {
-    vessel first = name_at(tokens, words);
+    vessel first = project::name_at(tokens, words);
     vessel origin = rows[tome + arena::ORIGIN];
     if origin == arena::STD && first == INTRINSIC {
         return (0 - INTRINSIC, words);
@@ -220,7 +216,7 @@ rite bind_import(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
             word = next_name(tokens, word);
         }
     }
-    insert(&mut *rows, &mut *links, arena::IMPORT, tome, start, end, name_at(tokens, word), target, exposed);
+    insert(&mut *rows, &mut *links, arena::IMPORT, tome, start, end, project::name_at(tokens, word), target, exposed);
 }
 
 // Report an import of a tome that is still being bound. The reckoning is the

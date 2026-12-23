@@ -7,9 +7,11 @@ testing what it was written for.
 """
 
 from pathlib import Path
+import random
 import re
 
-STDLIB = Path(__file__).resolve().parent.parent / "crates/necrosis_driver/stdlib"
+ROOT = Path(__file__).resolve().parent.parent
+STDLIB = ROOT / "crates/necrosis_driver/stdlib"
 # Only projects that import it load it.
 ANATOMY = "anatomy"
 
@@ -597,6 +599,22 @@ rite f() { }
 -- tome other
 rite hidden() { }
 
+== names of the library that a tome declares: E101
+-- tome main
+rite io() { }
+rite panic() { }
+rite f() { io(); io::println("a"); panic(); }
+rite g(io: int, Option: int) { io; Option; }
+-- tome other
+rite f() { io::println("a"); panic("b"); }
+
+== the parts of a function tissue:
+-- tome main
+tissue A { }
+tissue B { }
+tissue C { }
+rite f(run: fn(A, B) -> C) -> fn(C) -> fn(B) -> A { run; }
+
 == several lesions at one place: E101 E101 E103 E104
 -- tome main
 graft other;
@@ -660,15 +678,96 @@ def standard_library(anatomy=False):
     return entries
 
 
-def groups():
-    """Each group as {name: (codes, entries)}."""
-    scopes = cases(SCOPES)
+def whole_project(name):
+    source = ROOT / name / "src"
+    return [("tome", "::".join(path.relative_to(source).with_suffix("").parts), path)
+            for path in sorted(source.rglob("*.nc"))]
+
+
+KEYWORDS = set("""
+rite culture extern tissue graft impl expose fossil vessel mut token surface derive for in as fn self return break
+continue while if else match derived ambient when style true false
+""".split())
+ITEM = re.compile(r"^(?=(?:expose|rite|culture|extern|tissue|graft|impl|fossil|vessel|token|surface|derive)\b)", re.M)
+IMPORT = re.compile(r"^((?:expose )*graft )([\w:]+)((?: as \w+)?;\n)", re.M)
+
+
+def words(text):
+    return [word for word in re.finditer(r"\b[^\W\d]\w*", text) if word[0] not in KEYWORDS]
+
+
+def splice(text, match, replacement):
+    return text[:match.start()] + replacement + text[match.end():]
+
+
+def damage(entries, generator):
+    """Change the names of a project once, and keep its syntax. It may find nothing to change."""
+    entries = [(kind, module, source if isinstance(source, str) else source.read_text())
+               for kind, module, source in entries]
+    at = generator.randrange(len(entries))
+    kind, module, text = entries[at]
+    change = generator.choice(["rename", "rename", "rename", "hide", "copy", "retarget", "swap", "repeat"])
+    if change == "swap":
+        other = generator.randrange(len(entries))
+        entries[at] = (kind, entries[other][1], text)
+        if other != at:
+            entries[other] = (entries[other][0], module, entries[other][2])
+        return entries
+    if change == "rename":
+        names = sorted({word[0] for _, _, source in entries for word in words(source)})
+        found = words(text)
+        if found:
+            text = splice(text, generator.choice(found), generator.choice(names))
+    elif change == "hide":
+        found = list(re.finditer(r"\bexpose ", text))
+        if found:
+            text = splice(text, generator.choice(found), "")
+    elif change == "repeat":
+        items = ITEM.split(text)[1:]
+        if items:
+            text += "\n" + generator.choice(items)
+    else:
+        found = [match for _, _, source in entries for match in IMPORT.finditer(source)]
+        own = list(IMPORT.finditer(text))
+        if change == "copy" and found:
+            text = generator.choice(found)[0] + text
+        elif change == "retarget" and own:
+            graft = generator.choice(own)
+            path = generator.choice([generator.choice(entries)[1], generator.choice(found)[2]])
+            text = splice(text, graft, graft[1] + path + graft[3])
+    entries[at] = (kind, module, text)
+    return entries
+
+
+def damaged_projects(bases, count=2000):
+    generator = random.Random(11)
+    whole = [whole_project("bootstrap"), whole_project("compiler")]
+    projects = {}
+    while len(projects) < count:
+        # A whole program is large, so few of them are enough.
+        entries = generator.choice(whole if len(projects) % 50 == 0 else bases)
+        for _ in range(generator.randint(1, 3)):
+            entries = damage(entries, generator)
+        projects[f"damaged {len(projects)}"] = (None, entries)
+    return projects
+
+
+def groups(corpus):
+    """Each group as {name: (codes, entries)}. The codes are None where no one wrote them down."""
+    declarations, imports, scopes = cases(DECLARATIONS), cases(IMPORTS), cases(SCOPES)
+    written = [entries for group in (declarations, imports, scopes, scopes) for _, entries in group.values()]
+    library = standard_library()
     return {
-        "declarations": cases(DECLARATIONS),
-        "imports": cases(IMPORTS),
+        "declarations": declarations,
+        "imports": imports,
         "scopes": scopes,
-        "scopes with std": {name: (codes, entries + standard_library()) for name, (codes, entries) in scopes.items()},
+        "scopes with std": {name: (codes, entries + library) for name, (codes, entries) in scopes.items()},
         "standard library": {"std": ([], standard_library(anatomy=True))},
+        "whole programs": {name: (None, whole_project(name) + library) for name in ("compiler", "bootstrap", "showcase")},
+        "damaged projects": damaged_projects(written),
+    } | {
+        f"{group} with std": {f"file {path}": (None, [("tome", "main", path)] + library) for path in paths}
+        for group, paths in corpus.items()
     }
 
 

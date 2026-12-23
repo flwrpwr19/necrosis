@@ -7,10 +7,12 @@ graft arena;
 graft imports;
 graft kind;
 graft lesion;
+graft names::AMBIENT;
 graft names::IO;
 graft names::NOTHING;
 graft names::SELF_TYPE;
 graft names::STD;
+graft names::TOKEN;
 graft project;
 graft tree;
 
@@ -126,7 +128,7 @@ rite resolve_first(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], lin
 
 // Resolve the path that starts at a token, as a use at the place of a node.
 rite resolve(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &Map[int, int], scope: &Vec[int], words: int, place: int) {
-    vessel (first, on_time) = resolve_first(tokens, nodes, &mut *rows, links, scope, tokens[words * project::TOKEN + 3], place);
+    vessel (first, on_time) = resolve_first(tokens, nodes, &mut *rows, links, scope, project::name_at(tokens, words), place);
     if !on_time {
         return;
     }
@@ -152,10 +154,10 @@ rite resolve_self(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], link
 
 // The generic that a path of two names starts with, or `NONE`.
 rite projected(tokens: &Vec[int], links: &Map[int, int], scope: &Vec[int], words: int) -> int {
-    if tokens[(words + 1) * project::TOKEN] != kind::PATH_SEP || tokens[(words + 3) * project::TOKEN] == kind::PATH_SEP {
+    if !project::is_kind(tokens, words + 1, kind::PATH_SEP) || project::is_kind(tokens, words + 3, kind::PATH_SEP) {
         return arena::NONE;
     }
-    vessel entry = arena::find(links, arena::ACTIVE, tokens[words * project::TOKEN + 3]);
+    vessel entry = arena::find(links, arena::ACTIVE, project::name_at(tokens, words));
     if entry == arena::NONE || scope[entry + GENERIC] == 0 {
         return arena::NONE;
     }
@@ -318,7 +320,7 @@ rite is_design_token(tokens: &Vec[int], nodes: &Vec[int], node: int) -> bool {
     while nodes[base] == tree::FIELD_ACCESS {
         base = nodes[base + tree::CHILDREN];
     }
-    return nodes[base] == tree::IDENT && tokens[nodes[base + tree::DETAIL] * project::TOKEN] == kind::TOKEN;
+    return nodes[base] == tree::IDENT && project::name(tokens, nodes, base) == TOKEN;
 }
 
 // Walk every child as an expression.
@@ -359,7 +361,7 @@ rite walk_expr(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: 
     }
     if sort == tree::CALL {
         vessel called = nodes[node + tree::CHILDREN];
-        if nodes[called] == tree::IDENT && tokens[nodes[called + tree::DETAIL] * project::TOKEN] == kind::AMBIENT {
+        if nodes[called] == tree::IDENT && project::name(tokens, nodes, called) == AMBIENT {
             // The argument names a provider, not a vessel in scope.
             walk_expr(tokens, nodes, &mut *rows, &mut *links, &mut *scope, called, place);
             return;

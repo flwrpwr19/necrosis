@@ -8,8 +8,10 @@
 //     package MODULE PATH
 //     std NAME PATH
 //
-// Tokens are rows of four integers here: kind, start, end, and the name of an
-// identifier or of a keyword that can stand for one. Tokens and nodes are numbered across the whole project.
+// A token is two integers here, because a project has many: a word and a place. The
+// word of an identifier, or of a keyword that can stand for one, is its name. Any
+// other word is the negative kind of the token. Tokens and nodes are numbered
+// across the whole project.
 
 graft std::collections::Map;
 graft std::collections::Vec;
@@ -19,23 +21,34 @@ graft arena;
 graft kind;
 graft lesion;
 graft lexer;
-graft names::NO_NAME;
 graft names::STD;
 graft names::add_builtins;
 graft names::intern;
 graft parser;
 graft tree;
 
-expose fossil TOKEN: int = 4;
+fossil TOKEN: int = 2;
+// A place is the start in the high half and the end in the low half.
+fossil HALF: int = 4294967296;
+
+/// The name of a token, or its negative kind.
+expose rite name_at(tokens: &Vec[int], at: int) -> int {
+    return tokens[at * TOKEN];
+}
+
+/// Whether a token has this kind, which must not be one that has a name.
+expose rite is_kind(tokens: &Vec[int], at: int, kind: int) -> bool {
+    return tokens[at * TOKEN] == 0 - kind;
+}
 
 /// Where a node starts and ends in its tome.
 expose rite place(tokens: &Vec[int], nodes: &Vec[int], node: int) -> (int, int) {
-    return (tokens[nodes[node + tree::FIRST] * TOKEN + 1], tokens[nodes[node + tree::LAST] * TOKEN + 2]);
+    return (tokens[nodes[node + tree::FIRST] * TOKEN + 1] / HALF, tokens[nodes[node + tree::LAST] * TOKEN + 1] % HALF);
 }
 
 /// The name that a node declares or uses.
 expose rite name(tokens: &Vec[int], nodes: &Vec[int], node: int) -> int {
-    return tokens[nodes[node + tree::DETAIL] * TOKEN + 3];
+    return name_at(tokens, nodes[node + tree::DETAIL]);
 }
 
 // The text before the first space from `start`, or None without a space.
@@ -144,14 +157,12 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
     for i in 0..own.len() / 3 {
         vessel start = own[i * 3 + 1];
         vessel end = own[i * 3 + 2];
-        vessel mut name = NO_NAME;
+        vessel mut word = 0 - own[i * 3];
         if own[i * 3] == kind::IDENT || own[i * 3] == kind::TOKEN || own[i * 3] == kind::AMBIENT {
-            name = intern(&mut *ids, &mut *names, lexer::piece(text, start, end));
+            word = intern(&mut *ids, &mut *names, lexer::piece(text, start, end));
         }
-        tokens.push(own[i * 3]);
-        tokens.push(start);
-        tokens.push(end);
-        tokens.push(name);
+        tokens.push(word);
+        tokens.push(start * HALF + end);
     }
     vessel root = copy_node(&parsed, &mut *nodes, parsed[tree::ROOT], base);
 

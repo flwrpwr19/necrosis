@@ -13,6 +13,9 @@ expose fossil IO: int = 3;
 expose fossil SELF_TYPE: int = 4;
 /// The variant `None`.
 expose fossil NOTHING: int = 5;
+// Keywords that can stand for a name.
+expose fossil TOKEN: int = 6;
+expose fossil AMBIENT: int = 7;
 
 /// The id of a name, which is its place in `names`.
 expose rite intern(ids: &mut Map[str, int], names: &mut Vec[str], text: str) -> int {
@@ -53,6 +56,8 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     intern(&mut *ids, &mut *names, "io");
     intern(&mut *ids, &mut *names, "Self");
     intern(&mut *ids, &mut *names, "None");
+    intern(&mut *ids, &mut *names, "token");
+    intern(&mut *ids, &mut *names, "ambient");
     vessel prelude = "int float bool char str void never Self Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some None color length duration text_style std token".split(" ");
     for i in 0..prelude.len() {
         vessel name = intern(&mut *ids, &mut *names, prelude[i]);

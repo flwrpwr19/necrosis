@@ -22,8 +22,7 @@ this comparison uses it.
 [`project.nc`](src/project.nc) describes them. It writes the declarations,
 variants, imports, exports and uses of each project, then its lesions. Surfaces
 and design tokens are not supported yet. A project that has one gets a `refused`
-line with the place of the first, and nothing else. CI does not compare this
-stage yet. `scripts/compiler-parity.py --stage symbols` does.
+line with the place of the first, and nothing else.
 
 ## Comparing with Rust
 
@@ -37,7 +36,14 @@ real programs, random syntax, both sides of every nesting and chain limit, and
 both sides of every Unicode range edge. It prints the matches per stage and
 fails if any program differs, or if no program reaches some node kind or parser
 lesion. CI runs it. Pass `--compiler` to test another build, such as one made
-through the bootstrap's C backend.
+through the bootstrap's C backend, and `--stage` to run one stage.
+
+For `symbols`, each of those programs becomes a project with the standard
+library. [`compiler_projects.py`](../scripts/compiler_projects.py) adds written
+cases, this compiler, the bootstrap compiler, the showcase, and 2,000 damaged
+projects from a fixed seed. The script counts refused projects separately and
+checks that each refusal points at a surface or design token. It fails if no
+compared project reaches some lesion, symbol kind or target of name resolution.
 
 ## Layout
 

@@ -16,7 +16,7 @@ import tempfile
 import compiler_projects
 
 ROOT = Path(__file__).resolve().parent.parent
-STAGES = ["tokens", "tree"]
+STAGES = ["tokens", "tree", "symbols"]
 SOURCES = ["bootstrap/src", "compiler/src", "crates", "demo", "showcase/src"]
 DOCUMENTS = ["necrosis-spec-v0.3.md", "docs/usage.md"]
 # Joined at random, these reach the lexer's error paths and its longest matches.
@@ -293,9 +293,36 @@ def refused_rightly(section, entries):
     return re.search(rb"\b(surface|token)\b", text[int(refusal[2]):int(refusal[3])]) is not None
 
 
-def compare_projects(directory, rust, compiler):
+def unreached_names(sections):
+    """What name resolution can produce that no compared project did."""
+    wanted = {
+        "E101": rb"^E101 .* unresolved name ",
+        "E102": rb"^E102 .* circular tome import",
+        "a cycle of three": rb"^E102 .*\n(?:  (?!reckoning).*\n)*(?:  reckoning .*\n){2}",
+        "E103": rb"^E103 .* is used before its declaration",
+        "E104": rb"^E104 .* is private",
+        "E105 for a declaration": rb"^E105 .* duplicate declaration of ",
+        "E105 for a variant": rb"^E105 .* duplicate variant ",
+        "E105 for a tome": rb"^E105 .* duplicate tome path ",
+    }
+    for kind in ["Rite", "Culture", "Tissue", "Enum", "TypeAlias", "Graft", "Fossil", "Vessel", "Token", "Local"]:
+        wanted[f"symbol {kind}"] = rb"^symbol \d+ %s " % kind.encode()
+    for line in ["import", "use"]:
+        for target in ["symbol", "variant", "tome", "builtin"]:
+            wanted[f"{line} of a {target}"] = rb"^%s .* \d+ \d+ \d+ %s " % (line.encode(), target.encode())
+    text = b"".join(section for section, _ in sections)
+    missing = [name for name, pattern in wanted.items() if not re.search(pattern, text, re.M)]
+    for section, entries in sections:
+        packages = [b"%d" % index for index, entry in enumerate(entries) if entry[0] == "package"]
+        if packages and re.search(rb"^use \S+ (?:%s) " % b"|".join(packages), section, re.M):
+            return missing
+    return missing + ["a use inside a package"]
+
+
+def compare_projects(directory, groups, rust, compiler):
     matched = True
-    for index, (group, projects) in enumerate(compiler_projects.groups().items()):
+    compared = []
+    for index, (group, projects) in enumerate(compiler_projects.groups(groups).items()):
         folder = directory / f"projects-{index}"
         folder.mkdir()
         entries = {name: entries for name, (_, entries) in projects.items()}
@@ -306,19 +333,23 @@ def compare_projects(directory, rust, compiler):
             sys.exit("symbols: the Rust dump does not list every project")
         for name, (codes, _) in projects.items():
             found = [code.decode() for code in re.findall(rb"^E\d{3}", expected[name], re.M)]
-            if found != codes:
+            if codes is not None and found != codes:
                 print(f"symbols: {group}: {name}: Rust reports {found}, the case expects {codes}")
                 matched = False
         actual = dump([compiler, "symbols"], [manifest], b"project")
-        refused = [name for name in names if refused_rightly(actual.get(name, b""), entries[name])]
+        refused = {name for name in names if refused_rightly(actual.get(name, b""), entries[name])}
         if refused:
             print(f"symbols: {group}: {len(refused)} refused for surfaces or design tokens")
         names = [name for name in names if name not in refused]
+        compared.extend((expected[name], entries[name]) for name in names)
         matched &= compare(
             f"symbols: {group}", names,
             {name: sorted_names(section) for name, section in expected.items()},
             {name: sorted_names(section) for name, section in actual.items()},
         )
+    if missing := unreached_names(compared):
+        print(f"symbols: no compared project reaches: {', '.join(missing)}")
+        matched = False
     return matched
 
 
@@ -326,21 +357,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rust", type=Path, default=ROOT / "target/debug/necrosis")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler/target/release/necrosis")
-    parser.add_argument("--stage", action="append", choices=[*STAGES, "symbols"],
+    parser.add_argument("--stage", action="append", choices=STAGES,
                         help="compare only this stage; may be repeated")
     arguments = parser.parse_args()
-    # Name resolution in Necrosis is not finished, so it runs only when asked for.
     stages = arguments.stage or STAGES
 
     matched = True
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
-        files = [stage for stage in stages if stage != "symbols"]
-        groups = corpus(directory) if files else {}
-        for stage in files:
-            matched &= compare_files(stage, groups, arguments.rust, arguments.compiler)
-        if "symbols" in stages:
-            matched &= compare_projects(directory, arguments.rust, arguments.compiler)
+        groups = corpus(directory)
+        for stage in stages:
+            if stage == "symbols":
+                matched &= compare_projects(directory, groups, arguments.rust, arguments.compiler)
+            else:
+                matched &= compare_files(stage, groups, arguments.rust, arguments.compiler)
     return not matched
 
 
