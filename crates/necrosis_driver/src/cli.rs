@@ -178,6 +178,8 @@ pub(crate) enum Stage {
     Tree,
     /// Each path is a manifest of projects rather than a source file.
     Symbols,
+    /// Each path is a manifest of projects here too.
+    Types,
 }
 
 // Each boolean represents an independent command-line switch.

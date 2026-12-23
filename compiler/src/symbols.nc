@@ -6,30 +6,17 @@ graft std::collections::Vec;
 graft std::fmt;
 graft std::io;
 graft arena;
+graft faults;
 graft imports;
-graft kind;
 graft lesion;
 graft project;
 graft scope;
 graft tree;
 
-rite position(rows: &Vec[int], row: int) -> str {
+/// The place of a row, after the number of its tome.
+expose rite position(rows: &Vec[int], row: int) -> str {
     vessel tome = rows[row + arena::PLACE];
     return fmt::format("{} {} {}", rows[tome + arena::ID], rows[row + arena::START], rows[row + arena::END]);
-}
-
-// The path that starts at this token, or a negative name.
-rite words(names: &Vec[str], tokens: &Vec[int], first: int) -> str {
-    if first < 0 {
-        return names[0 - first];
-    }
-    vessel mut path = names[project::name_at(tokens, first)];
-    vessel mut word = first;
-    while project::is_kind(tokens, word + 1, kind::PATH_SEP) {
-        word = word + 2;
-        path = fmt::format("{}::{}", path, names[project::name_at(tokens, word)]);
-    }
-    return path;
 }
 
 rite show(names: &Vec[str], rows: &Vec[int], target: int) -> str {
@@ -72,7 +59,7 @@ rite print_symbols(names: &Vec[str], rows: &Vec[int]) {
 rite print_references(names: &Vec[str], tokens: &Vec[int], rows: &Vec[int], label: str, list: int) {
     vessel mut row = rows[list];
     while row != arena::NONE {
-        io::println(fmt::format("{} {} {} {}", label, words(names, tokens, rows[row + arena::WORDS]), position(rows, row), show(names, rows, rows[row + arena::TARGET])));
+        io::println(fmt::format("{} {} {} {}", label, faults::words(names, tokens, rows[row + arena::WORDS]), position(rows, row), show(names, rows, rows[row + arena::TARGET])));
         row = rows[row + arena::NEXT];
     }
 }
@@ -162,7 +149,8 @@ rite sorted_lesions(rows: &Vec[int]) -> Vec[int] {
     return sorted;
 }
 
-rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: &Vec[int]) {
+/// Print what is wrong with the names of a project.
+expose rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: &Vec[int]) {
     vessel lesions = sorted_lesions(rows);
     for i in 0..lesions.len() {
         vessel row = lesions[i];
@@ -177,7 +165,7 @@ rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: 
         } else if rows[row] == arena::SYNTACTIC {
             io::println(lesion::syntactic(place, text, fault, rows[row + arena::EXPECTED], detail, start, end));
         } else if lesion::has_path(fault) {
-            io::println(lesion::naming(place, fault, words(names, tokens, detail)));
+            io::println(lesion::naming(place, fault, faults::words(names, tokens, detail)));
         } else {
             io::println(lesion::naming(place, fault, names[detail]));
         }
@@ -189,9 +177,9 @@ rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: 
     }
 }
 
-// Resolve the bodies of every tome without a syntax error. A surface or a design
-// token stops the project: the result is its place, or an empty text.
-rite resolve_bodies(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> str {
+/// Resolve the bodies of every tome without a syntax error. A surface or a design
+/// token stops the project: the result is its place, or an empty text.
+expose rite resolve_bodies(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> str {
     vessel mut tome = rows[arena::TOMES];
     while tome != arena::NONE {
         if rows[tome + arena::BROKEN] == 0 {

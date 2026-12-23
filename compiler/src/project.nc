@@ -46,6 +46,22 @@ expose rite place(tokens: &Vec[int], nodes: &Vec[int], node: int) -> (int, int) 
     return (tokens[nodes[node + tree::FIRST] * TOKEN + 1] / HALF, tokens[nodes[node + tree::LAST] * TOKEN + 1] % HALF);
 }
 
+/// Where a token starts and ends in its tome.
+expose rite token_place(tokens: &Vec[int], at: int) -> (int, int) {
+    return (tokens[at * TOKEN + 1] / HALF, tokens[at * TOKEN + 1] % HALF);
+}
+
+/// The start and end of each token.
+expose rite places(tokens: &Vec[int]) -> Vec[int] {
+    vessel mut found = Vec::new();
+    for at in 0..tokens.len() / TOKEN {
+        vessel (start, end) = token_place(tokens, at);
+        found.push(start);
+        found.push(end);
+    }
+    return found;
+}
+
 /// The name that a node declares or uses.
 expose rite name(tokens: &Vec[int], nodes: &Vec[int], node: int) -> int {
     return name_at(tokens, nodes[node + tree::DETAIL]);

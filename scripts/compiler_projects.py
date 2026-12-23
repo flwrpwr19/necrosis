@@ -653,6 +653,470 @@ rite f() { token.gap; }
 """
 
 
+# What the checker reports, and what it leaves to a later version.
+TYPES = """
+== endless types: E201
+-- tome main
+rite a() {
+    vessel mut x = None;
+    x = Some(x);
+}
+
+== C signatures: E214 E214 E214 E214
+-- tome main
+extern "C" rite a(x: str) { }
+extern "C" rite b() -> bool { return true; }
+extern "C" rite c[T](x: int) { }
+extern "C" rite main() { }
+extern "C" rite d(x: int, y: int) -> int { return x + y; }
+extern "C" rite e(x: int);
+
+== unpacking: E201 E201 E201 E201
+-- tome main
+rite a() {
+    vessel (a, b) = (1, 2, 3);
+    vessel (c, (d, _)) = (1, 2);
+    vessel (e, e) = (1, 2);
+    vessel mut (f, (g, h)): (int, (str, bool)) = (1, ("", true));
+    f = 2;
+    g = 3;
+    vessel (i, _) = b;
+}
+
+== templates: E201 E201 E201 E201 E201 E201 E201 E201 E201 E201
+-- tome main
+graft std::fmt;
+rite a(x: int) -> str {
+    vessel f = fmt::format;
+    fmt::format(x);
+    fmt::format();
+    fmt::format("{x}");
+    fmt::format("}", x);
+    fmt::format("{} {}", x);
+    fmt::format("{}", x, x);
+    fmt::format("\\{\\} {{}} {}", x);
+    fmt::format("{}", 1.5);
+    if x == 1 { panic("{} {}", x, ""); }
+    vessel y: int = fmt::format("{}", panic("never"));
+    return fmt::format("{{{}}}", true);
+}
+
+== aliases: E201 E201 E201 E201
+-- tome main
+tissue P[A, B] = (A, B);
+tissue Q = P[int];
+tissue R = R;
+tissue S = T;
+tissue T = S;
+tissue O[X] = Option;
+tissue D[X] = (X, X, X, X, X, X, X, X);
+tissue E[X] = D[D[D[X]]];
+tissue F = E[E[int]];
+rite a(x: P[int, str], y: O[int], z: F) -> P[str, int] { return (x, y); }
+
+== long aliases: E201
+-- tome main
+ALIASES
+
+== fields: E201 E201 E206 E205 E205 E201 E206 E201 E201 E201 E206 E201
+-- tome main
+tissue A[T] { x: T, y: int, }
+tissue B { z: int, z: str, }
+tissue C { One, }
+rite a(p: A[str], b: B) {
+    (1, 2).x;
+    p.w;
+    A { };
+    A { x: 1, x: 2, y: 3 };
+    A { x: 1, y: 2, q: 4 };
+    C { };
+    A { x: 1, y: "" };
+    b.z;
+    B { z: 1 };
+    match p {
+        A { x: k, x: l, r: m } => 1,
+        _ => 2,
+    };
+    match 1 { C { } => 1, _ => 2, };
+    match p { B { z: _ } => 1, _ => 2, };
+}
+
+== payloads: E201 E201 E201 E201 E201 E201
+-- tome main
+tissue A { None, One(int), Two(int, str), }
+rite a(x: A, y: Option[int]) -> int {
+    match x { A::None(n) => 1, _ => 2, };
+    match x { A::One => 1, _ => 2, };
+    match x { A::Two(p) => 1, _ => 2, };
+    match y { Some(p, p) => 1, None => 2, };
+    return match x { A::Two(p, p) => p, A::One(p) => p, A::None => 0, };
+}
+
+== propagation: E201 E201 E201 E201
+-- tome main
+vessel g = Some(1)?;
+rite a(x: Option[int], y: Result[int, str]) -> Option[str] {
+    vessel z = x? + 1;
+    y?;
+    z?;
+    vessel w = rite() { x? };
+    return None;
+}
+
+== bounds: E213 E213 E213 E213 E201 E213 E213
+-- tome main
+graft Show { rite show(&self) -> str; }
+graft Pair[A] { rite pair(&self) -> A; }
+graft Items { tissue Item; rite next(&mut self) -> Option[Item]; }
+rite a[T: int](x: T) { }
+rite b[T: Pair](x: T) { }
+rite c[T: Show](x: T) -> str { x.hide(); return x.show(); }
+rite d[T: Items](mut_x: &mut T) -> T::Item { return mut_x.next(); }
+rite e[T: Items](x: &mut T) -> Option[T::Item] { return x.next(); }
+rite f[T: Items](x: T) -> T::Other { return x; }
+rite g[T: Ord, U: Eq](x: T, y: T, z: U) -> bool { return x < y && x == y && z == z; }
+rite h() { c(1); g(1, 2, true); g(true, true, 1); }
+
+== copies: E202 E202 E202 E202 E202 E202 E202 E213
+-- tome main
+graft other::O;
+graft std::collections::Vec;
+derive Copy for A;
+derive Copy for A;
+derive Copy for B;
+derive Copy for C;
+derive Copy for D[int];
+derive Copy for O;
+derive Copy for int;
+derive Copy for E;
+derive Copy for G;
+tissue A[T] { x: T, y: (int, [bool; 2]), }
+tissue B { z: Vec[int], a: ~int, }
+tissue C { One(B), Two, }
+tissue D[T] { x: T, }
+tissue E { x: A[int], y: Option[&str], }
+tissue G { x: Option[~G], }
+rite a[T: Copy](x: T) { }
+rite b() { a(E { x: A { x: 1, y: (1, [true, true]) }, y: None }); a(B { z: Vec::new(), a: ~1 }); }
+-- tome other
+expose tissue O { x: int, }
+
+== associated tissues: E212 E212 E212 E201
+-- tome main
+graft one;
+graft two;
+graft items::Iterator;
+graft items::S;
+rite a[T: Iterator](x: T) -> Option[T::Item] { return None; }
+rite b(s: S) {
+    a(s);
+    for i in s { }
+    s.next();
+}
+-- tome items
+expose graft Iterator { tissue Item; rite next(&mut self) -> Option[Item]; }
+expose tissue S { x: int, }
+-- tome one
+graft items::Iterator;
+graft items::S;
+impl Iterator for S { tissue Item = int; rite next(&mut self) -> Option[int] { return Some(self.x); } }
+-- tome two
+graft items::Iterator;
+graft items::S;
+impl Iterator for S { tissue Item = str; rite next(&mut self) -> Option[str] { return Some(self.x); } }
+rite c(s: S) { for i in s { vessel j: str = i; } }
+
+== places: E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201
+-- tome main
+tissue T { x: int, y: [int; 3], }
+vessel g = 1;
+expose vessel mut h = 1;
+rite f() -> T { return T { x: 1, y: [1, 2, 3] }; }
+rite a(t: T, s: &T, m: &mut T, v: &mut [int], o: ~T) {
+    1 = 2;
+    g = 2;
+    h = 2;
+    t.x = 1;
+    s.x = 1;
+    m.x = 1;
+    m.y[0] = 1;
+    m.y[0..2] = v;
+    *s = f();
+    *m = f();
+    f().x = 1;
+    o.x = 1;
+    vessel mut p = ~f();
+    p.x = 1;
+    p.y["a"] = 1;
+    p.x[0] = 1;
+    &mut 1;
+    &mut t;
+    &mut m.x;
+    *1;
+    *1 = 1;
+    vessel q: &mut T = m;
+}
+
+== operators: E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201 E201
+-- tome main
+graft std::collections::Vec;
+tissue T { x: int, }
+rite a(t: T, v: Vec[int], c: char) {
+    t == t;
+    v == v;
+    true < false;
+    c < 'a';
+    #fff == #fff;
+    #fff < #000;
+    "a" + "b";
+    1 ++ 2;
+    v ++ v;
+    -"a";
+    -1.5;
+    !1;
+    1 + 1.5;
+    1 && true;
+    1..2.5;
+    v[true];
+    1[0];
+    if 1 { }
+    while "" { }
+    vessel e = [];
+    vessel n = None;
+    n == n;
+}
+
+== graft declarations: E211 E211 E201
+-- tome main
+graft A { rite a(&self); rite a(&self); }
+graft B { rite b(self: int); }
+graft C { rite c(x: int); }
+graft D { rite d(&self) -> Option; }
+graft E { tissue Item; rite e(&self) -> Option; }
+graft F[T: Missing] { rite f(&self, x: T); }
+graft Missing { }
+impl E for int { tissue Item = str; rite e(&self) -> Option[str] { return None; } }
+impl A for int { }
+rite a() { vessel x = 1; vessel y: Option[int] = x.e(); }
+
+== implementations: E211 E211 E210 E211 E211 E211 E211 E210 E211 E211 E211 E211 E211
+-- tome main
+graft A[T] { tissue U; tissue V; rite a(&self, x: T) -> U; rite b(self); }
+tissue S[T] { x: T, }
+impl S for int { }
+impl A for int { }
+impl A[int] for str { tissue U = int; tissue V = int; rite a(&self, x: int) -> int { return x; } rite b(self) { } }
+impl A[str] for str { tissue U = int; tissue V = int; }
+impl A[int] for bool { tissue U = int; tissue W = int; }
+impl[T] A[T] for S[T] {
+    tissue U = T;
+    tissue U = T;
+    tissue V = T;
+}
+impl A[int] for char {
+    tissue U = int;
+    tissue V = S[int];
+    rite c(&self) { }
+    rite b(self) { }
+    rite b(self) { }
+}
+impl A[int] for float {
+    tissue U = int;
+    tissue V = int;
+    rite a(&self, x: str) -> int { return 1; }
+    rite b[T](self) { }
+}
+impl A[int] for S[bool] {
+    tissue U = int;
+    tissue V = int;
+    rite a(x: int) -> int { return 1; }
+}
+
+== inherent methods: E210 E201 E201 E201 E201 E201
+-- tome main
+tissue S[T] { x: T, }
+impl S[int] { rite a(&self) -> int { return self.x; } }
+impl S[str] { rite a(&self) -> str { return self.x; } }
+impl[T] S[T] { rite a(&self) { } rite b(&mut self, x: T) { self.x = x; } rite c(self: int) { } rite d[U](self, u: U) -> (T, U) { return (self.x, u); } rite e(x: int) { } }
+impl int { rite f(&self) { } }
+rite a(s: S[int], t: S[str]) {
+    vessel x: str = s.a();
+    vessel y: str = t.a();
+    s.b(1);
+    vessel mut u = s;
+    u.b(1);
+    u.b("");
+    vessel z: (int, bool) = u.d(true);
+    vessel w: (int, bool) = t.d(true);
+    t.missing();
+}
+
+== generic methods: E201 E213
+-- tome main
+graft Show { rite show(&self) -> str; }
+impl Show for int { rite show(&self) -> str { return "int"; } }
+impl[T: Show] Show for Option[T] { rite show(&self) -> str { return match *self { Some(x) => "some", None => "none", }; } }
+impl Show for bool { rite show(&self) -> str { return "bool"; } }
+tissue S { x: int, }
+impl S { rite put[T: Show, U: Eq](&self, x: T, y: U) -> T { return x; } }
+rite a(s: S) -> str {
+    s.put(1, true);
+    s.put("", 1);
+    s.put(true, #fff);
+    Some(1).show();
+    Some("").show();
+    vessel x: str = s.put(Some(Some(2)), 'a');
+    return 1.show() ++ true.show();
+}
+
+== design tokens: E201 E201 E201 E201 E201 E201 E201 E201 E201
+-- tome main
+expose token a: color = #fff { dark = #000; dark = 1; };
+token b: int = 1;
+token c: length = 1px + 2px;
+token d: text_style = { size: 1px, weight: 400, leading: 1, font: "a" } { dark = { size: 1, size: 2, other: 3, leading: 1.5 }; };
+token e: text_style = #fff;
+token f: duration = "a";
+
+== missing patterns: E401 E401 E401 E401 E401 E401 E401 E401 E401 E401 E401 E401 E401
+-- tome main
+graft std::collections::Vec;
+tissue P { a: Option[int], b: bool, }
+tissue E[T] { One(T), Two(T, P), Three, }
+rite a(i: int, f: float, s: str, c: char, k: color, p: P, e: E[Vec[int]], t: (bool, Option[E[int]])) {
+    match i { 0 => 1, 1 => 1, -1 => 1, };
+    match f { 0.0 => 1, 1.0 => 1, -2.5 => 1, };
+    match s { "" => 1, "0" => 1, "x\\n\\"" => 1, };
+    match c { 'a' => 1, 'b' => 1, '\\n' => 1, 'é' => 1, };
+    match k { #000 => 1, };
+    match p { P { a: None } => 1, P { a: Some(1), b: true } => 1, P { a: Some(_), b: false } => 1, };
+    match e { E::One(_) => 1, E::Three => 1, };
+    match e { E::Two(_, P { b: true }) => 1, E::One(_) => 1, E::Three => 1, };
+    match t { (true, _) => 1, (false, Some(E::One(1))) => 1, (_, None) => 1, };
+    match (i, true) { (1, true) => 1, (_, false) => 1, };
+    match (s, ("a", 'b')) { ("a\\t\\\\", ("", _)) => 1, };
+    match (i,) { (3,) => 1, };
+    match () { };
+}
+
+== covered patterns: W402 W402 W402 W402
+-- tome main
+tissue E { One, Two(bool), }
+rite a(e: E, i: int, u: (), r: Result[int, str]) -> int {
+    match e { E::One => 1, E::Two(true) => 2, E::Two(false) => 3, _ => 4, };
+    match i { 1 => 1, 1 => 2, n => 3, _ => 4, };
+    match u { () => 1, };
+    match r { Ok(1) => 1, Err(_) => 2, Ok(n) => n, };
+    return match (e, i) { (E::One, _) => 1, (E::Two(x), 1) => 2, (E::Two(_), _) => 3, (E::One, 5) => 4, };
+}
+
+== endless tissues: E401 E401
+-- tome main
+tissue L { Next(~L), }
+tissue M { Next(M), }
+tissue N { End, Next(N), }
+rite a(l: L, m: Option[M], n: N) {
+    match l { };
+    match m { None => 1, };
+    match n { N::Next(N::Next(_)) => 1, N::End => 1, };
+}
+
+== results of blocks: E201 E201 E201 E201 E201 E201 E201 E201
+-- tome main
+rite a(x: bool) -> int { if x { return 1; } }
+rite b(x: bool) -> int { if x { return 1; } else { return 2; } }
+rite c(x: bool) -> int { if x { 1 } else { "" } }
+rite d(x: bool) -> int { if x { 1 } else { panic("") } }
+rite e() -> int { }
+rite f() -> int { while true { return 1; } }
+rite g(x: Option[int]) -> int { match x { Some(y) => return y, None => panic(""), } }
+rite h(x: bool) -> str { return if x { "" } else if x { "a" } else { 1 }; }
+rite i() -> int { vessel x = rite(y: int) { y + 1 }; return x(1); }
+rite j() { return 1; }
+culture k { return 1; }
+
+== generalized values: E201 E201
+-- tome main
+rite id[T](x: T) -> T { return x; }
+rite a() {
+    vessel f = id;
+    f(1);
+    f("");
+    vessel n = None;
+    vessel x: Option[int] = n;
+    vessel y: Option[str] = n;
+    vessel p = (n, [n]);
+    vessel mut m = None;
+    m = Some(1);
+    m = Some("");
+    vessel g = Some;
+    g(1);
+    g("");
+    n = 1;
+}
+
+== pulses: E407 E201 E407 E201
+-- tome main
+graft std::ui;
+rite a(p: pulse[int]) {
+    vessel q = pulse(1);
+    p + q;
+    -p;
+    p = 1;
+    ui::spawn(rite() { p = 2 });
+    ui::spawn(rite() { p = ""; });
+    ui::spawn(rite() { vessel r = rite() { p = 3 }; });
+    if p { }
+}
+
+== deferred:
+-- tome main
+graft std::collections::Map;
+graft std::collections::Set;
+graft std::collections::Vec;
+rite a(x: [int; 2], m: Map[int, str], z: Set) {
+    vessel u;
+    vessel v = m.values();
+    for i in m { }
+    for i in &x { }
+    vessel w: Vec = 1;
+}
+rite b[T](x: T) { x.y; }
+impl int { rite f(&self) { } }
+
+== collections: E201 E201 E201 E201
+-- tome main
+graft std::collections::Map;
+graft std::collections::Queue;
+graft std::collections::Set;
+graft std::collections::Vec;
+rite a(shared: &Vec[int]) {
+    vessel mut v = Vec::new();
+    v.push(1);
+    v.push("");
+    shared.push(1);
+    shared.get(0);
+    vessel mut m = Map::new();
+    m.insert("a", v.pop());
+    m.get(1);
+    vessel mut s = Set::new();
+    s.insert(1);
+    s.contains(1) && s.is_empty();
+    vessel mut q = Queue::new();
+    q.push(1.5);
+    vessel x: Option[&int] = q.peek();
+    vessel t = " a ".trim().uppercase().split(",");
+    vessel b: Option[int] = "a".byte_at(0);
+    vessel n: Option[str] = "a".slice(0, t.len());
+    vessel p: Option[int] = "1".parse();
+}
+"""
+# A name can be an alias of the next, up to a limit.
+TYPES = TYPES.replace("ALIASES", "\n".join(f"tissue A{index} = A{index + 1};" for index in range(65)) + "\ntissue A65 = int;")
+# The groups whose codes are those of the checker.
+TYPED = ["types"]
+
+
 def cases(text):
     """The projects of one group, as {name: (codes, [(kind, module, text)])}."""
     projects = {}
@@ -684,6 +1148,18 @@ def whole_project(name):
             for path in sorted(source.rglob("*.nc"))]
 
 
+# Any of a row can stand for another without breaking the syntax.
+SWAPS = [
+    ["int", "str", "bool", "float", "char", "void", "never", "Self", "Option[int]", "Vec[str]", "(int, str)", "[int; 2]", "&int", "&mut str", "~int"],
+    ["1", "0", "true", "1.5", "\"\"", "'a'", "None", "Some(1)", "(1, true)", "[1, 2]", "{ 1 }", "-1", "#fff", "()"],
+    [" + ", " ++ ", " == ", " < ", " && ", " = ", " - ", "..", " != ", " || "],
+    ["Some(", "Ok(", "Err(", "(", "*(", "&(", "~("],
+    [": Ord", ": Eq", ": Copy", ""],
+    ["&mut ", "&", "", "*", "~", "mut "],
+    [";", "?;", ".len();", "[0];", ".0;"],
+]
+TESTS = ["necrosis_infer/tests/*.rs", "necrosis_check/tests/*.rs", "necrosis_borrow/tests/*.rs", "necrosis_ir/tests/*.rs"]
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
 KEYWORDS = set("""
 rite culture extern tissue graft impl expose fossil vessel mut token surface derive for in as fn self return break
 continue while if else match derived ambient when style true false
@@ -739,6 +1215,61 @@ def damage(entries, generator):
     return entries
 
 
+def damage_types(entries, generator):
+    """Change one tome so that its names mostly still resolve and its types may not fit."""
+    entries = [(kind, module, source if isinstance(source, str) else source.read_text())
+               for kind, module, source in entries]
+    at = generator.randrange(len(entries))
+    kind, module, text = entries[at]
+    change = generator.choice(["swap", "swap", "swap", "drop", "repeat", "exchange", "name"])
+    if change == "swap":
+        row = generator.choice(SWAPS)
+        found = [match for piece in row if piece for match in re.finditer(
+            (r"\b" if piece[0].isalnum() else "") + re.escape(piece) + (r"\b" if piece[-1].isalnum() else ""), text)]
+        if found:
+            text = splice(text, generator.choice(found), generator.choice(row))
+    elif change == "name":
+        # Names on nearby lines are often in the same scope.
+        found = words(text)
+        if len(found) > 1:
+            index = generator.randrange(len(found))
+            other = found[max(0, min(len(found) - 1, index + generator.randint(-12, 12)))]
+            text = splice(text, found[index], other[0])
+    else:
+        lines = text.split("\n")
+        index = generator.randrange(len(lines))
+        if change == "drop":
+            if lines[index].count("{") == lines[index].count("}"):
+                del lines[index]
+        elif change == "repeat":
+            if lines[index].count("{") == lines[index].count("}"):
+                lines.insert(index, lines[index])
+        elif index + 1 < len(lines):
+            lines[index], lines[index + 1] = lines[index + 1], lines[index]
+        text = "\n".join(lines)
+    entries[at] = (kind, module, text)
+    return entries
+
+
+def damaged_types(bases, count=2000, seed=12):
+    generator = random.Random(seed)
+    projects = {}
+    while len(projects) < count:
+        entries = generator.choice(bases)
+        for _ in range(generator.randint(1, 3)):
+            entries = damage_types(entries, generator)
+        projects[f"damaged {len(projects)}"] = (None, entries)
+    return projects
+
+
+def typed_bases(corpus):
+    """Programs whose types are worth damaging, some of them several times as likely."""
+    typed = [entries for _, entries in cases(TYPES).values()]
+    tested = [entries for _, entries in tested_programs().values()]
+    files = [[("tome", "main", path)] for group in ("native goldens", "documentation") for path in corpus[group]]
+    return typed * 8 + tested + files
+
+
 def damaged_projects(bases, count=2000):
     generator = random.Random(11)
     whole = [whole_project("bootstrap"), whole_project("compiler")]
@@ -752,19 +1283,38 @@ def damaged_projects(bases, count=2000):
     return projects
 
 
+def tested_programs():
+    """The programs in the strings of the checker tests, most of which are wrong on purpose."""
+    programs = {}
+    for pattern in TESTS:
+        for path in sorted((ROOT / "crates").glob(pattern)):
+            strings = re.findall(r'r(#*)"(.*?)"\1|"((?:[^"\\]|\\.)*)"', path.read_text(), re.S)
+            for index, (_, raw, plain) in enumerate(strings):
+                text = raw or re.sub(r"\\(\n\s*|.)", lambda found: ESCAPES.get(found[1], found[1].strip()), plain, flags=re.S)
+                if re.search(r"\b(rite|culture|tissue|vessel|fossil|graft)\b.*[;}]", text, re.S):
+                    text = text.replace("{{", "{").replace("}}", "}") if "{{" in text and "format" not in text else text
+                    programs[f"{path.parent.parent.name} {path.stem} {index}"] = (None, [("tome", "main", text)])
+    return programs
+
+
 def groups(corpus):
     """Each group as {name: (codes, entries)}. The codes are None where no one wrote them down."""
     declarations, imports, scopes = cases(DECLARATIONS), cases(IMPORTS), cases(SCOPES)
     written = [entries for group in (declarations, imports, scopes, scopes) for _, entries in group.values()]
     library = standard_library()
+    tested = tested_programs()
     return {
         "declarations": declarations,
         "imports": imports,
         "scopes": scopes,
         "scopes with std": {name: (codes, entries + library) for name, (codes, entries) in scopes.items()},
+        "types": cases(TYPES),
         "standard library": {"std": ([], standard_library(anatomy=True))},
         "whole programs": {name: (None, whole_project(name) + library) for name in ("compiler", "bootstrap", "showcase")},
         "damaged projects": damaged_projects(written),
+        "damaged types": damaged_types(typed_bases(corpus)),
+        "checker tests": tested,
+        "checker tests with std": {name: (codes, entries + library) for name, (codes, entries) in tested.items()},
     } | {
         f"{group} with std": {f"file {path}": (None, [("tome", "main", path)] + library) for path in paths}
         for group, paths in corpus.items()

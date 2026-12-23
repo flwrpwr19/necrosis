@@ -5,6 +5,7 @@ Prints how many corpus programs match, per stage, and fails if any differs.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import random
@@ -16,7 +17,9 @@ import tempfile
 import compiler_projects
 
 ROOT = Path(__file__).resolve().parent.parent
-STAGES = ["tokens", "tree", "symbols"]
+STAGES = ["tokens", "tree", "symbols", "types"]
+PROJECT_STAGES = STAGES[2:]
+PARTS = max(1, (os.cpu_count() or 2) - 3)
 SOURCES = ["bootstrap/src", "compiler/src", "crates", "demo", "showcase/src"]
 DOCUMENTS = ["necrosis-spec-v0.3.md", "docs/usage.md"]
 # Joined at random, these reach the lexer's error paths and its longest matches.
@@ -319,36 +322,64 @@ def unreached_names(sections):
     return missing + ["a use inside a package"]
 
 
-def compare_projects(directory, groups, rust, compiler):
+def unreached_types(sections):
+    """What the checker can report that no compared project did."""
+    source = (ROOT / "compiler/src/faults.nc").read_text()
+    text = b"".join(section for section, _ in sections).decode()
+    wanted = {f"deferred": r"^deferred "}
+    for code, title in re.findall(r'lesion::message\("([EW]\d+)", place, (?:fmt::format\()?"((?:[^"\\]|\\.)*)"', source):
+        words = ".+".join(re.escape(part) for part in title.split("{}"))
+        wanted[f"{code} {title}"] = rf"^{code} \d+ \d+ \d+ {words}$"
+    return [name for name, pattern in wanted.items() if not re.search(pattern, text, re.M)]
+
+
+UNREACHED = {"symbols": unreached_names, "types": unreached_types}
+
+
+def dump_projects(directory, commands, entries):
+    """The dump of each command for every project, from several manifests at once."""
+    names = list(entries)
+    # Small parts keep one large project from holding up the rest.
+    size = max(1, min(60, len(names) // PARTS + 1))
+    parts = []
+    for start in range(0, len(names), size):
+        folder = directory / f"part-{start}"
+        folder.mkdir(parents=True)
+        parts.append(compiler_projects.manifest(folder, {name: entries[name] for name in names[start:start + size]}))
+    with ThreadPoolExecutor(PARTS) as pool:
+        results = [[pool.submit(dump, command, [part], b"project") for part in parts] for command in commands]
+        return [{name: section for part in parts for name, section in part.result().items()} for parts in results]
+
+
+def compare_projects(stage, directory, projects, rust, compiler):
+    """Compare every group of projects in one stage."""
     matched = True
     compared = []
-    for index, (group, projects) in enumerate(compiler_projects.groups(groups).items()):
-        folder = directory / f"projects-{index}"
-        folder.mkdir()
+    for index, (group, projects) in enumerate(projects.items()):
         entries = {name: entries for name, (_, entries) in projects.items()}
-        manifest = compiler_projects.manifest(folder, entries)
         names = list(projects)
-        expected = dump([rust, "dump", "symbols"], [manifest], b"project")
+        expected, actual = dump_projects(
+            directory / f"{stage}-{index}", [[rust, "dump", stage], [compiler, stage]], entries)
         if list(expected) != names:
-            sys.exit("symbols: the Rust dump does not list every project")
+            sys.exit(f"{stage}: the Rust dump does not list every project")
         for name, (codes, _) in projects.items():
-            found = [code.decode() for code in re.findall(rb"^E\d{3}", expected[name], re.M)]
-            if codes is not None and found != codes:
-                print(f"symbols: {group}: {name}: Rust reports {found}, the case expects {codes}")
+            found = [code.decode() for code in re.findall(rb"^[EW]\d{3}", expected[name], re.M)]
+            # A case expects lesions of one stage.
+            if codes is not None and (stage == "symbols") == (group not in compiler_projects.TYPED) and found != codes:
+                print(f"{stage}: {group}: {name}: Rust reports {found}, the case expects {codes}")
                 matched = False
-        actual = dump([compiler, "symbols"], [manifest], b"project")
         refused = {name for name in names if refused_rightly(actual.get(name, b""), entries[name])}
         if refused:
-            print(f"symbols: {group}: {len(refused)} refused for surfaces or design tokens")
+            print(f"{stage}: {group}: {len(refused)} refused for surfaces or design tokens")
         names = [name for name in names if name not in refused]
         compared.extend((expected[name], entries[name]) for name in names)
         matched &= compare(
-            f"symbols: {group}", names,
+            f"{stage}: {group}", names,
             {name: sorted_names(section) for name, section in expected.items()},
             {name: sorted_names(section) for name, section in actual.items()},
         )
-    if missing := unreached_names(compared):
-        print(f"symbols: no compared project reaches: {', '.join(missing)}")
+    if missing := UNREACHED[stage](compared):
+        print(f"{stage}: no compared project reaches: {', '.join(missing)}")
         matched = False
     return matched
 
@@ -366,9 +397,10 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         groups = corpus(directory)
+        projects = compiler_projects.groups(groups)
         for stage in stages:
-            if stage == "symbols":
-                matched &= compare_projects(directory, groups, arguments.rust, arguments.compiler)
+            if stage in PROJECT_STAGES:
+                matched &= compare_projects(stage, directory, projects, arguments.rust, arguments.compiler)
             else:
                 matched &= compare_files(stage, groups, arguments.rust, arguments.compiler)
     return not matched

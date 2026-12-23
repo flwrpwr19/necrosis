@@ -6,6 +6,7 @@
 use std::fmt::{Display, Write};
 
 use necrosis_diags::Span;
+use necrosis_infer::Inferred;
 use necrosis_syntax::{
     Arm, BinOp, Block, ElementExpr, Expr, GenericParam, GraftDecl, IfExpr, ImplBlock, MatchExpr,
     Param, Pattern, RiteDecl, Spanned, Stmt, SurfaceBody, SurfaceItem, TokenDecl, Tome, TomeItem,
@@ -20,10 +21,27 @@ pub(super) fn render(tome: &Tome) -> String {
     tree.text
 }
 
+/// The tree with what inference found after each node: ` : TYPE` for an
+/// expression, ` -> FILE START END` for the rite that a method call or a loop
+/// uses, and ` unreachable` for a match arm.
+pub(super) fn render_typed(tome: &Tome, inferred: &Inferred) -> String {
+    let mut tree = Tree {
+        inferred: Some(inferred),
+        ..Tree::default()
+    };
+    for item in &tome.items {
+        tree.item(item);
+    }
+    tree.text
+}
+
 #[derive(Default)]
-struct Tree {
+struct Tree<'a> {
     text: String,
     depth: usize,
+    inferred: Option<&'a Inferred>,
+    /// What inference found for the next node.
+    note: String,
 }
 
 fn spanned(kind: &str, span: Span) -> String {
@@ -49,10 +67,35 @@ fn escaped(text: &str) -> String {
     })
 }
 
-impl Tree {
+impl Tree<'_> {
     fn leaf(&mut self, label: impl Display) {
         let indent = self.depth * 2;
-        writeln!(self.text, "{:indent$}{label}", "").expect("writing to a string cannot fail");
+        let note = std::mem::take(&mut self.note);
+        writeln!(self.text, "{:indent$}{label}{note}", "")
+            .expect("writing to a string cannot fail");
+    }
+
+    fn note_expression(&mut self, expr: &Expr) {
+        let Some(inferred) = self.inferred else {
+            return;
+        };
+        if let Some(ty) = inferred.expression(expr) {
+            self.note = format!(" : {ty}");
+        }
+        if let Some(target) = inferred.method_target(expr) {
+            self.note_target(target);
+        }
+        if let Some((graft, arguments)) = inferred.graft_call(expr) {
+            write!(self.note, " graft {}", graft.0).expect("writing to a string cannot fail");
+            for argument in arguments {
+                write!(self.note, " {argument}").expect("writing to a string cannot fail");
+            }
+        }
+    }
+
+    fn note_target(&mut self, target: Span) {
+        write!(self.note, " -> {}", super::position(target))
+            .expect("writing to a string cannot fail");
     }
 
     fn node(&mut self, label: impl Display, children: impl FnOnce(&mut Self)) {
@@ -324,10 +367,18 @@ impl Tree {
                 tree.expr(&stmt.condition);
                 tree.block(&stmt.body);
             }),
-            Stmt::For(stmt) => self.node(named("For", span, &stmt.binding), |tree| {
-                tree.expr(&stmt.iterable);
-                tree.block(&stmt.body);
-            }),
+            Stmt::For(stmt) => {
+                if let Some(target) = self
+                    .inferred
+                    .and_then(|inferred| inferred.iterator_target(span))
+                {
+                    self.note_target(target);
+                }
+                self.node(named("For", span, &stmt.binding), |tree| {
+                    tree.expr(&stmt.iterable);
+                    tree.block(&stmt.body);
+                });
+            }
             Stmt::If(value) => self.node(spanned("Control", span), |tree| tree.if_expr(value)),
             Stmt::Match(value) => {
                 self.node(spanned("Control", span), |tree| tree.match_expr(value));
@@ -348,6 +399,12 @@ impl Tree {
         self.node("Match", |tree| {
             tree.expr(&value.scrutinee);
             tree.each(&value.arms, |tree, arm: &Arm| {
+                if tree
+                    .inferred
+                    .is_some_and(|inferred| inferred.unreachable_match_arm(arm.span))
+                {
+                    tree.note = " unreachable".into();
+                }
                 tree.node(spanned("Arm", arm.span), |tree| {
                     tree.pattern(&arm.pattern);
                     tree.expr(&arm.body);
@@ -398,6 +455,7 @@ impl Tree {
     }
 
     fn expr(&mut self, expr: &Expr) {
+        self.note_expression(expr);
         match expr {
             Expr::Int(value) => self.leaf(format_args!("Int {value}")),
             Expr::Float(value) => self.leaf(format_args!("Float {value}")),

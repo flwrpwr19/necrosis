@@ -52,7 +52,8 @@ expose rite after_scalar(text: &str, at: int) -> int {
     return at + 4;
 }
 
-rite scalar(text: &str, at: int) -> int {
+/// The number of the scalar that starts here.
+expose rite scalar(text: &str, at: int) -> int {
     vessel b = byte(text, at);
     if b < 192 {
         return b;

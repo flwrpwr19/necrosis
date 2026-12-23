@@ -86,6 +86,7 @@ rite declare_item(ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[in
     }
 
     vessel symbol = arena::add_symbol(&mut *rows, tome, start, end, name, sort);
+    rows[symbol + arena::NODE] = node;
     // An enum that lost its name to an earlier declaration has no variants.
     if insert(&mut *rows, &mut *links, arena::BINDING, tome, start, end, name, symbol, exposed) && sort == tree::ENUM {
         declare_variants(tokens, nodes, &mut *rows, &mut *links, symbol, node);

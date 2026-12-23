@@ -17,6 +17,76 @@ expose fossil NOTHING: int = 5;
 expose fossil TOKEN: int = 6;
 expose fossil AMBIENT: int = 7;
 
+// The names that the checker knows. Those of the types without parts are in the
+// order of their kinds.
+expose fossil INT: int = 8;
+expose fossil FLOAT: int = 9;
+expose fossil BOOL: int = 10;
+expose fossil CHAR: int = 11;
+expose fossil STR: int = 12;
+expose fossil VOID: int = 13;
+expose fossil NEVER: int = 14;
+expose fossil COLOR: int = 15;
+expose fossil LENGTH: int = 16;
+expose fossil DURATION: int = 17;
+expose fossil TEXT_STYLE: int = 18;
+expose fossil ORD: int = 19;
+expose fossil EQ: int = 20;
+expose fossil COPY: int = 21;
+expose fossil ASSERT_EQ: int = 22;
+expose fossil PANIC: int = 23;
+expose fossil PULSE: int = 24;
+expose fossil RESULT: int = 25;
+expose fossil OPTION: int = 26;
+expose fossil OK: int = 27;
+expose fossil ERR: int = 28;
+expose fossil SOME: int = 29;
+expose fossil PRINTLN: int = 30;
+expose fossil EPRINTLN: int = 31;
+expose fossil PRINT: int = 32;
+expose fossil READ_LINE: int = 33;
+expose fossil READ_ALL: int = 34;
+expose fossil READ_TO_STRING: int = 35;
+expose fossil WRITE: int = 36;
+expose fossil ARGS: int = 37;
+expose fossil FORMAT: int = 38;
+expose fossil DISPLAY: int = 39;
+expose fossil VEC: int = 40;
+expose fossil MAP: int = 41;
+expose fossil SET: int = 42;
+expose fossil QUEUE: int = 43;
+expose fossil VEC_NEW: int = 44;
+expose fossil MAP_NEW: int = 45;
+expose fossil SET_NEW: int = 46;
+expose fossil QUEUE_NEW: int = 47;
+expose fossil UI_SPAWN: int = 48;
+expose fossil UI_SHOW: int = 49;
+expose fossil PUSH: int = 50;
+expose fossil POP: int = 51;
+expose fossil GET: int = 52;
+expose fossil INSERT: int = 53;
+expose fossil CONTAINS: int = 54;
+expose fossil PEEK: int = 55;
+expose fossil LEN: int = 56;
+expose fossil IS_EMPTY: int = 57;
+expose fossil UPPERCASE: int = 58;
+expose fossil TRIM: int = 59;
+expose fossil PARSE: int = 60;
+expose fossil SPLIT: int = 61;
+expose fossil BYTE_AT: int = 62;
+expose fossil SLICE: int = 63;
+expose fossil SELF: int = 64;
+expose fossil ITEM: int = 65;
+expose fossil ITERATOR: int = 66;
+expose fossil NEXT: int = 67;
+expose fossil MAIN: int = 68;
+expose fossil TRUE: int = 69;
+expose fossil FALSE: int = 70;
+expose fossil FONT: int = 71;
+expose fossil SIZE: int = 72;
+expose fossil WEIGHT: int = 73;
+expose fossil LEADING: int = 74;
+
 /// The id of a name, which is its place in `names`.
 expose rite intern(ids: &mut Map[str, int], names: &mut Vec[str], text: str) -> int {
     return match ids.get(text) {
@@ -58,6 +128,10 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     intern(&mut *ids, &mut *names, "None");
     intern(&mut *ids, &mut *names, "token");
     intern(&mut *ids, &mut *names, "ambient");
+    vessel known = "int float bool char str void never color length duration text_style Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some println eprintln print read_line read_all read_to_string write args format display Vec Map Set Queue Vec::new Map::new Set::new Queue::new ui::spawn ui::show push pop get insert contains peek len is_empty uppercase trim parse split byte_at slice self Item Iterator next main true false font size weight leading".split(" ");
+    for i in 0..known.len() {
+        intern(&mut *ids, &mut *names, known[i]);
+    }
     vessel prelude = "int float bool char str void never Self Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some None color length duration text_style std token".split(" ");
     for i in 0..prelude.len() {
         vessel name = intern(&mut *ids, &mut *names, prelude[i]);

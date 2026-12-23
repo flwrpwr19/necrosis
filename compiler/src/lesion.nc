@@ -5,7 +5,7 @@ graft kind;
 graft lexer;
 
 // The place is a span, after its tome when there are several. An empty cause or prognosis is left out.
-rite message(code: str, place: str, title: str, cause: str, prognosis: str) -> str {
+expose rite message(code: str, place: str, title: str, cause: str, prognosis: str) -> str {
     vessel mut lines = fmt::format("{} {} {}", code, place, title);
     if cause.len() != 0 {
         lines = fmt::format("{}\n  cause: {}", lines, cause);

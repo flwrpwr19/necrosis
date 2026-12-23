@@ -1,7 +1,8 @@
 # The compiler in Necrosis
 
-This project will replace the Rust front end. It holds the lexer, the parser and
-name resolution without surfaces today, and the Rust compiler builds it.
+This project will replace the Rust front end. It holds the lexer, the parser,
+name resolution and the type checker without surfaces today, and the Rust
+compiler builds it.
 [`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
 compile itself.
 
@@ -24,6 +25,11 @@ variants, imports, exports and uses of each project, then its lesions. Surfaces
 and design tokens are not supported yet. A project that has one gets a `refused`
 line with the place of the first, and nothing else.
 
+`types` reads the same manifests. It writes the type of every symbol, the trees
+with the type of each expression and the target of each method call, the places
+that the checker defers, and its lesions. A project whose names do not resolve
+has only those lesions.
+
 ## Comparing with Rust
 
 ```sh
@@ -38,31 +44,50 @@ fails if any program differs, or if no program reaches some node kind or parser
 lesion. CI runs it. Pass `--compiler` to test another build, such as one made
 through the bootstrap's C backend, and `--stage` to run one stage.
 
-For `symbols`, each of those programs becomes a project with the standard
+For `symbols` and `types`, each of those programs becomes a project with the standard
 library. [`compiler_projects.py`](../scripts/compiler_projects.py) adds written
-cases, this compiler, the bootstrap compiler, the showcase, and 2,000 damaged
-projects from a fixed seed. The script counts refused projects separately and
-checks that each refusal points at a surface or design token. It fails if no
-compared project reaches some lesion, symbol kind or target of name resolution.
+cases, this compiler, the bootstrap compiler, the showcase, the programs in the
+Rust checker's tests, 2,000 projects with damaged names and 2,000 with damaged
+types, from fixed seeds. The script counts refused projects separately and checks
+that each refusal points at a surface or design token. It fails if no compared
+project reaches some lesion, symbol kind or target of name resolution, or some
+lesion of the checker.
 
 ## Layout
 
 | Tome | Contents |
 | --- | --- |
-| `arena.nc` | The layout of symbols, bindings and lesions, and how to find them |
+| `annotations.nc` | Reads written types, aliases, bounds and signatures |
+| `arena.nc` | The layout of what the compiler learns, and how to find it |
+| `bounds.nc` | Decides bounds, copies and which implementation applies |
+| `checker.nc` | Checks a project, one step over every item at a time |
+| `coverage.nc` | Decides whether the arms of a match cover its type |
+| `declarations.nc` | Declares rites, tissues, enums, grafts and methods |
+| `design_tokens.nc` | Checks the values of design tokens |
 | `dump.nc` | Tokens, trees and lesions as text |
+| `expressions.nc` | The types of statements, expressions and patterns |
+| `facts.nc` | Notes on nodes, places, locals and lesions of the checker |
+| `faults.nc` | The wording of the lesions of the checker |
 | `imports.nc` | Declares the names of every tome and binds its imports |
 | `kind.nc` | Token kinds as integers, in the order of Rust's `TokenKind` |
-| `lexer.nc` | Source text to token and lesion tables |
 | `lesion.nc` | The wording of each lesion |
+| `lexer.nc` | Source text to token and lesion tables |
 | `literal.nc` | The values of literal tokens |
 | `names.nc` | Every name once, as an integer, and the builtins |
+| `outline.nc` | One line of text for each node of a tree |
+| `pairs.nc` | Makes two types agree, and settles bounds and projections |
 | `parser.nc` | Tokens to a syntax tree |
+| `prepare.nc` | What the checker needs from the text of a project |
 | `project.nc` | Manifests, and the tomes of a project in shared tables |
 | `scope.nc` | Resolves every name in a tome to a symbol |
+| `solver.nc` | Unification |
 | `symbols.nc` | The names and lesions of a project as text |
 | `tree.nc` | Node kinds and the layout of the tree |
+| `types.nc` | Types as rows, and as text |
+| `typing.nc` | The types and lesions of a project as text |
 | `unicode.nc` | Generated identifier and whitespace ranges |
+| `values.nc` | The types of names, fields, elements and builtin methods |
+| `witness.nc` | Patterns that no arm covers, and their text |
 
 Tokens are parallel integer vectors of kinds, starts and ends. Text stays in the
 source until something needs it. Lesions are stored the same way.
@@ -76,9 +101,13 @@ A project has one table of tokens, one tree and one arena of rows for what the
 compiler learns about it. Rows refer to each other by index, and one map leads
 from an owner and a name to a row.
 
+Equal types are one row, so they compare as integers. The checker keeps its notes
+on the tree in a table beside it, with room for five integers for each node.
+
 The tree keeps numbers as source text. The dump prints a float's digits without
 redundant zeros, which equals Rust's output up to 15 significant digits. Longer
-floats would differ in the dump, not in the tree.
+floats would differ in the dump, and in the name of a missing pattern, but not in
+the tree.
 
 After a Unicode update, regenerate `unicode.nc`:
 

@@ -22,13 +22,47 @@ expose fossil DEPENDENCIES: int = 11;
 expose fossil PACKAGES: int = 12;
 // The references inside items, in the order of the tree.
 expose fossil USES: int = 13;
-fossil HEADER: int = 15;
+// Where the types without parts are, the number of variables, and the last
+// variable that a constraint changed.
+expose fossil LEAVES: int = 15;
+expose fossil VARIABLE_COUNT: int = 16;
+expose fossil TRAIL: int = 17;
+// The constraint that failed last.
+expose fossil PROBLEM: int = 18;
+expose fossil PROBLEM_EXPECTED: int = 19;
+expose fossil PROBLEM_FOUND: int = 20;
+// Where the notes on nodes and the ranks of names start.
+expose fossil NOTES: int = 21;
+expose fossil RANKS: int = 22;
+// What the checker is inside of: a tome, the owner of the generics in scope, the
+// tissue `Self`, the last local, the number of open frames, and a handler of events.
+expose fossil HOME: int = 23;
+expose fossil GENERIC_OWNER: int = 24;
+expose fossil ACTIVE_SELF: int = 25;
+expose fossil LOCALS: int = 26;
+expose fossil FRAMES: int = 27;
+expose fossil IN_EVENT: int = 28;
+expose fossil OPEN_ALIASES: int = 29;
+// What the checker found, and how much of it.
+expose fossil FAULTS: int = 30;
+expose fossil ERROR_COUNT: int = 32;
+expose fossil DEFERRED: int = 33;
+expose fossil DEFERRED_COUNT: int = 35;
+expose fossil OBLIGATIONS: int = 36;
+expose fossil PROJECTIONS: int = 38;
+fossil HEADER: int = 40;
 
 // Owners of links that are not rows: the names a scope binds, those it declares
 // later, and the builtins that need no import.
 expose fossil ACTIVE: int = 1;
 expose fossil PENDING: int = 2;
 expose fossil PRELUDE: int = 3;
+// Types by their hash, places by their hash, and the locals in scope.
+expose fossil TYPES: int = 4;
+expose fossil PLACES: int = 5;
+expose fossil VISIBLE: int = 6;
+// The implementations for any tissue.
+expose fossil BLANKET: int = 7;
 
 // Kinds of rows.
 expose fossil TOME: int = 1;
@@ -42,6 +76,14 @@ expose fossil SYNTACTIC: int = 8;
 expose fossil NAMING: int = 9;
 expose fossil IMPORT: int = 10;
 expose fossil REFERENCE: int = 11;
+expose fossil TYPING: int = 12;
+expose fossil LIST: int = 13;
+expose fossil LOCAL_NAME: int = 14;
+expose fossil MEMBER: int = 15;
+expose fossil METHOD: int = 16;
+expose fossil IMPLEMENTATION: int = 17;
+expose fossil OBLIGATION: int = 18;
+expose fossil ASSOCIATED: int = 19;
 
 expose fossil NEXT: int = 1;
 
@@ -77,11 +119,34 @@ expose fossil NAME: int = 5;
 expose fossil SYMBOL_ID: int = 6;
 expose fossil SORT: int = 7;
 expose fossil MEMBERS: int = 8;
+/// What an alias stands for. It has no variants.
+expose fossil MEANING: int = 8;
 expose fossil LOCAL: int = 0;
+// The next symbol or reference with the same hash of its place.
+expose fossil SAME_PLACE: int = 10;
+expose fossil TYPE: int = 11;
+// The names of the generics. A local has the associated tissue that it names here.
+expose fossil GENERICS: int = 12;
+expose fossil VALUE: int = 12;
+// Whether the checker knows all of an item, or whether a local is a generic.
+expose fossil KNOWN: int = 13;
+// The node that declares an item, and the place of that node.
+expose fossil NODE: int = 14;
+expose fossil INNER: int = 15;
+expose fossil COPY_RULE: int = 16;
+// The fields of a tissue, or the rites of a graft.
+expose fossil FIELDS: int = 17;
+// The owners of the other names of a symbol are the integers after its row.
+expose fossil METHODS_OF: int = 1;
+expose fossil BOUNDS_OF: int = 2;
+expose fossil FIELDS_OF: int = 3;
+expose fossil IMPLS_OF: int = 4;
+expose fossil COPY_OF: int = 5;
 
 // A variant.
 expose fossil ORDINAL: int = 6;
 expose fossil ENUM: int = 7;
+expose fossil PAYLOAD: int = 8;
 
 // A name in the table of a tome: a BINDING for a declaration, or an IMPORT. The
 // target is the row of a symbol, variant or tome, or the negative name of a builtin.
@@ -91,6 +156,7 @@ expose fossil EXPOSED: int = 7;
 // A path that has a target, as the token of its first name, or the negative name
 // of a path that is not in the source. The target has the same place as in a binding.
 expose fossil WORDS: int = 5;
+expose fossil SAME_WORDS: int = 7;
 
 // A lesion. The detail is a name, the token kind that was found, or the first
 // token of a path.
@@ -115,7 +181,8 @@ expose rite add(rows: &mut Vec[int], kind: int) -> int {
     return row;
 }
 
-rite add_placed(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int) -> int {
+/// A new row with a place, outside any list.
+expose rite add_placed(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int) -> int {
     vessel row = add(&mut *rows, kind);
     rows.push(tome);
     rows.push(start);
@@ -160,7 +227,9 @@ expose rite add_symbol(rows: &mut Vec[int], tome: int, start: int, end: int, nam
     rows.push(name);
     rows.push(id);
     rows.push(sort);
-    push_list(&mut *rows);
+    for _ in MEMBERS..FIELDS + 2 {
+        rows.push(NONE);
+    }
     append(&mut *rows, SYMBOLS, row);
     return row;
 }
@@ -171,6 +240,7 @@ expose rite add_variant(rows: &mut Vec[int], symbol: int, start: int, end: int, 
     rows.push(name);
     rows.push(ordinal);
     rows.push(symbol);
+    rows.push(NONE);
     append(&mut *rows, symbol + MEMBERS, row);
     return row;
 }
@@ -194,6 +264,7 @@ expose rite add_reference(rows: &mut Vec[int], list: int, tome: int, start: int,
     vessel row = add_placed(&mut *rows, REFERENCE, tome, start, end);
     rows.push(words);
     rows.push(target);
+    rows.push(NONE);
     append(&mut *rows, list, row);
 }
 

@@ -1,79 +1,19 @@
-//! Resolved names of whole projects, which a manifest lists.
-//!
-//! Each line of a manifest starts a project or adds a tome to it:
-//!
-//! ```text
-//! project NAME
-//! tome MODULE PATH
-//! package MODULE PATH
-//! std NAME PATH
-//! ```
-//!
-//! A `package` tome belongs to a dependency, and a `std` tome comes with the
-//! compiler. Tomes are numbered from 0 in each project.
+//! Resolved names of whole projects.
 
-use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use necrosis_diags::{FileId, Span};
-use necrosis_resolve::{query::Database, Module, Reference, Resolved, SymbolId, Target};
+use necrosis_resolve::{Module, Reference, Resolved, SymbolId, Target};
 
-use crate::cmd::{at_path, check::read_source};
-
-struct Project {
-    name: String,
-    tomes: Vec<(Module, PathBuf)>,
-}
+use super::{placed_lesion, position, projects};
 
 pub(super) fn write(out: &mut impl Write, manifest: &Path) -> io::Result<()> {
-    let text = fs::read_to_string(manifest).map_err(|error| at_path(manifest, &error))?;
-    for project in projects(manifest, &text)? {
+    for project in projects::read(manifest)? {
         writeln!(out, "project {}", project.name)?;
-        let mut database = Database::default();
-        let mut modules = Vec::with_capacity(project.tomes.len());
-        for (module, path) in project.tomes {
-            database.set_source(module.file, &read_source(&path)?);
-            modules.push(module);
-        }
-        write_resolved(out, &modules, &database.resolve(&modules))?;
+        let (modules, resolved) = project.resolve()?;
+        write_resolved(out, &modules, &resolved)?;
     }
     Ok(())
-}
-
-fn projects(manifest: &Path, text: &str) -> io::Result<Vec<Project>> {
-    let mut projects: Vec<Project> = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let malformed = || {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "{}:{}: malformed manifest entry",
-                    manifest.display(),
-                    index + 1
-                ),
-            )
-        };
-        let (kind, rest) = line.split_once(' ').ok_or_else(malformed)?;
-        if kind == "project" {
-            projects.push(Project {
-                name: rest.into(),
-                tomes: Vec::new(),
-            });
-            continue;
-        }
-        let project = projects.last_mut().ok_or_else(malformed)?;
-        let (name, path) = rest.split_once(' ').ok_or_else(malformed)?;
-        let file = FileId(u32::try_from(project.tomes.len()).map_err(|_| malformed())?);
-        let module = match kind {
-            "tome" => Module::new(file, name.split("::")),
-            "package" => Module::new(file, name.split("::")).in_package(),
-            "std" => Module::bundled_std(file, name),
-            _ => return Err(malformed()),
-        };
-        project.tomes.push((module, path.into()));
-    }
-    Ok(projects)
 }
 
 fn write_resolved(out: &mut impl Write, modules: &[Module], resolved: &Resolved) -> io::Result<()> {
@@ -104,20 +44,10 @@ fn write_resolved(out: &mut impl Write, modules: &[Module], resolved: &Resolved)
         }
     }
     references(out, "use", &resolved.references)?;
-    for lesion in &resolved.lesions {
-        writeln!(
-            out,
-            "{} {} {}",
-            lesion.code,
-            position(lesion.span),
-            lesion.message
-        )?;
-        super::advice(out, lesion)?;
-        for &span in &lesion.reckoning {
-            writeln!(out, "  reckoning {}", position(span))?;
-        }
-    }
-    Ok(())
+    resolved
+        .lesions
+        .iter()
+        .try_for_each(|lesion| placed_lesion(out, lesion))
 }
 
 fn references(out: &mut impl Write, label: &str, found: &[Reference]) -> io::Result<()> {
@@ -130,10 +60,6 @@ fn references(out: &mut impl Write, label: &str, found: &[Reference]) -> io::Res
             show(reference.target)
         )
     })
-}
-
-fn position(span: Span) -> String {
-    format!("{} {} {}", span.file.0, span.start, span.end)
 }
 
 fn show(target: Target) -> String {

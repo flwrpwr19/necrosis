@@ -6,7 +6,7 @@ graft std::io;
 graft kind;
 graft lesion;
 graft lexer;
-graft literal;
+graft outline;
 graft parser;
 graft tree;
 
@@ -26,83 +26,31 @@ rite print_tokens(text: &str, kinds: &Vec[int], starts: &Vec[int], ends: &Vec[in
     }
 }
 
-rite print_token(text: &str, tokens: &Vec[int], token_index: int) {
-    io::print(lexer::piece(text, tokens[token_index * 3 + 1], tokens[token_index * 3 + 2]));
+// The start and end of each token.
+rite places(tokens: &Vec[int]) -> Vec[int] {
+    vessel mut found = Vec::new();
+    for i in 0..tokens.len() / 3 {
+        found.push(tokens[i * 3 + 1]);
+        found.push(tokens[i * 3 + 2]);
+    }
+    return found;
 }
 
-rite print_path(text: &str, tokens: &Vec[int], node_kind: int, first: int) {
-    vessel mut separator = kind::PATH_SEP;
-    if node_kind == tree::TOKEN || node_kind == tree::PROPERTY || node_kind == tree::STYLE {
-        separator = kind::DOT;
-    }
-    vessel mut at = first;
-    print_token(text, tokens, at);
-    while tokens[at * 3 + 3] == separator {
-        print_token(text, tokens, at + 1);
-        print_token(text, tokens, at + 2);
-        at = at + 2;
-    }
-}
-
-rite print_literal(text: &str, node_kind: int, start: int, end: int) {
-    if node_kind == tree::INT {
-        vessel value = literal::integer(text, start, end);
-        if value == literal::MIN_MAGNITUDE {
-            io::print("-9223372036854775808");
-        } else {
-            io::print(value);
-        }
-    } else if node_kind == tree::FLOAT {
-        literal::print_decimal(text, start, end);
-    } else if node_kind == tree::LENGTH {
-        literal::print_decimal(text, start, end - 2);
-        io::print("px");
-    } else if node_kind == tree::DURATION {
-        literal::print_decimal(text, start, end - 2);
-        io::print("ms");
-    } else if node_kind == tree::COLOR {
-        io::print(literal::color(text, start, end));
-    } else {
-        literal::print_quoted(text, start, end);
-    }
-}
-
-rite print_node(text: &str, tokens: &Vec[int], nodes: &Vec[int], node: int, depth: int) {
-    for _ in 0..depth {
-        io::print("  ");
-    }
-    vessel node_kind = nodes[node];
-    if node == tree::NONE {
-        io::println("None");
-        return;
-    }
-    io::print(tree::name(node_kind));
-    if node_kind <= tree::PROPERTY {
-        vessel start = tokens[nodes[node + tree::FIRST] * 3 + 1];
-        vessel end = tokens[nodes[node + tree::LAST] * 3 + 2];
-        io::print(fmt::format(" {} {}", start, end));
-    }
-    if node_kind >= tree::RITE && node_kind <= tree::CHAR {
-        vessel detail = nodes[node + tree::DETAIL];
-        io::print(" ");
-        if node_kind >= tree::INT {
-            print_literal(text, node_kind, tokens[detail * 3 + 1], tokens[detail * 3 + 2]);
-        } else if node_kind >= tree::IMPORT && node_kind <= tree::NAMED {
-            print_path(text, tokens, node_kind, detail);
-        } else {
-            print_token(text, tokens, detail);
-        }
-    }
+rite print_node(text: &str, places: &Vec[int], nodes: &Vec[int], node: int, depth: int) {
+    outline::print_label(text, places, nodes, node, depth);
     io::println("");
-    for i in 0..nodes[node + tree::COUNT] {
-        print_node(text, tokens, nodes, nodes[node + tree::CHILDREN + i], depth + 1);
+    if node != tree::NONE {
+        for i in 0..nodes[node + tree::COUNT] {
+            print_node(text, places, nodes, nodes[node + tree::CHILDREN + i], depth + 1);
+        }
     }
 }
 
 rite print_tree(text: &str, tokens: &Vec[int], nodes: &Vec[int]) {
     vessel root = nodes[tree::ROOT];
+    vessel starts = places(tokens);
     for i in 0..nodes[root + tree::COUNT] {
-        print_node(text, tokens, nodes, nodes[root + tree::CHILDREN + i], 0);
+        print_node(text, &starts, nodes, nodes[root + tree::CHILDREN + i], 0);
     }
 }
 

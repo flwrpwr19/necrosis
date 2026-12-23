@@ -34,12 +34,14 @@ expose rite integer(text: &str, start: int, end: int) -> int {
     return value;
 }
 
-rite print_digits(text: &str, start: int, end: int) {
+rite digits(text: &str, start: int, end: int) -> str {
+    vessel mut found = "";
     for at in start..end {
         if lexer::is_digit(lexer::byte(text, at)) {
-            io::print(lexer::piece(text, at, at + 1));
+            found = found ++ lexer::piece(text, at, at + 1);
         }
     }
+    return found;
 }
 
 // The offset of the first byte from `start` that is not a zero or an underscore.
@@ -51,27 +53,25 @@ rite skip_zeros(text: &str, start: int, end: int) -> int {
     return at;
 }
 
-/// Print a decimal without its redundant zeros and underscores. A float token has
-/// this one form until something needs its binary value.
-expose rite print_decimal(text: &str, start: int, end: int) {
+/// A decimal without its redundant zeros and underscores. A float token has this
+/// one form until something needs its binary value.
+expose rite decimal(text: &str, start: int, end: int) -> str {
     vessel mut dot = start;
     while dot < end && lexer::byte(text, dot) != 46 {
         dot = dot + 1;
     }
-    vessel whole = skip_zeros(text, start, dot);
-    if whole == dot {
-        io::print("0");
+    vessel mut found = digits(text, skip_zeros(text, start, dot), dot);
+    if found.len() == 0 {
+        found = "0";
     }
-    print_digits(text, whole, dot);
-
     vessel mut last = end;
     while last > dot + 1 && (lexer::byte(text, last - 1) == 48 || lexer::byte(text, last - 1) == 95) {
         last = last - 1;
     }
     if last > dot + 1 {
-        io::print(".");
-        print_digits(text, dot + 1, last);
+        found = fmt::format("{}.{}", found, digits(text, dot + 1, last));
     }
+    return found;
 }
 
 /// `#abc` or `#aabbcc` as one integer.
@@ -148,4 +148,49 @@ expose rite print_quoted(text: &str, start: int, end: int) {
         }
     }
     io::print(lexer::piece(text, from, end - 1));
+}
+
+/// The number of a character inside of quotes, and where the next one starts.
+expose rite character(text: &str, at: int) -> (int, int) {
+    if lexer::byte(text, at) != 92 {
+        return (lexer::scalar(text, at), lexer::after_scalar(text, at));
+    }
+    vessel escape = lexer::byte(text, at + 1);
+    vessel code = match escape {
+        110 => 10,
+        114 => 13,
+        116 => 9,
+        48 => 0,
+        _ => escape,
+    };
+    return (code, at + 2);
+}
+
+expose fossil BAD_OPENING: int = -1;
+expose fossil BAD_CLOSING: int = -2;
+
+/// The number of placeholders in a template, or what is wrong with its braces.
+expose rite placeholders(text: &str, start: int, end: int) -> int {
+    vessel mut count = 0;
+    vessel mut at = start + 1;
+    while at < end - 1 {
+        vessel (code, next) = character(text, at);
+        at = next;
+        if code == 123 || code == 125 {
+            vessel mut second = -1;
+            if next < end - 1 {
+                vessel (following, after) = character(text, next);
+                second = following;
+                at = after;
+            }
+            if code == 123 && second == 125 {
+                count = count + 1;
+            } else if code == 123 && second != 123 {
+                return BAD_OPENING;
+            } else if code == 125 && second != 125 {
+                return BAD_CLOSING;
+            }
+        }
+    }
+    return count;
 }

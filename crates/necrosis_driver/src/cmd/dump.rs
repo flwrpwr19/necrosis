@@ -1,13 +1,15 @@
 //! Writes one compiler stage as text, for comparison with `compiler/`.
 
+mod projects;
 mod symbols;
 mod tree;
+mod types;
 
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use necrosis_diags::{FileId, Lesion};
+use necrosis_diags::{FileId, Lesion, Span};
 use necrosis_syntax::{lex, parse_tome};
 
 use crate::cli::Stage;
@@ -26,6 +28,7 @@ pub(crate) fn write(stage: Stage, paths: &[PathBuf]) -> io::Result<()> {
                 lesions(&mut out, &parsed.lesions)?;
             }
             Stage::Symbols => symbols::write(&mut out, path)?,
+            Stage::Types => types::write(&mut out, path)?,
         }
     }
     out.flush()
@@ -68,6 +71,21 @@ fn lesion(out: &mut impl Write, lesion: &Lesion) -> io::Result<()> {
     } = lesion;
     writeln!(out, "{code} {} {} {message}", span.start, span.end)?;
     advice(out, lesion)
+}
+
+fn position(span: Span) -> String {
+    format!("{} {} {}", span.file.0, span.start, span.end)
+}
+
+/// A lesion of a project, where each place names its tome.
+fn placed_lesion(out: &mut impl Write, lesion: &Lesion) -> io::Result<()> {
+    let place = position(lesion.span);
+    writeln!(out, "{} {place} {}", lesion.code, lesion.message)?;
+    advice(out, lesion)?;
+    lesion
+        .reckoning
+        .iter()
+        .try_for_each(|&span| writeln!(out, "  reckoning {}", position(span)))
 }
 
 fn advice(out: &mut impl Write, lesion: &Lesion) -> io::Result<()> {
