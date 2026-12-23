@@ -89,7 +89,7 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<Option<Value>, LowerError> {
         if items.is_empty() {
-            return Ok(Some(Value::Int(0)));
+            return Ok(None);
         }
         let mut values = Vec::with_capacity(items.len());
         for item in items {
@@ -113,6 +113,9 @@ impl Builder<'_> {
         otherwise: &mut Option<BlockId>,
         span: Span,
     ) -> Result<(), LowerError> {
+        if *ty == Ty::Void && patterns.is_empty() {
+            return Ok(());
+        }
         let Ty::Tuple(items) = ty else {
             return Err(unsupported(span, "tuple pattern requires a tuple"));
         };
@@ -295,9 +298,6 @@ fn tuple_element_tissue(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
 }
 
 pub(super) fn tuple_tissue(items: &[Ty], span: Span) -> Result<Scalar, LowerError> {
-    if items.is_empty() {
-        return Ok(Scalar::Int);
-    }
     for item in items {
         tuple_element_tissue(item, span)?;
     }

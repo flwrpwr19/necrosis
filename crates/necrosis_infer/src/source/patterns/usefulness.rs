@@ -91,6 +91,7 @@ impl Checker<'_> {
                 (Tag::Literal("false".into()), Vec::new()),
                 (Tag::Literal("true".into()), Vec::new()),
             ]),
+            Ty::Void => Some(vec![(Tag::Tuple, Vec::new())]),
             Ty::Tuple(fields) => Some(vec![(Tag::Tuple, fields)]),
             Ty::Option(inner) => Some(vec![variant("Some", vec![*inner]), variant("None", vec![])]),
             Ty::Result(ok, error) => {

@@ -386,6 +386,7 @@ pub(crate) fn references(intrinsic: Intrinsic) -> References {
         | Intrinsic::TypedVecIndex => References::Lends,
         Intrinsic::Println
         | Intrinsic::Eprintln
+        | Intrinsic::Print
         | Intrinsic::StrConcat
         | Intrinsic::StrUppercase
         | Intrinsic::StrLen

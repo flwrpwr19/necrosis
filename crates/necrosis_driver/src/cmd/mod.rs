@@ -7,6 +7,7 @@ pub(crate) mod build;
 pub(crate) mod check;
 pub(crate) mod culture;
 mod doc;
+pub(crate) mod dump;
 pub(crate) mod lsp;
 mod manifest;
 pub(crate) mod native_preview;

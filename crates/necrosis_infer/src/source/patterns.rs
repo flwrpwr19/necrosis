@@ -93,7 +93,7 @@ impl Checker<'_> {
             }
             Pattern::Tuple(items) => {
                 let members: Vec<_> = items.iter().map(|_| self.solver.fresh()).collect();
-                let shape = Ty::Tuple(members.clone());
+                let shape = Ty::tuple(members.clone());
                 let matches = self.check_pair(expected, Some(&shape), span, None);
                 let mut valid = matches;
                 for (child, ty) in items.iter().zip(&members) {

@@ -25,6 +25,7 @@ impl Builder<'_> {
             | Ty::Option(_)
             | Ty::Result(..)
             | Ty::Tuple(_)
+            | Ty::Void
             | Ty::Float
             | Ty::Char
             | Ty::Str => {}

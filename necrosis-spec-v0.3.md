@@ -79,7 +79,7 @@ Necrosis is a programming language for native desktop applications and websites.
 | `bool` | Boolean | `true`, `false` |
 | `char` | Single Unicode scalar | `'a'`, `'🔥'` |
 | `str` | UTF-8 string (immutable) | `"hello"` |
-| `void` | Absence of value | — |
+| `void` | Absence of value | `()` |
 | `never` | Computation that never returns | — |
 
 ### 3.2 Compound Tissues
@@ -125,6 +125,10 @@ io::println(*borrowed);                // last use of the immutable borrow
 vessel mutable: &mut str = &mut owned; // mutable borrow
 *mutable = "updated";
 ```
+
+The result of a call or an operator can be borrowed in place, as in
+`total(&numbers(4))`. The value lives until the end of the enclosing block, so
+returning a borrow of it is an error. `&mut` still needs a named `vessel`.
 
 A rite can take `&mut Vec[T]`, `&mut Map[K, V]`, `&mut Set[T]`, or
 `&mut Queue[T]` to change the caller's collection. The borrow ends when

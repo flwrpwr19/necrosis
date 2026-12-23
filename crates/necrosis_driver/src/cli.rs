@@ -56,6 +56,15 @@ pub(crate) enum Command {
         bin: Option<String>,
     },
 
+    /// Write one compiler stage as text, to compare with the compiler in Necrosis.
+    #[command(hide = true)]
+    Dump {
+        #[arg(value_enum)]
+        stage: Stage,
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+
     /// Compile a native executable, a WebAssembly module, or a web document.
     Build {
         #[arg(default_value = ".")]
@@ -161,6 +170,11 @@ pub(crate) enum Command {
 
     /// Remove the current project's target directory.
     Clean,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum Stage {
+    Tokens,
 }
 
 // Each boolean represents an independent command-line switch.

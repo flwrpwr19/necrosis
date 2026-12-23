@@ -25,6 +25,7 @@ const UNARY: &[(&str, Unary)] = &[("neg", Unary::Neg), ("not", Unary::Not)];
 const INTRINSICS: &[(&str, Intrinsic)] = &[
     ("println", Intrinsic::Println),
     ("eprintln", Intrinsic::Eprintln),
+    ("print", Intrinsic::Print),
     ("str_concat", Intrinsic::StrConcat),
     ("str_uppercase", Intrinsic::StrUppercase),
     ("str_len", Intrinsic::StrLen),

@@ -229,7 +229,7 @@ on demand. Each call to the exported `main` reuses the scratch space.
 Wasm keeps the pages allocated during earlier calls, and a failed
 memory allocation traps.
 
-Programs that call `io::println` or `io::eprintln` require the corresponding
+Programs that call `io::print`, `io::println` or `io::eprintln` require the corresponding
 functions in the host's `necrosis` import namespace:
 
 | Import | Arguments | Output |
@@ -237,9 +237,10 @@ functions in the host's `necrosis` import namespace:
 | `print_int` | An `i64` integer | One line on standard output |
 | `print_bool` | An `i64` boolean | One line on standard output |
 | `write_line` | Three `i32` values: stream, offset, and length | One UTF-8 line on stream 1 (stdout) or 2 (stderr) |
+| `write` | Three `i32` values: stream, offset, and length | UTF-8 text on stream 1, with no line ending |
 
-For `write_line`, read the given byte range from the module's exported
-`memory` and append the line ending in the host. Treat that range as read-only.
+For `write_line` and `write`, read the given byte range from the module's
+exported `memory`. For `write_line`, append the line ending in the host. Treat that range as read-only.
 Read the current `memory.buffer` on each callback because growth can
 replace the buffer. Copy any bytes you need to keep after the callback.
 Callbacks must return before invoking `main` again on the same instance

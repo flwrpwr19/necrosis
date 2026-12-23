@@ -93,6 +93,36 @@ programs! {
             io::println(items[2]);
             io::println(items.len());
         }"#) => "item 50\nitem 0\nitem 1!\nitem 2\n51\n";
+    a_borrowed_call_result_is_released(r#"
+        rite texts(count: int) -> Vec[str] {
+            vessel mut items = Vec::new();
+            for n in 0..count { items.push(fmt::format("item {}", n)); }
+            return items;
+        }
+        rite size(text: &str) -> int { return text.len(); }
+        rite longest(items: &Vec[str]) -> int {
+            vessel mut best = 0;
+            for n in 0..items.len() {
+                if size(&items[n]) > best { best = size(&items[n]); }
+            }
+            return best;
+        }
+        rite early(n: int) -> int {
+            vessel items = &texts(n);
+            if n == 3 { return longest(items); }
+            return longest(items) + size(&fmt::format("{}", n));
+        }
+        rite main() {
+            vessel mut sum = 0;
+            for n in 0..6 {
+                sum = sum + early(n);
+                if n == 4 { continue; }
+                sum = sum + longest(&texts(n));
+            }
+            vessel mut left = 3;
+            while size(&fmt::format("{}", left)) == 1 && left > 0 { left = left - 1; }
+            io::println(sum);
+        }"#) => "59\n";
     a_value_read_through_a_borrow_outlives_its_slot(r#"
         rite first(items: &mut Vec[str]) -> str {
             vessel kept = items[0];

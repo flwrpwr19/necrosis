@@ -422,10 +422,15 @@ fn report_escape(
     lesions: &mut Vec<Lesion>,
 ) {
     let name = &graph.bindings[lender].name;
+    let lender = if name.is_empty() {
+        "a temporary value".into()
+    } else {
+        format!("`{name}`")
+    };
     lesions.push(lesion(
         "E306",
         event.span,
-        format!("borrow of `{name}` outlives its lender"),
+        format!("borrow of {lender} outlives its lender"),
         origin,
     ));
 }

@@ -670,6 +670,7 @@ pub(crate) trait Machine {
             Intrinsic::Len | Intrinsic::StrVecLen | Intrinsic::TypedVecLen => "necrosis_rt_vec_len",
             Intrinsic::Index => "necrosis_rt_vec_index",
             Intrinsic::Eprintln => "necrosis_rt_eprint_str",
+            Intrinsic::Print => "necrosis_rt_print",
             Intrinsic::StrConcat => "necrosis_rt_str_concat",
             Intrinsic::StrUppercase => "necrosis_rt_str_uppercase",
             Intrinsic::StrLen => "necrosis_rt_str_len",

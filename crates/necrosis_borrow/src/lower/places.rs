@@ -2,7 +2,7 @@
 
 use necrosis_diags::Span;
 use necrosis_infer::{MethodReceiver, Ty};
-use necrosis_syntax::{Expr, UnaryOp};
+use necrosis_syntax::{BinOp, Expr, UnaryOp};
 
 use super::{Alias, BindingId, EventKind, Loan, Lower};
 
@@ -225,10 +225,21 @@ impl Lower<'_> {
             self.place_event(place.binding, place.fields, span, kind);
         } else if matches!(expr, Expr::Path(_)) {
             return Ok(());
-        } else {
+        } else if mutable || !produces_value(expr) || self.carries_reference(expr, span) {
             return Err(span);
+        } else {
+            self.expr(expr, span, true)?;
         }
         Ok(())
+    }
+
+    /// Give a borrowed intermediate value an unnamed lender. Like a vessel,
+    /// it lives until the end of the enclosing block.
+    fn temporary(&mut self, span: Span) -> BindingId {
+        let id = self.hold_reference(EventKind::Write, span);
+        let scope = self.scopes.last_mut().expect("lexical scope");
+        scope.declared.push(id);
+        id
     }
 
     pub(super) fn loan_source(
@@ -239,6 +250,20 @@ impl Lower<'_> {
     ) -> Result<Option<EventKind>, Span> {
         if matches!(expr, Expr::Ident(_) | Expr::Path(_)) && self.projected_root(expr).is_none() {
             return Ok(None);
+        }
+        if constant(expr) {
+            return Ok(None);
+        }
+        if produces_value(expr) {
+            let place = Place {
+                binding: self.temporary(span),
+                fields: Vec::new(),
+                ty: Ty::Void,
+                indirect: false,
+                indexed: false,
+            };
+            let loan = self.new_loan(&place, span, mutable);
+            return Ok(Some(EventKind::StoreBorrow(loan)));
         }
         let place = self.projected(expr, span)?;
         let loan = self.new_loan(&place, span, mutable);
@@ -264,6 +289,9 @@ impl Lower<'_> {
                 indirect: place.indirect,
             };
             self.place_event(place.binding, place.fields, span, kind);
+        } else if produces_value(expr) && !constant(expr) {
+            let lender = self.temporary(span);
+            self.event(lender, span, EventKind::EscapeBorrow { indirect: false });
         }
         Ok(())
     }
@@ -374,6 +402,38 @@ impl Lower<'_> {
             self.new_loan(&place, span, mutable),
         )))
     }
+}
+
+/// Literals live as long as the program, so a borrow of one needs no lender.
+fn constant(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Bool(_)
+            | Expr::Char(_)
+            | Expr::Str(_)
+            | Expr::Color(_)
+            | Expr::Length(..)
+            | Expr::Duration(..)
+    )
+}
+
+/// Whether evaluating this expression makes a new value instead of naming
+/// a place. Borrowing through control flow is not checked yet.
+fn produces_value(expr: &Expr) -> bool {
+    constant(expr)
+        || matches!(
+            expr,
+            Expr::Call(..)
+                | Expr::Method(..)
+                | Expr::Unary(UnaryOp::Neg | UnaryOp::Not, _)
+                | Expr::Tuple(_)
+                | Expr::Array(_)
+                | Expr::Struct(..)
+                | Expr::Record(_)
+        )
+        || matches!(expr, Expr::Binary(op, ..) if *op != BinOp::Assign)
 }
 
 fn stores_collection_items(ty: Option<&Ty>, name: &str) -> bool {

@@ -1002,7 +1002,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
         Intrinsic::OptionInt => (&[Scalar::Option], Some(Scalar::Int)),
         Intrinsic::Len => (&[Scalar::Handle], Some(Scalar::Int)),
         Intrinsic::Index => (&[Scalar::Handle, Scalar::Int], Some(Scalar::Int)),
-        Intrinsic::Eprintln => (&[Scalar::Str], None),
+        Intrinsic::Eprintln | Intrinsic::Print => (&[Scalar::Str], None),
         Intrinsic::StrConcat => (&[Scalar::Str, Scalar::Str], Some(Scalar::Str)),
         Intrinsic::StrUppercase | Intrinsic::StrTrim => (&[Scalar::Str], Some(Scalar::Str)),
         Intrinsic::StrSlice => (

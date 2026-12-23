@@ -39,6 +39,7 @@ fn main() -> ExitCode {
             check(&path, color, Mode::Autopsy { strict }).map(|checked| checked.success)
         }
         Command::Mir { path, verify, bin } => cmd::build::mir(&path, verify, bin.as_deref(), color),
+        Command::Dump { stage, paths } => cmd::dump::write(stage, &paths).map(|()| true),
         Command::Build {
             path,
             web: true,

@@ -6,9 +6,18 @@
 mod emitted_c;
 
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 fn golden(source: &str, expected: &str, release: bool) {
+    // scripts/compiler-parity.py collects these programs without running them.
+    if let Some(corpus) = std::env::var_os("NECROSIS_CORPUS_DIR") {
+        if !release {
+            let test = std::thread::current().name().unwrap().to_owned();
+            fs::write(Path::new(&corpus).join(test + ".nc"), source).unwrap();
+        }
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("main.nc"), source).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
@@ -459,4 +468,97 @@ programs! {
             }
         }
     "#) => "matched float\nmatched string\n";
+}
+
+programs! {
+    print_leaves_the_line_open(r#"
+        graft std::fmt;
+        rite main() {
+            io::print("a");
+            io::print(1);
+            io::print(true);
+            io::print('c');
+            io::print(1.5);
+            io::print(fmt::format("{}!", 2));
+            io::print("");
+            io::println("");
+        }"#) => "a1truec1.52!\n";
+    void_is_a_value_that_carries_nothing(r#"
+        graft std::fmt;
+        rite check(n: int) -> Result[void, str] {
+            if n > 1 { return Err(fmt::format("{} is too many", n)); }
+            return Ok(());
+        }
+        rite both(n: int) -> Result[void, str] {
+            check(n)?;
+            return check(n + 1);
+        }
+        rite same[T](item: T) -> T { return item; }
+        rite nothing() -> void { return; }
+        rite main() {
+            for n in 0..3 {
+                match both(n) {
+                    Ok(_) => io::println("fine"),
+                    Err(problem) => io::println(problem),
+                }
+            }
+            vessel mut held = nothing();
+            held = ();
+            held = same(held);
+            match held { () => io::println("nothing"), }
+            vessel (left, right) = ((), 4);
+            match Some(left) {
+                Some(_) => io::println(right),
+                None => io::println("none"),
+            }
+        }"#) => "fine\n2 is too many\n2 is too many\nnothing\n4\n";
+    calls_and_literals_can_be_borrowed_in_place(r#"
+        graft std::collections::Vec;
+        graft std::fmt;
+        rite numbers(count: int) -> Vec[int] {
+            vessel mut items = Vec::new();
+            for n in 0..count { items.push(n); }
+            return items;
+        }
+        rite total(items: &Vec[int]) -> int {
+            vessel mut sum = 0;
+            for n in 0..items.len() { sum = sum + items[n]; }
+            return sum;
+        }
+        rite size(text: &str) -> int { return text.len(); }
+        rite twice(n: &int) -> int { return *n * 2; }
+        rite main() {
+            io::println(total(&numbers(4)));
+            io::println(size(&fmt::format("{}{}", 10, 20)));
+            io::println(size(&"abc"));
+            io::println(twice(&(3 + 4)));
+            vessel kept = &numbers(5);
+            io::println(total(kept) + total(&numbers(3)));
+        }"#) => "6\n4\n3\n14\n13\n";
+}
+
+#[test]
+fn void_cannot_be_printed() {
+    for call in [
+        "io::println(())",
+        "io::print(())",
+        "io::eprintln(())",
+        "io::println(io::println(1))",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.nc"),
+            format!("rite main() {{ {call}; }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(dir.path())
+            .args(["run", "main.nc", "--no-color"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{call}");
+        assert!(output.stdout.is_empty(), "{call}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("`void` has no text form"), "{stderr}");
+    }
 }

@@ -7,11 +7,20 @@ use super::{scalar, unsupported, Builder, LowerError};
 use crate::{Binary, Callee, InstructionKind, Intrinsic, Terminator, Unary, Value};
 
 impl Builder<'_> {
+    /// The value of an expression, or `None` if it is `void` or diverges.
     pub(super) fn expression(
         &mut self,
         expr: &Expr,
         span: Span,
     ) -> Result<Option<Value>, LowerError> {
+        let value = self.evaluate(expr, span)?;
+        if value.is_some() && matches!(self.native_ty(expr, span), Ok(Ty::Void)) {
+            return Ok(None);
+        }
+        Ok(value)
+    }
+
+    fn evaluate(&mut self, expr: &Expr, span: Span) -> Result<Option<Value>, LowerError> {
         let value = match expr {
             Expr::Int(value) => Value::Int(*value),
             Expr::Float(value) => Value::Float(value.to_bits()),
@@ -144,8 +153,21 @@ impl Builder<'_> {
     }
 
     pub(super) fn required(&mut self, expr: &Expr, span: Span) -> Result<Value, LowerError> {
-        self.expression(expr, span)?
+        self.operand(expr, span)?
             .ok_or_else(|| unsupported(span, "expression does not produce a scalar value"))
+    }
+
+    /// The value to store or pass for an expression, or `None` if it diverges.
+    pub(super) fn operand(&mut self, expr: &Expr, span: Span) -> Result<Option<Value>, LowerError> {
+        match self.expression(expr, span)? {
+            None if self.current.is_none() => Ok(None),
+            None if self.native_ty(expr, span)? == Ty::Void => Ok(Some(Value::Int(0))),
+            None => Err(unsupported(
+                span,
+                "expression does not produce a scalar value",
+            )),
+            value => Ok(value),
+        }
     }
 
     fn exposed_value(&mut self, path: &[String], span: Span) -> Result<Option<Value>, LowerError> {
@@ -221,6 +243,7 @@ impl Builder<'_> {
                     "panic" => return self.panic(args, span),
                     "format" => return self.format(args, span),
                     "eprintln" => Intrinsic::Eprintln,
+                    "print" => Intrinsic::Print,
                     "Err" => Intrinsic::ResultErr,
                     "Ok" => return self.wrap_variant(Intrinsic::ResultOk, args, span),
                     "read_to_string" => Intrinsic::ReadToString,
@@ -244,17 +267,36 @@ impl Builder<'_> {
         let args = args
             .into_iter()
             .map(|arg| {
-                if matches!(
-                    callee,
-                    Callee::Intrinsic(
-                        Intrinsic::Println | Intrinsic::Eprintln | Intrinsic::Display
-                    )
-                ) && scalar(&self.native_ty(arg, span)?, span)? == crate::Scalar::OwnedStr
-                {
-                    self.read_owned(arg, span)
-                } else {
-                    self.required(arg, span)
+                let Callee::Intrinsic(
+                    intrinsic @ (Intrinsic::Println
+                    | Intrinsic::Eprintln
+                    | Intrinsic::Print
+                    | Intrinsic::Display),
+                ) = callee
+                else {
+                    return self.required(arg, span);
+                };
+                let ty = self.native_ty(arg, span)?;
+                if ty == Ty::Void {
+                    return Err(unsupported(span, "`void` has no text form"));
                 }
+                let tissue = scalar(&ty, span)?;
+                if tissue == crate::Scalar::OwnedStr {
+                    return self.read_owned(arg, span);
+                }
+                let value = self.required(arg, span)?;
+                // Only `println` has a form for each displayable tissue.
+                if matches!(intrinsic, Intrinsic::Eprintln | Intrinsic::Print)
+                    && tissue != crate::Scalar::Str
+                {
+                    return Ok(self.result_intrinsic(
+                        Intrinsic::Display,
+                        vec![value],
+                        crate::Scalar::Str,
+                        span,
+                    ));
+                }
+                Ok(value)
             })
             .collect::<Result<_, _>>()?;
         let result = self

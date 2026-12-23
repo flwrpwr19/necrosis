@@ -65,17 +65,7 @@ impl Builder<'_> {
     ) -> Result<Option<Value>, LowerError> {
         let ty = self.native_ty(argument, span)?;
         payload_tissue(&ty, span)?;
-        let void = matches!(ty, Ty::Void);
-        let value = self.expression(argument, span)?;
-        if self.current.is_none() {
-            return Ok(None);
-        }
-        if void {
-            return Ok(Some(Value::Int(0)));
-        }
-        value
-            .map(Some)
-            .ok_or_else(|| unsupported(span, "variant payload has no native value"))
+        self.operand(argument, span)
     }
 
     pub(super) fn propagate_variant(

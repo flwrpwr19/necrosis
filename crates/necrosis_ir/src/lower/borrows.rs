@@ -52,11 +52,8 @@ impl Builder<'_> {
         right: &Expr,
         span: Span,
     ) -> Result<Option<Value>, LowerError> {
-        let Some(value) = self.expression(right, span)? else {
-            if self.current.is_none() {
-                return Ok(None);
-            }
-            return Err(unsupported(span, "assignment requires a value"));
+        let Some(value) = self.operand(right, span)? else {
+            return Ok(None);
         };
         self.assign_value(left, value, span)?;
         Ok(Some(value))

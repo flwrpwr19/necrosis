@@ -154,7 +154,15 @@ fn unsupported(span: Span, operation: &str) -> Error {
 enum Host {
     PrintInt,
     PrintBool,
+    Write,
     WriteLine,
+}
+
+impl Host {
+    /// Text callbacks take a stream and a byte range in linear memory.
+    fn takes_text(self) -> bool {
+        matches!(self, Self::Write | Self::WriteLine)
+    }
 }
 
 fn host_output(function: &Function, intrinsic: Intrinsic, value: Option<Value>) -> Option<Host> {
@@ -173,6 +181,7 @@ fn host_output(function: &Function, intrinsic: Intrinsic, value: Option<Value>) 
             },
         },
         Intrinsic::Eprintln => Some(Host::WriteLine),
+        Intrinsic::Print => Some(Host::Write),
         _ => None,
     }
 }
@@ -245,7 +254,7 @@ impl<'a> Resources<'a> {
         let input = self.features.contains(&Feature::Input);
         let allocates =
             self.features.contains(&Feature::Concat) || self.features.contains(&Feature::Vector);
-        let export_memory = input || self.imports.contains_key(&Host::WriteLine);
+        let export_memory = input || self.imports.keys().any(|host| host.takes_text());
         let grows = input || allocates;
         let has_memory = !self.features.is_empty() || export_memory;
         if has_memory {
@@ -322,9 +331,10 @@ impl<'a> Resources<'a> {
             let name: &[u8] = match host {
                 Host::PrintInt => b"print_int",
                 Host::PrintBool => b"print_bool",
+                Host::Write => b"write",
                 Host::WriteLine => b"write_line",
             };
-            if host == Host::WriteLine {
+            if host.takes_text() {
                 types.extend([0x60, 3, 0x7f, 0x7f, 0x7f, 0]);
             } else {
                 signature(types, 1, 0);
@@ -594,7 +604,7 @@ impl<'a> Body<'a> {
     }
 
     fn output(&mut self, host: Host, stream: u8, value: Value) {
-        if host == Host::WriteLine {
+        if host.takes_text() {
             self.bytes.extend([0x41, stream]); // i32.const
             self.value(value);
             self.bytes.push(0xa7); // i32.wrap_i64

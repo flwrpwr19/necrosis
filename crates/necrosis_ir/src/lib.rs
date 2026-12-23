@@ -458,6 +458,7 @@ pub enum Unary {
 pub enum Intrinsic {
     Println,
     Eprintln,
+    Print,
     StrConcat,
     StrUppercase,
     StrLen,

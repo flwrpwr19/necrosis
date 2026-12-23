@@ -877,6 +877,7 @@ impl<'a> Checker<'a> {
                 let found = ty.map(|ty| self.solver.normalize(ty));
                 let mismatch = match &found {
                     Some(Ty::Tuple(parts)) if parts.len() != items.len() => true,
+                    Some(Ty::Void) if items.is_empty() => false,
                     Some(Ty::Tuple(_) | Ty::Var(_)) | None => false,
                     Some(_) => true,
                 };
@@ -895,7 +896,7 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 let members: Vec<_> = items.iter().map(|_| self.solver.fresh()).collect();
-                let shape = Ty::Tuple(members.clone());
+                let shape = Ty::tuple(members.clone());
                 let matches = self.check_pair(ty, Some(&shape), decl.span, None);
                 for (item, member) in items.iter().zip(&members) {
                     self.unpack_parts(item, matches.then_some(member), decl);
@@ -977,13 +978,13 @@ impl<'a> Checker<'a> {
                 };
                 Some(Ty::Function(params, Box::new(ret)))
             }
-            Type::Tuple(items) => Some(Ty::Tuple(
+            Type::Tuple(items) => Some(Ty::tuple(
                 items
                     .iter()
                     .map(|ty| self.annotation(ty, span))
                     .collect::<Option<Vec<_>>>()?,
             )),
-            Type::Unit => Some(Ty::Tuple(Vec::new())),
+            Type::Unit => Some(Ty::Void),
         }
     }
 
@@ -1109,7 +1110,7 @@ impl<'a> Checker<'a> {
                 .value(std::slice::from_ref(name), span)
                 .map(|(ty, _)| ty),
             Expr::Path(path) => self.value(path, span).map(|(ty, _)| ty),
-            Expr::Tuple(items) => Some(Ty::Tuple(
+            Expr::Tuple(items) => Some(Ty::tuple(
                 items
                     .iter()
                     .map(|item| self.expr(item, span, ret))

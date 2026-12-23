@@ -489,6 +489,7 @@ int64_t bootstrap_check_intrinsic(int64_t form, int64_t field_index, int64_t res
 #define SIG(name, result, first, second, third) {name, CALL_ONLY, result, first, second, third}
         SIG("println", VOID, DISPLAYABLE, VOID, VOID),
         SIG("eprintln", VOID, STR, VOID, VOID),
+        SIG("print", VOID, STR, VOID, VOID),
         SIG("display", STR, DISPLAYABLE, VOID, VOID),
         SIG("assert_eq", VOID, DISPLAYABLE, SAME, VOID),
         SIG("str_concat", STR, STR, STR, VOID),
@@ -1384,6 +1385,7 @@ static const char *tissue_word(int64_t tag) {
 static const char *const runtime_calls[][2] = {
     {"println", "print_?(0)"},
     {"eprintln", "eprint_str(0)"},
+    {"print", "print(0)"},
     {"display", "display_?(0)"},
     {"assert_eq", "assert_eq%(0, 1)"},
     {"str_concat", "str_concat(0, 1)"},

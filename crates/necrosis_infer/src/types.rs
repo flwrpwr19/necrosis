@@ -53,6 +53,16 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// A tuple of these components. The empty tuple, `()`, is `void`.
+    #[must_use]
+    pub fn tuple(items: Vec<Self>) -> Self {
+        if items.is_empty() {
+            Self::Void
+        } else {
+            Self::Tuple(items)
+        }
+    }
+
     /// Immediate component types in declaration order.
     pub fn children(&self) -> impl Iterator<Item = &Self> {
         let first = if let Self::Result(ok, _)

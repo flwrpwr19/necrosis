@@ -88,6 +88,7 @@ fn standalone_wasm_handles_utf8_and_host_output() {
             vessel text = label(duplicate);
             if text == "雪é" {
                 io::println(text);
+                io::print("é");
                 io::println(true);
                 io::println(text.len());
                 io::eprintln("");
@@ -125,6 +126,10 @@ fn standalone_wasm_handles_utf8_and_host_output() {
                         const bytes = new Uint8Array(memory.buffer, offset >>> 0, length >>> 0);
                         lines.push([stream, decoder.decode(bytes)]);
                     },
+                    write: (stream, offset, length) => {
+                        const bytes = new Uint8Array(memory.buffer, offset >>> 0, length >>> 0);
+                        lines.push(['open', stream, decoder.decode(bytes)]);
+                    },
                     print_int: n => lines.push(n),
                     print_bool: b => lines.push(b === 1n),
                 },
@@ -133,7 +138,7 @@ fn standalone_wasm_handles_utf8_and_host_output() {
             assert.equal(instance.exports.main(0n), 0n);
             assert.deepEqual(lines, []);
             assert.equal(instance.exports.main(1n), 5n);
-            assert.deepEqual(lines, [[1, '雪é'], true, 5n, [2, '']]);
+            assert.deepEqual(lines, [[1, '雪é'], ['open', 1, 'é'], true, 5n, [2, '']]);
         ",
         ])
         .arg(dir.path().join("target/wasm/filter.wasm"))

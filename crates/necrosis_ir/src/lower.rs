@@ -367,7 +367,8 @@ impl<'a> Builder<'a> {
 
 fn scalar(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
     match ty {
-        Ty::Int | Ty::Parameter { .. } => Ok(Scalar::Int),
+        // `void` has one value. Where a value is needed, it is a zero.
+        Ty::Int | Ty::Void | Ty::Parameter { .. } => Ok(Scalar::Int),
         Ty::Float => Ok(Scalar::Float),
         Ty::Char => Ok(Scalar::Char),
         Ty::Bool => Ok(Scalar::Bool),
@@ -488,9 +489,6 @@ fn vector_tissue(ty: &Ty, item: &Ty, span: Span) -> Result<Scalar, LowerError> {
 }
 
 fn payload_tissue(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
-    if matches!(ty, Ty::Void) {
-        return Ok(Scalar::Int);
-    }
     let tissue = scalar(ty, span)?;
     if tissue.is_native_payload() {
         Ok(tissue)
