@@ -191,6 +191,19 @@ rite synchronize_statement(tokens: &Vec[int], p: &mut Vec[int]) {
 
 /* ------------------------------------------------------------------- items */
 
+/// The tokens to parse. Documentation is not syntax, so the parser never sees it.
+expose rite syntax_tokens(kinds: &Vec[int], starts: &Vec[int], ends: &Vec[int]) -> Vec[int] {
+    vessel mut tokens = Vec::new();
+    for i in 0..kinds.len() {
+        if kinds[i] != kind::DOC {
+            tokens.push(kinds[i]);
+            tokens.push(starts[i]);
+            tokens.push(ends[i]);
+        }
+    }
+    return tokens;
+}
+
 /// Parse one file. The root is a list of items, and the faults are in the header.
 expose rite parse(text: &str, tokens: &Vec[int], p: &mut Vec[int]) {
     vessel mut items = Vec::new();

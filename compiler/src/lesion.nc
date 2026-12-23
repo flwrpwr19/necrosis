@@ -4,9 +4,9 @@ graft std::fmt;
 graft kind;
 graft lexer;
 
-// An empty cause or prognosis is left out.
-rite message(code: str, start: int, end: int, title: str, cause: str, prognosis: str) -> str {
-    vessel mut lines = fmt::format("{} {} {} {}", code, start, end, title);
+// The place is a span, after its tome when there are several. An empty cause or prognosis is left out.
+rite message(code: str, place: str, title: str, cause: str, prognosis: str) -> str {
+    vessel mut lines = fmt::format("{} {} {}", code, place, title);
     if cause.len() != 0 {
         lines = fmt::format("{}\n  cause: {}", lines, cause);
     }
@@ -16,25 +16,25 @@ rite message(code: str, start: int, end: int, title: str, cause: str, prognosis:
     return lines;
 }
 
-rite unterminated(start: int, end: int, what: str, quote: str) -> str {
-    return message("E001", start, end, fmt::format("unterminated {} literal", what), fmt::format("the opening `{}` is never closed on this line", quote), fmt::format("add the closing `{}` before the end of the line", quote));
+rite unterminated(place: str, what: str, quote: str) -> str {
+    return message("E001", place, fmt::format("unterminated {} literal", what), fmt::format("the opening `{}` is never closed on this line", quote), fmt::format("add the closing `{}` before the end of the line", quote));
 }
 
-expose rite lexical(text: &str, fault: int, start: int, end: int) -> str {
+expose rite lexical(place: str, text: &str, fault: int, start: int, end: int) -> str {
     if fault == lexer::OPEN_COMMENT {
-        return message("E001", start, end, "unterminated block comment", "this `/*` has no matching `*/`", "add the matching `*/`");
+        return message("E001", place, "unterminated block comment", "this `/*` has no matching `*/`", "add the matching `*/`");
     }
     if fault == lexer::OPEN_STRING {
-        return unterminated(start, end, "string", "\"");
+        return unterminated(place, "string", "\"");
     }
     if fault == lexer::OPEN_CHARACTER {
-        return unterminated(start, end, "character", "'");
+        return unterminated(place, "character", "'");
     }
     if fault == lexer::MALFORMED_COLOR {
-        return message("E004", start, end, "malformed color literal", fmt::format("`#` must be followed by 3 or 6 hex digits, found {}", end - start - 1), "write `#fff` or `#ffffff`");
+        return message("E004", place, "malformed color literal", fmt::format("`#` must be followed by 3 or 6 hex digits, found {}", end - start - 1), "write `#fff` or `#ffffff`");
     }
     vessel found = lexer::piece(text, start, end);
-    return message("E002", start, end, fmt::format("unknown character `{}`", found), fmt::format("no token starts with `{}`", found), "remove the character");
+    return message("E002", place, fmt::format("unknown character `{}`", found), fmt::format("no token starts with `{}`", found), "remove the character");
 }
 
 expose fossil EXPECTED_TOKEN: int = 0;
@@ -101,9 +101,9 @@ rite prognosis(fault: int) -> str {
 }
 
 /// A fault of the parser, at the token with this kind and span.
-expose rite syntactic(text: &str, fault: int, expected: int, found: int, start: int, end: int) -> str {
+expose rite syntactic(place: str, text: &str, fault: int, expected: int, found: int, start: int, end: int) -> str {
     if fault != EXPECTED_TOKEN {
-        return message("E003", start, end, title(fault), cause(fault), prognosis(fault));
+        return message("E003", place, title(fault), cause(fault), prognosis(fault));
     }
     vessel mut seen = kind::spelling(found);
     if found == kind::EOF {
@@ -112,5 +112,19 @@ expose rite syntactic(text: &str, fault: int, expected: int, found: int, start: 
         seen = lexer::piece(text, start, end);
     }
     vessel wanted = kind::spelling(expected);
-    return message("E003", start, end, fmt::format("expected `{}`, found `{}`", wanted, seen), fmt::format("the parser was looking for `{}` here", wanted), fmt::format("write `{}`", wanted));
+    return message("E003", place, fmt::format("expected `{}`, found `{}`", wanted, seen), fmt::format("the parser was looking for `{}` here", wanted), fmt::format("write `{}`", wanted));
+}
+
+expose fossil DUPLICATE_DECLARATION: int = 0;
+expose fossil DUPLICATE_VARIANT: int = 1;
+expose fossil DUPLICATE_TOME: int = 2;
+
+/// A fault in the names of a project.
+expose rite naming(place: str, fault: int, name: str) -> str {
+    vessel what = match fault {
+        0 => "declaration of",
+        1 => "variant",
+        _ => "tome path",
+    };
+    return message("E105", place, fmt::format("duplicate {} `{}`", what, name), "", "");
 }

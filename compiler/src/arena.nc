@@ -1,0 +1,187 @@
+// What the compiler learns about a project: rows in one flat vector of integers.
+//
+// A row is its kind, the next row of its list, and the fields below. Rows refer
+// to each other by index. A list is two integers, its first and last row, in the
+// header or inside a row. `links` finds a row by its owner and its name.
+
+graft std::collections::Map;
+graft std::collections::Vec;
+
+expose fossil NONE: int = 0;
+
+// The header.
+expose fossil TOMES: int = 1;
+expose fossil SYMBOLS: int = 3;
+expose fossil LESIONS: int = 5;
+expose fossil SYMBOL_COUNT: int = 7;
+expose fossil MODULES: int = 8;
+fossil HEADER: int = 9;
+
+// Kinds of rows.
+expose fossil TOME: int = 1;
+expose fossil PATH: int = 2;
+expose fossil SYMBOL: int = 3;
+expose fossil VARIANT: int = 4;
+expose fossil BINDING: int = 5;
+expose fossil SPAN: int = 6;
+expose fossil LEXICAL: int = 7;
+expose fossil SYNTACTIC: int = 8;
+expose fossil NAMING: int = 9;
+
+expose fossil NEXT: int = 1;
+
+// A tome: its number, module path as a name, manifest entry, tree and bindings.
+expose fossil ID: int = 2;
+expose fossil MODULE: int = 3;
+expose fossil ORIGIN: int = 4;
+expose fossil ROOT: int = 5;
+expose fossil BINDINGS: int = 6;
+
+// The manifest entries a tome can come from.
+expose fossil PROJECT: int = 0;
+expose fossil PACKAGE: int = 1;
+expose fossil STD: int = 2;
+
+// One step of a module path, and the tome that the path up to here names.
+expose fossil PATH_TOME: int = 2;
+
+// Every other row has a place in the source.
+expose fossil PLACE: int = 2;
+expose fossil START: int = 3;
+expose fossil END: int = 4;
+
+// Symbols, variants and bindings have a name.
+expose fossil NAME: int = 5;
+
+// A symbol. Its sort is the tree node that declares it.
+expose fossil SYMBOL_ID: int = 6;
+expose fossil SORT: int = 7;
+expose fossil MEMBERS: int = 8;
+
+// A variant.
+expose fossil ORDINAL: int = 6;
+expose fossil ENUM: int = 7;
+
+// A name in the table of a tome.
+expose fossil TARGET: int = 6;
+expose fossil EXPOSED: int = 7;
+
+// A lesion. The detail is a name, or the token kind that was found.
+expose fossil FAULT: int = 5;
+expose fossil DETAIL: int = 6;
+expose fossil EXPECTED: int = 7;
+expose fossil RECKONING: int = 8;
+
+expose rite create() -> Vec[int] {
+    vessel mut rows = Vec::new();
+    for _ in 0..HEADER {
+        rows.push(NONE);
+    }
+    return rows;
+}
+
+/// A new row outside any list. The caller pushes its fields.
+expose rite add(rows: &mut Vec[int], kind: int) -> int {
+    vessel row = rows.len();
+    rows.push(kind);
+    rows.push(NONE);
+    return row;
+}
+
+rite add_placed(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int) -> int {
+    vessel row = add(&mut *rows, kind);
+    rows.push(tome);
+    rows.push(start);
+    rows.push(end);
+    return row;
+}
+
+/// The two integers of an empty list.
+expose rite push_list(rows: &mut Vec[int]) {
+    rows.push(NONE);
+    rows.push(NONE);
+}
+
+expose rite append(rows: &mut Vec[int], list: int, row: int) {
+    vessel last = rows[list + 1];
+    if last == NONE {
+        rows[list] = row;
+    } else {
+        rows[last + NEXT] = row;
+    }
+    rows[list + 1] = row;
+}
+
+expose rite add_tome(rows: &mut Vec[int], id: int, module: int, origin: int, root: int) -> int {
+    vessel row = add(&mut *rows, TOME);
+    rows.push(id);
+    rows.push(module);
+    rows.push(origin);
+    rows.push(root);
+    push_list(&mut *rows);
+    append(&mut *rows, TOMES, row);
+    return row;
+}
+
+expose rite add_symbol(rows: &mut Vec[int], tome: int, start: int, end: int, name: int, sort: int) -> int {
+    vessel id = rows[SYMBOL_COUNT];
+    rows[SYMBOL_COUNT] = id + 1;
+    vessel row = add_placed(&mut *rows, SYMBOL, tome, start, end);
+    rows.push(name);
+    rows.push(id);
+    rows.push(sort);
+    push_list(&mut *rows);
+    append(&mut *rows, SYMBOLS, row);
+    return row;
+}
+
+expose rite add_variant(rows: &mut Vec[int], symbol: int, start: int, end: int, name: int, ordinal: int) -> int {
+    vessel tome = rows[symbol + PLACE];
+    vessel row = add_placed(&mut *rows, VARIANT, tome, start, end);
+    rows.push(name);
+    rows.push(ordinal);
+    rows.push(symbol);
+    append(&mut *rows, symbol + MEMBERS, row);
+    return row;
+}
+
+expose rite add_binding(rows: &mut Vec[int], tome: int, start: int, end: int, name: int, target: int, exposed: int) -> int {
+    vessel row = add_placed(&mut *rows, BINDING, tome, start, end);
+    rows.push(name);
+    rows.push(target);
+    rows.push(exposed);
+    append(&mut *rows, tome + BINDINGS, row);
+    return row;
+}
+
+expose rite add_lesion(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int, fault: int, detail: int, expected: int) -> int {
+    vessel row = add_placed(&mut *rows, kind, tome, start, end);
+    rows.push(fault);
+    rows.push(detail);
+    rows.push(expected);
+    push_list(&mut *rows);
+    append(&mut *rows, LESIONS, row);
+    return row;
+}
+
+/// Add the place of another row to the reckoning of a lesion.
+expose rite reckon(rows: &mut Vec[int], lesion: int, tome: int, start: int, end: int) {
+    vessel span = add_placed(&mut *rows, SPAN, tome, start, end);
+    append(&mut *rows, lesion + RECKONING, span);
+}
+
+rite key(owner: int, name: int) -> int {
+    return owner * 4294967296 + name;
+}
+
+/// The row that a name leads to from its owner, or `NONE`.
+expose rite find(links: &Map[int, int], owner: int, name: int) -> int {
+    return match links.get(key(owner, name)) {
+        Some(row) => *row,
+        None => NONE,
+    };
+}
+
+expose rite link(links: &mut Map[int, int], owner: int, name: int, row: int) {
+    links.insert(key(owner, name), row);
+}

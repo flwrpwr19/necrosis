@@ -1,7 +1,7 @@
 # The compiler in Necrosis
 
-This project will replace the Rust front end. It holds the lexer and
-the parser today, and the Rust compiler builds it. [`bootstrap/`](../bootstrap/README.md) stays separate
+This project will replace the Rust front end. It holds the lexer,
+the parser and the start of name resolution today, and the Rust compiler builds it. [`bootstrap/`](../bootstrap/README.md) stays separate
 until this compiler can compile itself.
 
 ```sh
@@ -16,6 +16,11 @@ compiler/target/release/necrosis tree showcase/src/main.nc
 then each lesion. `None` marks an optional part that is absent. `necrosis dump`
 writes the same from the Rust compiler. It is hidden from the help because only
 this comparison uses it.
+
+`symbols` reads manifests instead, which list the tomes of whole projects.
+[`project.nc`](src/project.nc) describes them. It writes the declarations,
+variants and exports of each project so far. Imports and uses are still missing,
+so CI does not compare this stage yet. `scripts/compiler-parity.py --stage symbols` does.
 
 ## Comparing with Rust
 
@@ -35,12 +40,17 @@ through the bootstrap's C backend.
 
 | Tome | Contents |
 | --- | --- |
+| `arena.nc` | The layout of symbols, bindings and lesions, and how to find them |
 | `dump.nc` | Tokens, trees and lesions as text |
+| `imports.nc` | Declares the names of every tome |
 | `kind.nc` | Token kinds as integers, in the order of Rust's `TokenKind` |
 | `lexer.nc` | Source text to token and lesion tables |
 | `lesion.nc` | The wording of each lesion |
 | `literal.nc` | The values of literal tokens |
+| `names.nc` | Every name once, as an integer |
 | `parser.nc` | Tokens to a syntax tree |
+| `project.nc` | Manifests, and the tomes of a project in shared tables |
+| `symbols.nc` | The names and lesions of a project as text |
 | `tree.nc` | Node kinds and the layout of the tree |
 | `unicode.nc` | Generated identifier and whitespace ranges |
 
@@ -51,6 +61,10 @@ The tree is one integer vector. A node is its kind, first and last token, detail
 token, child count and children, and other nodes refer to it by its index. The
 parser's cursor and its lesions live in the same vector, so each rite passes one
 table.
+
+A project has one table of tokens, one tree and one arena of rows for what the
+compiler learns about it. Rows refer to each other by index, and one map leads
+from an owner and a name to a row.
 
 The tree keeps numbers as source text. The dump prints a float's digits without
 redundant zeros, which equals Rust's output up to 15 significant digits. Longer
