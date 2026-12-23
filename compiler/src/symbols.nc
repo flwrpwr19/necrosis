@@ -10,6 +10,7 @@ graft imports;
 graft kind;
 graft lesion;
 graft project;
+graft scope;
 graft tree;
 
 rite position(rows: &Vec[int], row: int) -> str {
@@ -17,8 +18,11 @@ rite position(rows: &Vec[int], row: int) -> str {
     return fmt::format("{} {} {}", rows[tome + arena::ID], rows[row + arena::START], rows[row + arena::END]);
 }
 
-// The path that starts at this token.
+// The path that starts at this token, or a negative name.
 rite words(names: &Vec[str], tokens: &Vec[int], first: int) -> str {
+    if first < 0 {
+        return names[0 - first];
+    }
     vessel mut path = names[tokens[first * project::TOKEN + 3]];
     vessel mut word = first;
     while tokens[(word + 1) * project::TOKEN] == kind::PATH_SEP {
@@ -41,10 +45,17 @@ rite show(names: &Vec[str], rows: &Vec[int], target: int) -> str {
     return fmt::format("symbol {}", rows[target + arena::SYMBOL_ID]);
 }
 
+rite sort_name(sort: int) -> str {
+    if sort == arena::LOCAL {
+        return "Local";
+    }
+    return tree::name(sort);
+}
+
 rite print_symbols(names: &Vec[str], rows: &Vec[int]) {
     vessel mut symbol = rows[arena::SYMBOLS];
     while symbol != arena::NONE {
-        io::println(fmt::format("symbol {} {} {} {}", rows[symbol + arena::SYMBOL_ID], tree::name(rows[symbol + arena::SORT]), names[rows[symbol + arena::NAME]], position(rows, symbol)));
+        io::println(fmt::format("symbol {} {} {} {}", rows[symbol + arena::SYMBOL_ID], sort_name(rows[symbol + arena::SORT]), names[rows[symbol + arena::NAME]], position(rows, symbol)));
         symbol = rows[symbol + arena::NEXT];
     }
     symbol = rows[arena::SYMBOLS];
@@ -178,6 +189,23 @@ rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: 
     }
 }
 
+// Resolve the bodies of every tome without a syntax error. A surface or a design
+// token stops the project: the result is its place, or an empty text.
+rite resolve_bodies(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> str {
+    vessel mut tome = rows[arena::TOMES];
+    while tome != arena::NONE {
+        if rows[tome + arena::BROKEN] == 0 {
+            vessel refused = scope::walk(tokens, nodes, &mut *rows, &mut *links, tome);
+            if refused != tree::NONE {
+                vessel (start, end) = project::place(tokens, nodes, refused);
+                return fmt::format("{} {} {}", rows[tome + arena::ID], start, end);
+            }
+        }
+        tome = rows[tome + arena::NEXT];
+    }
+    return "";
+}
+
 /// Write every project of the manifest at this path.
 expose rite write(path: str) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
@@ -198,11 +226,18 @@ expose rite write(path: str) -> Result[void, str] {
         imports::declare(&mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
         imports::bind(&tokens, &nodes, &mut rows, &mut links);
 
+        vessel refused = resolve_bodies(&tokens, &nodes, &mut rows, &mut links);
+
         io::println(lines[heading]);
+        if refused.len() != 0 {
+            io::println(fmt::format("refused {}", refused));
+            continue;
+        }
         print_symbols(&names, &rows);
         print_references(&names, &tokens, &rows, "import", arena::IMPORTS);
         print_bindings(&names, &rows);
         print_exports(&names, &rows);
+        print_references(&names, &tokens, &rows, "use", arena::USES);
         print_lesions(&texts, &names, &tokens, &rows);
     }
     return Ok(());

@@ -1,7 +1,7 @@
 # The compiler in Necrosis
 
 This project will replace the Rust front end. It holds the lexer, the parser and
-the start of name resolution today, and the Rust compiler builds it.
+name resolution without surfaces today, and the Rust compiler builds it.
 [`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
 compile itself.
 
@@ -20,9 +20,10 @@ this comparison uses it.
 
 `symbols` reads manifests instead, which list the tomes of whole projects.
 [`project.nc`](src/project.nc) describes them. It writes the declarations,
-variants, imports and exports of each project so far. Uses are still missing, so
-CI does not compare this stage yet. `scripts/compiler-parity.py --stage symbols`
-does.
+variants, imports, exports and uses of each project, then its lesions. Surfaces
+and design tokens are not supported yet. A project that has one gets a `refused`
+line with the place of the first, and nothing else. CI does not compare this
+stage yet. `scripts/compiler-parity.py --stage symbols` does.
 
 ## Comparing with Rust
 
@@ -52,6 +53,7 @@ through the bootstrap's C backend.
 | `names.nc` | Every name once, as an integer, and the builtins |
 | `parser.nc` | Tokens to a syntax tree |
 | `project.nc` | Manifests, and the tomes of a project in shared tables |
+| `scope.nc` | Resolves every name in a tome to a symbol |
 | `symbols.nc` | The names and lesions of a project as text |
 | `tree.nc` | Node kinds and the layout of the tree |
 | `unicode.nc` | Generated identifier and whitespace ranges |

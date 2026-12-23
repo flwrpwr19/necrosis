@@ -121,16 +121,20 @@ expose fossil DUPLICATE_TOME: int = 2;
 expose fossil UNRESOLVED: int = 3;
 expose fossil PRIVATE: int = 4;
 expose fossil CIRCULAR_IMPORT: int = 5;
+expose fossil EARLY: int = 6;
 
-/// A fault in the names of a project.
 /// Whether the detail of this naming lesion is a path instead of a name.
 expose rite has_path(fault: int) -> bool {
     return fault == UNRESOLVED || fault == PRIVATE;
 }
 
+/// A fault in the names of a project.
 expose rite naming(place: str, fault: int, name: str) -> str {
     if fault == UNRESOLVED {
         return message("E101", place, fmt::format("unresolved name `{}`", name), "", "");
+    }
+    if fault == EARLY {
+        return message("E103", place, fmt::format("name `{}` is used before its declaration", name), "", "");
     }
     if fault == PRIVATE {
         return message("E104", place, fmt::format("name `{}` is private", name), "", "");

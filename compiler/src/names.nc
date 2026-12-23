@@ -9,6 +9,10 @@ graft arena;
 expose fossil NO_NAME: int = 0;
 expose fossil STD: int = 1;
 expose fossil INTRINSIC: int = 2;
+expose fossil IO: int = 3;
+expose fossil SELF_TYPE: int = 4;
+/// The variant `None`.
+expose fossil NOTHING: int = 5;
 
 /// The id of a name, which is its place in `names`.
 expose rite intern(ids: &mut Map[str, int], names: &mut Vec[str], text: str) -> int {
@@ -46,6 +50,14 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     intern(&mut *ids, &mut *names, "");
     intern(&mut *ids, &mut *names, "std");
     intern(&mut *ids, &mut *names, "intrinsic");
+    intern(&mut *ids, &mut *names, "io");
+    intern(&mut *ids, &mut *names, "Self");
+    intern(&mut *ids, &mut *names, "None");
+    vessel prelude = "int float bool char str void never Self Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some None color length duration text_style std token".split(" ");
+    for i in 0..prelude.len() {
+        vessel name = intern(&mut *ids, &mut *names, prelude[i]);
+        arena::link(&mut *links, arena::PRELUDE, name, 0 - name);
+    }
     vessel tomes = "io env fmt collections ui math mem ops cmp text str option result iter";
     add_members(&mut *ids, &mut *names, &mut *links, "std", tomes);
     add_members(&mut *ids, &mut *names, &mut *links, "intrinsic", tomes);

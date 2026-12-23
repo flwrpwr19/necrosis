@@ -9,7 +9,7 @@
 //     std NAME PATH
 //
 // Tokens are rows of four integers here: kind, start, end, and the name of an
-// identifier. Tokens and nodes are numbered across the whole project.
+// identifier or of a keyword that can stand for one. Tokens and nodes are numbered across the whole project.
 
 graft std::collections::Map;
 graft std::collections::Vec;
@@ -27,6 +27,16 @@ graft parser;
 graft tree;
 
 expose fossil TOKEN: int = 4;
+
+/// Where a node starts and ends in its tome.
+expose rite place(tokens: &Vec[int], nodes: &Vec[int], node: int) -> (int, int) {
+    return (tokens[nodes[node + tree::FIRST] * TOKEN + 1], tokens[nodes[node + tree::LAST] * TOKEN + 2]);
+}
+
+/// The name that a node declares or uses.
+expose rite name(tokens: &Vec[int], nodes: &Vec[int], node: int) -> int {
+    return tokens[nodes[node + tree::DETAIL] * TOKEN + 3];
+}
 
 // The text before the first space from `start`, or None without a space.
 rite word(line: &str, start: int) -> Option[str] {
@@ -135,7 +145,7 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
         vessel start = own[i * 3 + 1];
         vessel end = own[i * 3 + 2];
         vessel mut name = NO_NAME;
-        if own[i * 3] == kind::IDENT {
+        if own[i * 3] == kind::IDENT || own[i * 3] == kind::TOKEN || own[i * 3] == kind::AMBIENT {
             name = intern(&mut *ids, &mut *names, lexer::piece(text, start, end));
         }
         tokens.push(own[i * 3]);
@@ -158,6 +168,9 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
     }
     add_dependency(&mut *ids, &mut *names, &mut *rows, &mut *links, &module, tome);
 
+    if faults.len() > 0 || parsed[tree::FIRST_FAULT] != tree::NONE {
+        rows[tome + arena::BROKEN] = 1;
+    }
     for i in 0..faults.len() {
         arena::add_lesion(&mut *rows, arena::LEXICAL, tome, fault_starts[i], fault_ends[i], faults[i], 0, 0);
     }

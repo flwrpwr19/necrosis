@@ -20,7 +20,15 @@ expose fossil IMPORTS: int = 8;
 expose fossil MODULES: int = 10;
 expose fossil DEPENDENCIES: int = 11;
 expose fossil PACKAGES: int = 12;
-fossil HEADER: int = 13;
+// The references inside items, in the order of the tree.
+expose fossil USES: int = 13;
+fossil HEADER: int = 15;
+
+// Owners of links that are not rows: the names a scope binds, those it declares
+// later, and the builtins that need no import.
+expose fossil ACTIVE: int = 1;
+expose fossil PENDING: int = 2;
+expose fossil PRELUDE: int = 3;
 
 // Kinds of rows.
 expose fossil TOME: int = 1;
@@ -38,7 +46,8 @@ expose fossil REFERENCE: int = 11;
 expose fossil NEXT: int = 1;
 
 // A tome: its number, module path as a name, manifest entry, tree, bindings, the
-// progress of its imports, and the root of the module paths in its own package.
+// progress of its imports, the root of the module paths in its own package, and
+// whether it has a syntax error.
 expose fossil ID: int = 2;
 expose fossil MODULE: int = 3;
 expose fossil ORIGIN: int = 4;
@@ -46,6 +55,7 @@ expose fossil ROOT: int = 5;
 expose fossil BINDINGS: int = 6;
 expose fossil STATE: int = 8;
 expose fossil OWN_MODULES: int = 9;
+expose fossil BROKEN: int = 10;
 
 // The manifest entries a tome can come from.
 expose fossil PROJECT: int = 0;
@@ -63,10 +73,11 @@ expose fossil END: int = 4;
 // Symbols, variants and bindings have a name.
 expose fossil NAME: int = 5;
 
-// A symbol. Its sort is the tree node that declares it.
+// A symbol. Its sort is the tree node that declares it, or `LOCAL`.
 expose fossil SYMBOL_ID: int = 6;
 expose fossil SORT: int = 7;
 expose fossil MEMBERS: int = 8;
+expose fossil LOCAL: int = 0;
 
 // A variant.
 expose fossil ORDINAL: int = 6;
@@ -77,8 +88,8 @@ expose fossil ENUM: int = 7;
 expose fossil TARGET: int = 6;
 expose fossil EXPOSED: int = 7;
 
-// A path that has a target, as the token of its first name. The target has the
-// same place as in a binding.
+// A path that has a target, as the token of its first name, or the negative name
+// of a path that is not in the source. The target has the same place as in a binding.
 expose fossil WORDS: int = 5;
 
 // A lesion. The detail is a name, the token kind that was found, or the first
@@ -137,6 +148,7 @@ expose rite add_tome(rows: &mut Vec[int], id: int, module: int, origin: int, roo
     push_list(&mut *rows);
     rows.push(NONE);
     rows.push(NONE);
+    rows.push(0);
     append(&mut *rows, TOMES, row);
     return row;
 }

@@ -47,9 +47,8 @@ rite declare_variants(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], 
     // The list of generics comes before the variants.
     for i in 1..nodes[node + tree::COUNT] {
         vessel variant = nodes[node + tree::CHILDREN + i];
-        vessel start = tokens[nodes[variant + tree::FIRST] * project::TOKEN + 1];
-        vessel end = tokens[nodes[variant + tree::LAST] * project::TOKEN + 2];
-        vessel name = tokens[nodes[variant + tree::DETAIL] * project::TOKEN + 3];
+        vessel (start, end) = project::place(tokens, nodes, variant);
+        vessel name = project::name(tokens, nodes, variant);
         vessel earlier = arena::find(&*links, symbol, name);
         if earlier == arena::NONE {
             vessel row = arena::add_variant(&mut *rows, symbol, start, end, name, i - 1);
@@ -64,8 +63,7 @@ rite declare_variants(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], 
 }
 
 rite declare_item(ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], tome: int, item: int) {
-    vessel start = tokens[nodes[item + tree::FIRST] * project::TOKEN + 1];
-    vessel end = tokens[nodes[item + tree::LAST] * project::TOKEN + 2];
+    vessel (start, end) = project::place(tokens, nodes, item);
     vessel mut node = item;
     vessel mut exposed = 0;
     while nodes[node] == tree::EXPOSE {
@@ -110,8 +108,8 @@ expose rite declare(ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[
 fossil ACTIVE: int = 1;
 fossil DONE: int = 2;
 
-/// The member of a target, or `NONE`. A private member is its binding instead.
-expose rite member(rows: &Vec[int], links: &Map[int, int], target: int, name: int) -> int {
+// The member of a target, or `NONE`. A private member is its binding instead.
+rite member(rows: &Vec[int], links: &Map[int, int], target: int, name: int) -> int {
     vessel found = arena::find(links, target, name);
     if is_binding(rows, found) && rows[found + arena::EXPOSED] == 1 {
         return rows[found + arena::TARGET];
@@ -119,11 +117,12 @@ expose rite member(rows: &Vec[int], links: &Map[int, int], target: int, name: in
     return found;
 }
 
-rite is_binding(rows: &Vec[int], row: int) -> bool {
+/// Whether `follow` stopped at a private name.
+expose rite is_binding(rows: &Vec[int], row: int) -> bool {
     return row > 0 && (rows[row] == arena::BINDING || rows[row] == arena::IMPORT);
 }
 
-/// Report a path that `member` could not follow, by what it returned.
+/// Report a path that `follow` could not resolve, by what it returned.
 expose rite report(rows: &mut Vec[int], tome: int, start: int, end: int, words: int, found: int) {
     if found == arena::NONE {
         arena::add_lesion(&mut *rows, arena::NAMING, tome, start, end, lesion::UNRESOLVED, words, 0);
@@ -146,6 +145,18 @@ rite next_name(tokens: &Vec[int], word: int) -> int {
         return word + 2;
     }
     return -1;
+}
+
+/// The target of a path, from the target of the word at `first`. It is `NONE` when
+/// a word has no target, and the binding of the first private name.
+expose rite follow(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], from: int, first: int) -> int {
+    vessel mut target = from;
+    vessel mut word = next_name(tokens, first);
+    while word != -1 && target != arena::NONE && !is_binding(rows, target) {
+        target = member(rows, links, target, name_at(tokens, word));
+        word = next_name(tokens, word);
+    }
+    return target;
 }
 
 // The tome with the longest path that starts these words, and the last word of it.
@@ -192,28 +203,22 @@ rite base(tokens: &Vec[int], rows: &Vec[int], links: &Map[int, int], tome: int, 
 
 // Bind one import, whose dependency is already bound.
 rite bind_import(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], tome: int, item: int, node: int, exposed: int, from: int, last: int) {
-    vessel start = tokens[nodes[item + tree::FIRST] * project::TOKEN + 1];
-    vessel end = tokens[nodes[item + tree::LAST] * project::TOKEN + 2];
+    vessel (start, end) = project::place(tokens, nodes, item);
     vessel words = nodes[node + tree::DETAIL];
-    vessel mut target = from;
-    vessel mut word = last;
-    // Without a base the last word is the first, and there is nothing to follow.
-    while target != arena::NONE && !is_binding(&*rows, target) {
-        vessel next = next_name(tokens, word);
-        if next == -1 {
-            break;
-        }
-        word = next;
-        target = member(&*rows, &*links, target, name_at(tokens, word));
-    }
+    vessel target = follow(tokens, &*rows, &*links, from, last);
     if target == arena::NONE || is_binding(&*rows, target) {
         report(&mut *rows, tome, start, end, words, target);
         return;
     }
     arena::add_reference(&mut *rows, arena::IMPORTS, tome, start, end, words, target);
     vessel alias = nodes[node + tree::CHILDREN];
+    vessel mut word = words;
     if alias != tree::NONE {
         word = nodes[alias + tree::DETAIL];
+    } else {
+        while next_name(tokens, word) != -1 {
+            word = next_name(tokens, word);
+        }
     }
     insert(&mut *rows, &mut *links, arena::IMPORT, tome, start, end, name_at(tokens, word), target, exposed);
 }
@@ -222,16 +227,14 @@ rite bind_import(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
 // other imports of the cycle, in the order they were followed.
 rite report_cycle(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], tomes: &Vec[int], items: &Vec[int], item: int, dependency: int) {
     vessel last = tomes.len() - 1;
-    vessel start = tokens[nodes[item + tree::FIRST] * project::TOKEN + 1];
-    vessel end = tokens[nodes[item + tree::LAST] * project::TOKEN + 2];
+    vessel (start, end) = project::place(tokens, nodes, item);
     vessel cycle = arena::add_lesion(&mut *rows, arena::NAMING, tomes[last], start, end, lesion::CIRCULAR_IMPORT, 0, 0);
     vessel mut inside = false;
     for i in 0..last {
         inside = inside || tomes[i] == dependency;
         if inside {
             vessel via = items[i];
-            vessel via_start = tokens[nodes[via + tree::FIRST] * project::TOKEN + 1];
-            vessel via_end = tokens[nodes[via + tree::LAST] * project::TOKEN + 2];
+            vessel (via_start, via_end) = project::place(tokens, nodes, via);
             arena::reckon(&mut *rows, cycle, tomes[i], via_start, via_end);
         }
     }
