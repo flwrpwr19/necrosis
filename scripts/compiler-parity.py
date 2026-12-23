@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+import compiler_projects
+
 ROOT = Path(__file__).resolve().parent.parent
 STAGES = ["tokens", "tree"]
 SOURCES = ["bootstrap/src", "compiler/src", "crates", "demo", "showcase/src"]
@@ -215,10 +217,10 @@ def corpus(directory):
     }
 
 
-def dump(command, paths):
+def dump(command, paths, header=b"file"):
     output = subprocess.run([*command, *paths], check=True, stdout=subprocess.PIPE, timeout=60).stdout
     # A source line cannot start a line of the dump, so this only finds headers.
-    sections = re.split(rb"^file (.*)\n", output, flags=re.M)[1:]
+    sections = re.split(rb"^" + header + rb" (.*)\n", output, flags=re.M)[1:]
     return dict(zip((os.fsdecode(name) for name in sections[::2]), sections[1::2]))
 
 
@@ -245,36 +247,101 @@ def unreached(dumps):
     ]
 
 
+def compare(label, names, expected, actual):
+    """Print how many of the named dumps match, and whether all do."""
+    different = [name for name in names if expected[name] != actual.get(name)]
+    print(f"{label}: {len(names) - len(different)} of {len(names)} match")
+    for name in different[:3]:
+        line, wanted, found = first_difference(expected[name], actual.get(name, b""))
+        print(f"  {name}, dump line {line}\n    Rust:     {wanted!r}\n    Necrosis: {found!r}")
+    return not different
+
+
+def compare_files(stage, groups, rust, compiler):
+    matched = True
+    dumps = []
+    for group, paths in groups.items():
+        if not paths:
+            sys.exit(f"no programs in the corpus group: {group}")
+        names = [str(path) for path in paths]
+        expected = dump([rust, "dump", stage], names)
+        actual = dump([compiler, stage], names)
+        if set(expected) != set(names):
+            sys.exit(f"{stage}: the Rust dump does not list every program")
+        dumps.extend(expected.values())
+        matched &= compare(f"{stage}: {group}", names, expected, actual)
+    if stage == "tree" and (missing := unreached(b"".join(dumps))):
+        print(f"{stage}: the corpus never reaches: {', '.join(missing)}")
+        matched = False
+    return matched
+
+
+def sorted_names(section):
+    """The Rust maps have no order to compare, so both dumps list theirs sorted."""
+    lines = section.splitlines(keepends=True)
+    named = [line for line in lines if line.startswith((b"binding ", b"export "))]
+    return b"".join([line for line in lines if line not in named] + sorted(named))
+
+
+def refused_rightly(section, entries):
+    """Whether the compiler refused a project for a surface or a design token in it."""
+    refusal = re.fullmatch(rb"refused (\d+) (\d+) (\d+)\n", section)
+    if not refusal or int(refusal[1]) >= len(entries):
+        return False
+    source = entries[int(refusal[1])][2]
+    text = source.encode() if isinstance(source, str) else source.read_bytes()
+    return re.search(rb"\b(surface|token)\b", text[int(refusal[2]):int(refusal[3])]) is not None
+
+
+def compare_projects(directory, rust, compiler):
+    matched = True
+    for index, (group, projects) in enumerate(compiler_projects.groups().items()):
+        folder = directory / f"projects-{index}"
+        folder.mkdir()
+        entries = {name: entries for name, (_, entries) in projects.items()}
+        manifest = compiler_projects.manifest(folder, entries)
+        names = list(projects)
+        expected = dump([rust, "dump", "symbols"], [manifest], b"project")
+        if list(expected) != names:
+            sys.exit("symbols: the Rust dump does not list every project")
+        for name, (codes, _) in projects.items():
+            found = [code.decode() for code in re.findall(rb"^E\d{3}", expected[name], re.M)]
+            if found != codes:
+                print(f"symbols: {group}: {name}: Rust reports {found}, the case expects {codes}")
+                matched = False
+        actual = dump([compiler, "symbols"], [manifest], b"project")
+        refused = [name for name in names if refused_rightly(actual.get(name, b""), entries[name])]
+        if refused:
+            print(f"symbols: {group}: {len(refused)} refused for surfaces or design tokens")
+        names = [name for name in names if name not in refused]
+        matched &= compare(
+            f"symbols: {group}", names,
+            {name: sorted_names(section) for name, section in expected.items()},
+            {name: sorted_names(section) for name, section in actual.items()},
+        )
+    return matched
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rust", type=Path, default=ROOT / "target/debug/necrosis")
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler/target/release/necrosis")
+    parser.add_argument("--stage", action="append", choices=[*STAGES, "symbols"],
+                        help="compare only this stage; may be repeated")
     arguments = parser.parse_args()
+    # Name resolution in Necrosis is not finished, so it runs only when asked for.
+    stages = arguments.stage or STAGES
 
-    failed = False
-    with tempfile.TemporaryDirectory() as directory:
-        groups = corpus(Path(directory))
-        for stage in STAGES:
-            dumps = []
-            for group, paths in groups.items():
-                if not paths:
-                    sys.exit(f"no programs in the corpus group: {group}")
-                names = [str(path) for path in paths]
-                expected = dump([arguments.rust, "dump", stage], names)
-                actual = dump([arguments.compiler, stage], names)
-                if set(expected) != set(names):
-                    sys.exit(f"{stage}: the Rust dump does not list every program")
-                dumps.extend(expected.values())
-                different = [name for name in names if expected[name] != actual.get(name)]
-                print(f"{stage}: {group}: {len(names) - len(different)} of {len(names)} match")
-                for name in different[:3]:
-                    line, wanted, found = first_difference(expected[name], actual.get(name, b""))
-                    print(f"  {name}, dump line {line}\n    Rust:     {wanted!r}\n    Necrosis: {found!r}")
-                failed |= bool(different)
-            if stage == "tree" and (missing := unreached(b"".join(dumps))):
-                print(f"{stage}: the corpus never reaches: {', '.join(missing)}")
-                failed = True
-    return failed
+    matched = True
+    with tempfile.TemporaryDirectory() as name:
+        directory = Path(name)
+        files = [stage for stage in stages if stage != "symbols"]
+        groups = corpus(directory) if files else {}
+        for stage in files:
+            matched &= compare_files(stage, groups, arguments.rust, arguments.compiler)
+        if "symbols" in stages:
+            matched &= compare_projects(directory, arguments.rust, arguments.compiler)
+    return not matched
 
 
 if __name__ == "__main__":

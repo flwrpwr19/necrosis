@@ -99,6 +99,21 @@ impl Resolved {
         self.visibility.get(&file.0).unwrap_or(&EMPTY)
     }
 
+    /// The names a tome imports, in alphabetical order.
+    #[must_use]
+    pub fn imported(&self, file: FileId) -> &[(String, Target)] {
+        self.imports.get(&file.0).map_or(&[], Vec::as_slice)
+    }
+
+    /// The variants of an enum and their ordinals. Other symbols have none.
+    pub fn variants(&self, symbol: SymbolId) -> impl Iterator<Item = (&str, usize)> {
+        self.enum_members
+            .get(&symbol.0)
+            .into_iter()
+            .flatten()
+            .map(|(name, &ordinal)| (name.as_str(), ordinal))
+    }
+
     /// Resolve a widget name in the editor, using its reference when the
     /// surface parsed successfully and the tome bindings during recovery.
     #[must_use]

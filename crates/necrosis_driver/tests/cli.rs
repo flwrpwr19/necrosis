@@ -1765,3 +1765,59 @@ fn native_preview_mounts_the_shared_motion_showcase() {
     );
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[test]
+fn symbols_dump_lists_targets_and_reckoning() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("a.nc"), "expose rite f() {} rite g() {}").unwrap();
+    fs::write(
+        root.join("with space.nc"),
+        "graft a::f; graft a::g; rite h() { f(); }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("manifest"),
+        "project pair\ntome a a.nc\ntome b with space.nc\nproject alone\ntome a a.nc\n",
+    )
+    .unwrap();
+
+    let output = run(root, &["dump", "symbols", "manifest"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "project pair
+symbol 0 Rite f 0 0 18
+symbol 1 Rite g 0 19 30
+symbol 2 Rite h 1 24 41
+import a::f 1 0 11 symbol 0
+binding 1 f symbol 0
+export 0 f symbol 0
+use f 1 35 39 symbol 0
+E104 1 12 23 name `a::g` is private
+  reckoning 0 19 30
+project alone
+symbol 0 Rite f 0 0 18
+symbol 1 Rite g 0 19 30
+export 0 f symbol 0
+"
+    );
+}
+
+#[test]
+fn symbols_dump_rejects_malformed_manifests() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("a.nc"), "").unwrap();
+    for manifest in [
+        "tome a a.nc",
+        "project p\nfile a a.nc",
+        "project p\ntome a",
+        "project",
+    ] {
+        fs::write(root.join("manifest"), manifest).unwrap();
+        let output = run(root, &["dump", "symbols", "manifest"]);
+        assert!(!output.status.success(), "accepted {manifest:?}");
+        assert!(stderr(&output).contains("manifest"), "{}", stderr(&output));
+    }
+}

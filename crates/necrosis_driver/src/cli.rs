@@ -176,6 +176,8 @@ pub(crate) enum Command {
 pub(crate) enum Stage {
     Tokens,
     Tree,
+    /// Each path is a manifest of projects rather than a source file.
+    Symbols,
 }
 
 // Each boolean represents an independent command-line switch.
