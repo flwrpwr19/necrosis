@@ -105,11 +105,11 @@ rite comes_after(rows: &Vec[int], left: int, right: int) -> bool {
     return rows[left + arena::START] > rows[right + arena::START];
 }
 
-// The lesions by tome and start. Merging keeps equal ones in the order they were
-// found, and tomes are added in order, so their rows compare like their numbers.
-rite sorted_lesions(rows: &Vec[int]) -> Vec[int] {
+/// The lesions of a list by tome and start. Merging keeps equal ones in the order they
+/// were found, and tomes are added in order, so their rows compare like their numbers.
+expose rite sorted_lesions(rows: &Vec[int], list: int) -> Vec[int] {
     vessel mut sorted = Vec::new();
-    vessel mut row = rows[arena::LESIONS];
+    vessel mut row = rows[list];
     while row != arena::NONE {
         sorted.push(row);
         row = rows[row + arena::NEXT];
@@ -151,7 +151,7 @@ rite sorted_lesions(rows: &Vec[int]) -> Vec[int] {
 
 /// Print what is wrong with the names of a project.
 expose rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: &Vec[int]) {
-    vessel lesions = sorted_lesions(rows);
+    vessel lesions = sorted_lesions(rows, arena::LESIONS);
     for i in 0..lesions.len() {
         vessel row = lesions[i];
         vessel place = position(rows, row);

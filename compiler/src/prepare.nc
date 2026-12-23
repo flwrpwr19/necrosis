@@ -194,6 +194,13 @@ rite rank_names(names: &Vec[str], rows: &mut Vec[int]) {
     }
     for rank in 0..sorted.len() {
         rows[base + sorted[rank]] = rank;
+        // The names that start with an underscore are next to each other.
+        if names[sorted[rank]] < "_" {
+            rows[arena::UNDERSCORES] = rank + 1;
+        }
+        if names[sorted[rank]] < "`" {
+            rows[arena::UNDERSCORES + 1] = rank + 1;
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 //! Writes one compiler stage as text, for comparison with `compiler/`.
 
+mod ownership;
 mod projects;
 mod symbols;
 mod tree;
@@ -28,6 +29,7 @@ pub(crate) fn write(stage: Stage, paths: &[PathBuf]) -> io::Result<()> {
                 lesions(&mut out, &parsed.lesions)?;
             }
             Stage::Symbols => symbols::write(&mut out, path)?,
+            Stage::Ownership => ownership::write(&mut out, path)?,
             Stage::Types => types::write(&mut out, path)?,
         }
     }

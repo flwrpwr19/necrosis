@@ -1,7 +1,8 @@
 # The compiler in Necrosis
 
 This project will replace the Rust front end. It holds the lexer, the parser,
-name resolution and the type checker without surfaces today, and the Rust
+name resolution, the type checker and the check of moves and borrows without
+surfaces today, and the Rust
 compiler builds it.
 [`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
 compile itself.
@@ -30,6 +31,9 @@ with the type of each expression and the target of each method call, the places
 that the checker defers, and its lesions. A project whose names do not resolve
 has only those lesions.
 
+`ownership` writes the bodies that the check of moves and borrows leaves out, and
+its lesions. A project with an error in its names or types has nothing there.
+
 ## Comparing with Rust
 
 ```sh
@@ -44,14 +48,14 @@ fails if any program differs, or if no program reaches some node kind or parser
 lesion. CI runs it. Pass `--compiler` to test another build, such as one made
 through the bootstrap's C backend, and `--stage` to run one stage.
 
-For `symbols` and `types`, each of those programs becomes a project with the standard
+For the stages of whole projects, each of those programs becomes a project with the standard
 library. [`compiler_projects.py`](../scripts/compiler_projects.py) adds written
 cases, this compiler, the bootstrap compiler, the showcase, the programs in the
 Rust checker's tests, 2,000 projects with damaged names and 2,000 with damaged
 types, from fixed seeds. The script counts refused projects separately and checks
 that each refusal points at a surface or design token. It fails if no compared
 project reaches some lesion, symbol kind or target of name resolution, or some
-lesion of the checker.
+lesion of the later checks.
 
 ## Layout
 
@@ -59,6 +63,7 @@ lesion of the checker.
 | --- | --- |
 | `annotations.nc` | Reads written types, aliases, bounds and signatures |
 | `arena.nc` | The layout of what the compiler learns, and how to find it |
+| `borrows.nc` | Each body as a graph of what happens to its vessels |
 | `bounds.nc` | Decides bounds, copies and which implementation applies |
 | `checker.nc` | Checks a project, one step over every item at a time |
 | `coverage.nc` | Decides whether the arms of a match cover its type |
@@ -68,11 +73,14 @@ lesion of the checker.
 | `expressions.nc` | The types of statements, expressions and patterns |
 | `facts.nc` | Notes on nodes, places, locals and lesions of the checker |
 | `faults.nc` | The wording of the lesions of the checker |
+| `graph.nc` | The layout of that graph, its scopes and the paths of fields |
 | `imports.nc` | Declares the names of every tome and binds its imports |
 | `kind.nc` | Token kinds as integers, in the order of Rust's `TokenKind` |
 | `lesion.nc` | The wording of each lesion |
 | `lexer.nc` | Source text to token and lesion tables |
 | `literal.nc` | The values of literal tokens |
+| `loans.nc` | Conflicts between borrows, and borrows that outlive their lender |
+| `moves.nc` | Uses of vessels that are moved or have no value |
 | `names.nc` | Every name once, as an integer, and the builtins |
 | `outline.nc` | One line of text for each node of a tree |
 | `pairs.nc` | Makes two types agree, and settles bounds and projections |
@@ -84,7 +92,7 @@ lesion of the checker.
 | `symbols.nc` | The names and lesions of a project as text |
 | `tree.nc` | Node kinds and the layout of the tree |
 | `types.nc` | Types as rows, and as text |
-| `typing.nc` | The types and lesions of a project as text |
+| `typing.nc` | The types, borrows and lesions of a project as text |
 | `unicode.nc` | Generated identifier and whitespace ranges |
 | `values.nc` | The types of names, fields, elements and builtin methods |
 | `witness.nc` | Patterns that no arm covers, and their text |

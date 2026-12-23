@@ -1,11 +1,12 @@
-// Checks every project of a manifest and writes its types as text, in the format of
-// `necrosis dump types`.
+// Checks every project of a manifest and writes what it finds as text, in the format of
+// `necrosis dump types` and `necrosis dump ownership`.
 
 graft std::collections::Map;
 graft std::collections::Vec;
 graft std::fmt;
 graft std::io;
 graft arena;
+graft borrows;
 graft checker;
 graft facts;
 graft faults;
@@ -135,21 +136,45 @@ rite print_deferred(rows: &Vec[int]) {
     }
 }
 
-rite print_faults(names: &Vec[str], tokens: &Vec[int], rows: &Vec[int]) {
+rite print_fault(names: &Vec[str], tokens: &Vec[int], rows: &Vec[int], row: int) {
+    io::println(faults::wording(names, tokens, rows, row, symbols::position(rows, row)));
+    vessel mut span = rows[row + arena::RECKONING];
+    while span != arena::NONE {
+        io::println(fmt::format("  reckoning {}", symbols::position(rows, span)));
+        span = rows[span + arena::NEXT];
+    }
+}
+
+rite print_types(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) {
+    print_symbols(names, &mut *rows, &mut *links);
+    print_trees(texts, names, tokens, nodes, &mut *rows, &mut *links);
+    print_deferred(&*rows);
     vessel mut row = rows[arena::FAULTS];
     while row != arena::NONE {
-        io::println(faults::wording(names, tokens, rows, row, symbols::position(rows, row)));
-        vessel mut span = rows[row + arena::RECKONING];
-        while span != arena::NONE {
-            io::println(fmt::format("  reckoning {}", symbols::position(rows, span)));
-            span = rows[span + arena::NEXT];
-        }
+        print_fault(names, tokens, &*rows, row);
         row = rows[row + arena::NEXT];
     }
 }
 
-/// Write every project of the manifest at this path.
-expose rite write(path: str) -> Result[void, str] {
+// The lesions of borrows are written by place, and only when the types fit.
+rite print_ownership(names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) {
+    if rows[arena::ERROR_COUNT] > 0 {
+        return;
+    }
+    borrows::check(tokens, nodes, &mut *rows, &mut *links);
+    vessel mut row = rows[arena::UNCHECKED];
+    while row != arena::NONE {
+        io::println(fmt::format("deferred {}", symbols::position(&*rows, row)));
+        row = rows[row + arena::NEXT];
+    }
+    vessel lesions = symbols::sorted_lesions(&*rows, arena::FAULTS);
+    for i in 0..lesions.len() {
+        print_fault(names, tokens, &*rows, lesions[i]);
+    }
+}
+
+/// Write one stage of every project of the manifest at this path.
+expose rite write(path: str, stage: str) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
     vessel mut at = 0;
     while at < lines.len() && lines[at].len() != 0 {
@@ -174,15 +199,18 @@ expose rite write(path: str) -> Result[void, str] {
         }
         // A project whose names do not resolve has no types.
         if rows[arena::LESIONS] != arena::NONE {
-            symbols::print_lesions(&texts, &names, &tokens, &rows);
+            if stage == "types" {
+                symbols::print_lesions(&texts, &names, &tokens, &rows);
+            }
             continue;
         }
         prepare::prepare(&texts, &mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
         checker::check(&tokens, &nodes, &mut rows, &mut links);
-        print_symbols(&names, &mut rows, &mut links);
-        print_trees(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
-        print_deferred(&rows);
-        print_faults(&names, &tokens, &rows);
+        if stage == "types" {
+            print_types(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
+        } else {
+            print_ownership(&names, &tokens, &nodes, &mut rows, &mut links);
+        }
     }
     return Ok(());
 }

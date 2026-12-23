@@ -17,7 +17,7 @@ import tempfile
 import compiler_projects
 
 ROOT = Path(__file__).resolve().parent.parent
-STAGES = ["tokens", "tree", "symbols", "types"]
+STAGES = ["tokens", "tree", "symbols", "types", "ownership"]
 PROJECT_STAGES = STAGES[2:]
 PARTS = max(1, (os.cpu_count() or 2) - 3)
 SOURCES = ["bootstrap/src", "compiler/src", "crates", "demo", "showcase/src"]
@@ -322,18 +322,21 @@ def unreached_names(sections):
     return missing + ["a use inside a package"]
 
 
-def unreached_types(sections):
-    """What the checker can report that no compared project did."""
+def unreached_faults(sections, codes):
+    """What a check can report that no compared project did."""
     source = (ROOT / "compiler/src/faults.nc").read_text()
     text = b"".join(section for section, _ in sections).decode()
     wanted = {f"deferred": r"^deferred "}
     for code, title in re.findall(r'lesion::message\("([EW]\d+)", place, (?:fmt::format\()?"((?:[^"\\]|\\.)*)"', source):
+        if not re.fullmatch(codes, code):
+            continue
         words = ".+".join(re.escape(part) for part in title.split("{}"))
         wanted[f"{code} {title}"] = rf"^{code} \d+ \d+ \d+ {words}$"
     return [name for name, pattern in wanted.items() if not re.search(pattern, text, re.M)]
 
 
-UNREACHED = {"symbols": unreached_names, "types": unreached_types}
+UNREACHED = {"symbols": unreached_names, "types": lambda sections: unreached_faults(sections, "E2..|E4..|W..."),
+             "ownership": lambda sections: unreached_faults(sections, "E3..")}
 
 
 def dump_projects(directory, commands, entries):
@@ -365,7 +368,7 @@ def compare_projects(stage, directory, projects, rust, compiler):
         for name, (codes, _) in projects.items():
             found = [code.decode() for code in re.findall(rb"^[EW]\d{3}", expected[name], re.M)]
             # A case expects lesions of one stage.
-            if codes is not None and (stage == "symbols") == (group not in compiler_projects.TYPED) and found != codes:
+            if codes is not None and stage == compiler_projects.CODED.get(group, "symbols") and found != codes:
                 print(f"{stage}: {group}: {name}: Rust reports {found}, the case expects {codes}")
                 matched = False
         refused = {name for name in names if refused_rightly(actual.get(name, b""), entries[name])}

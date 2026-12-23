@@ -1113,8 +1113,147 @@ rite a(shared: &Vec[int]) {
 """
 # A name can be an alias of the next, up to a limit.
 TYPES = TYPES.replace("ALIASES", "\n".join(f"tissue A{index} = A{index + 1};" for index in range(65)) + "\ntissue A65 = int;")
-# The groups whose codes are those of the checker.
-TYPED = ["types"]
+# What the check of moves and borrows reports, and which bodies it leaves out.
+OWNERSHIP = """
+== moves: E301 E301 E301 E301 E301 E301 E301 E301 E302 E303 E301 E301 E301
+-- tome main
+graft std::collections::Vec;
+tissue P { a: Vec[int], b: Vec[int], c: int, }
+rite take(x: Vec[int]) { }
+rite make() -> P { return P { a: Vec::new(), b: Vec::new(), c: 1 }; }
+rite a(x: Vec[int]) { take(x); take(x); }
+rite b(x: Vec[int], y: bool) { if y { take(x); } else { x.len(); } take(x); }
+rite c(x: Vec[int]) { while true { take(x); } }
+rite d(x: Vec[int]) { for i in 0..3 { if i == 1 { break; } take(x); } }
+rite e() { vessel p = make(); take(p.a); take(p.b); p.c; take(p.a); vessel q = p; q; }
+rite f() { vessel mut p = make(); take(p.a); p.a = Vec::new(); take(p.a); vessel q = p; q; }
+rite g() { vessel mut p = make(); vessel q = p; p.a = Vec::new(); q; }
+rite h(y: bool) { vessel x: int; if y { x; } vessel mut z: Vec[int]; z = Vec::new(); z; }
+rite i(x: Vec[int]) { vessel mut y = x; y = x; }
+rite j(x: Vec[int], y: Option[int]) { match y { Some(_) => take(x), None => { }, }; take(x); }
+rite k(x: Vec[int]) -> Vec[int] { if x.len() == 1 { return x; } take(x); return x; }
+
+== unread vessels: E303 E303 E303 E303 E303
+-- tome main
+rite a(p: int) {
+    vessel x = 1;
+    vessel _y = 2;
+    vessel mut z = 3;
+    z = 4;
+    fossil N: int = 5;
+    vessel (q, _r, s) = (1, 2, 3);
+    s;
+    for i in 0..2 { vessel x = i; }
+    vessel w = 1;
+    return;
+}
+
+== loans: E304 E305 E305 E305 E304 E304 E305 E304 E304 E304 E305 E305 E303 E304
+-- tome main
+graft std::collections::Vec;
+tissue P { a: int, b: Vec[int], }
+rite see(x: &int) { }
+rite set(x: &mut int, y: int) { }
+rite two(x: &mut int, y: &int) { }
+rite take(x: Vec[int]) { }
+rite a() { vessel mut x = 1; vessel r = &x; x = 2; see(r); }
+rite b() { vessel mut x = 1; vessel r = &mut x; x; set(r, 1); x; }
+rite c() { vessel mut x = 1; two(&mut x, &x); set(&mut x, x); }
+rite d() { vessel mut v = Vec::new(); v.push(v.len()); vessel r = v.get(0); v.push(1); r; }
+rite e() { vessel mut p = P { a: 1, b: Vec::new() }; vessel r = &p.a; p.a = 2; p.b.push(1); see(r); }
+rite f() { vessel mut p = P { a: 1, b: Vec::new() }; vessel r = &mut p; r.a = 1; p.a; r.b.push(2); p; }
+rite g(v: Vec[int]) { vessel r = &v; take(v); r.len(); }
+rite h() { vessel mut x = 1; vessel mut y = 2; vessel mut r = &x; if x == y { r = &y; } y = 3; see(r); x = 4; }
+rite i() { vessel mut x = 1; while x < 3 { vessel r = &mut x; set(r, 2); } x = 4; }
+rite j() { vessel mut a = [1, 2]; vessel r = &a[0]; a[1] = 3; see(r); }
+rite k() { vessel mut a = 1; vessel mut b = 2; vessel l = [&mut a, &mut b]; a = 3; set(l[0], 1); b = 4; set(l[1], 1); }
+rite l() { vessel mut a = 1; vessel mut b = 2; vessel t = (&a, &b); vessel (p, q) = t; a = 3; see(p); b = 3; }
+
+== borrows that outlive: E306 E306 E306 E306 E306 E306 E306 E306 E306
+-- tome main
+graft std::collections::Vec;
+tissue P { a: &int, b: &int, }
+rite pick(x: &int, y: &int) -> P { return P { a: x, b: y }; }
+rite a() -> &int { vessel x = 1; return &x; }
+rite b(x: int) -> &int { return &x; }
+rite c(x: &int) -> &int { return x; }
+rite d() { vessel r = &1; { vessel x = 1; vessel mut q = r; q = &x; q; }; r; }
+rite e() -> &int { vessel x = 1; vessel mut r = &x; { vessel y = 2; r = &y; }; return r; }
+rite f(x: &'a int, y: &'b int) -> &'a int { if *x == 1 { return y; } return x; }
+rite g(x: &'a int, y: &'b int, z: &'static int) -> &'a int { if *x == 1 { return y; } else if *x == 2 { return z; } return x; }
+rite h() -> P { vessel x = 1; vessel y = 2; return pick(&x, &y); }
+rite i(x: &int) -> P { vessel y = 2; vessel p = P { a: x, b: &y }; return p; }
+rite j() -> &str { return &("a" ++ "b"); }
+rite k(x: &int) -> &int { return match *x { 1 => x, _ => &*x, }; }
+
+== results of calls: E304 E304 E306 E301 E304
+-- tome main
+rite one(x: &int) -> &int { return x; }
+rite both(x: &'a int, y: &'a int, z: &int) -> &'a int { return x; }
+rite set(x: &mut int) { }
+rite a() { vessel mut x = 1; vessel r = one(&x); x = 2; *r; }
+rite b() { vessel mut x = 1; vessel mut y = 2; vessel mut z = 3; vessel r = both(&x, &y, &z); z = 1; y = 1; *r; }
+rite c() { vessel r = one(&(1 + 2)); *r; }
+rite d() -> &int { vessel x = 1; return one(one(&x)); }
+rite e(x: &mut int) { vessel y = &mut *x; set(y); set(x); set(y); }
+rite f() { vessel mut x = 1; set(&mut x); vessel r = one(&x); set(&mut x); *r; }
+
+== methods and loans: E301 E301 E305 E306
+-- tome main
+graft std::collections::Vec;
+tissue S { x: int, v: Vec[int], }
+impl S {
+    rite get(&self) -> &int { return &self.x; }
+    rite put(&mut self, y: int) { self.x = y; }
+    rite eat(self) -> Vec[int] { return self.v; }
+}
+rite make() -> S { return S { x: 1, v: Vec::new() }; }
+rite a() { vessel mut s = make(); vessel r = s.get(); s.put(1); *r; s.put(s.x); s.put(*s.get()); }
+rite b() { vessel s = make(); s.eat(); s.get(); s.eat(); }
+rite c() { vessel mut s = make(); (&mut s).put(1); vessel r = &mut s; r.put(2); s.get(); r.put(3); }
+rite d(s: &S) -> &int { return s.get(); }
+rite e() -> &int { vessel s = make(); return s.get(); }
+
+== bodies left out: E303
+-- tome main
+graft std::collections::Vec;
+vessel g = 1;
+rite a(x: &Vec[int]) { vessel y = Some(x); y; }
+rite b(x: &Vec[int]) -> Option[&int] { vessel y = x.get(0)?; return Some(y); }
+rite c() { vessel f = rite() { 1 }; f(); }
+rite d(x: &~int) { *x; }
+rite e(v: Vec[Vec[int]]) { vessel w = v[0]; w; }
+rite f(x: &mut Vec[&int]) { vessel y = 1; x.push(&y); }
+rite h() { vessel x = None; }
+rite i() { vessel mut x = 1; vessel r = if x == 1 { &x } else { &x }; x = 2; r; }
+culture k { vessel x = 1; vessel y = x; }
+
+== paths: E301 E301 E301 E305
+-- tome main
+graft std::collections::Vec;
+tissue A { x: Vec[int], y: B, }
+tissue B { z: Vec[int], w: (Vec[int], int), }
+rite take(x: Vec[int]) { }
+rite see(x: &Vec[int]) { }
+rite a(p: A) { take(p.y.z); see(&p.x); see(&p.y.z); p.y; }
+rite b(p: A) { match p { A { x, y: B { z: k, w: (l, m) } } => { take(l); }, }; p.x; }
+rite c(p: A) -> int { return match p { A { x, y: B { z, w: (_, m) } } => m + x.len() + z.len(), }; }
+rite d(p: A) { vessel mut q = p; vessel r = &mut q.y.z; q.x.push(1); q.y.z.push(2); r.push(3); q.y = B { z: Vec::new(), w: (Vec::new(), 1) }; }
+
+== decided branches: E301 E301 E301 E301 E301
+-- tome main
+graft std::collections::Vec;
+rite take(x: Vec[int]) -> bool { return true; }
+rite a(x: Vec[int]) { if true { take(x); } else { } x.len(); }
+rite b(x: Vec[int]) { if false { take(x); } x.len(); }
+rite c(x: Vec[int]) { false && take(x); true || take(x); true && take(x); x.len(); }
+rite d(x: Vec[int], y: bool) { y && take(x); x.len(); }
+rite e(x: Vec[int]) { while false { take(x); } x.len(); while true { continue; } x.len(); }
+rite f(x: Vec[int]) { take(x) || x.is_empty(); take(x); }
+"""
+
+# The groups whose codes are not those of name resolution, and their stage.
+CODED = {"types": "types", "ownership": "ownership"}
 
 
 def cases(text):
@@ -1264,7 +1403,7 @@ def damaged_types(bases, count=2000, seed=12):
 
 def typed_bases(corpus):
     """Programs whose types are worth damaging, some of them several times as likely."""
-    typed = [entries for _, entries in cases(TYPES).values()]
+    typed = [entries for text in (TYPES, OWNERSHIP) for _, entries in cases(text).values()]
     tested = [entries for _, entries in tested_programs().values()]
     files = [[("tome", "main", path)] for group in ("native goldens", "documentation") for path in corpus[group]]
     return typed * 8 + tested + files
@@ -1309,6 +1448,7 @@ def groups(corpus):
         "scopes": scopes,
         "scopes with std": {name: (codes, entries + library) for name, (codes, entries) in scopes.items()},
         "types": cases(TYPES),
+        "ownership": cases(OWNERSHIP),
         "standard library": {"std": ([], standard_library(anatomy=True))},
         "whole programs": {name: (None, whole_project(name) + library) for name in ("compiler", "bootstrap", "showcase")},
         "damaged projects": damaged_projects(written),

@@ -600,7 +600,15 @@ rite method_call(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
         if !complete {
             return types::NONE;
         }
-        return pairs::call(&mut *rows, &mut *links, signature, &arguments, span, arena::NONE);
+        vessel result = pairs::call(&mut *rows, &mut *links, signature, &arguments, span, arena::NONE);
+        vessel mut mode = facts::SHARED;
+        if changes {
+            mode = facts::MUTABLE;
+        }
+        if result != types::NONE {
+            facts::add_call(&mut *rows, span, name, receiver, mode, result);
+        }
+        return result;
     }
 
     vessel mut swaps = Vec::new();
@@ -611,8 +619,10 @@ rite method_call(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
     vessel declared = rows[method + bounds::SIGNATURE];
     vessel own = rows[declared + types::PARTS];
     vessel mut actual = Vec::new();
+    vessel mut mode = facts::BY_VALUE;
     if rows[own] == types::REF {
         vessel mutable = rows[own + types::DETAIL];
+        mode = facts::SHARED + mutable;
         if mutable == 1 && access != MUTABLE {
             vessel mut place = origin;
             if place == arena::NONE {
@@ -644,6 +654,7 @@ rite method_call(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
         }
     }
     owe_method_bounds(&mut *rows, &mut *links, method, &swaps, span);
+    facts::add_call(&mut *rows, span, name, receiver, mode, result);
     return result;
 }
 

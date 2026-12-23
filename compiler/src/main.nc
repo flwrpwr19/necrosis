@@ -15,8 +15,8 @@ rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
             symbols::write(paths[i])?;
             continue;
         }
-        if stage == "types" {
-            typing::write(paths[i])?;
+        if stage == "types" || stage == "ownership" {
+            typing::write(paths[i], stage)?;
             continue;
         }
         vessel text = io::read_to_string(paths[i])?;
@@ -28,8 +28,8 @@ rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
 
 rite main() -> int {
     vessel arguments = env::args();
-    if arguments.len() < 2 || arguments[0] != "tokens" && arguments[0] != "tree" && arguments[0] != "symbols" && arguments[0] != "types" {
-        io::eprintln("usage: necrosis tokens|tree|symbols|types FILE...");
+    if arguments.len() < 2 || arguments[0] != "tokens" && arguments[0] != "tree" && arguments[0] != "symbols" && arguments[0] != "types" && arguments[0] != "ownership" {
+        io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership FILE...");
         return 2;
     }
     match write(&arguments, arguments[0]) {

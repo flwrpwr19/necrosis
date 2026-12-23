@@ -1373,6 +1373,7 @@ name = "necrosis_driver"
 version = "1.0.0"
 dependencies = [
  "clap",
+ "necrosis_borrow",
  "necrosis_check",
  "necrosis_codegen",
  "necrosis_diags",

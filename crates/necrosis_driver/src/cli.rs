@@ -180,6 +180,7 @@ pub(crate) enum Stage {
     Symbols,
     /// Each path is a manifest of projects here too.
     Types,
+    Ownership,
 }
 
 // Each boolean represents an independent command-line switch.

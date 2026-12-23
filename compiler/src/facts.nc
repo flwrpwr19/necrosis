@@ -24,6 +24,18 @@ expose fossil MARK: int = 4;
 
 /// The place of the method that a `for` calls, in the row of its span.
 expose fossil ITERATOR: int = 5;
+/// The method calls in this place, in the row of its span: for each a name, the type
+/// that has the method, how it receives itself, and what it returns.
+expose fossil CALLS: int = 6;
+expose fossil CALL_NAME: int = 2;
+expose fossil CALL_RECEIVER: int = 3;
+expose fossil CALL_MODE: int = 4;
+expose fossil CALL_RESULT: int = 5;
+
+// How a method receives itself.
+expose fossil BY_VALUE: int = 0;
+expose fossil SHARED: int = 1;
+expose fossil MUTABLE: int = 2;
 
 expose rite note(rows: &Vec[int], node: int, slot: int) -> int {
     return rows[rows[arena::NOTES] + node + slot];
@@ -44,8 +56,19 @@ expose rite span_of(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], no
     vessel tome = rows[arena::HOME];
     vessel span = arena::add_placed(&mut *rows, arena::SPAN, tome, start, end);
     rows.push(arena::NONE);
+    arena::push_list(&mut *rows);
     set_note(&mut *rows, node, SPAN, span);
     return span;
+}
+
+/// Remember a method call for the check of its borrows.
+expose rite add_call(rows: &mut Vec[int], span: int, name: int, receiver: int, mode: int, result: int) {
+    vessel row = arena::add(&mut *rows, arena::METHOD_CALL);
+    rows.push(name);
+    rows.push(receiver);
+    rows.push(mode);
+    rows.push(result);
+    arena::append(&mut *rows, span + CALLS, row);
 }
 
 expose rite same_place(rows: &Vec[int], left: int, right: int) -> bool {

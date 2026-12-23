@@ -9,7 +9,8 @@
 //     std NAME PATH
 //
 // A token is two integers here, because a project has many: a word and a place. The
-// word of an identifier, or of a keyword that can stand for one, is its name. Any
+// word of an identifier, a lifetime, or a keyword that can stand for a name, is its
+// name. Any
 // other word is the negative kind of the token. Tokens and nodes are numbered
 // across the whole project.
 
@@ -174,7 +175,7 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
         vessel start = own[i * 3 + 1];
         vessel end = own[i * 3 + 2];
         vessel mut word = 0 - own[i * 3];
-        if own[i * 3] == kind::IDENT || own[i * 3] == kind::TOKEN || own[i * 3] == kind::AMBIENT {
+        if own[i * 3] == kind::IDENT || own[i * 3] == kind::TOKEN || own[i * 3] == kind::AMBIENT || own[i * 3] == kind::LIFETIME {
             word = intern(&mut *ids, &mut *names, lexer::piece(text, start, end));
         }
         tokens.push(word);

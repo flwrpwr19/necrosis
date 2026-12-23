@@ -50,7 +50,11 @@ expose fossil DEFERRED: int = 33;
 expose fossil DEFERRED_COUNT: int = 35;
 expose fossil OBLIGATIONS: int = 36;
 expose fossil PROJECTIONS: int = 38;
-fossil HEADER: int = 40;
+// The ranks of the names that start with an underscore, from the first to the end.
+expose fossil UNDERSCORES: int = 40;
+// The places that keep the bodies around them from the check of borrows.
+expose fossil UNCHECKED: int = 42;
+fossil HEADER: int = 44;
 
 // Owners of links that are not rows: the names a scope binds, those it declares
 // later, and the builtins that need no import.
@@ -63,6 +67,8 @@ expose fossil PLACES: int = 5;
 expose fossil VISIBLE: int = 6;
 // The implementations for any tissue.
 expose fossil BLANKET: int = 7;
+/// The paths of one field.
+expose fossil PATHS: int = 8;
 
 // Kinds of rows.
 expose fossil TOME: int = 1;
@@ -84,6 +90,7 @@ expose fossil METHOD: int = 16;
 expose fossil IMPLEMENTATION: int = 17;
 expose fossil OBLIGATION: int = 18;
 expose fossil ASSOCIATED: int = 19;
+expose fossil METHOD_CALL: int = 20;
 
 expose fossil NEXT: int = 1;
 
@@ -142,6 +149,7 @@ expose fossil BOUNDS_OF: int = 2;
 expose fossil FIELDS_OF: int = 3;
 expose fossil IMPLS_OF: int = 4;
 expose fossil COPY_OF: int = 5;
+expose fossil LENDERS_OF: int = 6;
 
 // A variant.
 expose fossil ORDINAL: int = 6;

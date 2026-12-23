@@ -85,13 +85,37 @@ expose fossil REPEATED_APPEARANCE: int = 72;
 expose fossil REPEATED_STYLE: int = 73;
 expose fossil UNKNOWN_STYLE: int = 74;
 expose fossil TOKEN_VALUE: int = 75;
-expose fossil UNREACHABLE: int = 76;
+expose fossil MOVED: int = 76;
+expose fossil MOVED_BY_LOOP: int = 77;
+expose fossil UNINITIATED: int = 78;
+expose fossil NEVER_READ: int = 79;
+expose fossil BORROWED: int = 80;
+expose fossil BORROWED_MUTABLY: int = 81;
+expose fossil OUTLIVES: int = 82;
+expose fossil OUTLIVES_VALUE: int = 83;
+expose fossil LIFETIME: int = 84;
+expose fossil UNREACHABLE: int = 85;
+
+// What a use does to a vessel that is borrowed.
+expose fossil READS: int = 0;
+expose fossil MOVES: int = 1;
+expose fossil BORROWS: int = 2;
+expose fossil WRITES: int = 3;
 
 rite plural(word: str, count: int) -> str {
     if count == 1 {
         return fmt::format("{} {}", count, word);
     }
     return fmt::format("{} {}s", count, word);
+}
+
+rite operation(done: int) -> str {
+    return match done {
+        0 => "read",
+        1 => "move",
+        2 => "mutably borrow",
+        _ => "write to",
+    };
 }
 
 /// The path that starts at this token, or a negative name.
@@ -189,6 +213,15 @@ expose rite wording(names: &Vec[str], tokens: &Vec[int], rows: &Vec[int], row: i
         73 => lesion::message("E201", place, fmt::format("duplicate text style field `{}`", names[first]), "", ""),
         74 => lesion::message("E201", place, fmt::format("unknown text style field `{}`", names[first]), "", ""),
         75 => lesion::message("E201", place, fmt::format("design token value must be a literal of tissue `{}`", types::show(names, rows, first)), "", ""),
+        76 => lesion::message("E301", place, fmt::format("vessel `{}` was moved", names[first]), "", ""),
+        77 => lesion::message("E301", place, fmt::format("vessel `{}` was moved", names[first]), "a previous loop iteration may have moved this vessel", ""),
+        78 => lesion::message("E302", place, fmt::format("vessel `{}` was uninitiated", names[first]), "", ""),
+        79 => lesion::message("E303", place, fmt::format("vessel `{}` was never read", names[first]), "", "prefix the name with `_` to acknowledge decay"),
+        80 => lesion::message("E304", place, fmt::format("cannot {} `{}` while it is immutably borrowed", operation(second), names[first]), "", ""),
+        81 => lesion::message("E305", place, fmt::format("cannot {} `{}` while it is mutably borrowed", operation(second), names[first]), "", ""),
+        82 => lesion::message("E306", place, fmt::format("borrow of `{}` outlives its lender", names[first]), "", ""),
+        83 => lesion::message("E306", place, "borrow of a temporary value outlives its lender", "", ""),
+        84 => lesion::message("E306", place, fmt::format("returning a borrow from `{}` requires lifetime `{}`", names[first], names[second]), "", ""),
         _ => lesion::message("W402", place, "match arm is unreachable", "preceding arms already cover this pattern", "remove the redundant arm"),
     };
 }
