@@ -14,8 +14,13 @@ expose fossil TOMES: int = 1;
 expose fossil SYMBOLS: int = 3;
 expose fossil LESIONS: int = 5;
 expose fossil SYMBOL_COUNT: int = 7;
-expose fossil MODULES: int = 8;
-fossil HEADER: int = 9;
+expose fossil IMPORTS: int = 8;
+// The roots of the module paths: every tome, those that a package can reach, and
+// the tomes of each package below its name.
+expose fossil MODULES: int = 10;
+expose fossil DEPENDENCIES: int = 11;
+expose fossil PACKAGES: int = 12;
+fossil HEADER: int = 13;
 
 // Kinds of rows.
 expose fossil TOME: int = 1;
@@ -27,15 +32,20 @@ expose fossil SPAN: int = 6;
 expose fossil LEXICAL: int = 7;
 expose fossil SYNTACTIC: int = 8;
 expose fossil NAMING: int = 9;
+expose fossil IMPORT: int = 10;
+expose fossil REFERENCE: int = 11;
 
 expose fossil NEXT: int = 1;
 
-// A tome: its number, module path as a name, manifest entry, tree and bindings.
+// A tome: its number, module path as a name, manifest entry, tree, bindings, the
+// progress of its imports, and the root of the module paths in its own package.
 expose fossil ID: int = 2;
 expose fossil MODULE: int = 3;
 expose fossil ORIGIN: int = 4;
 expose fossil ROOT: int = 5;
 expose fossil BINDINGS: int = 6;
+expose fossil STATE: int = 8;
+expose fossil OWN_MODULES: int = 9;
 
 // The manifest entries a tome can come from.
 expose fossil PROJECT: int = 0;
@@ -62,11 +72,17 @@ expose fossil MEMBERS: int = 8;
 expose fossil ORDINAL: int = 6;
 expose fossil ENUM: int = 7;
 
-// A name in the table of a tome.
+// A name in the table of a tome: a BINDING for a declaration, or an IMPORT. The
+// target is the row of a symbol, variant or tome, or the negative name of a builtin.
 expose fossil TARGET: int = 6;
 expose fossil EXPOSED: int = 7;
 
-// A lesion. The detail is a name, or the token kind that was found.
+// A path that has a target, as the token of its first name. The target has the
+// same place as in a binding.
+expose fossil WORDS: int = 5;
+
+// A lesion. The detail is a name, the token kind that was found, or the first
+// token of a path.
 expose fossil FAULT: int = 5;
 expose fossil DETAIL: int = 6;
 expose fossil EXPECTED: int = 7;
@@ -119,6 +135,8 @@ expose rite add_tome(rows: &mut Vec[int], id: int, module: int, origin: int, roo
     rows.push(origin);
     rows.push(root);
     push_list(&mut *rows);
+    rows.push(NONE);
+    rows.push(NONE);
     append(&mut *rows, TOMES, row);
     return row;
 }
@@ -145,13 +163,26 @@ expose rite add_variant(rows: &mut Vec[int], symbol: int, start: int, end: int, 
     return row;
 }
 
-expose rite add_binding(rows: &mut Vec[int], tome: int, start: int, end: int, name: int, target: int, exposed: int) -> int {
-    vessel row = add_placed(&mut *rows, BINDING, tome, start, end);
+expose rite add_path(rows: &mut Vec[int]) -> int {
+    vessel row = add(&mut *rows, PATH);
+    rows.push(NONE);
+    return row;
+}
+
+expose rite add_binding(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int, name: int, target: int, exposed: int) -> int {
+    vessel row = add_placed(&mut *rows, kind, tome, start, end);
     rows.push(name);
     rows.push(target);
     rows.push(exposed);
     append(&mut *rows, tome + BINDINGS, row);
     return row;
+}
+
+expose rite add_reference(rows: &mut Vec[int], list: int, tome: int, start: int, end: int, words: int, target: int) {
+    vessel row = add_placed(&mut *rows, REFERENCE, tome, start, end);
+    rows.push(words);
+    rows.push(target);
+    append(&mut *rows, list, row);
 }
 
 expose rite add_lesion(rows: &mut Vec[int], kind: int, tome: int, start: int, end: int, fault: int, detail: int, expected: int) -> int {
@@ -174,7 +205,7 @@ rite key(owner: int, name: int) -> int {
     return owner * 4294967296 + name;
 }
 
-/// The row that a name leads to from its owner, or `NONE`.
+/// The row or target that a name leads to from its owner, or `NONE`.
 expose rite find(links: &Map[int, int], owner: int, name: int) -> int {
     return match links.get(key(owner, name)) {
         Some(row) => *row,

@@ -20,6 +20,8 @@ graft kind;
 graft lesion;
 graft lexer;
 graft names::NO_NAME;
+graft names::STD;
+graft names::add_builtins;
 graft names::intern;
 graft parser;
 graft tree;
@@ -73,20 +75,46 @@ rite copy_node(from: &Vec[int], nodes: &mut Vec[int], node: int, base: int) -> i
     return copy;
 }
 
-rite add_path(ids: &mut Map[str, int], names: &mut Vec[str], rows: &mut Vec[int], links: &mut Map[int, int], module: &str) -> int {
-    vessel mut at = rows[arena::MODULES];
+rite add_path(ids: &mut Map[str, int], names: &mut Vec[str], rows: &mut Vec[int], links: &mut Map[int, int], root: int, module: &str) -> int {
+    vessel mut at = root;
     vessel parts = module.split("::");
     for i in 0..parts.len() {
         vessel name = intern(&mut *ids, &mut *names, parts[i]);
         vessel mut step = arena::find(&*links, at, name);
         if step == arena::NONE {
-            step = arena::add(&mut *rows, arena::PATH);
-            rows.push(arena::NONE);
+            step = arena::add_path(&mut *rows);
             arena::link(&mut *links, at, name, step);
         }
         at = step;
     }
     return at;
+}
+
+// Packages do not see the tomes of the project. Each of them names its own tomes
+// without the package, and here the last of several tomes with one path counts.
+rite add_dependency(ids: &mut Map[str, int], names: &mut Vec[str], rows: &mut Vec[int], links: &mut Map[int, int], module: &str, tome: int) {
+    vessel origin = rows[tome + arena::ORIGIN];
+    vessel parts = module.split("::");
+    if origin == arena::PROJECT && parts[0] != "std" {
+        return;
+    }
+    vessel dependencies = rows[arena::DEPENDENCIES];
+    vessel path = add_path(&mut *ids, &mut *names, &mut *rows, &mut *links, dependencies, module);
+    rows[path + arena::PATH_TOME] = tome;
+    if origin == arena::STD {
+        vessel name = intern(&mut *ids, &mut *names, parts[1]);
+        arena::link(&mut *links, 0 - STD, name, tome);
+    } else if origin == arena::PACKAGE {
+        vessel mut own = module.trim();
+        if parts.len() == 1 {
+            own = fmt::format("{}::lib", own);
+        }
+        vessel packages = rows[arena::PACKAGES];
+        vessel relative = add_path(&mut *ids, &mut *names, &mut *rows, &mut *links, packages, &own);
+        rows[relative + arena::PATH_TOME] = tome;
+        vessel package = intern(&mut *ids, &mut *names, parts[0]);
+        rows[tome + arena::OWN_MODULES] = arena::find(&*links, packages, package);
+    }
 }
 
 rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], names: &mut Vec[str], tokens: &mut Vec[int], nodes: &mut Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], id: int) {
@@ -119,7 +147,8 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
 
     vessel whole = intern(&mut *ids, &mut *names, module);
     vessel tome = arena::add_tome(&mut *rows, id, whole, origin, root);
-    vessel path = add_path(&mut *ids, &mut *names, &mut *rows, &mut *links, &module);
+    vessel modules = rows[arena::MODULES];
+    vessel path = add_path(&mut *ids, &mut *names, &mut *rows, &mut *links, modules, &module);
     vessel earlier = rows[path + arena::PATH_TOME];
     if earlier == arena::NONE {
         rows[path + arena::PATH_TOME] = tome;
@@ -127,6 +156,7 @@ rite add_tome(text: &str, module: str, origin: int, ids: &mut Map[str, int], nam
         vessel duplicate = arena::add_lesion(&mut *rows, arena::NAMING, tome, 0, 0, lesion::DUPLICATE_TOME, whole, 0);
         arena::reckon(&mut *rows, duplicate, earlier, 0, 0);
     }
+    add_dependency(&mut *ids, &mut *names, &mut *rows, &mut *links, &module, tome);
 
     for i in 0..faults.len() {
         arena::add_lesion(&mut *rows, arena::LEXICAL, tome, fault_starts[i], fault_ends[i], faults[i], 0, 0);
@@ -167,10 +197,13 @@ rite add_entry(line: &str, texts: &mut Vec[str], ids: &mut Map[str, int], names:
 /// Load the tomes listed from line `first` up to the next project, whose line
 /// is returned. Every table must be new.
 expose rite load(lines: &Vec[str], first: int, texts: &mut Vec[str], ids: &mut Map[str, int], names: &mut Vec[str], tokens: &mut Vec[int], nodes: &mut Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[int, str] {
-    intern(&mut *ids, &mut *names, "");
-    vessel modules = arena::add(&mut *rows, arena::PATH);
-    rows.push(arena::NONE);
+    add_builtins(&mut *ids, &mut *names, &mut *links);
+    vessel modules = arena::add_path(&mut *rows);
     rows[arena::MODULES] = modules;
+    vessel dependencies = arena::add_path(&mut *rows);
+    rows[arena::DEPENDENCIES] = dependencies;
+    vessel packages = arena::add_path(&mut *rows);
+    rows[arena::PACKAGES] = packages;
     vessel mut at = first;
     while at < lines.len() && lines[at].len() != 0 && !is_heading(&lines[at]) {
         add_entry(&lines[at], &mut *texts, &mut *ids, &mut *names, &mut *tokens, &mut *nodes, &mut *rows, &mut *links)?;

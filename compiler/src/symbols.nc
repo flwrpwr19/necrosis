@@ -7,6 +7,7 @@ graft std::fmt;
 graft std::io;
 graft arena;
 graft imports;
+graft kind;
 graft lesion;
 graft project;
 graft tree;
@@ -16,7 +17,27 @@ rite position(rows: &Vec[int], row: int) -> str {
     return fmt::format("{} {} {}", rows[tome + arena::ID], rows[row + arena::START], rows[row + arena::END]);
 }
 
-rite show(rows: &Vec[int], target: int) -> str {
+// The path that starts at this token.
+rite words(names: &Vec[str], tokens: &Vec[int], first: int) -> str {
+    vessel mut path = names[tokens[first * project::TOKEN + 3]];
+    vessel mut word = first;
+    while tokens[(word + 1) * project::TOKEN] == kind::PATH_SEP {
+        word = word + 2;
+        path = fmt::format("{}::{}", path, names[tokens[word * project::TOKEN + 3]]);
+    }
+    return path;
+}
+
+rite show(names: &Vec[str], rows: &Vec[int], target: int) -> str {
+    if target < 0 {
+        return fmt::format("builtin {}", names[0 - target]);
+    }
+    if rows[target] == arena::TOME {
+        return fmt::format("tome {}", rows[target + arena::ID]);
+    }
+    if rows[target] == arena::VARIANT {
+        return fmt::format("variant {} {}", rows[rows[target + arena::ENUM] + arena::SYMBOL_ID], rows[target + arena::ORDINAL]);
+    }
     return fmt::format("symbol {}", rows[target + arena::SYMBOL_ID]);
 }
 
@@ -37,13 +58,39 @@ rite print_symbols(names: &Vec[str], rows: &Vec[int]) {
     }
 }
 
+rite print_references(names: &Vec[str], tokens: &Vec[int], rows: &Vec[int], label: str, list: int) {
+    vessel mut row = rows[list];
+    while row != arena::NONE {
+        io::println(fmt::format("{} {} {} {}", label, words(names, tokens, rows[row + arena::WORDS]), position(rows, row), show(names, rows, rows[row + arena::TARGET])));
+        row = rows[row + arena::NEXT];
+    }
+}
+
+rite print_binding(names: &Vec[str], rows: &Vec[int], label: str, tome: int, binding: int) {
+    io::println(fmt::format("{} {} {} {}", label, rows[tome + arena::ID], names[rows[binding + arena::NAME]], show(names, rows, rows[binding + arena::TARGET])));
+}
+
+rite print_bindings(names: &Vec[str], rows: &Vec[int]) {
+    vessel mut tome = rows[arena::TOMES];
+    while tome != arena::NONE {
+        vessel mut binding = rows[tome + arena::BINDINGS];
+        while binding != arena::NONE {
+            if rows[binding] == arena::IMPORT {
+                print_binding(names, rows, "binding", tome, binding);
+            }
+            binding = rows[binding + arena::NEXT];
+        }
+        tome = rows[tome + arena::NEXT];
+    }
+}
+
 rite print_exports(names: &Vec[str], rows: &Vec[int]) {
     vessel mut tome = rows[arena::TOMES];
     while tome != arena::NONE {
         vessel mut binding = rows[tome + arena::BINDINGS];
         while binding != arena::NONE {
             if rows[binding + arena::EXPOSED] == 1 {
-                io::println(fmt::format("export {} {} {}", rows[tome + arena::ID], names[rows[binding + arena::NAME]], show(rows, rows[binding + arena::TARGET])));
+                print_binding(names, rows, "export", tome, binding);
             }
             binding = rows[binding + arena::NEXT];
         }
@@ -104,7 +151,7 @@ rite sorted_lesions(rows: &Vec[int]) -> Vec[int] {
     return sorted;
 }
 
-rite print_lesions(texts: &Vec[str], names: &Vec[str], rows: &Vec[int]) {
+rite print_lesions(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], rows: &Vec[int]) {
     vessel lesions = sorted_lesions(rows);
     for i in 0..lesions.len() {
         vessel row = lesions[i];
@@ -118,6 +165,8 @@ rite print_lesions(texts: &Vec[str], names: &Vec[str], rows: &Vec[int]) {
             io::println(lesion::lexical(place, text, fault, start, end));
         } else if rows[row] == arena::SYNTACTIC {
             io::println(lesion::syntactic(place, text, fault, rows[row + arena::EXPECTED], detail, start, end));
+        } else if lesion::has_path(fault) {
+            io::println(lesion::naming(place, fault, words(names, tokens, detail)));
         } else {
             io::println(lesion::naming(place, fault, names[detail]));
         }
@@ -147,11 +196,14 @@ expose rite write(path: str) -> Result[void, str] {
         vessel mut links = Map::new();
         at = project::load(&lines, at + 1, &mut texts, &mut ids, &mut names, &mut tokens, &mut nodes, &mut rows, &mut links)?;
         imports::declare(&mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
+        imports::bind(&tokens, &nodes, &mut rows, &mut links);
 
         io::println(lines[heading]);
         print_symbols(&names, &rows);
+        print_references(&names, &tokens, &rows, "import", arena::IMPORTS);
+        print_bindings(&names, &rows);
         print_exports(&names, &rows);
-        print_lesions(&texts, &names, &rows);
+        print_lesions(&texts, &names, &tokens, &rows);
     }
     return Ok(());
 }

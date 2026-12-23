@@ -1,8 +1,9 @@
 # The compiler in Necrosis
 
-This project will replace the Rust front end. It holds the lexer,
-the parser and the start of name resolution today, and the Rust compiler builds it. [`bootstrap/`](../bootstrap/README.md) stays separate
-until this compiler can compile itself.
+This project will replace the Rust front end. It holds the lexer, the parser and
+the start of name resolution today, and the Rust compiler builds it.
+[`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
+compile itself.
 
 ```sh
 cargo build -p necrosis_driver
@@ -19,8 +20,9 @@ this comparison uses it.
 
 `symbols` reads manifests instead, which list the tomes of whole projects.
 [`project.nc`](src/project.nc) describes them. It writes the declarations,
-variants and exports of each project so far. Imports and uses are still missing,
-so CI does not compare this stage yet. `scripts/compiler-parity.py --stage symbols` does.
+variants, imports and exports of each project so far. Uses are still missing, so
+CI does not compare this stage yet. `scripts/compiler-parity.py --stage symbols`
+does.
 
 ## Comparing with Rust
 
@@ -42,12 +44,12 @@ through the bootstrap's C backend.
 | --- | --- |
 | `arena.nc` | The layout of symbols, bindings and lesions, and how to find them |
 | `dump.nc` | Tokens, trees and lesions as text |
-| `imports.nc` | Declares the names of every tome |
+| `imports.nc` | Declares the names of every tome and binds its imports |
 | `kind.nc` | Token kinds as integers, in the order of Rust's `TokenKind` |
 | `lexer.nc` | Source text to token and lesion tables |
 | `lesion.nc` | The wording of each lesion |
 | `literal.nc` | The values of literal tokens |
-| `names.nc` | Every name once, as an integer |
+| `names.nc` | Every name once, as an integer, and the builtins |
 | `parser.nc` | Tokens to a syntax tree |
 | `project.nc` | Manifests, and the tomes of a project in shared tables |
 | `symbols.nc` | The names and lesions of a project as text |

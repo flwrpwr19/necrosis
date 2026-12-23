@@ -118,9 +118,26 @@ expose rite syntactic(place: str, text: &str, fault: int, expected: int, found: 
 expose fossil DUPLICATE_DECLARATION: int = 0;
 expose fossil DUPLICATE_VARIANT: int = 1;
 expose fossil DUPLICATE_TOME: int = 2;
+expose fossil UNRESOLVED: int = 3;
+expose fossil PRIVATE: int = 4;
+expose fossil CIRCULAR_IMPORT: int = 5;
 
 /// A fault in the names of a project.
+/// Whether the detail of this naming lesion is a path instead of a name.
+expose rite has_path(fault: int) -> bool {
+    return fault == UNRESOLVED || fault == PRIVATE;
+}
+
 expose rite naming(place: str, fault: int, name: str) -> str {
+    if fault == UNRESOLVED {
+        return message("E101", place, fmt::format("unresolved name `{}`", name), "", "");
+    }
+    if fault == PRIVATE {
+        return message("E104", place, fmt::format("name `{}` is private", name), "", "");
+    }
+    if fault == CIRCULAR_IMPORT {
+        return message("E102", place, "circular tome import", "", "");
+    }
     vessel what = match fault {
         0 => "declaration of",
         1 => "variant",
