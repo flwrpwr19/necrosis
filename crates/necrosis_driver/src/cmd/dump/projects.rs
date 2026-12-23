@@ -15,7 +15,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use necrosis_check::VerifiedProgram;
 use necrosis_diags::FileId;
 use necrosis_resolve::{query::Database, Module, Resolved};
 
@@ -27,15 +29,26 @@ pub(super) struct Project {
 }
 
 impl Project {
-    pub(super) fn resolve(self) -> io::Result<(Vec<Module>, std::sync::Arc<Resolved>)> {
+    pub(super) fn resolve(self) -> io::Result<(Vec<Module>, Arc<Resolved>)> {
+        let (mut database, modules) = self.load()?;
+        let resolved = database.resolve(&modules);
+        Ok((modules, resolved))
+    }
+
+    /// The checked program, or nothing if a check finds an error or leaves a part out.
+    pub(super) fn verify(self) -> io::Result<Option<VerifiedProgram>> {
+        let (mut database, modules) = self.load()?;
+        Ok(necrosis_check::verify(&mut database, &modules).ok())
+    }
+
+    fn load(self) -> io::Result<(Database, Vec<Module>)> {
         let mut database = Database::default();
         let mut modules = Vec::with_capacity(self.tomes.len());
         for (module, path) in self.tomes {
             database.set_source(module.file, &read_source(&path)?);
             modules.push(module);
         }
-        let resolved = database.resolve(&modules);
-        Ok((modules, resolved))
+        Ok((database, modules))
     }
 }
 

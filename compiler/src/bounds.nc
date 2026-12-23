@@ -33,6 +33,9 @@ expose fossil ASSOCIATED_OF: int = 2;
 expose fossil SIGNATURE: int = 6;
 expose fossil BLOCK: int = 7;
 expose fossil BLOCK_RECEIVER: int = 8;
+// Its node and its number, which only a method with a body has.
+expose fossil METHOD_NODE: int = 9;
+expose fossil METHOD_NUMBER: int = 10;
 
 /// The bound of a generic, or `NONE`.
 expose rite bound_of(links: &Map[int, int], owner: int, name: int) -> int {

@@ -17,7 +17,7 @@ import tempfile
 import compiler_projects
 
 ROOT = Path(__file__).resolve().parent.parent
-STAGES = ["tokens", "tree", "symbols", "types", "ownership"]
+STAGES = ["tokens", "tree", "symbols", "types", "ownership", "mir"]
 PROJECT_STAGES = STAGES[2:]
 PARTS = max(1, (os.cpu_count() or 2) - 3)
 SOURCES = ["bootstrap/src", "compiler/src", "crates", "demo", "showcase/src"]
@@ -335,8 +335,82 @@ def unreached_faults(sections, codes):
     return [name for name, pattern in wanted.items() if not re.search(pattern, text, re.M)]
 
 
+# Refusals that no program known to pass the checks gets.
+UNKNOWN_REFUSALS = {
+    "rite signature has no inferred type",
+    "declaration is outside scalar MIR",
+    "parameter has no inferred type",
+    "callback must be a known rite",
+    "MIR block has no terminator",
+    "local has no inferred type",
+    "value `{}` is outside scalar MIR",
+    "read requires a native owner",
+    "owned tissue requires an owner",
+    "native equality requires int, float, char, bool, or str operands",
+    "expression has no inferred type",
+    "indirect calls are outside scalar MIR",
+    "callee is outside scalar MIR",
+    "format argument has no native value",
+    "enum variant does not belong to the matched tissue",
+    "enum variant has no native payload layout",
+    "enum pattern has the wrong payload count",
+    "field access requires a named record",
+    "tuple pattern requires a tuple",
+    "tuple pattern has the wrong element count",
+    "record field has no native storage",
+    "an owner cannot be moved out of a mutable reference",
+    "native assignment requires a local or mutable reference",
+    "logical operand has no value",
+    "break requires an enclosing loop",
+    "continue requires an enclosing loop",
+    "statement is outside scalar MIR",
+    "while condition has no value",
+    "branch is missing its scalar value",
+    "iterator method needs a native witness",
+    "native graft method needs a concrete witness",
+    "operation requires a native array, slice, or vector",
+    "method is outside native owned vector MIR",
+    "method is outside native collection MIR",
+    "native variant has at most one payload",
+    "native variant has no payload",
+    "variant requires one payload",
+    "native propagation requires Result or Option",
+    "native switch requires an integer or Boolean pattern",
+    "pattern is outside native scalar match",
+    "scalar match needs a fallback",
+    "native pattern requires an int, bool, or str literal",
+}
+
+# Operations that MIR has a name for and the lowering never writes.
+UNWRITTEN = {"call option_int", "call result_int", "call result_ok_str", "call result_str"}
+
+
+def unreached_lowering(sections):
+    """What the lowering can write or refuse that no compared project did, and what was wrongly thought out of reach."""
+    text = b"".join(section for section, _ in sections).decode()
+    source = (ROOT / "compiler/src/unsupported.nc").read_text()
+    refusals = re.findall(r'=> (?:fmt::format\()?"((?:[^"\\]|\\.)*)"', source)
+    reached = {
+        title for title in refusals
+        if re.search(rf"^E904 \d+ \d+ \d+ {'.+'.join(re.escape(part) for part in title.split('{}'))}$", text, re.M)
+    }
+    source = (ROOT / "compiler/src/mir.nc").read_text()
+    names = {
+        kind: re.findall(r'=> "(\w+)"', re.search(rf"^rite {kind}_name\(.*?^\}}", source, re.M | re.S)[0])
+        for kind in ("operator", "intrinsic", "vector")
+    }
+    # The name follows the instruction's results and, in the owned ones, its owner.
+    operations = set(re.findall(r'"  (?!at)([a-z]+)[ "]', source)) | set(re.findall(r'format\("([a-z_]+) ', source)) | set(names["operator"])
+    operations |= {f"call {name}" for name in names["intrinsic"]} | {f"owned_vec {name}" for name in names["vector"]}
+    written = set(re.findall(r"^(?:  (?:at \S+ )?)?([a-z_]+)", text, re.M))
+    written |= {f"call {name}" for name in re.findall(r"^  at \S+ (?:call \S+|owned_collection \S+ \S+) ([a-z_]+)", text, re.M)}
+    written |= {f"owned_vec {name}" for name in re.findall(r"^  at \S+ owned_vec \S+ \S+ ([a-z_]+)", text, re.M)}
+    return sorted((set(refusals) - reached) ^ UNKNOWN_REFUSALS) + sorted((operations - written) ^ UNWRITTEN)
+
+
 UNREACHED = {"symbols": unreached_names, "types": lambda sections: unreached_faults(sections, "E2..|E4..|W..."),
-             "ownership": lambda sections: unreached_faults(sections, "E3..")}
+             "ownership": lambda sections: unreached_faults(sections, "E3.."),
+             "mir": unreached_lowering}
 
 
 def dump_projects(directory, commands, entries):
@@ -366,7 +440,7 @@ def compare_projects(stage, directory, projects, rust, compiler):
         if list(expected) != names:
             sys.exit(f"{stage}: the Rust dump does not list every project")
         for name, (codes, _) in projects.items():
-            found = [code.decode() for code in re.findall(rb"^[EW]\d{3}", expected[name], re.M)]
+            found = [code.decode() for code in re.findall(rb"^(?:[EW]\d{3}|mir)", expected[name], re.M)]
             # A case expects lesions of one stage.
             if codes is not None and stage == compiler_projects.CODED.get(group, "symbols") and found != codes:
                 print(f"{stage}: {group}: {name}: Rust reports {found}, the case expects {codes}")

@@ -150,6 +150,8 @@ expose fossil FIELDS_OF: int = 3;
 expose fossil IMPLS_OF: int = 4;
 expose fossil COPY_OF: int = 5;
 expose fossil LENDERS_OF: int = 6;
+/// The instances of a rite or a method, and whether a path leads to it.
+expose fossil INSTANCES_OF: int = 7;
 
 // A variant.
 expose fossil ORDINAL: int = 6;

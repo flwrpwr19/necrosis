@@ -169,11 +169,13 @@ expose rite character(text: &str, at: int) -> (int, int) {
 expose fossil BAD_OPENING: int = -1;
 expose fossil BAD_CLOSING: int = -2;
 
-/// The number of placeholders in a template, or what is wrong with its braces.
-expose rite placeholders(text: &str, start: int, end: int) -> int {
+/// The number of placeholders in a template, or what is wrong with its braces. `cuts`
+/// gets the place where each placeholder starts and the one after it.
+expose rite placeholders(text: &str, start: int, end: int, cuts: &mut Vec[int]) -> int {
     vessel mut count = 0;
     vessel mut at = start + 1;
     while at < end - 1 {
+        vessel first = at;
         vessel (code, next) = character(text, at);
         at = next;
         if code == 123 || code == 125 {
@@ -185,6 +187,8 @@ expose rite placeholders(text: &str, start: int, end: int) -> int {
             }
             if code == 123 && second == 125 {
                 count = count + 1;
+                cuts.push(first);
+                cuts.push(at);
             } else if code == 123 && second != 123 {
                 return BAD_OPENING;
             } else if code == 125 && second != 125 {

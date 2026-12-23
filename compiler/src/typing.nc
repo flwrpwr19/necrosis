@@ -1,5 +1,5 @@
 // Checks every project of a manifest and writes what it finds as text, in the format of
-// `necrosis dump types` and `necrosis dump ownership`.
+// `necrosis dump types`, `necrosis dump ownership` and `necrosis dump mir`.
 
 graft std::collections::Map;
 graft std::collections::Vec;
@@ -11,6 +11,8 @@ graft checker;
 graft facts;
 graft faults;
 graft imports;
+graft lowering;
+graft mir;
 graft outline;
 graft prepare;
 graft project;
@@ -18,6 +20,7 @@ graft solver;
 graft symbols;
 graft tree;
 graft types;
+graft unsupported;
 
 rite show(names: &Vec[str], rows: &mut Vec[int], links: &mut Map[int, int], ty: int) -> str {
     vessel plain = solver::normalize(&mut *rows, &mut *links, ty);
@@ -173,6 +176,25 @@ rite print_ownership(names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows
     }
 }
 
+// The program of a project that has no lesions and no part that a check leaves out.
+rite print_mir(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) {
+    if rows[arena::ERROR_COUNT] > 0 || rows[arena::DEFERRED] != arena::NONE {
+        return;
+    }
+    borrows::check(tokens, nodes, &mut *rows, &mut *links);
+    if rows[arena::ERROR_COUNT] > 0 || rows[arena::UNCHECKED] != arena::NONE {
+        return;
+    }
+    vessel mut code = mir::create();
+    if lowering::lower(tokens, nodes, &mut *rows, &mut *links, &mut code) {
+        mir::print_program(texts, names, &*rows, &code);
+        return;
+    }
+    vessel place = symbols::position(&*rows, code[mir::FAULT_SPAN]);
+    vessel message = unsupported::wording(names, &*rows, code[mir::FAULT], code[mir::DETAIL]);
+    io::println(fmt::format("E904 {} {}", place, message));
+}
+
 /// Write one stage of every project of the manifest at this path.
 expose rite write(path: str, stage: str) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
@@ -208,6 +230,8 @@ expose rite write(path: str, stage: str) -> Result[void, str] {
         checker::check(&tokens, &nodes, &mut rows, &mut links);
         if stage == "types" {
             print_types(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
+        } else if stage == "mir" {
+            print_mir(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else {
             print_ownership(&names, &tokens, &nodes, &mut rows, &mut links);
         }

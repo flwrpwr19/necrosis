@@ -1,8 +1,8 @@
 # The compiler in Necrosis
 
 This project will replace the Rust front end. It holds the lexer, the parser,
-name resolution, the type checker and the check of moves and borrows without
-surfaces today, and the Rust
+name resolution, the type checker, the check of moves and borrows and the
+lowering to MIR without surfaces today. It does not write C yet, and the Rust
 compiler builds it.
 [`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
 compile itself.
@@ -34,6 +34,11 @@ has only those lesions.
 `ownership` writes the bodies that the check of moves and borrows leaves out, and
 its lesions. A project with an error in its names or types has nothing there.
 
+`mir` writes the program that the backends would get, in the text format of the
+Rust compiler's MIR. A project with an error, or with a place that the checker
+defers, has nothing there. One that the lowering does not support has one `E904`
+line with the first reason.
+
 ## Comparing with Rust
 
 ```sh
@@ -57,6 +62,10 @@ that each refusal points at a surface or design token. It fails if no compared
 project reaches some lesion, symbol kind or target of name resolution, or some
 lesion of the later checks.
 
+For `mir`, the script also fails if no compared project reaches some operation or
+reason to refuse. It lists the 42 reasons that no program known to pass the
+checks gets, and fails if one of them turns up.
+
 ## Layout
 
 | Tome | Contents |
@@ -68,6 +77,7 @@ lesion of the later checks.
 | `checker.nc` | Checks a project, one step over every item at a time |
 | `coverage.nc` | Decides whether the arms of a match cover its type |
 | `declarations.nc` | Declares rites, tissues, enums, grafts and methods |
+| `decimals.nc` | The nearest binary64 of a decimal |
 | `design_tokens.nc` | Checks the values of design tokens |
 | `dump.nc` | Tokens, trees and lesions as text |
 | `expressions.nc` | The types of statements, expressions and patterns |
@@ -80,6 +90,8 @@ lesion of the later checks.
 | `lexer.nc` | Source text to token and lesion tables |
 | `literal.nc` | The values of literal tokens |
 | `loans.nc` | Conflicts between borrows, and borrows that outlive their lender |
+| `lowering.nc` | Checked rites to MIR, once for each set of types |
+| `mir.nc` | The layout of MIR, and its text |
 | `moves.nc` | Uses of vessels that are moved or have no value |
 | `names.nc` | Every name once, as an integer, and the builtins |
 | `outline.nc` | One line of text for each node of a tree |
@@ -88,12 +100,16 @@ lesion of the later checks.
 | `prepare.nc` | What the checker needs from the text of a project |
 | `project.nc` | Manifests, and the tomes of a project in shared tables |
 | `scope.nc` | Resolves every name in a tome to a symbol |
+| `shapes.nc` | The types of a rite that is being lowered, and how MIR holds them |
+| `slots.nc` | The slots, temporaries and owners of a rite that is being lowered |
 | `solver.nc` | Unification |
 | `symbols.nc` | The names and lesions of a project as text |
+| `tissues.nc` | The kinds of values that MIR tells apart |
 | `tree.nc` | Node kinds and the layout of the tree |
 | `types.nc` | Types as rows, and as text |
 | `typing.nc` | The types, borrows and lesions of a project as text |
 | `unicode.nc` | Generated identifier and whitespace ranges |
+| `unsupported.nc` | The wording of what cannot be lowered |
 | `values.nc` | The types of names, fields, elements and builtin methods |
 | `witness.nc` | Patterns that no arm covers, and their text |
 
@@ -115,7 +131,7 @@ on the tree in a table beside it, with room for five integers for each node.
 The tree keeps numbers as source text. The dump prints a float's digits without
 redundant zeros, which equals Rust's output up to 15 significant digits. Longer
 floats would differ in the dump, and in the name of a missing pattern, but not in
-the tree.
+the tree or in MIR, which has the exact bits.
 
 After a Unicode update, regenerate `unicode.nc`:
 

@@ -67,6 +67,8 @@ rite add_method(rows: &mut Vec[int], span: int, name: int, signature: int, block
     rows.push(signature);
     rows.push(block);
     rows.push(receiver);
+    rows.push(tree::NONE);
+    rows.push(0);
     return method;
 }
 

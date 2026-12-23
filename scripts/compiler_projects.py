@@ -1252,8 +1252,224 @@ rite e(x: Vec[int]) { while false { take(x); } x.len(); while true { continue; }
 rite f(x: Vec[int]) { take(x) || x.is_empty(); take(x); }
 """
 
+# What each program below opens with. Every line is one program.
+LOWERING_IMPORTS = """\
+graft std::collections::Vec;
+graft std::collections::Map;
+graft std::collections::Set;
+graft std::collections::Queue;
+graft std::io;
+graft std::fmt;
+"""
+
+# Programs with a MIR.
+LOWERED = r"""
+rite main() { vessel a = 0.30000000000000004; vessel b = 1.7976931348623157; vessel c = 2.2250738585072014; vessel d = 123456789012.34567; a; b; c; d; }
+rite main() { vessel mut v: Vec[(int, int)] = Vec::new(); v.push((1, 2)); v[0] = (3, 4); }
+rite f(v: &mut Vec[(int, int)]) { v[0] = (3, 4); } rite main() { vessel mut v: Vec[(int, int)] = Vec::new(); v.push((1, 2)); f(&mut v); }
+rite main() { vessel mut v: Vec[Option[int]] = Vec::new(); v.push(None); v[0] = Some(1); }
+rite f[T](x: T) -> ~T { return ~x; } rite main() { f(1); f("a"); f((1, 2)); }
+rite f(g: fn(int) -> int) -> int { return g(1); } rite h(g: fn(int) -> int) -> int { return f(g); } rite a(x: int) -> int { return x; } rite main() { h(a); }
+rite a(g: fn(int) -> int) -> fn(int) -> int { return g; } rite main() { }
+rite main() { vessel m: Map[bool, int] = Map::new(); m; }
+rite main() { vessel m: Set[bool] = Set::new(); m; }
+rite main() { vessel m: Queue[bool] = Queue::new(); m; }
+rite f(m: ~Map[bool, int]) { } rite main() { }
+rite f(x: &mut ~Vec[int]) { } rite main() { }
+rite f(x: &~str) { } rite main() { }
+rite main() { vessel x = 'a' == 'b'; vessel y = 1.5 != 2.5; x; y; }
+rite main() { io::println([1]); }
+fossil A: int = -(1); rite main() { io::println(A); }
+fossil A: int = -9223372036854775808; rite main() { io::println(A); }
+fossil A: float = -1.5; rite main() { io::println(A); }
+rite main() { vessel x = ~1; io::println(*x); }
+rite f(x: &~int) { io::println(**x); } rite main() { }
+rite f(x: ~int) -> int { return *x; } rite main() { }
+rite f(x: ~Vec[int]) -> Vec[int] { return *x; } rite main() { }
+rite f(x: &mut Vec[int]) { *x = Vec::new(); } rite main() { }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = E::C(1, true); e; }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = E::A(1); e; }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = E::D((1, 2)); e; }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = E::A(1); vessel y = match e { E::A(1) => 1, _ => 2, }; y; }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = Some(E::B); vessel y = match e { Some(E::B) => 1, _ => 2, }; y; }
+rite f(x: Option[int]) -> int { return match x { Some => 1, None => 2, }; } rite main() { }
+rite f(x: Option[int]) -> int { return match x { Some(1) => 1, _ => 2, }; } rite main() { }
+rite f(x: Option[(int, int)]) -> int { return match x { Some((1, a)) => a, _ => 2, }; } rite main() { }
+rite f(x: Result[int, str]) -> int { return match x { Ok(a) => a, Err(_) => 2, }; } rite main() { }
+rite f() -> int { return match f() { 1 => 1, x => x, }; } rite main() { }
+rite f(x: bool) -> int { return match x { true => 1, false => 2, }; } rite main() { }
+rite f(x: int) -> int { return match x { -1 => 1, 1 => 2, _ => 3, }; } rite main() { }
+rite f(x: ()) -> int { return match x { () => 1, }; } rite main() { }
+graft A { rite a(self) -> int; } impl A for int { rite a(self) -> int { return 1; } } impl A for str { rite a(self) -> int { return 1; } } rite f[T: A](x: T) -> int { return x.a(); } rite main() { f(1); f(""); }
+graft A { rite a(self) -> int; } impl A for Vec[int] { rite a(self) -> int { return 1; } } rite f(x: Vec[int]) -> int { return x.a(); } rite main() { }
+graft A[T] { rite a(self) -> T; } impl A[int] for int { rite a(self) -> int { return 1; } } rite f[T: A[int]](x: T) -> int { return x.a(); } rite main() { f(1); }
+rite f(x: ~[int; 2]) { } rite main() { }
+rite f(x: ~(int, int)) { } rite main() { }
+rite f(x: ~Option[int]) { } rite main() { }
+rite f(x: &mut float) { *x = 1.5; } rite main() { }
+rite f() -> int { while true { if true { return 1; } } return 2; } rite main() { }
+rite main() { io::read_all(); io::read_line(); io::eprintln("a"); io::print("b"); }
+rite f(x: Vec[bool]) { } rite main() { }
+rite f(x: Vec[()]) { } rite main() { }
+tissue P { a: Map[int, int], } rite f(x: P) { x; } rite main() { }
+tissue P { a: &int, } rite f(x: P) { x; } rite main() { }
+tissue P { a: &mut int, } rite f(x: P) { *x.a = 1; } rite main() { }
+tissue P[T] { a: T, } rite f(x: P[int]) { x.a; } rite main() { }
+tissue P { a: P, } rite f(x: P) { x.a; } rite main() { }
+rite main() { vessel x = (); x; }
+rite f() -> () { return (); } rite main() { f(); }
+rite main() { vessel mut p = 1; vessel mut q = 2; vessel mut a = [&mut p]; a[0] = &mut q; *a[0] = 1; }
+rite f(a: [&mut int; 2], b: &mut int) { vessel mut c = a; c[1] = b; *c[0] = 1; } rite main() { }
+rite f(a: Vec[int], i: int) { vessel mut c = a; c[i] = 1; c; } rite main() { }
+rite f(a: &mut Vec[int], i: int) { a[i] = 1; } rite main() { }
+rite f(a: ~Vec[int], i: int) { vessel mut c = a; c[i] = 1; c; } rite main() { }
+rite f(a: ~Vec[int]) { vessel mut c = a; c.push(1); c.pop(); c.get(0); c.len(); c[0]; c.is_empty(); } rite main() { }
+rite f(a: ~Vec[int]) { a.is_empty(); } rite main() { }
+rite f(a: Vec[int]) { a.is_empty(); } rite main() { }
+rite f(a: Map[int, int]) { a.is_empty(); } rite main() { }
+rite f(a: Queue[int]) { a.is_empty(); } rite main() { }
+rite f(a: str) { a.is_empty(); } rite main() { }
+rite f(a: ~str) { a.len(); a.trim(); } rite main() { }
+rite f(a: &~str, b: &~str) -> bool { return **a == **b; } rite main() { }
+rite f(a: &int, b: &int) -> bool { return *a == *b; } rite main() { }
+rite f() -> int { return if true { panic("a") } else { 1 }; } rite main() { }
+rite f() -> int { return if true { 2 } else { panic("a") }; } rite main() { }
+rite f() -> int { panic("a"); } rite main() { }
+rite f(x: Option[int]) -> int { return match x { Some(a) => a, None => return 3, }; } rite main() { }
+rite f(x: Option[int]) -> int { return match x { Some(a) => a, None => panic("b"), }; } rite main() { }
+rite f(x: Result[int, str]) -> Result[str, str] { vessel y = x?; y; return Ok(""); } rite main() { }
+rite f(x: Result[int, str]) -> Result[void, str] { x?; return Ok(()); } rite main() { }
+rite f(x: Result[(int, int), str]) -> int { return match x { Ok((a, _)) => a, Err(e) => e.len(), }; } rite main() { }
+rite f(x: Option[(int, int)]) -> Option[int] { vessel (a, b) = x?; b; return Some(a); } rite main() { }
+rite f(x: Result[int, int]) -> Result[int, int] { return Ok(x?); } rite main() { }
+rite f(x: (int, (str, bool))) { vessel (a, (b, _)) = x; a; b; } rite main() { }
+rite f(x: &mut int) { vessel y = &mut *x; *y = *y + 1; } rite main() { }
+rite f(x: &mut int) { vessel y = &*x; *y; } rite main() { }
+rite f(x: &mut ~Vec[int]) { x.push(1); *x = ~Vec::new(); } rite main() { }
+rite g[T](x: &mut T) { } rite f(x: &mut ~Vec[int]) { g(x); } rite main() { }
+tissue P { a: int, } rite f(x: &mut P) { x.a = 1; } rite g(x: P) { vessel mut y = x; y.a = 2; f(&mut y); y; } rite main() { }
+tissue Q { b: P, } tissue P { a: int, } rite f(x: &mut Q) { x.b.a = 1; } rite main() { }
+tissue Q { b: P, } tissue P { a: int, } rite f(x: Q) { vessel mut y = x; y.b.a = 1; y; } rite main() { }
+tissue P { a: int, } rite f(x: &mut P) { *x = P { a: 1 }; } rite main() { }
+tissue P { a: int, } rite f(x: ~P) -> int { return x.a; } rite main() { }
+tissue P { a: int, } rite f(x: ~P) { vessel mut y = x; y.a = 1; y; } rite main() { }
+tissue P { a: (int, str), } rite f(x: P) { x.a; } rite main() { }
+tissue P { a: fn(int) -> int, } rite f(x: P) { x; } rite main() { }
+tissue P { a: [int; 2], } rite f(x: P) { x; } rite main() { }
+tissue P { a: int, } rite f(x: Vec[P]) -> int { return x[0].a; } rite main() { }
+tissue P { a: int, } rite f(x: P) -> int { return match x { P { a: 1 } => 2, P { a } => a, }; } rite main() { }
+graft A { rite a(self) -> int; } impl A for (int, int) { rite a(self) -> int { return 1; } } rite f(x: (int, int)) -> int { return x.a(); } rite main() { }
+graft A { rite a(self) -> int; } rite f[T: A](x: T) -> int { return x.a(); } rite g[T: A](x: T) -> int { return f(x); } impl A for int { rite a(self) -> int { return 1; } } rite main() { g(1); }
+rite f[T](x: T) -> T { return x; } rite main() { f(1); f(""); f(1.5); f('a'); f(true); f((1, 2)); f(Some(1)); f([1]); }
+rite f[T](x: T) -> T { return f(x); } rite main() { f(1); }
+rite f(x: Vec[str]) { for y in x { y.len(); } } rite main() { }
+rite main() { vessel mut x = 1; x = -x; vessel y = !true; vessel z = -1.5 % 2.0; x; y; z; }
+rite main() { fmt::format("{{{}}} {} {}", 1, true, ""); fmt::format(""); fmt::format("{{}}"); fmt::format("{}", fmt::format("{}", 2)); }
+rite main() { assert_eq(1.5, 1.5); }
+rite main() { vessel x = {1}; x; }
+rite main() { vessel x = { vessel y = ~1; *y }; x; }
+rite f(x: bool) { vessel a = ~1; if x { a; } else { return; } vessel b = ~""; while x { vessel c = ~2; if x { break; } c; } b; } rite main() { }
+rite f(a: ~int, b: bool) -> ~int { vessel mut c = a; if b { c = ~2; } return c; } rite main() { }
+rite main() { io::write("a", "b"); io::read_to_string("a"); }
+rite f(x: Option[Option[int]]) { x; } rite main() { }
+rite f(x: Option[Result[int, str]]) { x; } rite main() { }
+rite f(x: Result[Vec[int], str]) { x; } rite main() { }
+rite f(x: ()) { x; } rite g() { f(()); } rite main() { vessel x = (()); f(x); }
+extern "C" rite abs(x: int) -> int; rite f(g: fn(int) -> int) -> int { return g(1); } rite main() { abs(1); f(abs); }
+tissue P { a: int, } impl std::iter::Iterator for P { tissue Item = int; rite next(&mut self) -> Option[int] { self.a = self.a + 1; return Some(self.a); } } rite p() -> P { return P { a: 1 }; } rite main() { for x in p() { if x == 3 { break; } if x == 1 { continue; } io::println(x); } }
+tissue P { a: int, } impl std::iter::Iterator for P { tissue Item = (int, str); rite next(&mut self) -> Option[(int, str)] { return None; } } rite p() -> P { return P { a: 1 }; } rite main() { for x in p() { x; } }
+tissue P[T] { a: T, } impl std::iter::Iterator for P[int] { tissue Item = int; rite next(&mut self) -> Option[int] { return None; } } rite p() -> P[int] { return P { a: 1 }; } rite main() { for x in p() { x; } }
+tissue P[T] { a: T, } impl[T] P[T] { rite g(&self) -> int { return 1; } } rite f(x: P[int]) { x.g(); } rite main() { }
+rite main() { 9223372036854775807; -9223372036854775808; 0.1; 0.3; 100000000000000000000000.0; 9007199254740994.0; 179769313486231560000000000000000000000.0; 0.000000000000000000000000000000000000000000123; -0.0; -1.5; }
+rite f(x: Vec[int]) { vessel mut y = x; vessel r = &mut y; r.push(1); } rite main() { }
+rite f(x: int) { vessel mut y = x; (y) = 1; y; } rite main() { }
+rite f(x: str) -> int { return match x { "a" => 1, "b" => 2, _ => 3, }; } rite main() { }
+rite f(x: float) -> int { return match x { -1.5 => 1, _ => 3, }; } rite main() { }
+rite f(x: (int, bool)) -> int { return match x { (1, true) => 1, (-2, _) => 2, (_, b) => 3, }; } rite main() { }
+rite f(x: str) { x.parse(); } rite main() { }
+rite f(x: str) { x.byte_at(0); } rite main() { }
+rite f(x: str) { x.slice(0, 1); } rite main() { }
+rite f(x: str) { x.split(","); } rite main() { }
+rite f(x: str) { x.uppercase(); } rite main() { }
+rite f(a: Map[str, int], b: Set[str], q: Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert("a"); y.contains("a"); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }
+rite f(a: ~Map[str, int], b: ~Set[int], q: ~Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert(1); y.contains(1); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }
+rite main() { for x in 0..3 { for y in x..5 { if y == 4 { continue; } break; } } }
+rite f(x: ~int) { vessel mut y = x; *y = 3; y; } rite main() { }
+rite f(x: &mut ~Map[int, int]) { x.insert(1, 2); } rite main() { }
+rite f(x: ~(int, int)) { vessel (a, b) = *x; a; b; } rite main() { }
+rite main() { std::env::args(); }
+rite main() { vessel v = [1, 2]; v; } rite g(x: int) -> str { return "a"; } tissue P { a: int, } impl std::iter::Iterator for P { tissue Item = int; rite next(&mut self) -> Option[int] { return None; } } rite p() -> P { return P { a: 1 }; } rite h() { std::iter::map(p(), g); std::iter::map(p(), k); } rite k(x: int) -> int { return x; } rite z(x: &int) -> bool { return *x == 1; } rite y() { std::iter::filter(p(), z); }
+"""
+
+# Programs that pass every check and that the lowering refuses.
+REFUSED = r"""
+rite f(x: ~~int) { x; } rite main() { f(~~1); }
+rite main() { vessel x: ~~int = ~~1; x; }
+rite id[T](x: T) -> T { return x; } rite f(g: fn(int) -> int) -> int { return g(1); } rite main() { f(id); }
+rite a(x: int) -> int { return x; } rite f(g: fn(int) -> int) -> int { return g(1); } rite main() { vessel k = a; f(k); }
+rite a(x: int) -> int { return x; } rite main() { vessel k = a; k(1); }
+rite main() { vessel m: Map[int, Vec[int]] = Map::new(); m; }
+rite f(m: Map[int, &int]) { } rite main() { }
+rite f(x: &mut ~int) { } rite main() { }
+rite f(x: & &mut int) { } rite main() { }
+rite f(x: &[&mut int; 2]) { } rite main() { }
+rite f() { } rite main() { io::println(f()); }
+rite f(a: Vec[int], b: Vec[int]) { vessel c = a ++ b; c; } rite main() { }
+fossil A: int = 1 + 1; rite main() { io::println(A); }
+fossil A: bool = !true; rite main() { io::println(A); }
+fossil B: int = 1; fossil A: int = B; rite main() { io::println(A); }
+fossil B: int = 1; fossil A: int = -B; rite main() { io::println(A); }
+rite f(x: &mut int) { } rite g(x: &mut Vec[int]) { f(&mut x[0]); } rite main() { }
+rite main() { vessel mut a: Vec[int] = Vec::new(); for x in &mut a { *x = 1; } }
+rite main() { vessel mut a = [1, 2]; a[1] = 3; a; }
+tissue E { A(int), B, C(int, bool), D((int, int)), } rite main() { vessel e = E::A; e; }
+rite main() { vessel e = Some; e; }
+rite f(x: Result[int, int]) -> int { return match x { Ok(a) => a, Err(_) => 2, }; } rite main() { }
+rite f(x: Option[Vec[int]]) -> int { return match x { Some(a) => a.len(), None => 2, }; } rite main() { }
+rite f(x: Vec[int]) -> int { return match x { _ => 2, }; } rite main() { }
+rite f(x: Vec[int]) -> int { return match x { a => a.len(), }; } rite main() { }
+rite f(x: ~int) -> int { return match x { a => 1, }; } rite main() { }
+rite f(x: &mut Option[int]) { } rite main() { }
+rite f() { vessel mut x: int; x = 1; x; } rite main() { }
+rite f(x: Vec[Vec[int]]) { } rite main() { }
+rite f(x: Vec[~int]) { } rite main() { }
+rite f(x: Vec[&int]) { } rite main() { }
+rite f(x: Vec[Map[int, int]]) { } rite main() { }
+tissue P { a: Vec[P], } rite f(x: P) { x.a; } rite main() { }
+rite main() { vessel x = panic("a"); x; }
+rite main() { vessel m: Set[(int, int)] = Set::new(); m; }
+rite main() { vessel m: Set[Vec[int]] = Set::new(); m; }
+rite main() { vessel m: Queue[Vec[int]] = Queue::new(); m; }
+rite main() { vessel m: Queue[~int] = Queue::new(); m; }
+rite main() { vessel m: Set[float] = Set::new(); m; }
+rite main() { vessel m: Map[(int, int), int] = Map::new(); m; }
+rite main() { vessel mut p = 1; vessel mut q = 2; vessel mut a = [&mut p]; a[5] = &mut q; *a[0] = 1; }
+rite f(a: [&mut int; 1], b: &mut int) { vessel mut c = a; c[5] = b; *c[0] = 1; } rite main() { }
+rite f(a: [&mut int; 5000], b: &mut int) { vessel mut c = a; c[0] = b; *c[0] = 1; } rite main() { }
+rite g(x: &mut Vec[int]) { } rite f(x: &mut ~Vec[int]) { g(&mut **x); } rite main() { }
+rite g(x: &mut Vec[int]) { } rite f(x: &mut ~Vec[int]) { g(x); } rite main() { }
+tissue P { a: Vec[int], } rite f(x: P) -> int { return x.a.len(); } rite main() { }
+tissue P { a: Vec[int], } rite f(x: &mut P) { x.a.push(1); } rite main() { }
+tissue P { a: Vec[int], } rite f(x: P) { vessel mut y = x; y.a.push(1); y; } rite main() { }
+rite f(x: &mut [int]) { x[0] = 1; } rite main() { }
+rite f(x: pulse[int]) { } rite main() { }
+rite main() { vessel x = pulse(1); x; }
+rite f(x: Option[&mut int]) { x; } rite main() { }
+rite f(x: (int, Vec[int])) { x; } rite main() { }
+rite f(x: (int, ~int)) { x; } rite main() { }
+rite f(x: (int, [int; 2])) { x; } rite main() { }
+tissue P { a: int, } impl std::iter::Iterator for P { tissue Item = ~int; rite next(&mut self) -> Option[~int] { return None; } } rite p() -> P { return P { a: 1 }; } rite main() { for x in p() { x; } }
+rite f(x: Option[int]) { vessel mut y = x; vessel r = &mut y; r; } rite main() { }
+rite f(x: Result[int, str]) { vessel mut y = x; vessel r = &mut y; r; } rite main() { }
+rite f(x: ~int) { vessel mut y = x; vessel r = &mut y; r; } rite main() { }
+rite main() { for x in 0..=3 { x; } }
+rite main() { vessel x = 0..3; x; }
+rite f(i: int) { vessel mut a = [1, 2]; a[i] = 3; a; } rite main() { }
+rite f() { return; } rite main() { f(); f; }
+"""
+
 # The groups whose codes are not those of name resolution, and their stage.
-CODED = {"types": "types", "ownership": "ownership"}
+CODED = {"types": "types", "ownership": "ownership", "lowered": "mir", "refused by the lowering": "mir"}
 
 
 def cases(text):
@@ -1279,6 +1495,15 @@ def standard_library(anatomy=False):
     if anatomy:
         entries.append(("tome", "std::ui::anatomy", STDLIB / f"{ANATOMY}.nc"))
     return entries
+
+
+def programs(text, code):
+    """The projects of one-line programs, as cases() gives them, each with the standard library."""
+    library = standard_library()
+    return {
+        f"program {number}": ([code], [("tome", "main", f"{LOWERING_IMPORTS}{line}\n")] + library)
+        for number, line in enumerate(text.strip().splitlines(), 1)
+    }
 
 
 def whole_project(name):
@@ -1449,6 +1674,8 @@ def groups(corpus):
         "scopes with std": {name: (codes, entries + library) for name, (codes, entries) in scopes.items()},
         "types": cases(TYPES),
         "ownership": cases(OWNERSHIP),
+        "lowered": programs(LOWERED, "mir"),
+        "refused by the lowering": programs(REFUSED, "E904"),
         "standard library": {"std": ([], standard_library(anatomy=True))},
         "whole programs": {name: (None, whole_project(name) + library) for name in ("compiler", "bootstrap", "showcase")},
         "damaged projects": damaged_projects(written),

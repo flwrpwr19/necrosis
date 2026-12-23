@@ -4,6 +4,7 @@ graft std::collections::Map;
 graft std::collections::Vec;
 graft std::fmt;
 graft arena;
+graft decimals;
 graft facts;
 graft kind;
 graft lexer;
@@ -125,6 +126,23 @@ rite note_pattern(text: &str, ids: &mut Map[str, int], names: &mut Vec[str], tok
     }
 }
 
+// The number of placeholders in a template, and the places of the text around them.
+rite note_template(text: &str, rows: &mut Vec[int], template: int, start: int, end: int) {
+    vessel mut cuts = Vec::new();
+    vessel count = literal::placeholders(text, start, end, &mut cuts);
+    facts::set_note(&mut *rows, template, facts::MARK, count);
+    if count < 0 {
+        return;
+    }
+    vessel parts = rows.len();
+    rows.push(start + 1);
+    for i in 0..cuts.len() {
+        rows.push(cuts[i]);
+    }
+    rows.push(end - 1);
+    facts::set_note(&mut *rows, template, facts::TARGET, parts);
+}
+
 rite note_literals(text: &str, ids: &mut Map[str, int], names: &mut Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], first: int, end: int) {
     vessel mut node = first;
     while node < end {
@@ -132,13 +150,20 @@ rite note_literals(text: &str, ids: &mut Map[str, int], names: &mut Vec[str], to
         if sort == tree::INT {
             vessel (from, to) = project::token_place(tokens, nodes[node + tree::DETAIL]);
             facts::set_note(&mut *rows, node, facts::MARK, literal::integer(text, from, to));
+        } else if sort == tree::FLOAT {
+            vessel (from, to) = project::token_place(tokens, nodes[node + tree::DETAIL]);
+            facts::set_note(&mut *rows, node, facts::MARK, decimals::bits(text, from, to));
+        } else if sort == tree::CHAR {
+            vessel (from, _) = project::token_place(tokens, nodes[node + tree::DETAIL]);
+            vessel (code, _) = literal::character(text, from + 1);
+            facts::set_note(&mut *rows, node, facts::MARK, code);
         } else if sort == tree::LITERAL_PATTERN {
             note_pattern(text, &mut *ids, &mut *names, tokens, nodes, &mut *rows, node);
         } else if sort == tree::CALL && nodes[node + tree::COUNT] > 1 {
             vessel template = nodes[node + tree::CHILDREN + 1];
             if nodes[template] == tree::STR {
                 vessel (from, to) = project::token_place(tokens, nodes[template + tree::DETAIL]);
-                facts::set_note(&mut *rows, template, facts::MARK, literal::placeholders(text, from, to));
+                note_template(text, &mut *rows, template, from, to);
             }
         }
         node = node + tree::CHILDREN + nodes[node + tree::COUNT];
