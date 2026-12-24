@@ -1158,7 +1158,7 @@ rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[
 
 /* ------------------------------------------------------------------- program */
 
-rite entry_of(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Result[int, str] {
+expose rite entry_of(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Result[int, str] {
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
         if names[code[function + mir::NAME]] == "main" {

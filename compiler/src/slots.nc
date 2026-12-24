@@ -97,11 +97,7 @@ rite track(code: &mut Vec[int], place: int) {
 /* ------------------------------------------------------------ slots and temporaries */
 
 rite add_place(code: &mut Vec[int], kind: int, list: int, count: int, tissue_kind: int) -> int {
-    vessel number = code[count];
-    code[count] = number + 1;
-    vessel place = mir::constant(&mut *code, kind, number);
-    code[place + mir::TISSUE] = tissue_kind;
-    mir::append(&mut *code, list, place);
+    vessel place = mir::add_place(&mut *code, kind, list, count, tissue_kind);
     track(&mut *code, place);
     return place;
 }

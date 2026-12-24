@@ -11,6 +11,7 @@ graft checker;
 graft facts;
 graft faults;
 graft imports;
+graft inline;
 graft lowering;
 graft machine;
 graft mir;
@@ -224,6 +225,10 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
     if purpose == machine::RUNTIME {
         native::find_memory(names, &mut code);
     } else if purpose == machine::RELEASE {
+        vessel entry = native::entry_of(names, &*rows, &code)?;
+        inline::small_rites(&mut code);
+        inline::drop_unused(&mut code, entry);
+        // Without this, options and records that a copy gives would cost more than the call.
         placement::replace(&mut code);
     }
     vessel mut bytes = Vec::new();

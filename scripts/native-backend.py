@@ -122,7 +122,7 @@ IN_PLACE = {
 OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "record_new", "record_set", "record_get"]
 # What a release program must not call the runtime for, as its options and records are numbers.
 COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", "map_get", "queue_pop", "queue_pop_tagged", "queue_peek", "queue_peek_tagged"]
-WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS}
+WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
 RETURNS_SOON = {"early": (0, 5)}
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -179,6 +179,52 @@ rite main() {
     io::println(two.a); io::println(two.b); io::println(two.c); io::println(two.d); io::println(two.e); io::println(two.f); io::println(two.g); io::println(two.h);
     vessel maybe = Some(one);
     match maybe { Some(found) => { io::println(found.f); io::println(found.h); }, None => {}, }
+}
+"""
+
+# Small rites with options and records, called from a loop that goes on early.
+INLINED = """graft std::io;
+tissue Point { x: int, y: int, }
+rite n(value: int) -> int { return value; }
+rite make(i: int) -> Option[Point] { if i % 3 == 0 { return None; } return Some(Point { x: i, y: i + 1 }); }
+rite half(i: int) -> Option[int] { if i % 2 != 0 { return None; } return Some(i / 2); }
+rite last(limit: int) -> Option[int] { vessel mut found: Option[int] = None; for i in 0..limit { if i * i > limit { break; } found = Some(i); } return found; }
+rite main() {
+    for i in 0..n(9) {
+        match make(i) { Some(point) => io::println(point.x * 100 + point.y), None => io::println("none"), }
+        match last(i) { Some(value) => io::println(value), None => io::println("no last"), }
+        match half(i) { Some(value) => io::println(value), None => { continue; }, }
+        io::println(i);
+    }
+}
+"""
+
+# Small rites that take and give texts and vectors. The last one ends the program.
+INLINED_COUNTED = """graft std::io;
+graft std::collections::Vec;
+rite n(value: int) -> int { return value; }
+rite longer(a: str, b: str) -> str { if a.len() > b.len() { return a; } return b; }
+rite twice(a: str) -> str { vessel both = a ++ a; return both; }
+rite divide(a: int, b: int) -> int { return a / b; }
+rite at(values: Vec[int], i: int) -> int { return values[i]; }
+rite steps(i: int) -> int { if i == 0 { return 0; } return 1 + steps(i - 1); }
+rite half(i: int) -> Option[int] { if i % 2 != 0 { return None; } return Some(i / 2); }
+rite quarter(i: int) -> Option[int] { vessel first = half(i)?; return half(first); }
+rite main() {
+    vessel mut text = "a" ++ "b";
+    for i in 0..n(4) {
+        text = longer(twice(text), "seven" ++ "!!") ++ longer(text, "");
+        io::println(text ++ twice("x" ++ text));
+        io::println(steps(i));
+        match quarter(i * 2) { Some(value) => io::println(value), None => io::println("none"), }
+        if i == 2 { continue; }
+        io::println(longer(text, twice(text)).len());
+    }
+    vessel mut values = Vec::new();
+    values.push(5);
+    io::println(at(values, 0));
+    io::println(divide(7, n(2)));
+    io::println(divide(7, n(0)));
 }
 """
 
@@ -748,6 +794,8 @@ rite main() {
     cases["placed-wide"] = PLACED_WIDE
     cases["found"] = FOUND
     cases["kept"] = KEPT
+    cases["inlined"] = INLINED
+    cases["inlined-counted"] = INLINED_COUNTED
     return cases
 
 

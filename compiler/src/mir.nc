@@ -168,6 +168,16 @@ expose rite constant(code: &mut Vec[int], kind: int, number: int) -> int {
     return row;
 }
 
+/// Add a local or a temporary to its list in the header, and count it.
+expose rite add_place(code: &mut Vec[int], kind: int, list: int, count: int, tissue_kind: int) -> int {
+    vessel number = code[count];
+    code[count] = number + 1;
+    vessel place = constant(&mut *code, kind, number);
+    code[place + TISSUE] = tissue_kind;
+    append(&mut *code, list, place);
+    return place;
+}
+
 expose rite add_block(code: &mut Vec[int]) -> int {
     vessel number = code[BLOCK_COUNT];
     code[BLOCK_COUNT] = number + 1;
