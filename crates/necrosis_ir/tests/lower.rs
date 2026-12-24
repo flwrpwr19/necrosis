@@ -272,3 +272,33 @@ fn graphviz_dump_shows_function_clusters_and_control_flow_edges() {
     assert!(graph.contains(&format!("f{id}_b0 -> f{id}_b1 [label=\"true\"]")));
     assert!(graph.contains(&format!("f{id}_b0 -> f{id}_b2 [label=\"false\"]")));
 }
+
+#[test]
+fn a_generic_rite_with_endless_types_is_refused() {
+    let too_large = "types of generic rite `f` exceed 256 parts; a rite that leads back to itself with a larger type never ends";
+    let too_many = "generic rite `f` exceeds 1024 native instances";
+    for (body, message) in [
+        ("rite f[T](x: T) { f((x, 1)); }", too_large),
+        ("rite f[T: Copy](x: T) { f((x, x)); }", too_large),
+        (
+            "rite f[T](x: T) { g(x); } rite g[T](x: T) { f((x, 1)); }",
+            too_large,
+        ),
+        (
+            "rite f[T: Copy](x: T) { f((x, 1)); f((x, true)); }",
+            too_many,
+        ),
+    ] {
+        let source = format!("{body} rite main() {{ f(1); }}");
+        let error = lower(&project(&[("app", &source)])).unwrap_err();
+        assert_eq!(error.message, message, "{body}");
+    }
+}
+
+#[test]
+fn a_generic_rite_can_call_itself_with_types_that_come_back() {
+    let source =
+        "rite f[T, U](n: int, x: T, y: U) { if n > 0 { f(n - 1, y, x); } } rite main() { f(3, 1, true); }";
+    let program = lower(&project(&[("app", source)])).unwrap();
+    assert_eq!(program.functions.len(), 3);
+}

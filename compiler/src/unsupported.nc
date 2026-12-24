@@ -81,6 +81,8 @@ expose fossil SWITCH: int = 74;
 expose fossil SCALAR_PATTERN: int = 75;
 expose fossil FALLBACK: int = 76;
 expose fossil LITERAL: int = 77;
+expose fossil LARGE_TYPES: int = 78;
+expose fossil MANY_INSTANCES: int = 79;
 
 /// Why a construct cannot be lowered. The detail is a type or a name.
 expose rite wording(names: &Vec[str], rows: &Vec[int], fault: int, detail: int) -> str {
@@ -161,6 +163,8 @@ expose rite wording(names: &Vec[str], rows: &Vec[int], fault: int, detail: int) 
         74 => "native switch requires an integer or Boolean pattern",
         75 => "pattern is outside native scalar match",
         76 => "scalar match needs a fallback",
-        _ => "native pattern requires an int, bool, or str literal",
+        77 => "native pattern requires an int, bool, or str literal",
+        78 => fmt::format("types of generic rite `{}` exceed 256 parts; a rite that leads back to itself with a larger type never ends", names[detail]),
+        _ => fmt::format("generic rite `{}` exceeds 1024 native instances", names[detail]),
     };
 }

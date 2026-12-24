@@ -1045,14 +1045,22 @@ rite add_instance(code: &mut Vec[int], source: int, number: int, witness: int, c
     return row;
 }
 
-rite is_instance(code: &Vec[int], row: int, witness: int, callbacks: &Vec[int], swaps: &Vec[int]) -> bool {
-    if code[row + shapes::WITNESS] != witness || code[row + shapes::CALLBACK_COUNT] != callbacks.len() || code[row + shapes::SWAP_COUNT] * 2 != swaps.len() {
+rite has_callbacks(code: &Vec[int], row: int, callbacks: &Vec[int]) -> bool {
+    if code[row + shapes::CALLBACK_COUNT] != callbacks.len() {
         return false;
     }
     for i in 0..callbacks.len() {
         if code[row + shapes::DETAILS + i] != callbacks[i] {
             return false;
         }
+    }
+    return true;
+}
+
+// Whether an instance with these callbacks also has these types.
+rite has_types(code: &Vec[int], row: int, witness: int, callbacks: &Vec[int], swaps: &Vec[int]) -> bool {
+    if code[row + shapes::WITNESS] != witness || code[row + shapes::SWAP_COUNT] * 2 != swaps.len() {
+        return false;
     }
     vessel first = row + shapes::DETAILS + callbacks.len();
     for i in 0..swaps.len() {
@@ -1063,19 +1071,40 @@ rite is_instance(code: &Vec[int], row: int, witness: int, callbacks: &Vec[int], 
     return true;
 }
 
+// A generic rite that leads back to itself with new types would need instances without
+// end. These limits are far above what other programs need. The second is for one rite
+// with the same callbacks.
+fossil MAX_TYPE_PARTS: int = 256;
+fossil MAX_INSTANCES: int = 1024;
+
 // The number of a rite with these callbacks and types. The first request adds it.
-rite request(rows: &Vec[int], links: &mut Map[int, int], code: &mut Vec[int], source: int, callbacks: &Vec[int], swaps: &Vec[int], span: int) -> int {
+rite request(rows: &Vec[int], links: &mut Map[int, int], code: &mut Vec[int], source: int, callbacks: &Vec[int], swaps: &Vec[int], span: int) -> Option[int] {
     vessel mut witness = arena::NONE;
     if swaps.len() > 0 {
         witness = shapes::home(rows, &*code, span);
     }
     vessel latest = arena::find(&*links, source + arena::INSTANCES_OF, 1);
     vessel mut row = latest;
+    vessel mut count = 0;
     while row != mir::NONE {
-        if is_instance(&*code, row, witness, callbacks, swaps) {
-            return code[row + shapes::NUMBER];
+        if has_callbacks(&*code, row, callbacks) {
+            if has_types(&*code, row, witness, callbacks, swaps) {
+                return Some(code[row + shapes::NUMBER]);
+            }
+            count = count + 1;
         }
         row = code[row + shapes::EARLIER];
+    }
+    vessel mut left = MAX_TYPE_PARTS;
+    for i in 0..swaps.len() / 2 {
+        if left >= 0 {
+            left = shapes::spend(rows, swaps[i * 2 + 1], left);
+        }
+    }
+    if left < 0 {
+        return mir::fail(&mut *code, span, unsupported::LARGE_TYPES, rows[source + arena::NAME]);
+    } else if count == MAX_INSTANCES {
+        return mir::fail(&mut *code, span, unsupported::MANY_INSTANCES, rows[source + arena::NAME]);
     }
     vessel number = code[mir::FIRST_INSTANCE];
     code[mir::FIRST_INSTANCE] = number + 1;
@@ -1083,7 +1112,7 @@ rite request(rows: &Vec[int], links: &mut Map[int, int], code: &mut Vec[int], so
     code[row + shapes::EARLIER] = latest;
     mir::append(&mut *code, mir::INSTANCES, row);
     arena::link(&mut *links, source + arena::INSTANCES_OF, 1, row);
-    return number;
+    return Some(number);
 }
 
 // The rite that an argument names for a parameter that is called.
@@ -1135,6 +1164,7 @@ rite rite_instance(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], lin
     vessel last = rows[signature + types::COUNT] - 1;
     vessel mut callbacks = Vec::new();
     vessel mut swaps = Vec::new();
+    vessel mut values = Vec::new();
     shapes::collect(&*rows, rows[signature + types::PARTS + last], result, &mut swaps);
     for i in 0..last {
         if i + 1 < nodes[node + tree::COUNT] {
@@ -1146,12 +1176,17 @@ rite rite_instance(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], lin
                 vessel number = rite_argument(tokens, nodes, &mut *rows, &mut *links, &mut *code, argument, span)?;
                 callbacks.push(number);
             } else {
-                vessel value = required(tokens, nodes, &mut *rows, &mut *links, &mut *code, argument, span)?;
-                arguments.push(value);
+                values.push(argument);
             }
         }
     }
-    return Some(request(&*rows, &mut *links, &mut *code, symbol, &callbacks, &swaps, span));
+    // The instance comes before those that the arguments need.
+    vessel number = request(&*rows, &mut *links, &mut *code, symbol, &callbacks, &swaps, span)?;
+    for i in 0..values.len() {
+        vessel value = required(tokens, nodes, &mut *rows, &mut *links, &mut *code, values[i], span)?;
+        arguments.push(value);
+    }
+    return Some(number);
 }
 
 // The number of a method for the types of its receiver and its arguments.
@@ -1169,7 +1204,7 @@ rite method_instance(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], l
         }
     }
     vessel callbacks = Vec::new();
-    return Some(request(&*rows, &mut *links, &mut *code, method, &callbacks, &swaps, span));
+    return request(&*rows, &mut *links, &mut *code, method, &callbacks, &swaps, span);
 }
 
 // The method that a bound leads to for this receiver.

@@ -932,6 +932,23 @@ impl A[int] for S[bool] {
     rite a(x: int) -> int { return 1; }
 }
 
+== implementations for receivers without their arguments: E210 E210 E210 E210
+-- tome main
+graft A { rite a(self); }
+graft B { rite b(self); }
+graft C { rite c(self); }
+graft D { rite d(self); }
+impl A for Option { rite a(self) { } }
+impl A for Result { rite a(self) { } }
+impl A for Option { rite a(self) { } }
+impl B for Option { rite b(self) { } }
+impl B for Option[int] { rite b(self) { } }
+impl C for Result[int, str] { rite c(self) { } }
+impl C for Result { rite c(self) { } }
+impl C for Option[Option] { rite c(self) { } }
+impl[T] D for Option[Option[T]] { rite d(self) { } }
+impl D for Option[Option] { rite d(self) { } }
+
 == inherent methods: E210 E201 E201 E201 E201 E201
 -- tome main
 tissue S[T] { x: T, }
@@ -1264,6 +1281,7 @@ graft std::fmt;
 
 # Programs with a MIR.
 LOWERED = r"""
+rite a[T](x: T) -> T { return x; } rite b[T](x: T) -> T { return x; } rite main() { io::println(b(a(b(1.5)))); io::println(b(a(1))); }
 rite main() { vessel a = 0.30000000000000004; vessel b = 1.7976931348623157; vessel c = 2.2250738585072014; vessel d = 123456789012.34567; a; b; c; d; }
 rite main() { vessel mut v: Vec[(int, int)] = Vec::new(); v.push((1, 2)); v[0] = (3, 4); }
 rite f(v: &mut Vec[(int, int)]) { v[0] = (3, 4); } rite main() { vessel mut v: Vec[(int, int)] = Vec::new(); v.push((1, 2)); f(&mut v); }
@@ -1466,6 +1484,15 @@ rite main() { for x in 0..=3 { x; } }
 rite main() { vessel x = 0..3; x; }
 rite f(i: int) { vessel mut a = [1, 2]; a[i] = 3; a; } rite main() { }
 rite f() { return; } rite main() { f(); f; }
+rite f[T](x: T) { f((x, 1)); } rite main() { f(1); }
+rite f[T: Copy](x: T) { f((x, x)); } rite main() { f(1); }
+rite f[T, U](x: T, y: U) { f((x, 1), y); } rite main() { f(1, (true, "a")); }
+rite f[T](x: T) { g(x); } rite g[T](x: T) { f(Some(x)); } rite main() { f(1); }
+rite f[T: Copy](x: T) { f((x, 1)); f((x, true)); } rite main() { f(1); }
+fossil A: int = 1 + 1; rite f[T](x: T, y: int) { f((x, 1), A); } rite main() { f(1, 2); }
+fossil A: int = 1 + 1; rite id[T](x: T) -> T { return x; } rite f(x: int, g: fn(int) -> int) -> int { return g(x); } rite main() { f(A, id); }
+rite f[T](x: T, y: Vec[Vec[int]]) -> int { return f((x, 1), Vec::new()); } rite main() { }  rite g(y: Vec[Vec[int]]) { f(1, y); }
+tissue S[T] { x: T, } impl[T: Copy] S[T] { rite a(&self) { vessel s = S { x: (self.x, 1) }; s.a(); } } rite main() { vessel s = S { x: 1 }; s.a(); }
 """
 
 # The groups whose codes are not those of name resolution, and their stage.

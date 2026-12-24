@@ -319,3 +319,25 @@ fn earlier_blanket_impl_conflicts_with_a_later_overlapping_nominal_impl() {
     assert_eq!(result.lesions.len(), 1, "{:?}", result.lesions);
     assert_eq!(result.lesions[0].code, "E210");
 }
+
+#[test]
+fn receivers_that_leave_out_their_arguments_conflict() {
+    for (first, second) in [
+        ("Option", "Option"),
+        ("Option", "Option[int]"),
+        ("Result", "Result"),
+        ("Option[Option]", "Option[Option[str]]"),
+    ] {
+        let typed = check(&format!(
+            "graft A {{ rite a(self); }} impl A for {first} {{ rite a(self) {{}} }} impl A for {second} {{ rite a(self) {{}} }} expose rite main() {{}}"
+        ));
+        let codes: Vec<_> = typed
+            .lesions
+            .iter()
+            .map(|lesion| lesion.code.as_str())
+            .collect();
+        assert_eq!(codes, ["E210"], "{first} and {second}: {:?}", typed.lesions);
+    }
+    let typed = check("graft A { rite a(self); } impl A for Option { rite a(self) {} } impl A for Result { rite a(self) {} } expose rite main() {}");
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+}

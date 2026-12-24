@@ -33,6 +33,12 @@ pub(super) type Substitution = BTreeMap<(usize, String), Ty>;
 type InstanceKey = (usize, Vec<usize>);
 type InstanceDetails = (Substitution, Option<FileId>, SymbolId);
 
+/// A generic rite that leads back to itself with new types would need instances
+/// without end. These limits are far above what other programs need.
+const MAX_TYPE_PARTS: usize = 256;
+/// For one rite with the same callbacks.
+const MAX_INSTANCES: usize = 1024;
+
 #[derive(Default)]
 struct Queue {
     symbols: BTreeMap<InstanceKey, Vec<InstanceDetails>>,
@@ -55,26 +61,43 @@ impl Specializations {
     pub(super) fn get(&self, index: usize) -> Option<Instance> {
         self.queue.borrow().pending.get(index).cloned()
     }
+}
 
+impl Context<'_> {
+    /// The instance of a rite with these callbacks and types. The first request
+    /// adds it.
     pub(super) fn request_typed(
         &self,
         source: SymbolId,
         callbacks: Vec<SymbolId>,
         types: Substitution,
         witness_file: Option<FileId>,
-    ) -> SymbolId {
-        let mut queue = self.queue.borrow_mut();
+        span: Span,
+    ) -> Result<SymbolId, LowerError> {
+        let mut queue = self.specializations.queue.borrow_mut();
         let key = (source.0, callbacks.iter().map(|symbol| symbol.0).collect());
-        if let Some((_, _, symbol)) = queue
-            .symbols
-            .get(&key)
-            .into_iter()
-            .flatten()
+        let known = queue.symbols.get(&key).map_or(&[][..], Vec::as_slice);
+        if let Some((_, _, symbol)) = known
+            .iter()
             .find(|(arguments, file, _)| arguments == &types && file == &witness_file)
         {
-            return *symbol;
+            return Ok(*symbol);
         }
-        let symbol = SymbolId(self.first_symbol + queue.pending.len());
+        let name = &self.rites[&source.0].name;
+        let mut parts = MAX_TYPE_PARTS;
+        if !types.values().all(|ty| fits(ty, &mut parts)) {
+            return Err(unsupported(
+                span,
+                format!("types of generic rite `{name}` exceed {MAX_TYPE_PARTS} parts; a rite that leads back to itself with a larger type never ends"),
+            ));
+        }
+        if known.len() == MAX_INSTANCES {
+            return Err(unsupported(
+                span,
+                format!("generic rite `{name}` exceeds {MAX_INSTANCES} native instances"),
+            ));
+        }
+        let symbol = SymbolId(self.specializations.first_symbol + queue.pending.len());
         queue.pending.push(Instance {
             source,
             symbol,
@@ -87,11 +110,9 @@ impl Specializations {
             .entry(key)
             .or_default()
             .push((types, witness_file, symbol));
-        symbol
+        Ok(symbol)
     }
-}
 
-impl Context<'_> {
     pub(super) fn signature(
         &self,
         source: SymbolId,
@@ -203,12 +224,10 @@ impl Builder<'_> {
             }
         }
         let witness_file = (!types.is_empty()).then_some(self.witness_file.unwrap_or(span.file));
-        Ok((
-            self.context
-                .specializations
-                .request_typed(target, callbacks, types, witness_file),
-            values,
-        ))
+        let symbol = self
+            .context
+            .request_typed(target, callbacks, types, witness_file, span)?;
+        Ok((symbol, values))
     }
 }
 
@@ -221,6 +240,15 @@ fn exclusive_referent(ty: &Ty) -> Option<&Ty> {
         } => Some(inner),
         _ => None,
     }
+}
+
+/// Take the parts of a type from the ones left. Whether there were enough.
+fn fits(ty: &Ty, left: &mut usize) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    ty.children().all(|child| fits(child, left))
 }
 
 pub(super) fn collect_generics(template: &Ty, actual: &Ty, types: &mut Substitution) {

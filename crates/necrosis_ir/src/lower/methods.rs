@@ -168,10 +168,8 @@ impl Builder<'_> {
             collect_generics(parameter, &self.native_ty(argument, span)?, &mut types);
         }
         let file = (!types.is_empty()).then_some(self.witness_file.unwrap_or(span.file));
-        Ok(self
-            .context
-            .specializations
-            .request_typed(source, Vec::new(), types, file))
+        self.context
+            .request_typed(source, Vec::new(), types, file, span)
     }
 }
 

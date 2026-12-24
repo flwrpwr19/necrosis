@@ -145,6 +145,19 @@ expose rite collect(rows: &Vec[int], template: int, actual: int, swaps: &mut Vec
     }
 }
 
+/// Take the parts of a type from the ones left. What is left after it is below zero
+/// when there were too few.
+expose rite spend(rows: &Vec[int], ty: int, left: int) -> int {
+    vessel mut rest = left - 1;
+    for i in 0..rows[ty + types::COUNT] {
+        if rest < 0 {
+            return rest;
+        }
+        rest = spend(rows, rows[ty + types::PARTS + i], rest);
+    }
+    return rest;
+}
+
 /* ----------------------------------------------------------------------- tissues */
 
 expose rite is_shared(rows: &Vec[int], ty: int) -> bool {

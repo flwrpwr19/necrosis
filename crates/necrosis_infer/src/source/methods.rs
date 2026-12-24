@@ -7,7 +7,7 @@ use necrosis_resolve::{Resolved, SymbolId};
 use necrosis_syntax::{Expr, ImplBlock, RiteDecl, TomeItem};
 
 use super::{places::Place, site, Checker, Inferred};
-use crate::{Solver, Ty};
+use crate::{BindingMode, Solver, Ty};
 
 #[derive(Clone)]
 pub(super) struct Method {
@@ -485,8 +485,12 @@ impl Checker<'_> {
     ) -> bool {
         let mut solver = Solver::default();
         let mut freshen = |ty, owner_span| {
+            // A receiver that leaves out its arguments has variables of the
+            // project's solver, which mean nothing to this one.
+            let open = self.solver.generalize(ty, &[], BindingMode::Generalizable);
+            let ty = solver.instantiate(&open);
             let mut replacements = BTreeMap::new();
-            substitute(ty, &mut |owner| {
+            substitute(&ty, &mut |owner| {
                 (self.definitions[owner.0].span == owner_span).then(|| {
                     replacements
                         .entry(owner.0)
