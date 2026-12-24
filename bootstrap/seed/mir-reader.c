@@ -325,6 +325,10 @@ void necrosis_rt_memory_lesion(int64_t number) {
         "lesion: accessed an absent Option payload",
         "lesion: invalid native Option payload",
         "lesion: invalid native Result payload",
+        "lesion: index out of bounds",
+        "lesion: vector is too large",
+        "lesion: map is too large",
+        "lesion: queue is too large",
     };
     necrosis_rt_lesion_exit(messages[number]);
 }
