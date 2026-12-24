@@ -1,0 +1,106 @@
+{
+  "commit": "4d98371",
+  "machine": "Apple M5 Pro",
+  "system": "macOS 27.3.1",
+  "tools": [
+    "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "rustc 1.75.0 (82e1608df 2023-12-21)"
+  ],
+  "trials": 11,
+  "milliseconds": {
+    "calls": {
+      "Necrosis": 579.6,
+      "Necrosis, own backend": 1249.9,
+      "C": 577.9,
+      "Rust": 577.8
+    },
+    "sieve": {
+      "Necrosis": 311.4,
+      "Necrosis, own backend": 324.3,
+      "C": 202.5,
+      "Rust": 211.3
+    },
+    "matrix": {
+      "Necrosis": 492.6,
+      "Necrosis, own backend": 494.2,
+      "C": 26.3,
+      "Rust": 26.3
+    },
+    "numbers": {
+      "Necrosis": 186.8,
+      "Necrosis, own backend": 203.9,
+      "C": 84.1,
+      "Rust": 164.6
+    },
+    "words": {
+      "Necrosis": 53.2,
+      "Necrosis, own backend": 56.6,
+      "C": 21.7,
+      "Rust": 26.7
+    },
+    "points": {
+      "Necrosis": 768.6,
+      "Necrosis, own backend": 1086.7,
+      "C": 134.2,
+      "Rust": 133.6
+    },
+    "maze": {
+      "Necrosis": 64.9,
+      "Necrosis, own backend": 69.0,
+      "C": 14.8,
+      "Rust": 24.2
+    },
+    "pieces": {
+      "Necrosis": 532.8,
+      "Necrosis, own backend": 319.9,
+      "C": 346.2,
+      "Rust": 215.4
+    }
+  },
+  "times_over_c": {
+    "Necrosis": {
+      "calls": 1.0,
+      "sieve": 1.54,
+      "matrix": 18.73,
+      "numbers": 2.22,
+      "words": 2.45,
+      "points": 5.73,
+      "maze": 4.39,
+      "pieces": 1.54,
+      "all": 2.97
+    },
+    "Necrosis, own backend": {
+      "calls": 2.16,
+      "sieve": 1.6,
+      "matrix": 18.79,
+      "numbers": 2.42,
+      "words": 2.61,
+      "points": 8.1,
+      "maze": 4.66,
+      "pieces": 0.92,
+      "all": 3.31
+    },
+    "C": {
+      "calls": 1.0,
+      "sieve": 1.0,
+      "matrix": 1.0,
+      "numbers": 1.0,
+      "words": 1.0,
+      "points": 1.0,
+      "maze": 1.0,
+      "pieces": 1.0,
+      "all": 1.0
+    },
+    "Rust": {
+      "calls": 1.0,
+      "sieve": 1.04,
+      "matrix": 1.0,
+      "numbers": 1.96,
+      "words": 1.23,
+      "points": 1.0,
+      "maze": 1.64,
+      "pieces": 0.62,
+      "all": 1.12
+    }
+  }
+}
