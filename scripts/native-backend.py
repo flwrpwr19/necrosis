@@ -5,6 +5,9 @@ release mode. The programs are the native goldens, written cases for the limits 
 the machine code, and random ones, and none of them may leak. The compiler and the MIR
 reader must also build themselves: the compiler that the backend makes has to write the
 same objects as the one that made it.
+
+Programs for Linux on x64 also run on a Mac: they become programs for macOS on x64, for
+Rosetta to run.
 """
 
 import argparse
@@ -18,10 +21,15 @@ import sys
 import tempfile
 
 import compiler_projects
+import elf_for_rosetta
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
 RANDOM_PROGRAMS = 60
+MAC = "aarch64-apple-darwin"
+LINUX = "x86_64-unknown-linux-gnu"
+# The targets whose programs a system can run, with its own first.
+TARGETS = {("Darwin", "arm64"): (MAC, LINUX), ("Linux", "x86_64"): (LINUX,)}
 MODES = ([], ["--release"])
 # Prints the C runtime, which the bootstrap compiler keeps as lines of text.
 RUNTIME_WRITER = r"""
@@ -73,7 +81,7 @@ def written():
         f"io::println({sign}{value});\n"
         for power in range(63) for value in (2**power - 1, 2**power, 2**power + 1) for sign in ("", "-")
     ) + f"io::println({LOWEST}); io::println(-1); io::println(281470681743360); }}"
-    for count in (8, 9, 10, 17):
+    for count in (6, 7, 8, 9, 10, 17):
         names = [f"p{index}" for index in range(count)]
         parameters = ", ".join(f"{name}: {'float' if index % 3 == 2 else 'int'}" for index, name in enumerate(names))
         values = ", ".join(f"{index}.5" if index % 3 == 2 else str(index + 1) for index in range(count))
@@ -169,7 +177,7 @@ def written():
     # A jump with a condition does not reach the end of this rite.
     cases["far"] = (
         NUMBER + "rite far(n: int) -> int {\nvessel mut found = 0;\nfor i in 0..n {\nif i == 1 { continue; }\n"
-        + "".join(f"if i * {index} > n {{ found = found + {index}; }} else {{ found = found - i; }}\n" for index in range(1500))
+        + "".join(f"if i * {index} > n {{ found = found + {index}; }} else {{ found = found - i; }}\n" for index in range(3000))
         + "}\nreturn found;\n}\nrite main() { io::println(far(n(5))); }"
     )
     cases["counted"] = COUNTED
@@ -467,7 +475,7 @@ class Writer:
 
 
 class Builds:
-    def __init__(self, directory, rust, compiler, sanitize):
+    def __init__(self, directory, rust, compiler, sanitize, target):
         self.directory = directory
         self.rust = rust.resolve()
         self.compiler = compiler.resolve()
@@ -477,7 +485,9 @@ class Builds:
         source = directory / "runtime.c"
         source.write_bytes(subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE).stdout)
         self.runtime = directory / "runtime.o"
-        self.flags = ["-fsanitize=address"] if sanitize else []
+        self.target = target
+        self.moves = target == LINUX and platform.system() == "Darwin"
+        self.flags = (["-fsanitize=address"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
         subprocess.run(["cc", "-std=c11", "-O2", *self.flags, "-c", source, "-o", self.runtime], check=True)
 
     def native(self, sources, output, mode, compiler=None, c_sources=()):
@@ -487,9 +497,13 @@ class Builds:
         tomes = [("tome", source.stem if len(sources) > 1 else "main", source) for source in sources]
         manifest = compiler_projects.manifest(folder, {"program": [*tomes, *compiler_projects.standard_library()]})
         found = output.with_suffix(".o")
-        built = subprocess.run([compiler or self.compiler, "native", manifest, found, *mode], capture_output=True, text=True)
+        built = subprocess.run([compiler or self.compiler, "native", manifest, found, "--target", self.target, *mode], capture_output=True, text=True)
         if built.returncode:
             return (built.stdout + built.stderr) or f"the compiler ended with {built.returncode}"
+        if self.moves:
+            moved = output.with_suffix(".s")
+            moved.write_text(elf_for_rosetta.assembly(found.read_bytes()))
+            found = moved
         subprocess.run(["cc", *self.flags, found, *c_sources, self.runtime, "-lm", "-o", output], check=True)
         return None
 
@@ -563,16 +577,19 @@ def main():
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
     parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
+    parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
     parser.add_argument("--part", choices=("golden", "written", "random", "others"), help="compare only these programs")
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
-    if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
-        sys.exit("the native backend only writes programs for macOS on ARM64")
+    targets = TARGETS.get((platform.system(), platform.machine()), ())
+    target = arguments.target or (targets[0] if targets else None)
+    if target not in targets:
+        sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
 
     with tempfile.TemporaryDirectory(prefix="necrosis-native-") as name:
         directory = Path(name)
-        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize)
+        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target)
         if arguments.build:
             source, output = (path.resolve() for path in arguments.build)
             sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]

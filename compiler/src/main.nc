@@ -1,11 +1,12 @@
 // The Necrosis compiler, written in Necrosis. It writes its stages as text, in the
-// format of `necrosis dump`, and native code for some programs.
+// format of `necrosis dump`, and native code.
 
 graft std::collections::Vec;
 graft std::env;
 graft std::fmt;
 graft std::io;
 graft dump;
+graft machine;
 graft symbols;
 graft typing;
 
@@ -16,7 +17,7 @@ rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
             continue;
         }
         if stage == "types" || stage == "ownership" || stage == "mir" {
-            typing::write(paths[i], stage, "", true)?;
+            typing::write(paths[i], stage, "", machine::ARM64_MACOS, true)?;
             continue;
         }
         vessel text = io::read_to_string(paths[i])?;
@@ -26,27 +27,72 @@ rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
     return Ok(());
 }
 
-rite is_native(arguments: &Vec[str]) -> bool {
-    return arguments.len() > 0 && arguments[0] == "native" && (arguments.len() == 3 || arguments.len() == 4 && arguments[3] == "--release");
+// The processor and system with this name, or -1.
+rite processor_of(target: str) -> int {
+    return match target {
+        "aarch64-apple-darwin" => machine::ARM64_MACOS,
+        "x86_64-unknown-linux-gnu" => machine::X64_LINUX,
+        _ => -1,
+    };
 }
 
-rite run(arguments: &Vec[str]) -> Result[void, str] {
-    if is_native(arguments) {
-        return typing::write(arguments[1], "native", arguments[2], arguments.len() == 3);
+// The target after `native MANIFEST OUTPUT` and whether the code has checks, if all of
+// the arguments are known.
+rite native_options(arguments: &Vec[str]) -> Option[(int, bool)] {
+    if arguments.len() < 3 || arguments[0] != "native" {
+        return None;
     }
-    return write(arguments, arguments[0]);
+    vessel mut processor = machine::ARM64_MACOS;
+    vessel mut checked = true;
+    vessel mut at = 3;
+    while at < arguments.len() {
+        if arguments[at] == "--release" {
+            checked = false;
+        } else if arguments[at] == "--target" && at + 1 < arguments.len() {
+            at = at + 1;
+            processor = processor_of(arguments[at]);
+        } else {
+            processor = -1;
+        }
+        if processor == -1 {
+            return None;
+        }
+        at = at + 1;
+    }
+    return Some((processor, checked));
+}
+
+rite is_stage(name: str) -> bool {
+    return name == "tokens" || name == "tree" || name == "symbols" || name == "types" || name == "ownership" || name == "mir";
+}
+
+rite run(arguments: &Vec[str]) -> Result[bool, str] {
+    vessel (processor, checked) = match native_options(arguments) {
+        Some(options) => options,
+        None => (-1, true),
+    };
+    if processor != -1 {
+        typing::write(arguments[1], "native", arguments[2], processor, checked)?;
+        return Ok(true);
+    }
+    if arguments.len() < 2 || !is_stage(arguments[0]) {
+        return Ok(false);
+    }
+    write(arguments, arguments[0])?;
+    return Ok(true);
 }
 
 rite main() -> int {
     vessel arguments = env::args();
-    if !is_native(&arguments) && (arguments.len() < 2 || arguments[0] != "tokens" && arguments[0] != "tree" && arguments[0] != "symbols" && arguments[0] != "types" && arguments[0] != "ownership" && arguments[0] != "mir") {
-        io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
-        io::eprintln("       necrosis native MANIFEST OUTPUT [--release]");
-        return 2;
-    }
     match run(&arguments) {
-        Ok(_) => {
-            return 0;
+        Ok(is_known) => {
+            if is_known {
+                return 0;
+            }
+            io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
+            io::eprintln("       necrosis native MANIFEST OUTPUT [--release] [--target TARGET]");
+            io::eprintln("targets: aarch64-apple-darwin x86_64-unknown-linux-gnu");
+            return 2;
         },
         Err(problem) => {
             io::eprintln(problem);

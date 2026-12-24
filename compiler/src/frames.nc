@@ -6,8 +6,8 @@
 // clears them.
 
 graft std::collections::Vec;
-graft arm64;
 graft lifetimes;
+graft machine;
 graft mir;
 
 /// The places above the arguments that a rite passes on the stack.
@@ -20,42 +20,33 @@ expose tissue Frame {
     size: int,
     // How many of the registers that calls keep are in use.
     saved: int,
-    // Whether a jump with a condition reaches all of the rite.
-    is_near: bool,
+    // How many arguments are in registers.
+    arguments: int,
     checked: bool,
 }
 
-fossil STACK_PAGE: int = 4096;
-fossil REGISTER_ARGUMENTS: int = 8;
 fossil HIGHEST: int = 9223372036854775807;
-
-/// The registers for values. Calls keep the ones from `KEPT` on. The ones before 9 have
-/// arguments and what an instruction needs, and the ones between have uses of their own.
-fossil FIRST_REGISTER: int = 9;
-fossil LAST_CHANGED: int = 15;
-expose fossil KEPT: int = 19;
-fossil LAST_REGISTER: int = 28;
 /// What saving and loading a register costs.
 fossil SAVING: int = 2;
-/// So many cells of MIR make less code than a jump with a condition can pass.
-fossil NEAR_CELLS: int = 20000;
 
 /* ---------------------------------------------------------------- registers */
 
 // Find a register for a slot, or `GONE`. One that calls keep has to be saved first, so
 // that a new one must be worth it. `holders` has the last slot of each register.
-rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: bool, used: int) -> int {
+rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: bool, used: int, processor: int) -> int {
     vessel start = slots[slot + lifetimes::START];
     vessel weight = slots[slot + lifetimes::WEIGHT];
     vessel mut lightest = lifetimes::GONE;
     vessel mut least = weight;
-    vessel mut register = FIRST_REGISTER;
+    vessel last = machine::last_register(processor);
+    vessel last_changed = machine::last_changed(processor);
+    vessel mut register = machine::FREE;
     if is_kept {
-        register = KEPT;
+        register = machine::KEPT;
     }
-    while register <= LAST_REGISTER {
+    while register <= last {
         vessel holder = holders[register];
-        if register < KEPT + used || weight > SAVING {
+        if register < machine::KEPT + used || weight > SAVING {
             if holder == lifetimes::GONE || slots[holder + lifetimes::STOP] < start {
                 return register;
             }
@@ -65,8 +56,8 @@ rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: boo
             }
         }
         register = register + 1;
-        if register == LAST_CHANGED + 1 {
-            register = KEPT;
+        if register == last_changed + 1 {
+            register = machine::KEPT;
         }
     }
     return lightest;
@@ -74,7 +65,7 @@ rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: boo
 
 // Give registers to slots in the order in which they start. When there is none left, the
 // slot with the least use goes to the stack. The result is how many have to be saved.
-rite assign(slots: &mut Vec[int], calls: &Vec[int]) -> int {
+rite assign(slots: &mut Vec[int], calls: &Vec[int], processor: int) -> int {
     vessel mut starts = Vec::new();
     vessel mut others = Vec::new();
     vessel mut holders = Vec::new();
@@ -82,7 +73,7 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int]) -> int {
     for _ in 0..calls.len() {
         starts.push(lifetimes::GONE);
     }
-    for _ in 0..LAST_REGISTER + 1 {
+    for _ in 0..machine::last_register(processor) + 1 {
         holders.push(lifetimes::GONE);
     }
     for i in 0..slots.len() / lifetimes::SLOT {
@@ -104,7 +95,7 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int]) -> int {
             if start > 0 {
                 passed = passed - calls[start - 1];
             }
-            vessel register = find_register(&*slots, &holders, slot, passed > 0, used);
+            vessel register = find_register(&*slots, &holders, slot, passed > 0, used, processor);
             if register != lifetimes::GONE {
                 vessel holder = holders[register];
                 if holder != lifetimes::GONE && slots[holder + lifetimes::STOP] >= start {
@@ -113,8 +104,8 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int]) -> int {
                 holders[register] = slot;
                 // The negative number is never `GONE`, as no value is in the first registers.
                 slots[slot + lifetimes::PLACE] = -register;
-                if register - KEPT >= used {
-                    used = register - KEPT + 1;
+                if register - machine::KEPT >= used {
+                    used = register - machine::KEPT + 1;
                 }
             }
             i = others[i];
@@ -143,31 +134,13 @@ rite place_all(holds: int, first: int, slots: &mut Vec[int]) -> int {
     return found;
 }
 
-rite count_cells(code: &Vec[int], function: int) -> int {
-    vessel mut found = 0;
-    vessel mut block = code[function + mir::FIRST_BLOCK];
-    while block != mir::NONE {
-        found = found + mir::VALUES;
-        if code[block + mir::END] == mir::SWITCH {
-            found = found + code[code[block + mir::CASES]] * 2;
-        }
-        vessel mut row = code[block + mir::INSTRUCTIONS];
-        while row != mir::NONE {
-            found = found + mir::VALUES + code[row + mir::COUNT];
-            row = code[row + mir::NEXT];
-        }
-        block = code[block + mir::NEXT];
-    }
-    return found;
-}
-
-expose rite layout(code: &Vec[int], function: int, checked: bool, slots: &mut Vec[int]) -> Frame {
+expose rite layout(code: &Vec[int], function: int, checked: bool, processor: int, slots: &mut Vec[int]) -> Frame {
     vessel mut calls = Vec::new();
-    vessel mut passed = lifetimes::measure(code, function, &mut *slots, &mut calls) - REGISTER_ARGUMENTS;
+    vessel mut passed = lifetimes::measure(code, function, &mut *slots, &mut calls) - machine::arguments(processor);
     if passed < 0 {
         passed = 0;
     }
-    vessel saved = assign(&mut *slots, &calls);
+    vessel saved = assign(&mut *slots, &calls, processor);
     vessel counted = place_all(lifetimes::COUNTED, passed, &mut *slots);
     vessel owned = place_all(lifetimes::OWNED, passed + counted, &mut *slots);
     vessel spare = passed + counted + owned + place_all(lifetimes::NOTHING, passed + counted + owned, &mut *slots);
@@ -177,9 +150,7 @@ expose rite layout(code: &Vec[int], function: int, checked: bool, slots: &mut Ve
         locals = locals + 1;
         local = code[local + mir::NEXT];
     }
-    return Frame { held: passed * 8, counted: counted, owned: owned, spare: spare * 8, locals: locals,
-    // The stack pointer is a multiple of sixteen, and registers are saved in pairs.
-    size: (spare + 2) / 2 * 16 + (saved + 1) / 2 * 16, saved: saved, is_near: count_cells(code, function) < NEAR_CELLS, checked: checked, };
+    return Frame { held: passed * 8, counted: counted, owned: owned, spare: spare * 8, locals: locals, size: spare * 8 + 8, saved: saved, arguments: machine::arguments(processor), checked: checked, };
 }
 
 expose rite place_of(code: &Vec[int], frame: &Frame, slots: &Vec[int], slot: int) -> int {
@@ -209,50 +180,31 @@ expose rite ends(code: &Vec[int], frame: &Frame, slots: &mut Vec[int], row: int,
     return true;
 }
 
-/* -------------------------------------------------------------------- stack */
-
-expose rite address(words: &mut Vec[int], register: int, base: int, amount: int) {
-    if amount < STACK_PAGE {
-        arm64::based(&mut *words, arm64::ADD_AMOUNT, register, base, amount);
-        return;
-    }
-    arm64::based(&mut *words, arm64::ADD_AMOUNT + arm64::IN_PAGES, register, base, amount / STACK_PAGE);
-    arm64::based(&mut *words, arm64::ADD_AMOUNT, register, register, amount % STACK_PAGE);
-}
-
-/// Load or store a register at a place on the stack.
-expose rite access(words: &mut Vec[int], instruction: int, register: int, base: int, at: int) {
-    if at / 8 < STACK_PAGE {
-        arm64::based(&mut *words, instruction, register, base, at / 8);
-        return;
-    }
-    address(&mut *words, arm64::SCRATCH, base, at);
-    arm64::based(&mut *words, instruction, register, arm64::SCRATCH, 0);
-}
+/* ------------------------------------------------------------------- values */
 
 /// Copy a value to a register.
-expose rite load(code: &Vec[int], frame: &Frame, slots: &Vec[int], words: &mut Vec[int], register: int, value: int) {
+expose rite load(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut Vec[int], register: int, value: int) {
     if is_slot(code, value) {
         vessel place = place_of(code, frame, slots, value);
         if place < 0 {
-            arm64::move(&mut *words, register, -place);
+            machine::move(&mut *steps, register, -place);
         } else {
-            access(&mut *words, arm64::LOAD, register, arm64::SP, place);
+            machine::step(&mut *steps, machine::LOAD, register, machine::SP, place);
         }
     } else if code[value + mir::KIND] == mir::FLOAT && code[value + mir::NUMBER] < 0 {
         // MIR has one less than the negative of the magnitude. The sign is the highest bit.
-        arm64::constant(&mut *words, register, -1 - code[value + mir::NUMBER] - HIGHEST - 1);
+        machine::step(&mut *steps, machine::CONSTANT, register, -1 - code[value + mir::NUMBER] - HIGHEST - 1, 0);
     } else {
-        arm64::constant(&mut *words, register, code[value + mir::NUMBER]);
+        machine::step(&mut *steps, machine::CONSTANT, register, code[value + mir::NUMBER], 0);
     }
 }
 
 /// The register that has a value, which is this one if it has none of its own.
-expose rite find(code: &Vec[int], frame: &Frame, slots: &Vec[int], words: &mut Vec[int], register: int, value: int) -> int {
+expose rite find(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut Vec[int], register: int, value: int) -> int {
     if is_slot(code, value) && place_of(code, frame, slots, value) < 0 {
         return -place_of(code, frame, slots, value);
     }
-    load(code, frame, slots, &mut *words, register, value);
+    load(code, frame, slots, &mut *steps, register, value);
     return register;
 }
 
@@ -265,11 +217,11 @@ expose rite target(code: &Vec[int], frame: &Frame, slots: &Vec[int], register: i
     return register;
 }
 
-expose rite store(code: &Vec[int], frame: &Frame, slots: &Vec[int], words: &mut Vec[int], register: int, slot: int) {
+expose rite store(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut Vec[int], register: int, slot: int) {
     vessel place = place_of(code, frame, slots, slot);
     if place < 0 {
-        arm64::move(&mut *words, -place, register);
+        machine::move(&mut *steps, -place, register);
     } else {
-        access(&mut *words, arm64::STORE, register, arm64::SP, place);
+        machine::step(&mut *steps, machine::STORE, register, machine::SP, place);
     }
 }

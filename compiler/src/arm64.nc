@@ -4,61 +4,61 @@
 // instruction is written here as the word that has zeros in its fields.
 
 graft std::collections::Vec;
+graft machine;
 
 /// The stack pointer in an address, and zero as an operand.
-expose fossil SP: int = 31;
-expose fossil ZERO: int = 31;
-expose fossil FRAME: int = 29;
-/// Calls do not keep this register, and no argument is in it.
-expose fossil SCRATCH: int = 16;
+fossil SP: int = 31;
+fossil ZERO: int = 31;
+fossil FRAME: int = 29;
+/// Calls do not keep this register, and no value is in it.
+fossil SCRATCH: int = 16;
+/// The register for the quotient of a rest, and for the upper half of a product.
+fossil QUOTIENT: int = 2;
+fossil UPPER: int = 3;
 
-expose fossil IS_EQ: int = 0;
-expose fossil IS_NE: int = 1;
-expose fossil NO_OVERFLOW: int = 7;
-expose fossil IS_GE: int = 10;
-expose fossil IS_LT: int = 11;
-expose fossil IS_GT: int = 12;
-expose fossil IS_LE: int = 13;
+fossil IS_EQ: int = 0;
+fossil NO_OVERFLOW: int = 7;
+fossil STACK_PAGE: int = 4096;
+/// So many steps make less code than a jump with a condition can pass.
+fossil NEAR_STEPS: int = 40000;
 
 // Instructions with a target, second operand and first operand.
-expose fossil ADD: int = 2332033024; // 8b000000
-expose fossil SUB: int = 3405774848; // cb000000
-expose fossil ADDS: int = 2868903936; // ab000000
-expose fossil SUBS: int = 3942645760; // eb000000
-expose fossil MUL: int = 2600500224; // 9b007c00
-expose fossil MUL_HIGH: int = 2604694528; // 9b407c00
-expose fossil DIVIDE: int = 2596277248; // 9ac00c00
+fossil ADDS: int = 2868903936; // ab000000
+fossil SUBS: int = 3942645760; // eb000000
+fossil MUL: int = 2600500224; // 9b007c00
+fossil MUL_HIGH: int = 2604694528; // 9b407c00
+fossil DIVIDE: int = 2596277248; // 9ac00c00
 /// Compare with the sign of the second operand, as a target that is dropped.
-expose fossil SUBS_SIGN: int = 3951098880; // eb80fc00
+fossil SUBS_SIGN: int = 3951098880; // eb80fc00
 
 // Instructions with a target, a base and a place in units of eight bytes.
-expose fossil LOAD: int = 4181721088; // f9400000
-expose fossil STORE: int = 4177526784; // f9000000
+fossil LOAD: int = 4181721088; // f9400000
+fossil STORE: int = 4177526784; // f9000000
 /// The same for one byte.
-expose fossil LOAD_BYTE: int = 960495616; // 39400000
+fossil LOAD_BYTE: int = 960495616; // 39400000
 
 // Instructions with a target, a base and an amount of twelve bits.
-expose fossil ADD_AMOUNT: int = 2432696320; // 91000000
-expose fossil SUB_AMOUNT: int = 3506438144; // d1000000
+fossil ADD_AMOUNT: int = 2432696320; // 91000000
+fossil SUB_AMOUNT: int = 3506438144; // d1000000
 /// The same with flags, where the target may be `ZERO`.
-expose fossil ADDS_AMOUNT: int = 2969567232; // b1000000
-expose fossil SUBS_AMOUNT: int = 4043309056; // f1000000
+fossil ADDS_AMOUNT: int = 2969567232; // b1000000
+fossil SUBS_AMOUNT: int = 4043309056; // f1000000
 /// Added to one of these, it counts in pages.
-expose fossil IN_PAGES: int = 4194304; // 00400000
+fossil IN_PAGES: int = 4194304; // 00400000
 
 /// The address of a page, which the linker fills.
-expose fossil PAGE: int = 2415919104; // 90000000
-expose fossil JUMP: int = 335544320; // 14000000
-expose fossil CALL: int = 2483027968; // 94000000
+fossil PAGE: int = 2415919104; // 90000000
+fossil JUMP: int = 335544320; // 14000000
+fossil CALL: int = 2483027968; // 94000000
 /// Added to a condition, or to a register, it is a jump without its distance.
-expose fossil JUMP_IF: int = 1409286144; // 54000000
-expose fossil JUMP_IF_ZERO: int = 3019898880; // b4000000
+fossil JUMP_IF: int = 1409286144; // 54000000
+fossil JUMP_IF_ZERO: int = 3019898880; // b4000000
 fossil UNLESS_ZERO: int = 16777216; // 01000000
 fossil TAKE_PRODUCT: int = 2600501248; // 9b008000
 fossil STORE_PAIR: int = 2835349504; // a9000000
 fossil LOAD_PAIR: int = 2839543808; // a9400000
 /// If the flags say equal, compare a register with one, or else clear the flags.
-expose fossil COMPARE_ONE_IF_EQ: int = 4198565888; // fa410800
+fossil COMPARE_ONE_IF_EQ: int = 4198565888; // fa410800
 fossil SET_UNLESS: int = 2594113504; // 9a9f07e0
 fossil MOVE_ZERO: int = 3531603968; // d2800000
 fossil MOVE_ONES: int = 2457862144; // 92800000
@@ -66,66 +66,61 @@ fossil MOVE_KEEP: int = 4068474880; // f2800000
 fossil MOVE_REGISTER: int = 2852127712; // aa0003e0
 
 /// End a program that must not go on.
-expose fossil STOP: int = 3558866976; // d4200020
+fossil STOP: int = 3558866976; // d4200020
 // stp x29, x30, [sp, #-16]!
-expose fossil SAVE_FRAME: int = 2847898621; // a9bf7bfd
+fossil SAVE_FRAME: int = 2847898621; // a9bf7bfd
 // mov x29, sp
-expose fossil START_FRAME: int = 2432697341; // 910003fd
+fossil START_FRAME: int = 2432697341; // 910003fd
 // mov sp, x29
-expose fossil END_FRAME: int = 2432697279; // 910003bf
+fossil END_FRAME: int = 2432697279; // 910003bf
 // ldp x29, x30, [sp], #16
-expose fossil RESTORE_FRAME: int = 2831252477; // a8c17bfd
-expose fossil RETURN: int = 3596551104; // d65f03c0
+fossil RESTORE_FRAME: int = 2831252477; // a8c17bfd
+fossil RETURN: int = 3596551104; // d65f03c0
 
 fossil HALF: int = 65536;
 
-expose rite registers(words: &mut Vec[int], instruction: int, target: int, first: int, second: int) {
+rite registers(words: &mut Vec[int], instruction: int, target: int, first: int, second: int) {
     words.push(instruction + second * 65536 + first * 32 + target);
 }
 
 /// An instruction with a base register and a number of twelve bits.
-expose rite based(words: &mut Vec[int], instruction: int, target: int, base: int, amount: int) {
+rite based(words: &mut Vec[int], instruction: int, target: int, base: int, amount: int) {
     words.push(instruction + amount * 1024 + base * 32 + target);
 }
 
-expose rite move(words: &mut Vec[int], target: int, from: int) {
+rite move(words: &mut Vec[int], target: int, from: int) {
     if target != from {
         words.push(MOVE_REGISTER + from * 65536 + target);
     }
 }
 
 /// Subtract the product of two registers from a third.
-expose rite take_product(words: &mut Vec[int], target: int, from: int, first: int, second: int) {
+rite take_product(words: &mut Vec[int], target: int, from: int, first: int, second: int) {
     words.push(TAKE_PRODUCT + second * 65536 + from * 1024 + first * 32 + target);
 }
 
 /// Save two registers, or load them again. The first two are right below the frame.
-expose rite save_pair(words: &mut Vec[int], first: int, index: int) {
+rite save_pair(words: &mut Vec[int], first: int, index: int) {
     words.push(STORE_PAIR + (126 - index * 2) * 32768 + (first + 1) * 1024 + FRAME * 32 + first);
 }
 
-expose rite restore_pair(words: &mut Vec[int], first: int, index: int) {
+rite restore_pair(words: &mut Vec[int], first: int, index: int) {
     words.push(LOAD_PAIR + (126 - index * 2) * 32768 + (first + 1) * 1024 + FRAME * 32 + first);
 }
 
 /// Set a register to 1 if this holds, or else to 0.
-expose rite set_if(words: &mut Vec[int], target: int, condition: int) {
+rite set_if(words: &mut Vec[int], target: int, condition: int) {
     words.push(SET_UNLESS + opposite(condition) * 4096 + target);
 }
 
-/// The condition, or the jump with one, that holds when this does not.
-expose rite opposite(condition: int) -> int {
-    if condition >= JUMP_IF_ZERO + UNLESS_ZERO {
-        return condition - UNLESS_ZERO;
-    } else if condition >= JUMP_IF_ZERO {
-        return condition + UNLESS_ZERO;
-    }
+/// The condition that holds when this does not.
+rite opposite(condition: int) -> int {
     // The lowest bit inverts a condition.
     return condition + 1 - condition % 2 * 2;
 }
 
 /// Point a jump with a condition at one place to another, which is not too far.
-expose rite aim_near(words: &mut Vec[int], at: int, to: int) {
+rite aim_near(words: &mut Vec[int], at: int, to: int) {
     vessel mut distance = to - at;
     if distance < 0 {
         distance = distance + 524288;
@@ -144,7 +139,7 @@ expose rite aim(words: &mut Vec[int], at: int, to: int) {
 
 /// Set a register to a number, half a word at a time. The halves that are all zeros,
 /// or all ones in a negative number, need no instruction after the first.
-expose rite constant(words: &mut Vec[int], target: int, number: int) {
+rite constant(words: &mut Vec[int], target: int, number: int) {
     vessel mut blank = 0;
     vessel mut rest = number;
     if number < 0 {
@@ -159,6 +154,191 @@ expose rite constant(words: &mut Vec[int], target: int, number: int) {
             words.push(MOVE_ONES + (blank - half) * 32 + target);
         } else if half != blank {
             words.push(MOVE_KEEP + place * 2097152 + half * 32 + target);
+        }
+    }
+}
+
+rite address(words: &mut Vec[int], register: int, base: int, amount: int) {
+    if amount < STACK_PAGE {
+        based(&mut *words, ADD_AMOUNT, register, base, amount);
+        return;
+    }
+    based(&mut *words, ADD_AMOUNT + IN_PAGES, register, base, amount / STACK_PAGE);
+    based(&mut *words, ADD_AMOUNT, register, register, amount % STACK_PAGE);
+}
+
+// Load or store a register at a distance from a base.
+rite access(words: &mut Vec[int], instruction: int, register: int, base: int, at: int) {
+    if at / 8 < STACK_PAGE {
+        based(&mut *words, instruction, register, base, at / 8);
+        return;
+    }
+    address(&mut *words, SCRATCH, base, at);
+    based(&mut *words, instruction, register, SCRATCH, 0);
+}
+
+/* ------------------------------------------------------------------- steps */
+
+rite register_of(register: int) -> int {
+    return match register {
+        16 => 0,
+        30 => SP,
+        other => other,
+    };
+}
+
+rite condition_of(condition: int) -> int {
+    if condition == machine::PRODUCT_FITS {
+        return IS_EQ;
+    }
+    return condition;
+}
+
+// Every page of the stack is touched in order, so that a program without any left stops
+// at the page that guards its end.
+rite start(words: &mut Vec[int], size: int, saved: int) {
+    vessel whole = frame_size(size, saved);
+    words.push(SAVE_FRAME);
+    words.push(START_FRAME);
+    for _ in 0..whole / STACK_PAGE {
+        based(&mut *words, SUB_AMOUNT + IN_PAGES, SP, SP, 1);
+        based(&mut *words, STORE, ZERO, SP, 0);
+    }
+    if whole % STACK_PAGE != 0 {
+        based(&mut *words, SUB_AMOUNT, SP, SP, whole % STACK_PAGE);
+    }
+    for i in 0..(saved + 1) / 2 {
+        save_pair(&mut *words, machine::KEPT + i * 2, i);
+    }
+}
+
+// The stack pointer is a multiple of sixteen, and registers are saved in pairs.
+rite frame_size(size: int, saved: int) -> int {
+    return (size + 15) / 16 * 16 + (saved + 1) / 2 * 16;
+}
+
+rite leave(words: &mut Vec[int], saved: int) {
+    for i in 0..(saved + 1) / 2 {
+        restore_pair(&mut *words, machine::KEPT + i * 2, i);
+    }
+    words.push(END_FRAME);
+    words.push(RESTORE_FRAME);
+    words.push(RETURN);
+}
+
+// Add a jump with a condition. In a large rite it goes around a long one, which can
+// reach every place.
+rite jump_if(words: &mut Vec[int], jumps: &mut Vec[int], is_near: bool, instruction: int, inverse: int, to: int) {
+    if is_near {
+        jumps.push(words.len());
+        jumps.push(to);
+        words.push(instruction);
+        return;
+    }
+    vessel at = words.len();
+    words.push(inverse);
+    aim_near(&mut *words, at, at + 2);
+    jumps.push(words.len());
+    jumps.push(to);
+    words.push(JUMP);
+}
+
+/// Make code of the steps of a rite. What needs an address goes to `fixes`.
+expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int]) {
+    vessel count = machine::here(steps);
+    vessel is_near = count < NEAR_STEPS;
+    vessel mut places = Vec::new();
+    vessel mut jumps = Vec::new();
+    for i in 0..count {
+        places.push(words.len());
+        vessel row = i * machine::STEP;
+        vessel what = steps[row];
+        vessel to = steps[row + 1];
+        vessel target = register_of(to);
+        vessel first = register_of(steps[row + 2]);
+        vessel third = steps[row + 3];
+        if what == machine::MOVE {
+            move(&mut *words, target, first);
+        } else if what == machine::CONSTANT {
+            constant(&mut *words, target, steps[row + 2]);
+        } else if what == machine::LOAD {
+            access(&mut *words, LOAD, target, first, third);
+        } else if what == machine::STORE {
+            access(&mut *words, STORE, target, first, third);
+        } else if what == machine::LOAD_BYTE {
+            based(&mut *words, LOAD_BYTE, target, first, third);
+        } else if what == machine::ADDRESS {
+            address(&mut *words, target, first, third);
+        } else if what == machine::TEXT {
+            machine::fix(&mut *fixes, words.len(), machine::TO_TEXT, steps[row + 2]);
+            words.push(PAGE + target);
+            machine::fix(&mut *fixes, words.len(), machine::TO_TEXT_PLACE, steps[row + 2]);
+            based(&mut *words, ADD_AMOUNT, target, target, 0);
+            based(&mut *words, ADD_AMOUNT, target, target, machine::TEXT_HEADER);
+        } else if what == machine::LOAD_PASSED {
+            // The frame of the caller starts after the two registers that are saved.
+            access(&mut *words, LOAD, target, FRAME, 16 + steps[row + 2] * 8);
+        } else if what == machine::ADD {
+            registers(&mut *words, ADDS, target, first, register_of(third));
+        } else if what == machine::SUBTRACT {
+            registers(&mut *words, SUBS, target, first, register_of(third));
+        } else if what == machine::ADD_AMOUNT {
+            based(&mut *words, ADDS_AMOUNT, target, first, third);
+        } else if what == machine::SUBTRACT_AMOUNT {
+            based(&mut *words, SUBS_AMOUNT, target, first, third);
+        } else if what == machine::NEGATE {
+            registers(&mut *words, SUBS, target, ZERO, first);
+        } else if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED {
+            registers(&mut *words, MUL, target, first, register_of(third));
+            if what == machine::MULTIPLY_CHECKED {
+                registers(&mut *words, MUL_HIGH, UPPER, first, register_of(third));
+                registers(&mut *words, SUBS_SIGN, ZERO, UPPER, target);
+            }
+        } else if what == machine::DIVIDE {
+            registers(&mut *words, DIVIDE, target, first, register_of(third));
+        } else if what == machine::REMAINDER {
+            registers(&mut *words, DIVIDE, QUOTIENT, first, register_of(third));
+            take_product(&mut *words, target, first, QUOTIENT, register_of(third));
+        } else if what == machine::SET {
+            set_if(&mut *words, target, condition_of(steps[row + 2]));
+        } else if what == machine::JUMP {
+            jumps.push(words.len());
+            jumps.push(to);
+            words.push(JUMP);
+        } else if what == machine::JUMP_IF {
+            vessel condition = condition_of(steps[row + 2]);
+            jump_if(&mut *words, &mut jumps, is_near, JUMP_IF + condition, JUMP_IF + opposite(condition), to);
+        } else if what == machine::JUMP_IF_ZERO {
+            jump_if(&mut *words, &mut jumps, is_near, JUMP_IF_ZERO + first, JUMP_IF_ZERO + UNLESS_ZERO + first, to);
+        } else if what == machine::JUMP_UNLESS_ZERO {
+            jump_if(&mut *words, &mut jumps, is_near, JUMP_IF_ZERO + UNLESS_ZERO + first, JUMP_IF_ZERO + first, to);
+        } else if what == machine::JUMP_IF_FITS {
+            based(&mut *words, ADDS_AMOUNT, ZERO, register_of(third), 1);
+            words.push(COMPARE_ONE_IF_EQ + first * 32);
+            jump_if(&mut *words, &mut jumps, is_near, JUMP_IF + NO_OVERFLOW, JUMP_IF + opposite(NO_OVERFLOW), to);
+        } else if what == machine::CALL_RITE {
+            machine::fix(&mut *fixes, words.len(), machine::TO_RITE, to);
+            words.push(CALL);
+        } else if what == machine::CALL_OTHER {
+            machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
+            words.push(CALL);
+        } else if what == machine::JUMP_OTHER {
+            machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
+            words.push(JUMP);
+        } else if what == machine::START {
+            start(&mut *words, to, steps[row + 2]);
+        } else if what == machine::LEAVE {
+            leave(&mut *words, steps[row + 2]);
+        } else {
+            words.push(STOP);
+        }
+    }
+    for i in 0..jumps.len() / 2 {
+        vessel at = jumps[i * 2];
+        if words[at] == JUMP {
+            aim(&mut *words, at, places[jumps[i * 2 + 1]]);
+        } else {
+            aim_near(&mut *words, at, places[jumps[i * 2 + 1]]);
         }
     }
 }

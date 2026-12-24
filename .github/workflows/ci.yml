@@ -45,6 +45,9 @@ jobs:
           target/debug/necrosis build --release compiler
           python3 scripts/compiler-parity.py
 
+      - name: Compare the native backend in Necrosis for x64 with the Rust compiler
+        run: python3 scripts/native-backend.py
+
       - name: Compare the compiler that rebuilt itself with the Rust compiler
         run: |
           ./bootstrap/build.sh bootstrap/target/clean

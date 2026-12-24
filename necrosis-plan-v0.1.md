@@ -355,11 +355,11 @@ types, borrows, MIR and lesions match the Rust compiler's over source files, nat
 documentation examples, whole projects, and malformed and damaged programs.
 It compiles itself through the C backend, without Rust.
 
-Its own native backend replaces the C step. It writes ARM64 object files for macOS, and
-the compiler rebuilds itself through it with identical object files.
+Its own native backend replaces the C step. It writes object files for macOS on ARM64 and
+Linux on x64, and the compiler rebuilds itself through it with identical object files.
 `scripts/native-backend.py` compares its programs with the Rust compiler's. It keeps
-values in registers. Next come x64 for Linux, the runtime in Necrosis, and a
-linker. The generated C stays as the seed for a new machine.
+values in registers. Next come the runtime in Necrosis and a linker. The generated C stays
+as the seed for a new machine.
 Surfaces and design tokens follow.
 
 The first replacement candidates are the native backend in Necrosis, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.

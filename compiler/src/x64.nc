@@ -1,0 +1,464 @@
+// x64 machine code, one number for each byte.
+//
+// Most instructions here have a prefix for 64 bits, a code, and a byte that names two
+// registers, or one and a place in memory. The first operand is the target too, so that
+// a step with three registers may take a copy first.
+
+graft std::collections::Vec;
+graft machine;
+
+// The registers of the machine that an instruction names itself.
+fossil RAX: int = 0;
+fossil RDX: int = 2;
+fossil RSP: int = 4;
+fossil RBP: int = 5;
+/// Zero as an operand, or no target.
+fossil ZERO: int = -1;
+
+fossil STACK_PAGE: int = 4096;
+fossil WIDE: int = 72; // 48
+/// Before the codes of 256 and more.
+fossil SECOND_TABLE: int = 15; // 0f
+
+// Codes with a target that may be in memory, and a register.
+fossil ADD: int = 1;
+fossil SUBTRACT: int = 41; // 29
+fossil COMPARE: int = 57; // 39
+fossil TEST: int = 133; // 85
+fossil MOVE: int = 137; // 89
+// Codes with a register, and an operand that may be in memory.
+fossil LOAD: int = 139; // 8b
+fossil ADDRESS: int = 141; // 8d
+fossil MULTIPLY: int = 431; // 0f af
+fossil LOAD_BYTE: int = 438; // 0f b6
+
+// Codes with a number, where the field of the other register tells what to do.
+fossil WITH_BYTE: int = 131; // 83
+fossil WITH_NUMBER: int = 129; // 81
+fossil MOVE_NUMBER: int = 199; // c7
+fossil DO_ADD: int = 0;
+fossil DO_SUBTRACT: int = 5;
+fossil DO_COMPARE: int = 7;
+// Another code of that sort, with one operand.
+fossil ON_ONE: int = 247; // f7
+fossil DO_NEGATE: int = 3;
+fossil DO_DIVIDE: int = 7;
+
+fossil PUSH: int = 80; // 50
+fossil POP: int = 88; // 58
+fossil CONSTANT: int = 184; // b8
+/// Extend the sign of the first register to the third, for a division.
+fossil EXTEND: int = 153; // 99
+fossil RETURN: int = 195; // c3
+fossil CALL: int = 232; // e8
+fossil JUMP: int = 233; // e9
+fossil SHORT_JUMP: int = 235; // eb
+/// Added to a condition, these are a jump, and a register that is set.
+fossil SHORT_JUMP_IF: int = 112; // 70
+fossil JUMP_IF: int = 128; // 0f 80
+fossil SET: int = 144; // 0f 90
+fossil STOP: int = 11; // 0f 0b
+
+// The conditions as they are in codes.
+fossil NO_OVERFLOW: int = 1;
+fossil IS_ZERO: int = 4;
+fossil NOT_ZERO: int = 5;
+/// No condition.
+fossil ALWAYS: int = 16;
+
+/// A short jump reaches 127 bytes. This leaves room for the rest of a step after it.
+fossil SHORT_REACH: int = 112;
+
+rite register_of(register: int) -> int {
+    return match register {
+        0 => 7,
+        1 => 6,
+        2 => RDX,
+        3 => 1,
+        4 => 8,
+        5 => 9,
+        9 => 10,
+        10 => 11,
+        19 => 3,
+        20 => RBP,
+        21 => 12,
+        22 => 13,
+        23 => 14,
+        24 => 15,
+        30 => RSP,
+        31 => ZERO,
+        _ => RAX,
+    };
+}
+
+rite condition_of(condition: int) -> int {
+    return match condition {
+        0 => IS_ZERO,
+        1 => NOT_ZERO,
+        10 => 13,
+        11 => 12,
+        12 => 15,
+        13 => 14,
+        _ => NO_OVERFLOW,
+    };
+}
+
+/* --------------------------------------------------------------- instructions */
+
+// The bytes of a number, the lowest first.
+rite number(words: &mut Vec[int], value: int, size: int) {
+    vessel mut rest = value;
+    for _ in 0..size {
+        vessel byte = (rest % 256 + 256) % 256;
+        words.push(byte);
+        rest = (rest - byte) / 256;
+    }
+}
+
+rite start_code(words: &mut Vec[int], code: int, register: int, other: int) {
+    words.push(WIDE + register / 8 * 4 + other / 8);
+    if code >= 256 {
+        words.push(SECOND_TABLE);
+    }
+    words.push(code % 256);
+}
+
+// An instruction with two registers. `other` is the one that could be in memory.
+rite pair(words: &mut Vec[int], code: int, other: int, register: int) {
+    start_code(&mut *words, code, register, other);
+    words.push(192 + register % 8 * 8 + other % 8);
+}
+
+// An instruction with a register and a place at a distance from a base.
+rite access(words: &mut Vec[int], code: int, register: int, base: int, at: int) {
+    start_code(&mut *words, code, register, base);
+    vessel names = register % 8 * 8 + base % 8;
+    vessel is_near = at < 128;
+    if at == 0 && base % 8 != RBP {
+        words.push(names);
+    } else if is_near {
+        words.push(64 + names);
+    } else {
+        words.push(128 + names);
+    }
+    if base % 8 == RSP {
+        // This field has another meaning, and the base is in a byte of its own.
+        words.push(36);
+    }
+    if at == 0 && base % 8 != RBP {
+        return;
+    } else if is_near {
+        words.push(at);
+    } else {
+        number(&mut *words, at, 4);
+    }
+}
+
+rite move(words: &mut Vec[int], target: int, from: int) {
+    if from == ZERO {
+        constant(&mut *words, target, 0);
+    } else if target != from {
+        pair(&mut *words, MOVE, target, from);
+    }
+}
+
+// Set a register to a number, without a change to the flags.
+rite constant(words: &mut Vec[int], target: int, value: int) {
+    if value >= 0 && value < 4294967296 {
+        if target >= 8 {
+            words.push(65);
+        }
+        words.push(CONSTANT + target % 8);
+        number(&mut *words, value, 4);
+    } else if value < 0 && value >= -2147483648 {
+        pair(&mut *words, MOVE_NUMBER, target, 0);
+        number(&mut *words, value, 4);
+    } else {
+        words.push(WIDE + target / 8);
+        words.push(CONSTANT + target % 8);
+        number(&mut *words, value, 8);
+    }
+}
+
+// Add, subtract or compare a number.
+rite amount(words: &mut Vec[int], what: int, target: int, value: int) {
+    if value >= -128 && value < 128 {
+        pair(&mut *words, WITH_BYTE, target, what);
+        number(&mut *words, value, 1);
+    } else {
+        pair(&mut *words, WITH_NUMBER, target, what);
+        number(&mut *words, value, 4);
+    }
+}
+
+rite compare(words: &mut Vec[int], register: int, value: int) {
+    if value == 0 {
+        pair(&mut *words, TEST, register, register);
+    } else {
+        amount(&mut *words, DO_COMPARE, register, value);
+    }
+}
+
+/* ------------------------------------------------------------------- steps */
+
+// Do an instruction that works in either order.
+rite combine(words: &mut Vec[int], code: int, target: int, first: int, second: int) {
+    vessel mut other = second;
+    if target == second {
+        other = first;
+    } else {
+        move(&mut *words, target, first);
+    }
+    if code == MULTIPLY {
+        pair(&mut *words, code, other, target);
+    } else {
+        pair(&mut *words, code, target, other);
+    }
+}
+
+rite subtract(words: &mut Vec[int], target: int, first: int, second: int) {
+    if target == ZERO {
+        pair(&mut *words, COMPARE, first, second);
+    } else if target == second && target != first {
+        // The flags are wrong here, and nothing reads them.
+        pair(&mut *words, ON_ONE, target, DO_NEGATE);
+        pair(&mut *words, ADD, target, first);
+    } else {
+        move(&mut *words, target, first);
+        pair(&mut *words, SUBTRACT, target, second);
+    }
+}
+
+// The processor stops a program that divides the least number by minus one, so that
+// every division by minus one is a change of the sign, without a rest.
+rite divide(words: &mut Vec[int], result: int, target: int, first: int, second: int) {
+    move(&mut *words, RAX, first);
+    amount(&mut *words, DO_COMPARE, second, -1);
+    vessel other = short_jump(&mut *words, SHORT_JUMP_IF + NOT_ZERO);
+    pair(&mut *words, ON_ONE, RAX, DO_NEGATE);
+    constant(&mut *words, RDX, 0);
+    vessel after = short_jump(&mut *words, SHORT_JUMP);
+    words[other - 1] = words.len() - other;
+    words.push(WIDE);
+    words.push(EXTEND);
+    pair(&mut *words, ON_ONE, second, DO_DIVIDE);
+    words[after - 1] = words.len() - after;
+    move(&mut *words, target, result);
+}
+
+// Add a short jump, and give the place after it.
+rite short_jump(words: &mut Vec[int], code: int) -> int {
+    words.push(code);
+    words.push(0);
+    return words.len();
+}
+
+rite set_if(words: &mut Vec[int], target: int, condition: int) {
+    words.push(64 + target / 8);
+    words.push(SECOND_TABLE);
+    words.push(SET + condition);
+    words.push(192 + target % 8);
+    pair(&mut *words, LOAD_BYTE, target, target);
+}
+
+// The size of the stack below the saved registers. With those and the place to return
+// to, it is a multiple of sixteen.
+rite area_of(size: int, saved: int) -> int {
+    vessel others = saved * 8 + 8;
+    return (size + others + 15) / 16 * 16 - others;
+}
+
+// Every page of the stack is touched in order, so that a program without any left stops
+// at the page that guards its end.
+rite start(words: &mut Vec[int], area: int, saved: int) {
+    for i in 0..saved {
+        push_or_pop(&mut *words, PUSH, i);
+    }
+    for _ in 0..area / STACK_PAGE {
+        amount(&mut *words, DO_SUBTRACT, RSP, STACK_PAGE);
+        access(&mut *words, MOVE_NUMBER, 0, RSP, 0);
+        number(&mut *words, 0, 4);
+    }
+    if area % STACK_PAGE != 0 {
+        amount(&mut *words, DO_SUBTRACT, RSP, area % STACK_PAGE);
+    }
+}
+
+rite leave(words: &mut Vec[int], area: int, saved: int) {
+    amount(&mut *words, DO_ADD, RSP, area);
+    for i in 0..saved {
+        push_or_pop(&mut *words, POP, saved - 1 - i);
+    }
+    words.push(RETURN);
+}
+
+rite push_or_pop(words: &mut Vec[int], code: int, index: int) {
+    vessel register = register_of(machine::KEPT + index);
+    if register >= 8 {
+        words.push(65);
+    }
+    words.push(code + register % 8);
+}
+
+// Add a jump. If the places of the steps are known from code with only long jumps, it is
+// short where it can be, as the code gets no longer.
+rite jump(words: &mut Vec[int], jumps: &mut Vec[int], known: &Vec[int], step: int, condition: int, to: int) {
+    vessel mut is_short = false;
+    if known.len() > 0 {
+        vessel distance = known[to] - known[step + 1];
+        is_short = distance <= SHORT_REACH && distance >= -SHORT_REACH;
+    }
+    vessel mut size = 4;
+    if is_short {
+        size = 1;
+        if condition == ALWAYS {
+            words.push(SHORT_JUMP);
+        } else {
+            words.push(SHORT_JUMP_IF + condition);
+        }
+    } else if condition == ALWAYS {
+        words.push(JUMP);
+    } else {
+        words.push(SECOND_TABLE);
+        words.push(JUMP_IF + condition);
+    }
+    jumps.push(words.len());
+    jumps.push(size);
+    jumps.push(to);
+    number(&mut *words, 0, size);
+}
+
+rite set_number(words: &mut Vec[int], at: int, value: int, size: int) {
+    vessel mut rest = value;
+    for i in 0..size {
+        vessel byte = (rest % 256 + 256) % 256;
+        words[at + i] = byte;
+        rest = (rest - byte) / 256;
+    }
+}
+
+/// Point the long jump or call with its distance at one place to another.
+expose rite aim(words: &mut Vec[int], at: int, to: int) {
+    set_number(&mut *words, at, to - at - 4, 4);
+}
+
+/// Make code of the steps of a rite. What needs an address goes to `fixes`.
+expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int]) {
+    vessel mut long_code = Vec::new();
+    vessel mut no_fixes = Vec::new();
+    vessel mut known = Vec::new();
+    vessel nothing = Vec::new();
+    make(steps, &nothing, &mut known, &mut long_code, &mut no_fixes);
+    vessel mut places = Vec::new();
+    make(steps, &known, &mut places, &mut *words, &mut *fixes);
+}
+
+rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut Vec[int], fixes: &mut Vec[int]) {
+    vessel count = machine::here(steps);
+    vessel mut jumps = Vec::new();
+    vessel mut area = 0;
+    vessel mut above = 0;
+    for i in 0..count {
+        places.push(words.len());
+        vessel row = i * machine::STEP;
+        vessel what = steps[row];
+        vessel to = steps[row + 1];
+        vessel second = steps[row + 2];
+        vessel third = steps[row + 3];
+        vessel target = register_of(to);
+        vessel first = register_of(second);
+        if what == machine::MOVE {
+            move(&mut *words, target, first);
+        } else if what == machine::CONSTANT {
+            constant(&mut *words, target, second);
+        } else if what == machine::LOAD {
+            access(&mut *words, LOAD, target, first, third);
+        } else if what == machine::STORE && target == ZERO {
+            access(&mut *words, MOVE_NUMBER, 0, first, third);
+            number(&mut *words, 0, 4);
+        } else if what == machine::STORE {
+            access(&mut *words, MOVE, target, first, third);
+        } else if what == machine::LOAD_BYTE {
+            access(&mut *words, LOAD_BYTE, target, first, third);
+        } else if what == machine::ADDRESS {
+            access(&mut *words, ADDRESS, target, first, third);
+        } else if what == machine::TEXT {
+            // A place that counts from the next instruction.
+            start_code(&mut *words, ADDRESS, target, 0);
+            words.push(target % 8 * 8 + RBP);
+            machine::fix(&mut *fixes, words.len(), machine::TO_TEXT, second);
+            number(&mut *words, 0, 4);
+        } else if what == machine::LOAD_PASSED {
+            access(&mut *words, LOAD, target, RSP, above + second * 8);
+        } else if what == machine::ADD {
+            combine(&mut *words, ADD, target, first, register_of(third));
+        } else if what == machine::SUBTRACT {
+            subtract(&mut *words, target, first, register_of(third));
+        } else if what == machine::ADD_AMOUNT && target == ZERO {
+            compare(&mut *words, first, -third);
+        } else if what == machine::SUBTRACT_AMOUNT && target == ZERO {
+            compare(&mut *words, first, third);
+        } else if what == machine::ADD_AMOUNT {
+            move(&mut *words, target, first);
+            amount(&mut *words, DO_ADD, target, third);
+        } else if what == machine::SUBTRACT_AMOUNT {
+            move(&mut *words, target, first);
+            amount(&mut *words, DO_SUBTRACT, target, third);
+        } else if what == machine::NEGATE {
+            move(&mut *words, target, first);
+            pair(&mut *words, ON_ONE, target, DO_NEGATE);
+        } else if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED {
+            combine(&mut *words, MULTIPLY, target, first, register_of(third));
+        } else if what == machine::DIVIDE {
+            divide(&mut *words, RAX, target, first, register_of(third));
+        } else if what == machine::REMAINDER {
+            divide(&mut *words, RDX, target, first, register_of(third));
+        } else if what == machine::SET {
+            set_if(&mut *words, target, condition_of(second));
+        } else if what == machine::JUMP {
+            jump(&mut *words, &mut jumps, known, i, ALWAYS, to);
+        } else if what == machine::JUMP_IF {
+            jump(&mut *words, &mut jumps, known, i, condition_of(second), to);
+        } else if what == machine::JUMP_IF_ZERO {
+            compare(&mut *words, first, 0);
+            jump(&mut *words, &mut jumps, known, i, IS_ZERO, to);
+        } else if what == machine::JUMP_UNLESS_ZERO {
+            compare(&mut *words, first, 0);
+            jump(&mut *words, &mut jumps, known, i, NOT_ZERO, to);
+        } else if what == machine::JUMP_IF_FITS {
+            // Only the least number overflows when it loses one.
+            compare(&mut *words, register_of(third), -1);
+            jump(&mut *words, &mut jumps, known, i, NOT_ZERO, to);
+            compare(&mut *words, first, 1);
+            jump(&mut *words, &mut jumps, known, i, NO_OVERFLOW, to);
+        } else if what == machine::CALL_RITE {
+            words.push(CALL);
+            machine::fix(&mut *fixes, words.len(), machine::TO_RITE, to);
+            number(&mut *words, 0, 4);
+        } else if what == machine::CALL_OTHER {
+            words.push(CALL);
+            machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
+            number(&mut *words, 0, 4);
+        } else if what == machine::JUMP_OTHER {
+            words.push(JUMP);
+            machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
+            number(&mut *words, 0, 4);
+        } else if what == machine::START {
+            area = area_of(to, second);
+            // The arguments of the caller come after the place to return to.
+            above = area + second * 8 + 8;
+            start(&mut *words, area, second);
+        } else if what == machine::LEAVE {
+            leave(&mut *words, area, second);
+        } else {
+            words.push(SECOND_TABLE);
+            words.push(STOP);
+        }
+    }
+    places.push(words.len());
+    for i in 0..jumps.len() / 3 {
+        vessel at = jumps[i * 3];
+        vessel size = jumps[i * 3 + 1];
+        set_number(&mut *words, at, places[jumps[i * 3 + 2]] - at - size, size);
+    }
+}

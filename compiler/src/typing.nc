@@ -202,7 +202,7 @@ rite not_lowered(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> str {
 }
 
 // Write the native code of a project whose names resolve, or its lesions.
-rite write_native(output: str, checked: bool, texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[void, str] {
+rite write_native(output: str, processor: int, checked: bool, texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[void, str] {
     if rows[arena::ERROR_COUNT] == 0 {
         borrows::check(tokens, nodes, &mut *rows, &mut *links);
     }
@@ -220,14 +220,14 @@ rite write_native(output: str, checked: bool, texts: &Vec[str], names: &Vec[str]
         return Err(not_lowered(names, &*rows, &code));
     }
     vessel mut bytes = Vec::new();
-    native::write(texts, names, &*rows, &code, checked, &mut bytes)?;
+    native::write(texts, names, &*rows, &code, processor, checked, &mut bytes)?;
     return io::write_bytes(output, &bytes);
 }
 
 /// Write one stage of every project of the manifest at this path.
 /// Write a stage of every project of a manifest as text. The stage `native` writes the
 /// object file of the first project to `output` instead.
-expose rite write(path: str, stage: str, output: str, checked: bool) -> Result[void, str] {
+expose rite write(path: str, stage: str, output: str, processor: int, checked: bool) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
     vessel mut at = 0;
     while at < lines.len() && lines[at].len() != 0 {
@@ -268,7 +268,7 @@ expose rite write(path: str, stage: str, output: str, checked: bool) -> Result[v
         prepare::prepare(&texts, &mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
         checker::check(&tokens, &nodes, &mut rows, &mut links);
         if stage == "native" {
-            return write_native(output, checked, &texts, &names, &tokens, &nodes, &mut rows, &mut links);
+            return write_native(output, processor, checked, &texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else if stage == "types" {
             print_types(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else if stage == "mir" {

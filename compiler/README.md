@@ -46,14 +46,15 @@ line with the first reason.
 
 ## Native code
 
-`native` writes an ARM64 object file for macOS. No C compiler or other code
-generator takes part in that.
+`native` writes an object file for macOS on ARM64, or for Linux on x64. No C compiler
+or other code generator takes part in that.
 
 ```sh
-compiler/target/release/necrosis native MANIFEST OUTPUT [--release]
+compiler/target/release/necrosis native MANIFEST OUTPUT [--release] [--target TARGET]
 ```
 
 It reads the first project of the manifest. `--release` lets arithmetic wrap.
+The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
 A program still needs the runtime, which is in C, and the system's linker. This
 command builds the runtime and links both:
 
@@ -67,18 +68,25 @@ the compiler builds itself this way.
 The backend supports everything that MIR has. It still refuses a program for a rite in
 C whose name the runtime uses.
 
+[`native.nc`](src/native.nc) writes the steps of each rite, which are the same for both
+processors. [`arm64.nc`](src/arm64.nc) or [`x64.nc`](src/x64.nc) makes machine code of
+them, and [`macho.nc`](src/macho.nc) or [`elf.nc`](src/elf.nc) the object file.
+
 [`lifetimes.nc`](src/lifetimes.nc) finds from where to where each value of a rite is
 used, and [`frames.nc`](src/frames.nc) gives the values registers in that order. One
-that gets no register stays on the stack. `fib(40)` takes 0.30 s, against 0.32 s with
-Cranelift and 0.15 s with LLVM. The compiler compiles itself as fast as its build
-through LLVM does, in 0.16 s.
+that gets no register stays on the stack. On ARM64, `fib(40)` takes 0.30 s, against
+0.32 s with Cranelift and 0.15 s with LLVM. The compiler compiles itself as fast as its
+build through LLVM does, in 0.16 s.
 
 Without `--build`, the script compares programs with the Rust compiler's builds in
 debug and release mode: their output, lesions, exit codes and leaks. It also lets the
-compiler rebuild itself and compares the two object files. `--sanitize` uses a runtime
+compiler rebuild itself and compares the two object files. CI runs it on macOS with
+ARM64 and on Linux with x64.
+
+On a Mac with ARM64, `--target x86_64-unknown-linux-gnu` compares the code for x64: the
+script moves it into programs for macOS, which Rosetta runs. `--sanitize` uses a runtime
 that finds uses of released memory. `--part` compares only some of the programs, so
-parts can run at the same time, and `--first-seed` picks other random programs. CI runs
-the script on macOS.
+parts can run at the same time, and `--first-seed` picks other random programs.
 
 ## Comparing with Rust
 
@@ -113,7 +121,7 @@ checks gets, and fails if one of them turns up.
 | --- | --- |
 | `annotations.nc` | Reads written types, aliases, bounds and signatures |
 | `arena.nc` | The layout of what the compiler learns, and how to find it |
-| `arm64.nc` | The instructions of ARM64 as words |
+| `arm64.nc` | Steps to the instructions of ARM64, as words |
 | `borrows.nc` | Each body as a graph of what happens to its vessels |
 | `bounds.nc` | Decides bounds, copies and which implementation applies |
 | `checker.nc` | Checks a project, one step over every item at a time |
@@ -122,6 +130,7 @@ checks gets, and fails if one of them turns up.
 | `decimals.nc` | The nearest binary64 of a decimal |
 | `design_tokens.nc` | Checks the values of design tokens |
 | `dump.nc` | Tokens, trees and lesions as text |
+| `elf.nc` | Object files for Linux |
 | `expressions.nc` | The types of statements, expressions and patterns |
 | `facts.nc` | Notes on nodes, places, locals and lesions of the checker |
 | `faults.nc` | The wording of the lesions of the checker |
@@ -133,11 +142,13 @@ checks gets, and fails if one of them turns up.
 | `literal.nc` | The values of literal tokens |
 | `loans.nc` | Conflicts between borrows, and borrows that outlive their lender |
 | `lowering.nc` | Checked rites to MIR, once for each set of types |
+| `machine.nc` | The steps between MIR and the code of a processor |
 | `macho.nc` | Object files for macOS |
 | `mir.nc` | The layout of MIR, and its text |
 | `moves.nc` | Uses of vessels that are moved or have no value |
 | `names.nc` | Every name once, as an integer, and the builtins |
-| `native.nc` | MIR to machine code, and what it does not support yet |
+| `native.nc` | MIR to steps and object files, and what it does not support yet |
+| `octets.nc` | The bytes of numbers and names in object files |
 | `outline.nc` | One line of text for each node of a tree |
 | `pairs.nc` | Makes two types agree, and settles bounds and projections |
 | `parser.nc` | Tokens to a syntax tree |
@@ -156,6 +167,7 @@ checks gets, and fails if one of them turns up.
 | `unsupported.nc` | The wording of what cannot be lowered |
 | `values.nc` | The types of names, fields, elements and builtin methods |
 | `witness.nc` | Patterns that no arm covers, and their text |
+| `x64.nc` | Steps to the instructions of x64, as bytes |
 
 Tokens are parallel integer vectors of kinds, starts and ends. Text stays in the
 source until something needs it. Lesions are stored the same way.
