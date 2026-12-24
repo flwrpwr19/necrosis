@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 386" role="img" aria-label="Fibonacci 40: Necrosis 153 ms, Necrosis, own backend 325 ms, C 152 ms, Rust 152 ms, Swift 248 ms, Go 231 ms; Start and exit: Necrosis 2.5 ms, Necrosis, own backend 2.2 ms, C 2.0 ms, Rust 2.2 ms, Swift 2.0 ms, Go 2.7 ms; Program size: Necrosis 75 kB, Necrosis, own backend 109 kB, C 33 kB, Rust 373 kB, Swift 50 kB, Go 1,658 kB">
+<style>
+@font-face { font-family: Pixel; src: url(data:font/woff2;base64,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) format("woff2"); }
+text { font: 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #c3b7cc; }
+.title { font: 30px Pixel, ui-monospace, monospace; font-variant-ligatures: none; fill: #f0eaf4; }
+.own { fill: #f0eaf4; font-weight: 600; }
+.bar { transform-box: fill-box; transform-origin: left; animation: grow .9s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+</style>
+<rect x="1" y="1" width="1198" height="384" rx="14" fill="#100e16" stroke="#3b3147" stroke-width="2"/>
+<text class="title" x="236" y="62">Fibonacci 40</text>
+<text class="title" x="552" y="62">Start and exit</text>
+<text class="title" x="868" y="62">Program size</text>
+<text class="own" x="32" y="124">Necrosis</text>
+<rect x="236" y="108" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:0ms" x="236" y="108" width="89.3" height="20" fill="#d5ef72"/>
+<text class="own" x="438" y="124">153 ms</text>
+<rect x="552" y="108" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:0ms" x="552" y="108" width="175.1" height="20" fill="#d5ef72"/>
+<text class="own" x="754" y="124">2.5 ms</text>
+<rect x="868" y="108" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:0ms" x="868" y="108" width="8.6" height="20" fill="#d5ef72"/>
+<text class="own" x="1070" y="124">75 kB</text>
+<text class="own" x="32" y="168">↳ own backend</text>
+<rect x="236" y="152" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:70ms" x="236" y="152" width="190.0" height="20" fill="#a3bd4b"/>
+<text class="own" x="438" y="168">325 ms</text>
+<rect x="552" y="152" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:70ms" x="552" y="152" width="153.7" height="20" fill="#a3bd4b"/>
+<text class="own" x="754" y="168">2.2 ms</text>
+<rect x="868" y="152" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:70ms" x="868" y="152" width="12.5" height="20" fill="#a3bd4b"/>
+<text class="own" x="1070" y="168">109 kB</text>
+<text x="32" y="212">C</text>
+<rect x="236" y="196" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:140ms" x="236" y="196" width="88.7" height="20" fill="#6f5f7f"/>
+<text x="438" y="212">152 ms</text>
+<rect x="552" y="196" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:140ms" x="552" y="196" width="141.6" height="20" fill="#6f5f7f"/>
+<text x="754" y="212">2.0 ms</text>
+<rect x="868" y="196" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:140ms" x="868" y="196" width="3.8" height="20" fill="#6f5f7f"/>
+<text x="1070" y="212">33 kB</text>
+<text x="32" y="256">Rust</text>
+<rect x="236" y="240" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:210ms" x="236" y="240" width="88.9" height="20" fill="#6f5f7f"/>
+<text x="438" y="256">152 ms</text>
+<rect x="552" y="240" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:210ms" x="552" y="240" width="154.4" height="20" fill="#6f5f7f"/>
+<text x="754" y="256">2.2 ms</text>
+<rect x="868" y="240" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:210ms" x="868" y="240" width="42.8" height="20" fill="#6f5f7f"/>
+<text x="1070" y="256">373 kB</text>
+<text x="32" y="300">Swift</text>
+<rect x="236" y="284" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:280ms" x="236" y="284" width="144.7" height="20" fill="#6f5f7f"/>
+<text x="438" y="300">248 ms</text>
+<rect x="552" y="284" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:280ms" x="552" y="284" width="145.9" height="20" fill="#6f5f7f"/>
+<text x="754" y="300">2.0 ms</text>
+<rect x="868" y="284" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:280ms" x="868" y="284" width="5.8" height="20" fill="#6f5f7f"/>
+<text x="1070" y="300">50 kB</text>
+<text x="32" y="344">Go</text>
+<rect x="236" y="328" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:350ms" x="236" y="328" width="135.2" height="20" fill="#6f5f7f"/>
+<text x="438" y="344">231 ms</text>
+<rect x="552" y="328" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:350ms" x="552" y="328" width="190.0" height="20" fill="#6f5f7f"/>
+<text x="754" y="344">2.7 ms</text>
+<rect x="868" y="328" width="190" height="20" fill="#191520"/>
+<rect class="bar" style="animation-delay:350ms" x="868" y="328" width="190.0" height="20" fill="#6f5f7f"/>
+<text x="1070" y="344">1,658 kB</text>
+</svg>

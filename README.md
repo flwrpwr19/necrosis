@@ -1,25 +1,68 @@
-<img src="docs/assets/necrosis-pixel-banner.png" alt="Necrosis in pixel lettering alongside a single-eyed specimen" width="100%">
+<p align="center">
+  <img src="docs/assets/necrosis-pixel-banner.png" alt="Necrosis in pixel lettering beside a one-eyed specimen in a glowing tank" width="100%">
+</p>
 
-# Necrosis
+<h1 align="center">Necrosis</h1>
 
-An experimental systems language for desktop applications and websites, with checked ownership, reactive UI, and a static web backend.
+<p align="center">
+  <b>One language for desktop apps and websites.</b><br>
+  Checked ownership. Reactive UI. A compiler that compiles itself.
+</p>
 
-[Guide](docs/usage.md) · [Specification](necrosis-spec-v0.3.md) · [Roadmap](necrosis-plan-v0.1.md) · [Counter example](crates/necrosis_syntax/tests/cases/positive/counter.nc)
+<p align="center">
+  <a href="https://github.com/flwrpwr19/necrosis/actions/workflows/ci.yml"><img src="https://github.com/flwrpwr19/necrosis/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/release-v0.2.0--web-d5ef72?labelColor=191520" alt="Latest release: v0.2.0-web">
+  <img src="https://img.shields.io/badge/status-experimental-be9dd6?labelColor=191520" alt="Status: experimental">
+</p>
+
+<p align="center">
+  <a href="docs/usage.md">Guide</a> ·
+  <a href="necrosis-spec-v0.3.md">Specification</a> ·
+  <a href="necrosis-plan-v0.1.md">Roadmap</a> ·
+  <a href="showcase">Showcase</a>
+</p>
+
+## Code
+
+```rust
+graft std::ui;
+
+tissue Counter {
+    count: pulse[int],
+}
+
+surface CounterView(model: Counter) {
+    Column(spacing: token.space.md) {
+        Text("Count: {model.count}") style type.heading
+        Button("Increment", on_press: rite() { model.count = model.count + 1 })
+    }
+}
+
+rite main() {
+    ui::show(CounterView(Counter { count: pulse(0) }));
+}
+```
+
+## Benchmarks
+
+<img src="docs/assets/benchmarks.svg" alt="Bar chart of Necrosis beside C, Rust, Swift and Go. Fibonacci of 40: Necrosis 153 ms, with its own backend 325 ms, C 152, Rust 152, Swift 248, Go 231. Hello World, start and exit: 2.5 and 2.2 ms, C 2.0, Rust 2.2, Swift 2.0, Go 2.7. Hello World size: 75 and 109 kB, C 33, Rust 373, Swift 50, Go 1,658." width="100%">
+
+<p align="center"><sub>Shorter is better. Start and size are for Hello World. Medians on an Apple M5 Pro. Necrosis uses LLVM; its own backend is written in Necrosis.<br>
+<a href="docs/perf/readme-benchmark.json">Figures</a> · <a href="scripts/readme-benchmark.py">Script</a></sub></p>
+
+| Web | Measured | Goal |
+| :-- | --: | --: |
+| Motion demo, whole page | **6.9 kB** gzipped | – |
+| Live stylesheet reload | **23.5 ms** worst of 8 | 100 ms |
+| Animation in Chromium | **91–100 fps** | 120 fps |
+
+<p align="center"><sub><a href="docs/perf/phase4.md">Web measurements</a> · <a href="docs/perf/phase7.md">Backends</a> · <a href="necrosis-plan-v0.1.md#global-constraints">All goals</a></sub></p>
+
+## Try it
 
 ```sh
 cargo build --locked -p necrosis_driver
 ./target/debug/necrosis preview --web demo/phase4-anatomy.nc
 ```
 
-**Latest release** `v0.2.0-web` · Native UI is undergoing hardware validation. On `main`, the CLI also formats projects, generates HTML documentation, and resolves Git dependencies.
-
-## Performance
-
-| Status | Workload | Result or target |
-| --- | --- | --- |
-| Measured | Web motion demo on an Apple M5 Pro | 6.9 kB gzipped for the full page, 91–100 presented frames/s in Chromium |
-| Measured | Live stylesheet reload on the same machine | 23.5 ms worst case across eight edits |
-| Target | Native UI on an integrated GPU | 120 fps sustained, under 8 ms p95 input-to-pixels, under 16 ms cold window startup |
-| Stretch target | Self-hosted compiler on the largest reference build | Half the peak RAM of Cargo and `rustc` on the matched workload |
-
-[Web benchmarks](docs/perf/phase4.md) · [Native backend comparison](docs/perf/phase7.md) · [Performance gates](necrosis-plan-v0.1.md#global-constraints)
+<sub>Needs Rust 1.75. Native UI is still being tested on hardware.</sub>

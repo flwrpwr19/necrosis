@@ -1,0 +1,41 @@
+{
+  "commit": "802b6ae",
+  "machine": "Apple M5 Pro",
+  "system": "macOS 27.3.1",
+  "tools": [
+    "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "rustc 1.75.0 (82e1608df 2023-12-21)",
+    "go version go1.26.3 darwin/arm64",
+    "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+    "v26.15.0",
+    "Python 3.12.13"
+  ],
+  "fib_milliseconds": {
+    "Necrosis": 152.87,
+    "Necrosis, own backend": 325.19,
+    "C": 151.83,
+    "Rust": 152.08,
+    "Go": 231.43,
+    "Swift": 247.67,
+    "Node.js": 537.53,
+    "Python": 5817.04
+  },
+  "hello_milliseconds": {
+    "Necrosis": 2.46,
+    "Necrosis, own backend": 2.16,
+    "C": 1.99,
+    "Rust": 2.17,
+    "Go": 2.67,
+    "Swift": 2.05,
+    "Node.js": 22.66,
+    "Python": 10.41
+  },
+  "hello_bytes": {
+    "Necrosis": 75288,
+    "Necrosis, own backend": 109256,
+    "C": 33464,
+    "Rust": 373096,
+    "Go": 1657896,
+    "Swift": 50408
+  }
+}
