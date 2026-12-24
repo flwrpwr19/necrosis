@@ -133,6 +133,11 @@ jobs:
       - name: Verify the LLVM release backend
         run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
 
+      - name: Compare the native backend in Necrosis with the Rust compiler
+        run: |
+          target/debug/necrosis build --release compiler
+          python3 scripts/native-backend.py
+
       - name: Run standard library cultures with a JUnit report
         run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml
       - uses: actions/upload-artifact@v4

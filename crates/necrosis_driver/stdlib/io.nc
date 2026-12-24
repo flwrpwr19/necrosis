@@ -1,4 +1,5 @@
 graft intrinsic::io as raw;
+graft intrinsic::collections::Vec;
 /// Write a value and a newline to standard output.
 expose graft intrinsic::io::println;
 /// Write a value and a newline to standard error.
@@ -24,4 +25,10 @@ expose rite read_to_string(path: str) -> Result[str, str] {
 /// Write the supplied text to the file at path.
 expose rite write(path: str, content: str) -> Result[void, str] {
     return raw::write(path, content);
+}
+
+/// Write one byte for each integer to the file at path. Every integer must be
+/// from 0 to 255; otherwise the file is left as it was.
+expose rite write_bytes(path: str, bytes: &Vec[int]) -> Result[void, str] {
+    return raw::write_bytes(path, bytes);
 }

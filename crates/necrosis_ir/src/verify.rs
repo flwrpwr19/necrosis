@@ -1021,6 +1021,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
         Intrinsic::ResultInt => (&[Scalar::Result], Some(Scalar::Int)),
         Intrinsic::ResultStr | Intrinsic::ResultError => (&[Scalar::Result], Some(Scalar::Str)),
         Intrinsic::Write => (&[Scalar::Str, Scalar::Str], Some(Scalar::Result)),
+        Intrinsic::WriteBytes => (&[Scalar::Str, Scalar::Handle], Some(Scalar::Result)),
         Intrinsic::ReadLine | Intrinsic::ReadAll => (&[], Some(Scalar::Result)),
         Intrinsic::OwnStr => (&[Scalar::Str], Some(Scalar::OwnedStr)),
         _ => unreachable!("intrinsic has a dedicated signature check"),

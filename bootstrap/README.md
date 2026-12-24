@@ -25,7 +25,7 @@ the integer-or-void signature and block shape of external C declarations.
 It verifies that local reads follow initialization on every path, including
 after local owners are taken or dropped. It also checks owned temporary
 availability after stores, calls, and drops, and rejects duplicate owner
-arguments in direct calls. It checks all 73 intrinsic signatures and the
+arguments in direct calls. It checks all 75 intrinsic signatures and the
 owned collection and vector operation signatures, including types derived
 from collection receivers. The reader detects returns of references to the
 current frame, including references copied through local slots or joined

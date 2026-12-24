@@ -896,18 +896,41 @@ void *necrosis_rt_read_all(void) {
     return read_text(stdin, "standard input is not valid UTF-8");
 }
 
-void *necrosis_rt_write(const void *path, const void *contents_handle) {
-    const String *contents = contents_handle;
+static void *write_file(const String *path, const void *bytes, size_t length) {
     FILE *file = open_path(path, "wb");
     if (!file) {
         return file_error(errno);
     }
     int error = 0;
-    if (fwrite(contents->bytes, 1, contents->length, file) != contents->length) {
+    if (length && fwrite(bytes, 1, length, file) != length) {
         error = errno ? errno : EIO;
     }
     if (fclose(file) != 0 && !error) {
         error = errno ? errno : EIO;
     }
     return error ? file_error(error) : necrosis_rt_result_ok(0);
+}
+
+void *necrosis_rt_write(const void *path, const void *contents_handle) {
+    const String *contents = contents_handle;
+    return write_file(path, contents->bytes, contents->length);
+}
+
+/* Each integer is one byte, checked before the file changes. */
+void *necrosis_rt_write_bytes(const void *path, const void *values_handle) {
+    const Vector *values = values_handle;
+    unsigned char *bytes = checked_malloc(values->length + 1);
+    for (size_t index = 0; index < values->length; ++index) {
+        if (values->values[index] > UINT8_MAX) {
+            char message[64];
+            snprintf(message, sizeof(message), "byte %" PRId64 " is outside 0 to 255",
+                     (int64_t)values->values[index]);
+            free(bytes);
+            return necrosis_rt_result_err(string_copy(message));
+        }
+        bytes[index] = (unsigned char)values->values[index];
+    }
+    void *result = write_file(path, bytes, values->length);
+    free(bytes);
+    return result;
 }

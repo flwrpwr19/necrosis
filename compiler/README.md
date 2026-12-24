@@ -44,6 +44,32 @@ Rust compiler's MIR. A project with an error, or with a place that the checker
 defers, has nothing there. One that the lowering does not support has one `E904`
 line with the first reason.
 
+## Native code
+
+`native` writes an ARM64 object file for macOS. No C compiler or other code
+generator takes part in that.
+
+```sh
+compiler/target/release/necrosis native MANIFEST OUTPUT [--release]
+```
+
+It reads the first project of the manifest. `--release` lets arithmetic wrap.
+A program still needs the runtime, which is in C, and the system's linker. This
+command builds the runtime and links both:
+
+```sh
+python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/positive/fib.nc fib
+```
+
+The backend supports numbers, characters, booleans, literal strings, references to
+them, control flow, calls and lesions. It refuses a program with anything else, such
+as records, collections and joined strings, and says what the first one is. Every
+value stays on the stack between two operations, so programs are slower than those of
+the Rust compiler: `fib(40)` takes 0.71 s, against 0.32 s with Cranelift.
+
+Without `--build`, the script compares programs with the Rust compiler's builds in
+debug and release mode: their output, lesions and exit codes. CI runs it on macOS.
+
 ## Comparing with Rust
 
 ```sh
@@ -77,6 +103,7 @@ checks gets, and fails if one of them turns up.
 | --- | --- |
 | `annotations.nc` | Reads written types, aliases, bounds and signatures |
 | `arena.nc` | The layout of what the compiler learns, and how to find it |
+| `arm64.nc` | The instructions of ARM64 as words |
 | `borrows.nc` | Each body as a graph of what happens to its vessels |
 | `bounds.nc` | Decides bounds, copies and which implementation applies |
 | `checker.nc` | Checks a project, one step over every item at a time |
@@ -96,9 +123,11 @@ checks gets, and fails if one of them turns up.
 | `literal.nc` | The values of literal tokens |
 | `loans.nc` | Conflicts between borrows, and borrows that outlive their lender |
 | `lowering.nc` | Checked rites to MIR, once for each set of types |
+| `macho.nc` | Object files for macOS |
 | `mir.nc` | The layout of MIR, and its text |
 | `moves.nc` | Uses of vessels that are moved or have no value |
 | `names.nc` | Every name once, as an integer, and the builtins |
+| `native.nc` | MIR to machine code, and what it does not support yet |
 | `outline.nc` | One line of text for each node of a tree |
 | `pairs.nc` | Makes two types agree, and settles bounds and projections |
 | `parser.nc` | Tokens to a syntax tree |

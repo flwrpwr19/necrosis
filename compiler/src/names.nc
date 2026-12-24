@@ -87,6 +87,7 @@ expose fossil SIZE: int = 72;
 expose fossil WEIGHT: int = 73;
 expose fossil LEADING: int = 74;
 expose fossil STATIC: int = 75;
+expose fossil WRITE_BYTES: int = 76;
 
 /// The id of a name, which is its place in `names`.
 expose rite intern(ids: &mut Map[str, int], names: &mut Vec[str], text: str) -> int {
@@ -129,7 +130,7 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     intern(&mut *ids, &mut *names, "None");
     intern(&mut *ids, &mut *names, "token");
     intern(&mut *ids, &mut *names, "ambient");
-    vessel known = "int float bool char str void never color length duration text_style Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some println eprintln print read_line read_all read_to_string write args format display Vec Map Set Queue Vec::new Map::new Set::new Queue::new ui::spawn ui::show push pop get insert contains peek len is_empty uppercase trim parse split byte_at slice self Item Iterator next main true false font size weight leading 'static".split(" ");
+    vessel known = "int float bool char str void never color length duration text_style Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some println eprintln print read_line read_all read_to_string write args format display Vec Map Set Queue Vec::new Map::new Set::new Queue::new ui::spawn ui::show push pop get insert contains peek len is_empty uppercase trim parse split byte_at slice self Item Iterator next main true false font size weight leading 'static write_bytes".split(" ");
     for i in 0..known.len() {
         intern(&mut *ids, &mut *names, known[i]);
     }
@@ -141,7 +142,7 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     vessel tomes = "io env fmt collections ui math mem ops cmp text str option result iter";
     add_members(&mut *ids, &mut *names, &mut *links, "std", tomes);
     add_members(&mut *ids, &mut *names, &mut *links, "intrinsic", tomes);
-    add_members(&mut *ids, &mut *names, &mut *links, "io", "println eprintln print read_line read_all read_to_string write");
+    add_members(&mut *ids, &mut *names, &mut *links, "io", "println eprintln print read_line read_all read_to_string write write_bytes");
     add_members(&mut *ids, &mut *names, &mut *links, "env", "args");
     add_members(&mut *ids, &mut *names, &mut *links, "fmt", "format display");
     add_members(&mut *ids, &mut *names, &mut *links, "option", "Option");

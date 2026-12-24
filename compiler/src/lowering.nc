@@ -900,6 +900,8 @@ rite builtin_intrinsic(name: int) -> int {
         return mir::RT_ARGS;
     } else if name == names::WRITE {
         return mir::RT_WRITE;
+    } else if name == names::WRITE_BYTES {
+        return mir::RT_WRITE_BYTES;
     } else if name == names::ASSERT_EQ {
         return mir::RT_ASSERT_EQ;
     } else if name == names::MAP_NEW {

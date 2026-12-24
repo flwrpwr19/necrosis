@@ -252,6 +252,7 @@ impl Builder<'_> {
                     "args" => Intrinsic::Args,
                     "display" => Intrinsic::Display,
                     "write" => Intrinsic::Write,
+                    "write_bytes" => Intrinsic::WriteBytes,
                     "assert_eq" => Intrinsic::AssertEq,
                     "Vec::new" => self.vector_constructor(expr, span)?,
                     "Map::new" => Intrinsic::MapNew,

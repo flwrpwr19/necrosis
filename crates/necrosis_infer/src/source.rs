@@ -1244,6 +1244,13 @@ impl<'a> Checker<'a> {
             "read_to_string" => function(vec![Ty::Str], result(Ty::Str)),
             "args" => function(Vec::new(), Ty::Vec(Box::new(Ty::Str))),
             "write" => function(vec![Ty::Str, Ty::Str], result(Ty::Void)),
+            "write_bytes" => {
+                let bytes = Ty::Ref {
+                    mutable: false,
+                    inner: Box::new(Ty::Vec(Box::new(Ty::Int))),
+                };
+                function(vec![Ty::Str, bytes], result(Ty::Void))
+            }
             "Vec::new" => function(Vec::new(), Ty::Vec(Box::new(self.solver.fresh()))),
             "Map::new" => {
                 let key = self.solver.fresh();

@@ -227,6 +227,7 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
             "read_all",
             "read_to_string",
             "write",
+            "write_bytes",
         ],
         "env" => &["args"],
         "fmt" => &["format", "display"],

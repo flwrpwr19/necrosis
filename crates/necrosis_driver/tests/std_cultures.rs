@@ -159,6 +159,58 @@ fn a_program_reads_its_arguments_and_all_of_standard_input() {
 }
 
 #[test]
+fn a_program_writes_bytes_that_are_not_text() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("main.nc"),
+        r#"graft std::collections::Vec;
+        graft std::io::write_bytes;
+        rite report(path: str, bytes: &Vec[int]) {
+            match write_bytes(path, bytes) {
+                Ok(_) => io::println("written"),
+                Err(message) => io::println(message),
+            }
+        }
+        rite main() {
+            vessel mut bytes: Vec[int] = Vec::new();
+            report("empty", &bytes);
+            bytes.push(0);
+            bytes.push(255);
+            bytes.push(10);
+            report("bytes", &bytes);
+            bytes.push(256);
+            report("bytes", &bytes);
+            bytes.pop();
+            bytes.push(-1);
+            report("bytes", &bytes);
+            report("missing/bytes", &Vec::new());
+        }"#,
+    )
+    .unwrap();
+    let output = if let Some(reader) = emitted_c::reader() {
+        emitted_c::build(&reader, project.path(), &[])
+            .current_dir(project.path())
+            .output()
+    } else {
+        Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(project.path())
+            .env("NECROSIS_DEBUG_LEAKS", "1")
+            .args(["run", "main.nc", "--no-color"])
+            .output()
+    }
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "written\nwritten\nbyte 256 is outside 0 to 255\nbyte -1 is outside 0 to 255\n\
+         No such file or directory\n"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(fs::read(project.path().join("empty")).unwrap(), b"");
+    assert_eq!(fs::read(project.path().join("bytes")).unwrap(), b"\0\xff\n");
+}
+
+#[test]
 fn bootstrap_intrinsic_names_are_private_to_bundled_tomes() {
     let project = tempfile::tempdir().unwrap();
     fs::write(

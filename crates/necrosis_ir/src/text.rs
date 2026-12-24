@@ -54,6 +54,7 @@ const INTRINSICS: &[(&str, Intrinsic)] = &[
     ("own_aggregate", Intrinsic::OwnAggregate),
     ("own_bits", Intrinsic::OwnBits),
     ("write", Intrinsic::Write),
+    ("write_bytes", Intrinsic::WriteBytes),
     ("assert_eq", Intrinsic::AssertEq),
     ("vec_new", Intrinsic::VecNew),
     ("str_vec_new", Intrinsic::StrVecNew),

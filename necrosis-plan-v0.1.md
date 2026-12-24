@@ -353,10 +353,17 @@ resolution, type checking, the check of moves and borrows, and lowering to MIR f
 `scripts/compiler-parity.py` checks in CI that its tokens, syntax trees, symbols,
 types, borrows, MIR and lesions match the Rust compiler's over source files, native goldens,
 documentation examples, whole projects, and malformed and damaged programs.
-It compiles itself through the C backend, without Rust. The Rust memory baseline and an LLVM
-backend come next. Surfaces and design tokens follow.
+It compiles itself through the C backend, without Rust.
 
-The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
+Its own native backend replaces the C step. It writes ARM64 object files for macOS, and
+supports scalars, literal strings, references, calls and control flow so far.
+`scripts/native-backend.py` compares its programs with the Rust compiler's. Strings that
+count their uses, records, collections and owners come next, until the compiler can
+compile itself this way. Then follow registers instead of the stack, x64 for Linux, the
+runtime in Necrosis, and a linker. The generated C stays as the seed for a new machine.
+Surfaces and design tokens follow.
+
+The first replacement candidates are the native backend in Necrosis, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
 
 ## Phase 9 — Windows x64
 

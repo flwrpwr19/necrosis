@@ -396,7 +396,7 @@ def unreached_lowering(sections):
     }
     source = (ROOT / "compiler/src/mir.nc").read_text()
     names = {
-        kind: re.findall(r'=> "(\w+)"', re.search(rf"^rite {kind}_name\(.*?^\}}", source, re.M | re.S)[0])
+        kind: re.findall(r'=> "(\w+)"', re.search(rf"^(?:expose )?rite {kind}_name\(.*?^\}}", source, re.M | re.S)[0])
         for kind in ("operator", "intrinsic", "vector")
     }
     # The name follows the instruction's results and, in the owned ones, its owner.

@@ -103,6 +103,7 @@ expose fossil CALL: int = 16;
 expose fossil QUOTED: int = 1;
 expose fossil TEMPLATE: int = 2;
 expose fossil INVALID_MATCH: int = 3;
+expose fossil INVALID_MATCH_TEXT: str = "native match received an invalid value";
 
 // A function: its number, the count of its parameters, its result, place and name, and
 // the first of its locals, temporaries and blocks.
@@ -220,7 +221,7 @@ expose fossil GE: int = 11;
 expose fossil NEG: int = 12;
 expose fossil NOT: int = 13;
 
-rite operator_name(operator: int) -> str {
+expose rite operator_name(operator: int) -> str {
     return match operator {
         1 => "add",
         2 => "sub",
@@ -313,8 +314,9 @@ expose fossil RT_OPTION_INT: int = 71;
 expose fossil RT_OPTION_PAYLOAD: int = 72;
 expose fossil RT_LEN: int = 73;
 expose fossil RT_INDEX: int = 74;
+expose fossil RT_WRITE_BYTES: int = 75;
 
-rite intrinsic_name(intrinsic: int) -> str {
+expose rite intrinsic_name(intrinsic: int) -> str {
     return match intrinsic {
         1 => "println",
         2 => "eprintln",
@@ -389,7 +391,8 @@ rite intrinsic_name(intrinsic: int) -> str {
         71 => "option_int",
         72 => "option_payload",
         73 => "len",
-        _ => "index",
+        74 => "index",
+        _ => "write_bytes",
     };
 }
 
@@ -497,7 +500,7 @@ rite print_string(texts: &Vec[str], code: &Vec[int], instruction: int) {
     vessel written = code[instruction + FIRST];
     io::print(fmt::format("string {} -", code[code[instruction + OUT] + NUMBER]));
     if written == INVALID_MATCH {
-        vessel message = "native match received an invalid value";
+        vessel message = INVALID_MATCH_TEXT;
         print_bytes(&message, 0, message.len(), false);
     } else {
         print_bytes(&texts[code[instruction + SECOND]], code[instruction + VALUES], code[instruction + VALUES + 1], written == TEMPLATE);

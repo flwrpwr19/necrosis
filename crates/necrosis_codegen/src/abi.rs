@@ -704,6 +704,7 @@ pub(crate) trait Machine {
                 return self.allocate_collection(tissue, values);
             }
             Intrinsic::Write => "necrosis_rt_write",
+            Intrinsic::WriteBytes => "necrosis_rt_write_bytes",
         };
         let result = out.map(|id| self.function().temporaries[id.0]);
         self.runtime(name, values, result)

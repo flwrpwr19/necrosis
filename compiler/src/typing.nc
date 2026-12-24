@@ -13,6 +13,7 @@ graft faults;
 graft imports;
 graft lowering;
 graft mir;
+graft native;
 graft outline;
 graft prepare;
 graft project;
@@ -21,6 +22,8 @@ graft symbols;
 graft tree;
 graft types;
 graft unsupported;
+
+fossil WITH_LESIONS: str = "no native code for a project with lesions";
 
 rite show(names: &Vec[str], rows: &mut Vec[int], links: &mut Map[int, int], ty: int) -> str {
     vessel plain = solver::normalize(&mut *rows, &mut *links, ty);
@@ -190,20 +193,50 @@ rite print_mir(texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Ve
         mir::print_program(texts, names, &*rows, &code);
         return;
     }
-    vessel place = symbols::position(&*rows, code[mir::FAULT_SPAN]);
-    vessel message = unsupported::wording(names, &*rows, code[mir::FAULT], code[mir::DETAIL]);
-    io::println(fmt::format("E904 {} {}", place, message));
+    io::println(not_lowered(names, &*rows, &code));
+}
+
+rite not_lowered(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> str {
+    vessel place = symbols::position(rows, code[mir::FAULT_SPAN]);
+    return fmt::format("E904 {} {}", place, unsupported::wording(names, rows, code[mir::FAULT], code[mir::DETAIL]));
+}
+
+// Write the native code of a project whose names resolve, or its lesions.
+rite write_native(output: str, checked: bool, texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[void, str] {
+    if rows[arena::ERROR_COUNT] == 0 {
+        borrows::check(tokens, nodes, &mut *rows, &mut *links);
+    }
+    vessel lesions = symbols::sorted_lesions(&*rows, arena::FAULTS);
+    for i in 0..lesions.len() {
+        print_fault(names, tokens, &*rows, lesions[i]);
+    }
+    if rows[arena::ERROR_COUNT] > 0 {
+        return Err(WITH_LESIONS);
+    } else if rows[arena::DEFERRED] != arena::NONE || rows[arena::UNCHECKED] != arena::NONE {
+        return Err("no native code for a project that is not fully checked");
+    }
+    vessel mut code = mir::create();
+    if !lowering::lower(tokens, nodes, &mut *rows, &mut *links, &mut code) {
+        return Err(not_lowered(names, &*rows, &code));
+    }
+    vessel mut bytes = Vec::new();
+    native::write(texts, names, &*rows, &code, checked, &mut bytes)?;
+    return io::write_bytes(output, &bytes);
 }
 
 /// Write one stage of every project of the manifest at this path.
-expose rite write(path: str, stage: str) -> Result[void, str] {
+/// Write a stage of every project of a manifest as text. The stage `native` writes the
+/// object file of the first project to `output` instead.
+expose rite write(path: str, stage: str, output: str, checked: bool) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
     vessel mut at = 0;
     while at < lines.len() && lines[at].len() != 0 {
         if !project::is_heading(&lines[at]) {
             return Err(project::malformed(&lines[at]));
         }
-        io::println(lines[at]);
+        if stage != "native" {
+            io::println(lines[at]);
+        }
         vessel mut texts = Vec::new();
         vessel mut ids = Map::new();
         vessel mut names = Vec::new();
@@ -216,19 +249,27 @@ expose rite write(path: str, stage: str) -> Result[void, str] {
         imports::bind(&tokens, &nodes, &mut rows, &mut links);
         vessel refused = symbols::resolve_bodies(&tokens, &nodes, &mut rows, &mut links);
         if refused.len() != 0 {
+            if stage == "native" {
+                return Err(fmt::format("no native code: refused {}", refused));
+            }
             io::println(fmt::format("refused {}", refused));
             continue;
         }
         // A project whose names do not resolve has no types.
         if rows[arena::LESIONS] != arena::NONE {
-            if stage == "types" {
+            if stage == "types" || stage == "native" {
                 symbols::print_lesions(&texts, &names, &tokens, &rows);
+            }
+            if stage == "native" {
+                return Err(WITH_LESIONS);
             }
             continue;
         }
         prepare::prepare(&texts, &mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
         checker::check(&tokens, &nodes, &mut rows, &mut links);
-        if stage == "types" {
+        if stage == "native" {
+            return write_native(output, checked, &texts, &names, &tokens, &nodes, &mut rows, &mut links);
+        } else if stage == "types" {
             print_types(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else if stage == "mir" {
             print_mir(&texts, &names, &tokens, &nodes, &mut rows, &mut links);

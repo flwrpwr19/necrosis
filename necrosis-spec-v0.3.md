@@ -635,13 +635,14 @@ rite main() {
 `panic` accepts the same template syntax when called with formatting
 arguments. With a single argument, it prints the message as supplied.
 
-### 8.6 Input and Arguments
+### 8.6 Input, Output, and Arguments
 
 | Rite | Result |
 |------|--------|
 | `std::env::args()` | `Vec[str]` of the program's arguments, without its own name |
 | `std::io::read_line()` | `Ok(str)` with the next line of standard input |
 | `std::io::read_all()` | `Ok(str)` with the rest of standard input, or `Err(str)` if it cannot be read or is not valid UTF-8 |
+| `std::io::write_bytes(path, &bytes)` | `Ok(())` after writing one byte for each integer of a `Vec[int]`, or `Err(str)` if the file cannot be written or an integer is not from 0 to 255 |
 
 A program whose arguments are not valid UTF-8 stops when it calls `args`.
 

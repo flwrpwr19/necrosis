@@ -102,11 +102,17 @@ expose rite builtin(rows: &mut Vec[int], links: &mut Map[int, int], name: int, s
     } else if name == names::ARGS {
         vessel all = types::one(&mut *rows, &mut *links, types::VEC, text);
         return supplier(&mut *rows, &mut *links, all);
-    } else if name == names::WRITE {
+    } else if name == names::WRITE || name == names::WRITE_BYTES {
+        vessel mut content = text;
+        if name == names::WRITE_BYTES {
+            vessel number = types::leaf(&*rows, types::INT);
+            vessel numbers = types::one(&mut *rows, &mut *links, types::VEC, number);
+            content = types::reference(&mut *rows, &mut *links, numbers, 0);
+        }
         vessel written = result_of(&mut *rows, &mut *links, nothing);
         vessel mut parts = Vec::new();
         parts.push(text);
-        parts.push(text);
+        parts.push(content);
         parts.push(written);
         return types::make(&mut *rows, &mut *links, types::FUNCTION, 0, 0, &parts);
     } else if name == names::VEC_NEW || name == names::SET_NEW || name == names::QUEUE_NEW {
