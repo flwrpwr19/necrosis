@@ -177,7 +177,8 @@ just under the limit. Counting also takes longer than in C, because `get` and
 Options and records of numbers that stay inside one rite now take no allocated
 memory, reads of collections leave a number without making an option, and small
 rites are part of their callers. The whole set went from 2.60 to 1.96 times as long
-as C.
+as C. A rite that leaves a text or another object behind stays a call, because its
+caller would pay for that object on every call.
 
 | Program | Before (`f001a71`) | Now | Expected |
 | --- | --: | --: | --: |

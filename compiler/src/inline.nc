@@ -3,10 +3,15 @@
 // A small rite calls no rite itself, so what is copied never changes. Its blocks go directly
 // after the block with the call, and then comes a block with the rest of that one. Nothing
 // lives longer than it did with the call.
+//
+// A copy must not leave a counted value in the caller: that needs a place in the frame,
+// which every call of the caller clears and releases, even if it never gets to the copy.
+// Thus the only counted values are options and records that then need no objects.
 
 graft std::collections::Vec;
 graft lifetimes;
 graft mir;
+graft placement;
 graft tissues;
 
 /// The largest rite that is copied.
@@ -51,6 +56,34 @@ rite are_plain(code: &Vec[int], list: int) -> bool {
     return true;
 }
 
+/// Whether every counted value of a rite does without its object in a copy.
+rite needs_no_object(code: &Vec[int], function: int) -> bool {
+    vessel mut groups = Vec::new();
+    vessel none = Vec::new();
+    vessel locals = placement::find_places(code, &none, function, true, &mut groups);
+    vessel mut local = code[function + mir::FIRST_LOCAL];
+    while local != mir::NONE {
+        if tissues::is_counted(code[local + mir::TISSUE]) && placement::is_refused(code, locals, local, &groups) {
+            return false;
+        }
+        local = code[local + mir::NEXT];
+    }
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel out = code[row + mir::OUT];
+            // Nothing counts the uses of a text of the program itself.
+            if code[row + mir::OPERATION] != mir::STRING && is_counted_temporary(code, out) && placement::is_refused(code, locals, out, &groups) {
+                return false;
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    return true;
+}
+
 rite is_small(code: &Vec[int], function: int) -> bool {
     vessel first = code[function + mir::FIRST_BLOCK];
     if code[function + mir::IS_C] == 1 || count(code, first) > BLOCKS || size(code, function) > INSTRUCTIONS {
@@ -73,7 +106,7 @@ rite is_small(code: &Vec[int], function: int) -> bool {
         }
         block = code[block + mir::NEXT];
     }
-    return returns;
+    return returns && needs_no_object(code, function);
 }
 
 /// The rite with each number, or `mir::NONE` if there is none or it does not count.
@@ -92,14 +125,6 @@ rite by_symbol(code: &Vec[int], only_small: bool) -> Vec[int] {
     return found;
 }
 
-/// The small rite that an instruction calls, or `mir::NONE`.
-rite callee(code: &Vec[int], small: &Vec[int], row: int) -> int {
-    if code[row + mir::OPERATION] == mir::CALL_RITE {
-        return small[code[row + mir::FIRST]];
-    }
-    return mir::NONE;
-}
-
 /* -------------------------------------------------------------- the caller */
 
 rite calls_small(code: &Vec[int], small: &Vec[int], function: int) -> bool {
@@ -107,7 +132,7 @@ rite calls_small(code: &Vec[int], small: &Vec[int], function: int) -> bool {
     while block != mir::NONE {
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
-            if callee(code, small, row) != mir::NONE {
+            if placement::callee(code, small, row) != mir::NONE {
                 return true;
             }
             row = code[row + mir::NEXT];
@@ -162,6 +187,161 @@ rite find_shared(code: &Vec[int], function: int) -> Vec[int] {
         block = code[block + mir::NEXT];
     }
     return shared;
+}
+
+/* ------------------------------------------------------ the calls to copy */
+
+// What is known of each call of a small rite.
+fossil CALL: int = 0;
+/// Whether it stays a call.
+fossil STAYS: int = 1;
+/// How many instructions a copy adds.
+fossil ADDS: int = 2;
+fossil SITE: int = 3;
+
+// What is known of each counted value of a call.
+fossil OF: int = 0;
+fossil SLOT: int = 1;
+/// Whether it only lives during the call, and is no argument or result.
+fossil IS_AROUND: int = 2;
+fossil VALUE: int = 3;
+
+/// For each temporary, the place of its last use in the rite. A block has a place for each
+/// instruction, and one for its end.
+rite find_last_uses(code: &Vec[int], function: int, temporaries: int) -> Vec[int] {
+    vessel mut last = Vec::new();
+    for _ in 0..temporaries {
+        last.push(-1);
+    }
+    vessel mut place = 0;
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            for i in 0..lifetimes::operand_count(code, row) {
+                vessel value = lifetimes::operand(code, row, i);
+                if value != mir::NONE {
+                    last[code[value + mir::NUMBER]] = place;
+                }
+            }
+            place = place + 1;
+            row = code[row + mir::NEXT];
+        }
+        vessel value = code[block + mir::VALUE];
+        if value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
+            last[code[value + mir::NUMBER]] = place;
+        }
+        place = place + 1;
+        block = code[block + mir::NEXT];
+    }
+    return last;
+}
+
+rite add_value(values: &mut Vec[int], site: int, slot: int, is_around: int) {
+    values.push(site);
+    values.push(slot);
+    values.push(is_around);
+}
+
+/// Note a call of a small rite, with the counted values that it takes, gives, and has around
+/// it. The last ones are those of `made` with a use after it, and only they stay in `made`.
+rite add_site(code: &Vec[int], called: int, row: int, place: int, last: &Vec[int], made: &mut Vec[int], sites: &mut Vec[int], values: &mut Vec[int]) {
+    vessel site = sites.len();
+    for i in 0..lifetimes::operand_count(code, row) {
+        vessel value = lifetimes::operand(code, row, i);
+        if is_counted_temporary(code, value) {
+            add_value(&mut *values, site, value, 0);
+        }
+    }
+    if is_counted_temporary(code, code[row + mir::OUT]) {
+        add_value(&mut *values, site, code[row + mir::OUT], 0);
+    }
+    vessel mut around = 0;
+    for i in 0..made.len() {
+        vessel value = made[i];
+        if last[code[value + mir::NUMBER]] > place {
+            add_value(&mut *values, site, value, 1);
+            made[around] = value;
+            around = around + 1;
+        }
+    }
+    while made.len() > around {
+        made.pop();
+    }
+    sites.push(row);
+    sites.push(0);
+    // Each value around it is stored, loaded and released.
+    sites.push(size(code, called) + code[row + mir::COUNT] + 3 * around);
+}
+
+/// Let every call stay that would leave a value with an object, until no other call has such
+/// a value for that reason.
+rite settle(code: &Vec[int], locals: int, groups: &mut Vec[int], sites: &mut Vec[int], values: &Vec[int]) {
+    vessel mut is_done = false;
+    while !is_done {
+        is_done = true;
+        for i in 0..values.len() / VALUE {
+            vessel site = values[i * VALUE + OF];
+            vessel slot = values[i * VALUE + SLOT];
+            vessel needs_object = placement::is_refused(code, locals, slot, &*groups);
+            if needs_object && sites[site + STAYS] == 0 {
+                sites[site + STAYS] = 1;
+                is_done = false;
+            } else if !needs_object && sites[site + STAYS] == 1 && values[i * VALUE + IS_AROUND] == 0 {
+                placement::refuse(code, locals, slot, &mut *groups);
+                is_done = false;
+            }
+        }
+    }
+}
+
+/// The calls of a rite to replace, in their order.
+rite find_calls(code: &Vec[int], small: &Vec[int], shared: &Vec[int], function: int) -> Vec[int] {
+    vessel last = find_last_uses(code, function, shared.len());
+    vessel mut sites = Vec::new();
+    vessel mut values = Vec::new();
+    vessel mut place = 0;
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut made = Vec::new();
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel called = placement::callee(code, small, row);
+            if called != mir::NONE {
+                add_site(code, called, row, place, &last, &mut made, &mut sites, &mut values);
+            }
+            vessel out = code[row + mir::OUT];
+            if code[row + mir::OPERATION] != mir::STRING && is_counted_temporary(code, out) && shared[code[out + mir::NUMBER]] == 0 {
+                made.push(out);
+            }
+            place = place + 1;
+            row = code[row + mir::NEXT];
+        }
+        place = place + 1;
+        block = code[block + mir::NEXT];
+    }
+
+    vessel mut groups = Vec::new();
+    vessel locals = placement::find_places(code, small, function, false, &mut groups);
+    settle(code, locals, &mut groups, &mut sites, &values);
+    vessel mut total = size(code, function);
+    for i in 0..sites.len() / SITE {
+        if sites[i * SITE + STAYS] == 1 {
+            // It adds nothing.
+        } else if total < CALLER_INSTRUCTIONS {
+            total = total + sites[i * SITE + ADDS];
+        } else {
+            sites[i * SITE + STAYS] = 1;
+        }
+    }
+    settle(code, locals, &mut groups, &mut sites, &values);
+    vessel mut calls = Vec::new();
+    for i in 0..sites.len() / SITE {
+        if sites[i * SITE + STAYS] == 0 {
+            calls.push(sites[i * SITE + CALL]);
+        }
+    }
+    return calls;
 }
 
 /* ------------------------------------------------- values around the call */
@@ -402,6 +582,10 @@ rite replace(code: &mut Vec[int], shared: &Vec[int], function: int, call: int) {
 
 rite inline_in(code: &mut Vec[int], small: &Vec[int], function: int) {
     vessel shared = find_shared(&*code, function);
+    vessel calls = find_calls(&*code, small, &shared, function);
+    if calls.len() == 0 {
+        return;
+    }
     vessel first_local = code[function + mir::FIRST_LOCAL];
     vessel first_temp = code[function + mir::FIRST_TEMP];
     open_list(&mut *code, mir::LOCALS, mir::LOCAL_COUNT, first_local);
@@ -409,7 +593,7 @@ rite inline_in(code: &mut Vec[int], small: &Vec[int], function: int) {
     vessel mut block = code[function + mir::FIRST_BLOCK];
     code[mir::BLOCKS] = mir::NONE;
     code[mir::BLOCKS + 1] = mir::NONE;
-    vessel mut total = size(&*code, function);
+    vessel mut done = 0;
     while block != mir::NONE {
         vessel next = code[block + mir::NEXT];
         code[block + mir::NEXT] = mir::NONE;
@@ -420,10 +604,10 @@ rite inline_in(code: &mut Vec[int], small: &Vec[int], function: int) {
         code[mir::CURRENT] = block;
         while row != mir::NONE {
             vessel after = code[row + mir::NEXT];
-            vessel called = callee(&*code, small, row);
-            if called != mir::NONE && total < CALLER_INSTRUCTIONS {
+            if done < calls.len() && calls[done] == row {
+                vessel called = placement::callee(&*code, small, row);
                 replace(&mut *code, &shared, called, row);
-                total = total + size(&*code, called) + code[row + mir::COUNT];
+                done = done + 1;
             } else {
                 vessel current = code[mir::CURRENT];
                 code[row + mir::NEXT] = mir::NONE;

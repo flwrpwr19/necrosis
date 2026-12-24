@@ -124,7 +124,9 @@ OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "re
 COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", "map_get", "queue_pop", "queue_pop_tagged", "queue_peek", "queue_peek_tagged"]
 WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
-RETURNS_SOON = {"early": (0, 5)}
+RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
+# Programs with no larger frames in release mode than in debug mode, on ARM64.
+SMALL_FRAMES = ["seldom"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
 
 
@@ -226,6 +228,41 @@ rite main() {
     io::println(divide(7, n(2)));
     io::println(divide(7, n(0)));
 }
+"""
+
+# Small rites that leave a reference in their callers, which only some calls get to. The
+# others must not pay for it, and neither must the depth of a rite that calls itself.
+SELDOM = """graft std::io;
+graft std::fmt;
+graft std::collections::Vec;
+tissue Point { x: int, y: int, }
+rite n(value: int) -> int { return value; }
+rite label(a: str, w: int) -> str { if w % 2 == 0 { return a ++ "e"; } return a ++ "o"; }
+rite make(i: int) -> Option[Point] { if i % 3 == 0 { return None; } return Some(Point { x: i, y: i + 1 }); }
+rite twice(i: int) -> int { return i * 2; }
+rite texts(i: int, s: str) -> int { if i >= 0 { return i % 7; } io::println(label(s, i) ++ label(s, i + 1) ++ label(s, i + 2)); return 0; }
+rite between(i: int) -> int { if i >= 0 { return i % 7; } io::println(fmt::format("{}", i) ++ fmt::format("{}", twice(i))); return 0; }
+rite objects(i: int) -> int { if i >= 0 { return i % 7; } vessel mut all = Vec::new(); all.push(make(i)); return all.len(); }
+rite deep(i: int, log: int) -> int {
+    if i == 0 { return 0; }
+    vessel inner = deep(i - 1, log);
+    if i == log { io::println(label("a", i) ++ fmt::format("{}", i) ++ label("b", i)); }
+    return inner + 1;
+}
+rite main() {
+    for i in -4..n(4) { io::println(texts(i, "s") + between(i) + objects(i)); }
+    io::println(deep(n(100), 50));
+}
+"""
+
+LIMIT = """graft std::io;
+tissue Point { x: int, y: int, }
+rite n(v: int) -> int { return v; }
+rite add(a: int, b: int) -> int { return a + b; }
+rite make(i: int, k: int) -> Option[Point] { if k % 2 == 0 { return None; } return Some(Point { x: i, y: k }); }
+rite has(p: Option[Point]) -> bool { return match p { Some(_) => true, None => false, }; }
+rite unwrap(p: Option[Point]) -> Point { return match p { Some(v) => v, None => Point { x: 0 - 1, y: 5 }, }; }
+rite sum(p: Point) -> int { return p.x * 3 + p.y; }
 """
 
 # Numbers that come from collections, or that they do not have.
@@ -796,6 +833,12 @@ rite main() {
     cases["kept"] = KEPT
     cases["inlined"] = INLINED
     cases["inlined-counted"] = INLINED_COUNTED
+    cases["seldom"] = SELDOM
+    # A rite that reaches the most instructions between two calls that share an option.
+    cases["limit"] = LIMIT + "rite all(k: int) -> int {\n    vessel mut total = 0;\n" + "".join(f"""    if has(make({i}, k)) {{ total = total + 1; }}
+    vessel p{i} = make({i}, k + 1);
+    total = total + add(add(k, {i}), sum(unwrap(p{i})));
+""" for i in range(40)) + "    return total;\n}\nrite main() { io::println(all(n(1))); io::println(all(n(2))); }\n"
     return cases
 
 
@@ -1261,7 +1304,19 @@ class Builds:
         """How many instructions the rite with this number has up to its first return."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
         lines = code.split(f"<_necrosis_rite_{rite}>:\n")[1].splitlines()
-        return next(place for place, line in enumerate(lines, 1) if line.split()[-1] == "ret")
+        return next(place for place, line in enumerate(lines, 1) if line.endswith("\tret"))
+
+    def frames(self, found):
+        """How many bytes each rite takes of the stack."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        sizes = {}
+        for line in code.splitlines():
+            if line.endswith(">:"):
+                rite = line.split("<")[1][:-2]
+                sizes[rite] = 0
+            elif taken := re.search(r"\tsub\tsp, sp, #(\w+)(, lsl #12)?|\[sp, #-(\w+)\]!", line):
+                sizes[rite] += int(taken[1] or taken[3], 0) << (12 if taken[2] else 0)
+        return sizes
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -1282,11 +1337,15 @@ class Builds:
             for called in IN_PLACE.get(source.stem, []) + (WITHOUT_OBJECTS.get(source.stem, []) if mode else []):
                 if f"necrosis_rt_{called}\0".encode() in code:
                     differences.append(f"{source.stem} ({label}): it still calls {called}")
-            if self.target == MAC and source.stem in RETURNS_SOON:
-                rite, most = RETURNS_SOON[source.stem]
+            for rite, most in RETURNS_SOON.get(source.stem, []) if self.target == MAC else []:
                 count = self.before_return(program.with_suffix(".o"), rite)
                 if count > most:
-                    differences.append(f"{source.stem} ({label}): the first return is instruction {count}, not one of the first {most}")
+                    differences.append(f"{source.stem} ({label}): the first return of rite {rite} is instruction {count}, not one of the first {most}")
+            if self.target == MAC and mode and source.stem in SMALL_FRAMES:
+                debug, release = (self.frames(self.directory / f"{source.stem}-{name}.o") for name in ("debug", "release"))
+                for rite, size in release.items():
+                    if size > debug[rite]:
+                        differences.append(f"{source.stem}: the frame of {rite} has {size} bytes, and {debug[rite]} in debug mode")
             expected, *found = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})

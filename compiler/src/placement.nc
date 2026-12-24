@@ -9,6 +9,10 @@
 // and each temporary only stands for the values that it is made of. A record is never
 // changed once it is built, so a copy of its fields is as good as the record.
 
+//
+// Before small rites are copied to their callers, the same look tells what would need an
+// object if they were. The values that such a call takes and gives then need none for it.
+
 graft std::collections::Vec;
 graft lifetimes;
 graft mir;
@@ -83,6 +87,15 @@ rite called(code: &Vec[int], row: int) -> int {
     return mir::NONE;
 }
 
+/// The small rite that an instruction calls, or `mir::NONE`. No rite is small if there are
+/// no numbers of them.
+expose rite callee(code: &Vec[int], small: &Vec[int], row: int) -> int {
+    if small.len() > 0 && code[row + mir::OPERATION] == mir::CALL_RITE {
+        return small[code[row + mir::FIRST]];
+    }
+    return mir::NONE;
+}
+
 /// The operation of the runtime that finds what this one gives as an option, or
 /// `mir::NONE`. An owned vector has its own numbers for both.
 rite finder(code: &Vec[int], row: int) -> int {
@@ -147,6 +160,16 @@ rite first(groups: &Vec[int], index: int) -> int {
     return at;
 }
 
+/// Whether a slot needs its object. The slot is a local or a temporary.
+expose rite is_refused(code: &Vec[int], locals: int, slot: int, groups: &Vec[int]) -> bool {
+    return groups[first(groups, member(code, locals, slot)) + IS_REFUSED] == 1;
+}
+
+expose rite refuse(code: &Vec[int], locals: int, slot: int, groups: &mut Vec[int]) {
+    vessel at = first(&*groups, member(code, locals, slot));
+    groups[at + IS_REFUSED] = 1;
+}
+
 rite connect(groups: &mut Vec[int], one: int, other: int) {
     vessel left = first(&*groups, one);
     vessel right = first(&*groups, other);
@@ -176,6 +199,16 @@ rite finish_record(groups: &mut Vec[int], shapes: &mut Vec[int], index: int) {
         }
     }
     hold(&mut *shapes, index, built);
+}
+
+/// The records that are being built here get no more fields.
+rite finish_open(groups: &mut Vec[int], shapes: &mut Vec[int], open: &mut Vec[int]) {
+    while open.len() > 0 {
+        match open.pop() {
+            Some(index) => finish_record(&mut *groups, &mut *shapes, index),
+            None => {},
+        }
+    }
 }
 
 /// Whether an instruction gives a new record a field that it does not have yet.
@@ -258,7 +291,7 @@ rite wraps_record(code: &Vec[int], row: int) -> bool {
     return number == mir::RT_OPTION_PAYLOAD && code[out + mir::TISSUE] == tissues::RECORD;
 }
 
-rite note(code: &Vec[int], locals: int, row: int, groups: &mut Vec[int], shapes: &mut Vec[int], reads: &mut Vec[int], open: &mut Vec[int]) {
+rite note(code: &Vec[int], small: &Vec[int], locals: int, row: int, groups: &mut Vec[int], shapes: &mut Vec[int], reads: &mut Vec[int], open: &mut Vec[int]) {
     if called(code, row) == mir::RT_RECORD_SET && set_field(code, locals, row, &mut *groups) {
         return;
     }
@@ -268,6 +301,11 @@ rite note(code: &Vec[int], locals: int, row: int, groups: &mut Vec[int], shapes:
         if value != mir::NONE {
             finish_record(&mut *groups, &mut *shapes, member(code, locals, value));
         }
+    }
+    if callee(code, small, row) != mir::NONE {
+        // The copy begins a new block.
+        finish_open(&mut *groups, &mut *shapes, &mut *open);
+        return;
     }
     vessel operation = code[row + mir::OPERATION];
     vessel out = code[row + mir::OUT];
@@ -299,12 +337,18 @@ rite note(code: &Vec[int], locals: int, row: int, groups: &mut Vec[int], shapes:
 }
 
 /// Fill `groups` with the members of a rite, and refuse what needs an object. The result is
-/// the number of locals, or -1 if nothing can do without one.
-rite find_places(code: &Vec[int], function: int, groups: &mut Vec[int]) -> int {
-    vessel has_locals = add_members(code, code[function + mir::FIRST_LOCAL], code[function + mir::PARAMETERS], &mut *groups);
+/// the number of locals. The calls of rites in `small` count as copied, and so does the rite
+/// itself if `is_copied`: what comes from the other side of such a call has no shape here.
+expose rite find_places(code: &Vec[int], small: &Vec[int], function: int, is_copied: bool, groups: &mut Vec[int]) -> int {
+    vessel parameters = if is_copied {
+        0
+    } else {
+        code[function + mir::PARAMETERS]
+    };
+    vessel has_locals = add_members(code, code[function + mir::FIRST_LOCAL], parameters, &mut *groups);
     vessel locals = groups.len() / MEMBER;
     if !add_members(code, code[function + mir::FIRST_TEMP], 0, &mut *groups) && !has_locals {
-        return -1;
+        return locals;
     }
     vessel mut shapes = Vec::new();
     vessel mut reads = Vec::new();
@@ -313,17 +357,12 @@ rite find_places(code: &Vec[int], function: int, groups: &mut Vec[int]) -> int {
     while block != mir::NONE {
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
-            note(code, locals, row, &mut *groups, &mut shapes, &mut reads, &mut open);
+            note(code, small, locals, row, &mut *groups, &mut shapes, &mut reads, &mut open);
             row = code[row + mir::NEXT];
         }
-        while open.len() > 0 {
-            match open.pop() {
-                Some(index) => finish_record(&mut *groups, &mut shapes, index),
-                None => {},
-            }
-        }
+        finish_open(&mut *groups, &mut shapes, &mut open);
         vessel value = code[block + mir::VALUE];
-        if value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
+        if !is_copied && value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
             groups[member(code, locals, value) + IS_REFUSED] = 1;
         }
         block = code[block + mir::NEXT];
@@ -344,7 +383,9 @@ rite find_places(code: &Vec[int], function: int, groups: &mut Vec[int]) -> int {
     }
     for i in 0..reads.len() / 3 {
         vessel at = first(&*groups, reads[i * 3]);
-        if groups[at + SHAPE] <= UNKNOWN || part(groups[at + SHAPE], reads[i * 3 + 1]) != reads[i * 3 + 2] {
+        if groups[at + SHAPE] == UNKNOWN && (is_copied || small.len() > 0) {
+            // The other side of a call gives it its shape.
+        } else if groups[at + SHAPE] <= UNKNOWN || part(groups[at + SHAPE], reads[i * 3 + 1]) != reads[i * 3 + 2] {
             groups[at + IS_REFUSED] = 1;
         }
     }
@@ -538,10 +579,8 @@ rite resolve_all(code: &mut Vec[int], function: int, instead: &Vec[int]) {
 
 rite replace_in(code: &mut Vec[int], function: int) {
     vessel mut groups = Vec::new();
-    vessel locals = find_places(&*code, function, &mut groups);
-    if locals < 0 {
-        return;
-    }
+    vessel small = Vec::new();
+    vessel locals = find_places(&*code, &small, function, false, &mut groups);
     // Zero is no place of a value.
     vessel mut parts = Vec::new();
     parts.push(mir::NONE);
