@@ -58,8 +58,9 @@ rite is_external(code: &Vec[int], function: int) -> bool {
     return code[code[function + mir::FIRST_BLOCK] + mir::END] == mir::EXTERN;
 }
 
-// Every rite that C knows needs a name of its own there.
-rite check_names(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Result[void, str] {
+// Every rite that C knows needs a name of its own there. The runtime has the names that
+// others cannot have.
+rite check_names(names: &Vec[str], rows: &Vec[int], code: &Vec[int], is_runtime: bool) -> Result[void, str] {
     vessel mut found = Map::new();
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
@@ -69,7 +70,7 @@ rite check_names(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Result[v
                 Some(_) => true,
                 None => false,
             };
-            if is_known || is_reserved(name) && !is_external(code, function) {
+            if is_known || is_reserved(name) && !is_runtime && !is_external(code, function) {
                 return refuse(rows, code[function + mir::PLACE], fmt::format("`{}` as the name of this rite in C", name));
             }
             found.insert(name, function);
@@ -77,6 +78,103 @@ rite check_names(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Result[v
         function = code[function + mir::NEXT];
     }
     return Ok(());
+}
+
+/* -------------------------------------------------------------- the runtime */
+
+// The operation on memory that the runtime calls by this name, or `NONE`.
+rite memory_operation(name: str) -> int {
+    return match name {
+        "load" => mir::READ,
+        "load_byte" => mir::READ_BYTE,
+        "store" => mir::WRITE,
+        "store_byte" => mir::WRITE_BYTE,
+        _ => mir::NONE,
+    };
+}
+
+/// Make operations on memory of the calls that stand for them in the runtime. Other
+/// programs have no such calls: there, a rite with one of these names is from C.
+expose rite find_memory(names: &Vec[str], code: &mut Vec[int]) {
+    vessel mut operations = Map::new();
+    vessel mut previous = mir::NONE;
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        vessel operation = memory_operation(names[code[function + mir::NAME]]);
+        vessel next = code[function + mir::NEXT];
+        if operation == mir::NONE || !is_external(&*code, function) {
+            previous = function;
+        } else {
+            operations.insert(code[function + mir::SYMBOL], operation);
+            if previous == mir::NONE {
+                code[mir::FUNCTIONS] = next;
+            } else {
+                code[previous + mir::NEXT] = next;
+            }
+        }
+        function = next;
+    }
+    function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        vessel mut block = code[function + mir::FIRST_BLOCK];
+        while block != mir::NONE {
+            find_in_block(&operations, &mut *code, block);
+            block = code[block + mir::NEXT];
+        }
+        function = code[function + mir::NEXT];
+    }
+}
+
+rite find_in_block(operations: &Map[int, int], code: &mut Vec[int], block: int) {
+    vessel mut row = code[block + mir::INSTRUCTIONS];
+    while row != mir::NONE {
+        if code[row + mir::OPERATION] == mir::CALL_RITE {
+            match operations.get(code[row + mir::FIRST]) {
+                Some(operation) => {
+                    code[row + mir::OPERATION] = mir::MEMORY;
+                    code[row + mir::FIRST] = *operation;
+                },
+                None => {},
+            }
+        }
+        row = code[row + mir::NEXT];
+    }
+}
+
+// Read or write memory. The result is the register with what was read.
+rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
+    vessel operation = code[row + mir::FIRST];
+    vessel distance = code[row + mir::VALUES + 1];
+    vessel is_byte = operation == mir::READ_BYTE || operation == mir::WRITE_BYTE;
+    vessel mut base = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    vessel mut at = LARGEST_AMOUNT + 1;
+    if !frames::is_slot(code, distance) {
+        at = code[distance + mir::NUMBER];
+    }
+    // ARM64 counts the distance in units of what it reads.
+    if at < 0 || at > LARGEST_AMOUNT || !is_byte && at % 8 != 0 {
+        combine(code, frame, slots, &mut *steps, true, 2, base, distance);
+        base = 2;
+        at = 0;
+    }
+    if operation == mir::WRITE || operation == mir::WRITE_BYTE {
+        vessel from = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 2]);
+        vessel what = if is_byte {
+            machine::STORE_BYTE
+        } else {
+            machine::STORE
+        };
+        machine::step(&mut *steps, what, from, base, at);
+        return from;
+    }
+    vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+    vessel what = if is_byte {
+        machine::LOAD_BYTE
+    } else {
+        machine::LOAD
+    };
+    machine::step(&mut *steps, what, target, base, at);
+    return target;
 }
 
 /* ---------------------------------------------------------------- operations */
@@ -575,6 +673,8 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         made = binary(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, row);
     } else if operation == mir::CALL {
         intrinsic(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
+    } else if operation == mir::MEMORY {
+        made = memory(code, frame, &*slots, &mut *steps, row);
     } else {
         for i in 0..code[row + mir::COUNT] {
             vessel value = code[row + mir::VALUES + i];
@@ -838,7 +938,6 @@ rite encode(processor: int, steps: &Vec[int], words: &mut Vec[int], fixes: &mut 
 
 // The names that this object has for others, which are in the order of their rites.
 rite add_exposed(names: &Vec[str], code: &Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
-    outside(&mut *ids, &mut *others, "main");
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
         if code[function + mir::IS_C] == 1 && !is_external(code, function) {
@@ -849,10 +948,9 @@ rite add_exposed(names: &Vec[str], code: &Vec[int], ids: &mut Map[str, int], oth
 }
 
 /// Put the bytes of an object file for this processor and its system in `object`, or say
-/// why there are none. It needs the runtime to make a program.
-expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Vec[int], processor: int, checked: bool, object: &mut Vec[int]) -> Result[void, str] {
-    vessel entry = entry_of(names, rows, code)?;
-    check_names(names, rows, code)?;
+/// why there are none. A program needs the object of the runtime too, which has no `main`.
+expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Vec[int], processor: int, purpose: int, object: &mut Vec[int]) -> Result[void, str] {
+    check_names(names, rows, code, purpose == machine::RUNTIME)?;
     vessel mut words = Vec::new();
     vessel mut fixes = Vec::new();
     vessel mut data = Vec::new();
@@ -860,13 +958,19 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
     vessel mut starts = Vec::new();
     vessel mut ids = Map::new();
     vessel mut others = Vec::new();
-    add_exposed(names, code, &mut ids, &mut others);
-    // The program starts with the first instruction.
     vessel mut exposed = Vec::new();
-    exposed.push(0);
-    vessel mut steps = Vec::new();
-    main_code(code, entry, &mut steps, &mut ids, &mut others);
-    encode(processor, &steps, &mut words, &mut fixes);
+    if purpose != machine::RUNTIME {
+        vessel entry = entry_of(names, rows, code)?;
+        // The program starts with the first instruction.
+        outside(&mut ids, &mut others, "main");
+        exposed.push(0);
+        add_exposed(names, code, &mut ids, &mut others);
+        vessel mut steps = Vec::new();
+        main_code(code, entry, &mut steps, &mut ids, &mut others);
+        encode(processor, &steps, &mut words, &mut fixes);
+    } else {
+        add_exposed(names, code, &mut ids, &mut others);
+    }
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
         while starts.len() <= code[function + mir::SYMBOL] {
@@ -883,7 +987,7 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
                 exposed.push(words.len());
             }
             vessel mut slots = Vec::new();
-            vessel frame = frames::layout(code, function, checked, processor, &mut slots);
+            vessel frame = frames::layout(code, function, purpose == machine::CHECKED, processor, &mut slots);
             if frame.size > LARGEST_FRAME {
                 refuse(rows, code[function + mir::PLACE], "a rite with this many values")?;
             }

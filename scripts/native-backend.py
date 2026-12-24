@@ -6,6 +6,8 @@ the machine code, and random ones, and none of them may leak. The compiler and t
 reader must also build themselves: the compiler that the backend makes has to write the
 same objects as the one that made it.
 
+The part of the runtime that is in Necrosis takes the place of the same rites in C.
+
 Programs for Linux on x64 also run on a Mac: they become programs for macOS on x64, for
 Rosetta to run.
 """
@@ -16,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +28,7 @@ import elf_for_rosetta
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
+RUNTIME_TOMES = ROOT / "runtime/src"
 RANDOM_PROGRAMS = 60
 MAC = "aarch64-apple-darwin"
 LINUX = "x86_64-unknown-linux-gnu"
@@ -41,6 +45,11 @@ int main(void) {
          "#include <string.h>\n#pragma STDC FP_CONTRACT OFF");
     for (size_t i = 0; i < sizeof runtime_lines / sizeof *runtime_lines; ++i) puts(runtime_lines[i]);
 }
+"""
+
+# What the runtime in Necrosis needs of the private part of the one in C.
+RUNTIME_ACCESS = """
+void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length); }
 """
 
 LOWEST = "(-9223372036854775807 - 1)"
@@ -180,6 +189,8 @@ def written():
         + "".join(f"if i * {index} > n {{ found = found + {index}; }} else {{ found = found - i; }}\n" for index in range(3000))
         + "}\nreturn found;\n}\nrite main() { io::println(far(n(5))); }"
     )
+    cases["text-rites"] = text_rites()
+    cases["upper-case"] = upper_case()
     cases["counted"] = COUNTED
     cases["owners"] = OWNERS
     for name, result in (("ok", "Ok(9)"), ("ok-made", "made(true)"), ("err", 'Err("no " ++ "luck")'), ("err-made", "made(false)")):
@@ -196,6 +207,61 @@ def written():
         + "if n > 0 { return deep(n - 1) ++ v599; }\nreturn v0 ++ v598;\n}\nrite main() { io::println(deep(3)); }"
     )
     return cases
+
+
+def quoted(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r") + '"'
+
+
+def text_rites():
+    """Every rite on texts, at the limits of what it takes."""
+    spaces = "\t\n\v\f\r \x85\xa0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"
+    trimmed = ["", " ", spaces, f"{spaces}a{spaces}", "a", " a", "a ", f"é{spaces}é ", "\u200b", "\x1f \x1c", "\u2007🦠\u3000"]
+    # Equal and different in every place around the ends of words of eight bytes.
+    compared = ["", "a", "b", "é", "🦠", "\uffff"]
+    for length in (7, 8, 9, 15, 16, 17):
+        text = "abcdefghijklmnopq"[:length]
+        compared += [text, text[:-1] + "~", "~" + text[1:], text[:length // 2] + "é"]
+    parsed = [
+        "", "-", "+", "0", "-0", "+0", "007", "+-1", "--1", "1 ", " 1", "1a", "/", ":", "٣", "9223372036854775807",
+        "9223372036854775808", "+9223372036854775807", "-9223372036854775808", "-9223372036854775809",
+        "9223372036854775810", "92233720368547758070", "-92233720368547758080", "18446744073709551616", "0" * 40 + "12",
+    ]
+    split = [
+        ("", ""), ("", ","), ("aé🦠", ""), (",", ","), (",,a,", ","), ("abc", "abc"), ("ab", "abc"), ("aaaa", "aa"),
+        ("aabaabaaab", "aab"), ("雪é雪é", "é"), ("雪é雪é", "雪"), ("a--b-c--", "--"), ("xay", "a"), ("x" * 40 + "ab", "ab"),
+    ]
+    numbers = [0, 1, -1, 9, -9, 10, -10, int(HIGHEST), *(sign * (10**power + more) for power in range(2, 19) for more in (-1, 0) for sign in (1, -1))]
+    return (
+        "graft std::fmt;\n"
+        "rite same(a: str, b: str) { io::println(a == b); io::println(a < b); io::println(a <= b); io::println(a > b); }\n"
+        "rite trim(text: str) { vessel part = text.trim(); io::println(part.len()); io::println(\"[\" ++ part ++ \"]\"); }\n"
+        'rite parse(text: str) { match text.parse() { Some(n) => io::println(n), None => io::println("none"), } }\n'
+        "rite split(text: str, by: str) { vessel parts = text.split(by); io::println(parts.len()); for part in parts { io::println(part ++ \"|\"); } }\n"
+        "rite parts(text: str) {\nfor i in -1..text.len() + 2 {\n"
+        'match text.byte_at(i) { Some(n) => io::println(n), None => io::println("none"), }\n'
+        "for j in -1..text.len() + 2 { match text.slice(i, j) { Some(part) => io::println(part), None => io::println(\"none\"), } }\n}\n}\n"
+        "rite show(n: int) { io::println(n); io::println(fmt::format(\"{}{}{}\", n, \"\", -n)); }\n"
+        "rite flag(b: bool) { io::println(fmt::format(\"{}\", b)); }\n"
+        "rite letter(c: char) { io::println(c); }\n"
+        "rite main() {\n"
+        + "".join(f"trim({quoted(text)});\n" for text in trimmed)
+        + "".join(f"same({quoted(a)}, {quoted(b)});\n" for a in compared for b in compared if abs(len(a) - len(b)) < 2)
+        + "".join(f"parse({quoted(text)});\n" for text in parsed)
+        + "".join(f"split({quoted(text)}, {quoted(by)});\n" for text, by in split)
+        + 'parts(""); parts("aé雪🦠z"); flag(true); flag(false);\n'
+        + "".join(f"show({number});\n" for number in numbers) + f"io::println({LOWEST});\n"
+        + "".join(f"letter('{letter}');\n" for letter in "a\x7f\x80\u07ff\u0800\uffff\U00010000\U0010ffff")
+        + 'io::println(fmt::format("plain")); io::println(fmt::format("{}", "")); }'
+    )
+
+
+def upper_case():
+    """Texts with every character that has an upper case, and those next to them."""
+    letters = [chr(code) for code in range(0x20, 0x20000) if not 0xD800 <= code < 0xE000 and chr(code).isprintable()]
+    near = [letter for letter in letters if letter not in '"\\{}' and any(chr(ord(letter) + by).upper() != chr(ord(letter) + by) for by in (-1, 0, 1))]
+    lines = ["".join(near[start:start + 60]) for start in range(0, len(near), 60)]
+    return "rite main() {\n" + "".join(f"io::println({quoted(line)}.uppercase());\n" for line in ["", *lines]) + "}"
 
 
 # Every way that a reference moves between slots, records, collections and rites.
@@ -483,29 +549,48 @@ class Builds:
         writer.write_text(RUNTIME_WRITER % RUNTIME)
         subprocess.run(["cc", writer, "-o", directory / "writer"], check=True)
         source = directory / "runtime.c"
-        source.write_bytes(subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE).stdout)
-        self.runtime = directory / "runtime.o"
+        lines = subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE, text=True).stdout
+        source.write_text(lines + RUNTIME_ACCESS)
+        self.runtime = [directory / "runtime.o"]
         self.target = target
         self.moves = target == LINUX and platform.system() == "Darwin"
         self.flags = (["-fsanitize=address"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
-        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, "-c", source, "-o", self.runtime], check=True)
+        tomes = sorted(RUNTIME_TOMES.glob("*.nc"))
+        ours = [name for tome in tomes for name in re.findall(r'^extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
+        renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
+        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, *renamed, "-c", source, "-o", *self.runtime], check=True)
+        found = directory / "runtime-tomes.o"
+        refused = self.object(tomes, found, ["--runtime"])
+        if refused is not None:
+            sys.exit(f"the runtime has no object: {refused}")
+        self.runtime.append(self.movable(found))
 
-    def native(self, sources, output, mode, compiler=None, c_sources=()):
-        """Why there is no program, or None. Its object file is next to it."""
-        folder = self.directory / f"{output.name}-tomes"
+    def object(self, sources, output, mode, compiler=None):
+        """Why there is no object file, or None."""
+        folder = self.directory / f"{output.stem}-tomes"
         folder.mkdir()
         tomes = [("tome", source.stem if len(sources) > 1 else "main", source) for source in sources]
         manifest = compiler_projects.manifest(folder, {"program": [*tomes, *compiler_projects.standard_library()]})
-        found = output.with_suffix(".o")
-        built = subprocess.run([compiler or self.compiler, "native", manifest, found, "--target", self.target, *mode], capture_output=True, text=True)
+        built = subprocess.run([compiler or self.compiler, "native", manifest, output, "--target", self.target, *mode], capture_output=True, text=True)
         if built.returncode:
             return (built.stdout + built.stderr) or f"the compiler ended with {built.returncode}"
-        if self.moves:
-            moved = output.with_suffix(".s")
-            moved.write_text(elf_for_rosetta.assembly(found.read_bytes()))
-            found = moved
-        subprocess.run(["cc", *self.flags, found, *c_sources, self.runtime, "-lm", "-o", output], check=True)
         return None
+
+    def movable(self, found):
+        """An object file as something that the C compiler here can link."""
+        if not self.moves:
+            return found
+        moved = found.with_suffix(".s")
+        moved.write_text(elf_for_rosetta.assembly(found.read_bytes()))
+        return moved
+
+    def native(self, sources, output, mode, compiler=None, c_sources=()):
+        """Why there is no program, or None. Its object file is next to it."""
+        found = output.with_suffix(".o")
+        refused = self.object(sources, found, mode, compiler)
+        if refused is None:
+            subprocess.run(["cc", *self.flags, self.movable(found), *c_sources, *self.runtime, "-lm", "-o", output], check=True)
+        return refused
 
     def rebuild(self, name, folder, c_sources=()):
         """What goes wrong when the compiler from this backend builds a project of ours."""

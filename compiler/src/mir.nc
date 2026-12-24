@@ -98,6 +98,13 @@ expose fossil BINARY: int = 14;
 /// A call of the rite with a number, or of an intrinsic.
 expose fossil CALL_RITE: int = 15;
 expose fossil CALL: int = 16;
+/// An operation on memory, in the code of the runtime. Only `native` makes these, of
+/// calls. They take an address, a distance, and what to store.
+expose fossil MEMORY: int = 17;
+expose fossil READ: int = 1;
+expose fossil READ_BYTE: int = 2;
+expose fossil WRITE: int = 3;
+expose fossil WRITE_BYTE: int = 4;
 
 /// A literal, a part of a template, or the message of a match that fits nothing.
 expose fossil QUOTED: int = 1;

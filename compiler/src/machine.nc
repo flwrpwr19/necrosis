@@ -12,6 +12,12 @@ expose fossil STEP: int = 4;
 expose fossil ARM64_MACOS: int = 0;
 expose fossil X64_LINUX: int = 1;
 
+/// What to make: a program whose arithmetic ends it when it overflows, one whose
+/// arithmetic wraps, or the runtime of such programs, which also wraps.
+expose fossil CHECKED: int = 0;
+expose fossil RELEASE: int = 1;
+expose fossil RUNTIME: int = 2;
+
 // Registers. The first ones have arguments and what a step needs.
 /// The register for what does not fit in those of arguments.
 expose fossil EXTRA: int = 8;
@@ -80,6 +86,9 @@ expose fossil START: int = 27;
 expose fossil LEAVE: int = 28;
 /// End a program that must not go on.
 expose fossil STOP: int = 29;
+
+/// Store the lowest byte of a register, like `STORE`.
+expose fossil STORE_BYTE: int = 30;
 
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.

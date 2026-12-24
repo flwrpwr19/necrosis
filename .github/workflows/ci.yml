@@ -42,6 +42,7 @@ jobs:
       - name: Compare the compiler in Necrosis with the Rust compiler
         run: |
           target/debug/necrosis fmt --check compiler
+          target/debug/necrosis fmt --check runtime
           target/debug/necrosis build --release compiler
           python3 scripts/compiler-parity.py
 

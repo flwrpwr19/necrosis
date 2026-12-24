@@ -36,6 +36,7 @@ fossil LOAD: int = 4181721088; // f9400000
 fossil STORE: int = 4177526784; // f9000000
 /// The same for one byte.
 fossil LOAD_BYTE: int = 960495616; // 39400000
+fossil STORE_BYTE: int = 956301312; // 39000000
 
 // Instructions with a target, a base and an amount of twelve bits.
 fossil ADD_AMOUNT: int = 2432696320; // 91000000
@@ -267,6 +268,8 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             access(&mut *words, STORE, target, first, third);
         } else if what == machine::LOAD_BYTE {
             based(&mut *words, LOAD_BYTE, target, first, third);
+        } else if what == machine::STORE_BYTE {
+            based(&mut *words, STORE_BYTE, target, first, third);
         } else if what == machine::ADDRESS {
             address(&mut *words, target, first, third);
         } else if what == machine::TEXT {

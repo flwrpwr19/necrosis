@@ -313,7 +313,7 @@ rite is_quiet(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool 
     vessel operation = code[row + mir::OPERATION];
     vessel first = code[row + mir::FIRST];
     vessel out = code[row + mir::OUT];
-    if operation == mir::STRING || operation == mir::BORROW_LOCAL {
+    if operation == mir::STRING || operation == mir::BORROW_LOCAL || operation == mir::MEMORY {
         return true;
     } else if operation == mir::LOAD {
         return slots[own_index(code, locals, out) + SAME] != GONE || slots[own_index(code, locals, out) + HOLDS] == NOTHING;

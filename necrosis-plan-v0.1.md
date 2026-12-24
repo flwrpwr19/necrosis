@@ -358,7 +358,8 @@ It compiles itself through the C backend, without Rust.
 Its own native backend replaces the C step. It writes object files for macOS on ARM64 and
 Linux on x64, and the compiler rebuilds itself through it with identical object files.
 `scripts/native-backend.py` compares its programs with the Rust compiler's. It keeps
-values in registers. Next come the runtime in Necrosis and a linker. The generated C stays
+values in registers. The runtime's rites on texts are in Necrosis, in `runtime/`; the rest
+of the runtime follows, and then a linker. The generated C stays
 as the seed for a new machine.
 Surfaces and design tokens follow.
 

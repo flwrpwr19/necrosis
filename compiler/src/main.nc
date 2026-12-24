@@ -17,7 +17,7 @@ rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
             continue;
         }
         if stage == "types" || stage == "ownership" || stage == "mir" {
-            typing::write(paths[i], stage, "", machine::ARM64_MACOS, true)?;
+            typing::write(paths[i], stage, "", machine::ARM64_MACOS, machine::CHECKED)?;
             continue;
         }
         vessel text = io::read_to_string(paths[i])?;
@@ -36,18 +36,20 @@ rite processor_of(target: str) -> int {
     };
 }
 
-// The target after `native MANIFEST OUTPUT` and whether the code has checks, if all of
-// the arguments are known.
-rite native_options(arguments: &Vec[str]) -> Option[(int, bool)] {
+// The target after `native MANIFEST OUTPUT` and what the code is for, if all of the
+// arguments are known.
+rite native_options(arguments: &Vec[str]) -> Option[(int, int)] {
     if arguments.len() < 3 || arguments[0] != "native" {
         return None;
     }
     vessel mut processor = machine::ARM64_MACOS;
-    vessel mut checked = true;
+    vessel mut purpose = machine::CHECKED;
     vessel mut at = 3;
     while at < arguments.len() {
         if arguments[at] == "--release" {
-            checked = false;
+            purpose = machine::RELEASE;
+        } else if arguments[at] == "--runtime" {
+            purpose = machine::RUNTIME;
         } else if arguments[at] == "--target" && at + 1 < arguments.len() {
             at = at + 1;
             processor = processor_of(arguments[at]);
@@ -59,7 +61,7 @@ rite native_options(arguments: &Vec[str]) -> Option[(int, bool)] {
         }
         at = at + 1;
     }
-    return Some((processor, checked));
+    return Some((processor, purpose));
 }
 
 rite is_stage(name: str) -> bool {
@@ -67,12 +69,12 @@ rite is_stage(name: str) -> bool {
 }
 
 rite run(arguments: &Vec[str]) -> Result[bool, str] {
-    vessel (processor, checked) = match native_options(arguments) {
+    vessel (processor, purpose) = match native_options(arguments) {
         Some(options) => options,
-        None => (-1, true),
+        None => (-1, machine::CHECKED),
     };
     if processor != -1 {
-        typing::write(arguments[1], "native", arguments[2], processor, checked)?;
+        typing::write(arguments[1], "native", arguments[2], processor, purpose)?;
         return Ok(true);
     }
     if arguments.len() < 2 || !is_stage(arguments[0]) {
@@ -90,7 +92,7 @@ rite main() -> int {
                 return 0;
             }
             io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
-            io::eprintln("       necrosis native MANIFEST OUTPUT [--release] [--target TARGET]");
+            io::eprintln("       necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET]");
             io::eprintln("targets: aarch64-apple-darwin x86_64-unknown-linux-gnu");
             return 2;
         },

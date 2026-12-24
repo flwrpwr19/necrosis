@@ -26,6 +26,7 @@ fossil SUBTRACT: int = 41; // 29
 fossil COMPARE: int = 57; // 39
 fossil TEST: int = 133; // 85
 fossil MOVE: int = 137; // 89
+fossil STORE_BYTE: int = 136; // 88
 // Codes with a register, and an operand that may be in memory.
 fossil LOAD: int = 139; // 8b
 fossil ADDRESS: int = 141; // 8d
@@ -380,6 +381,8 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             access(&mut *words, MOVE, target, first, third);
         } else if what == machine::LOAD_BYTE {
             access(&mut *words, LOAD_BYTE, target, first, third);
+        } else if what == machine::STORE_BYTE {
+            access(&mut *words, STORE_BYTE, target, first, third);
         } else if what == machine::ADDRESS {
             access(&mut *words, ADDRESS, target, first, third);
         } else if what == machine::TEXT {

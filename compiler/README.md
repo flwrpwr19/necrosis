@@ -50,13 +50,13 @@ line with the first reason.
 or other code generator takes part in that.
 
 ```sh
-compiler/target/release/necrosis native MANIFEST OUTPUT [--release] [--target TARGET]
+compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET]
 ```
 
 It reads the first project of the manifest. `--release` lets arithmetic wrap.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
-A program still needs the runtime, which is in C, and the system's linker. This
-command builds the runtime and links both:
+A program still needs the runtime, which is in C and partly in Necrosis, and the
+system's linker. This command builds the runtime and links everything:
 
 ```sh
 python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/positive/fib.nc fib
@@ -64,6 +64,14 @@ python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/pos
 
 `--build` also takes a folder with the tomes of a project, such as `compiler/src`:
 the compiler builds itself this way.
+
+[`runtime/`](../runtime/src) has the part of the runtime that is in Necrosis: joining,
+comparing, cutting, splitting and reading texts, their upper case, and writing numbers.
+Memory, collections, floats, files and printing are still in C. `--runtime` compiles it:
+the rites `load`, `store`, `load_byte` and `store_byte` are then single instructions on
+an address, rites may have the names of the runtime, there is no `main`, and arithmetic
+wraps. No other project has these. [`unicode.nc`](../runtime/src/unicode.nc) is generated
+by `crates/necrosis_syntax/tests/compiler_unicode.rs`.
 
 The backend supports everything that MIR has. It still refuses a program for a rite in
 C whose name the runtime uses.
