@@ -47,7 +47,9 @@ jobs:
           python3 scripts/compiler-parity.py
 
       - name: Compare the native backend in Necrosis for x64 with the Rust compiler
-        run: python3 scripts/native-backend.py
+        run: |
+          python3 scripts/native-backend.py
+          python3 scripts/native-backend.py --sanitize --part memory
 
       - name: Compare the compiler that rebuilt itself with the Rust compiler
         run: |
@@ -141,6 +143,7 @@ jobs:
         run: |
           target/debug/necrosis build --release compiler
           python3 scripts/native-backend.py
+          python3 scripts/native-backend.py --sanitize --part memory
 
       - name: Run standard library cultures with a JUnit report
         run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml
