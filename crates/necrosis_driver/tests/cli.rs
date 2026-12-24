@@ -538,20 +538,28 @@ fn formatted_panic_renders_the_message_and_exits_one() {
 #[test]
 fn run_reports_a_program_stopped_by_a_signal() {
     let temp = tempfile::tempdir().unwrap();
-    fs::write(
-        temp.path().join("main.nc"),
-        "rite down(n: int) -> int { return if n == 0 { 0 } else { down(n - 1) + n }; }
-         rite main() { io::println(down(100000000)); }",
-    )
-    .unwrap();
-    let output = run(temp.path(), &["run", "main.nc"]);
+    // Nothing can catch this signal. A sanitizer would report a crash itself.
+    for (name, text) in [
+        (
+            "main.nc",
+            "extern \"C\" rite stop(); rite main() { stop(); io::println(1); }",
+        ),
+        (
+            "bridge.c",
+            "#include <signal.h>\nvoid stop(void) { raise(SIGKILL); }\n",
+        ),
+        ("Necrosis.toml", "[native]\nsources = [\"bridge.c\"]\n"),
+    ] {
+        fs::write(temp.path().join(name), text).unwrap();
+    }
+    let output = run(temp.path(), &["run", "."]);
+    let message = stderr(&output);
     assert!(
-        stderr(&output).starts_with("main.nc was stopped by a signal (signal: "),
-        "{}",
-        stderr(&output)
+        message.contains(" was stopped by a signal (signal: 9 (SIGKILL)"),
+        "{message}"
     );
     assert_eq!(stdout(&output), "");
-    assert!(output.status.code().unwrap() > 128, "{}", output.status);
+    assert_eq!(output.status.code(), Some(137));
 }
 
 #[cfg(unix)]
