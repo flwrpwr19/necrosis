@@ -1,5 +1,5 @@
 {
-  "commit": "802b6ae",
+  "commit": "76a2c02",
   "machine": "Apple M5 Pro",
   "system": "macOS 27.3.1",
   "tools": [
@@ -11,28 +11,28 @@
     "Python 3.12.13"
   ],
   "fib_milliseconds": {
-    "Necrosis": 152.87,
-    "Necrosis, own backend": 325.19,
-    "C": 151.83,
-    "Rust": 152.08,
-    "Go": 231.43,
-    "Swift": 247.67,
-    "Node.js": 537.53,
-    "Python": 5817.04
+    "Necrosis": 140.3,
+    "Necrosis, own backend": 303.35,
+    "C": 140.9,
+    "Rust": 140.93,
+    "Go": 218.33,
+    "Swift": 227.95,
+    "Node.js": 529.3,
+    "Python": 5630.91
   },
   "hello_milliseconds": {
-    "Necrosis": 2.46,
-    "Necrosis, own backend": 2.16,
-    "C": 1.99,
-    "Rust": 2.17,
-    "Go": 2.67,
-    "Swift": 2.05,
-    "Node.js": 22.66,
-    "Python": 10.41
+    "Necrosis": 2.19,
+    "Necrosis, own backend": 1.94,
+    "C": 1.86,
+    "Rust": 2.0,
+    "Go": 2.4,
+    "Swift": 1.9,
+    "Node.js": 21.27,
+    "Python": 9.7
   },
   "hello_bytes": {
-    "Necrosis": 75288,
-    "Necrosis, own backend": 109256,
+    "Necrosis": 75352,
+    "Necrosis, own backend": 94040,
     "C": 33464,
     "Rust": 373096,
     "Go": 1657896,
