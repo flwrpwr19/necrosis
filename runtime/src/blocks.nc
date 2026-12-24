@@ -34,6 +34,11 @@ fossil MOST: int = 9223372036854775791;
 
 fossil FAILED: int = 0;
 fossil TOO_LARGE: int = 1;
+/// The lesions of collections, as the C part of the runtime counts them.
+expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
+expose fossil VECTOR_TOO_LARGE: int = 10;
+expose fossil MAP_TOO_LARGE: int = 11;
+expose fossil QUEUE_TOO_LARGE: int = 12;
 
 extern "C" rite malloc(size: int) -> int;
 extern "C" rite free(address: int);

@@ -57,15 +57,35 @@ void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length)
 MEMORY_TOMES = {
     "blocks": """
 expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
+expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
+expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
 expose extern "C" rite necrosis_rt_memory_lesion(number: int);
+expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
+expose fossil VECTOR_TOO_LARGE: int = 10;
+expose fossil MAP_TOO_LARGE: int = 11;
+expose fossil QUEUE_TOO_LARGE: int = 12;
 """,
-    "counts": 'expose extern "C" rite necrosis_rt_retain(value: int);\n',
+    "counts": """
+expose extern "C" rite necrosis_rt_retain(value: int);
+expose extern "C" rite necrosis_rt_retain_tagged(tag: int, bits: int);
+expose extern "C" rite necrosis_rt_release_tagged(tag: int, bits: int);
+""",
 }
 C_MEMORY_ACCESS = """
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind) {
     return (int64_t)(uintptr_t)object_alloc((size_t)size, (ObjectKind)kind);
 }
+int64_t necrosis_rt_block_take(int64_t size) { return (int64_t)(uintptr_t)block_alloc((size_t)size); }
+void necrosis_rt_block_give(int64_t address, int64_t size) { block_free((void *)(uintptr_t)address, (size_t)size); }
+void necrosis_rt_retain_tagged(int64_t tag, int64_t bits) { retain_payload(tag, (uint64_t)bits); }
+void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag, (uint64_t)bits); }
 """
+# The rites on collections that must be in Necrosis. The program would work with those in C
+# too, so that nothing else sees that one is missing.
+COLLECTION_RITES = """
+vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
+vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
+""".split()
 
 LOWEST = "(-9223372036854775807 - 1)"
 HIGHEST = "9223372036854775807"
@@ -614,6 +634,9 @@ class Builds:
         # The C runtime has no other version of the rites on memory.
         ours = [name for tome in tomes if tome.stem not in MEMORY_TOMES
                 for name in re.findall(r'^(?:expose )?extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
+        missing = [name for name in COLLECTION_RITES if name not in ours]
+        if missing:
+            sys.exit(f"still in C: {' '.join(missing)}")
         renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
         source = self.directory / f"runtime-{memory}.c"
         source.write_text(self.c_runtime + (C_MEMORY_ACCESS if memory == "c" else ""))

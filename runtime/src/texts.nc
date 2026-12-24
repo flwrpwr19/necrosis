@@ -9,6 +9,7 @@ graft objects;
 graft scalars;
 graft unicode;
 graft values;
+graft vectors;
 
 fossil BYTES: int = 8;
 fossil MINUS: int = 45;
@@ -159,14 +160,14 @@ extern "C" rite necrosis_rt_str_byte_at(text: int, index: int) -> int {
 // Split between all characters, with an empty text at both ends.
 rite split_all(text: int, parts: int) {
     vessel length = memory::load(text, 0);
-    objects::necrosis_rt_str_vec_push(parts, copy(text, 0, 0));
+    vectors::necrosis_rt_str_vec_push(parts, copy(text, 0, 0));
     vessel mut at = 0;
     while at < length {
         vessel next = at + scalars::width(memory::load_byte(text + BYTES, at));
-        objects::necrosis_rt_str_vec_push(parts, copy(text, at, next));
+        vectors::necrosis_rt_str_vec_push(parts, copy(text, at, next));
         at = next;
     }
-    objects::necrosis_rt_str_vec_push(parts, copy(text, length, length));
+    vectors::necrosis_rt_str_vec_push(parts, copy(text, length, length));
 }
 
 rite is_same(left: int, right: int, count: int) -> bool {
@@ -179,7 +180,7 @@ rite is_same(left: int, right: int, count: int) -> bool {
 }
 
 extern "C" rite necrosis_rt_str_split(text: int, separator: int) -> int {
-    vessel parts = objects::necrosis_rt_vec_new(values::TEXT);
+    vessel parts = vectors::necrosis_rt_vec_new(values::TEXT);
     vessel size = memory::load(separator, 0);
     if size == 0 {
         split_all(text, parts);
@@ -197,14 +198,14 @@ extern "C" rite necrosis_rt_str_split(text: int, separator: int) -> int {
         }
         at = found - bytes;
         if is_same(found, separator + BYTES, size) {
-            objects::necrosis_rt_str_vec_push(parts, copy(text, start, at));
+            vectors::necrosis_rt_str_vec_push(parts, copy(text, start, at));
             at = at + size;
             start = at;
         } else {
             at = at + 1;
         }
     }
-    objects::necrosis_rt_str_vec_push(parts, copy(text, start, length));
+    vectors::necrosis_rt_str_vec_push(parts, copy(text, start, length));
     return parts;
 }
 
@@ -307,8 +308,8 @@ extern "C" rite necrosis_rt_display_str(text: int) -> int {
 
 // All texts of a vector as one.
 extern "C" rite necrosis_rt_format_join(parts: int) -> int {
-    vessel count = memory::load(parts, objects::COUNT);
-    vessel values = memory::load(parts, objects::VALUES);
+    vessel count = memory::load(parts, vectors::LENGTH);
+    vessel values = memory::load(parts, vectors::VALUES);
     vessel mut length = 0;
     for i in 0..count {
         length = length + memory::load(memory::load(values, i * 8), 0);

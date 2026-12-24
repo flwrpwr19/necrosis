@@ -5,6 +5,7 @@
 // reference away.
 
 graft blocks;
+graft counts;
 graft memory;
 
 /// The tags of what a value holds. An option without anything has zero, and a field that
@@ -64,6 +65,14 @@ expose extern "C" rite necrosis_rt_option_none() -> int {
 }
 
 expose extern "C" rite necrosis_rt_option_wrap(tag: int, bits: int) -> int {
+    return pair(OPTION_KIND, tag, bits);
+}
+
+/// An option with what a collection keeps, which gets a reference more.
+expose rite option_copy(tag: int, bits: int) -> int {
+    if tag != INT {
+        counts::necrosis_rt_retain_tagged(tag, bits);
+    }
     return pair(OPTION_KIND, tag, bits);
 }
 

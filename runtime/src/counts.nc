@@ -208,6 +208,25 @@ expose extern "C" rite necrosis_rt_release(value: int) {
     }
 }
 
+/// Add a reference to what has this tag, if it is a value with a count.
+expose extern "C" rite necrosis_rt_retain_tagged(tag: int, bits: int) {
+    // As in `is_counted`, so that nothing goes on the stack.
+    if tag > 2 || tag == -1 {
+        if tag <= 6 {
+            necrosis_rt_retain(bits);
+        }
+    }
+}
+
+/// Remove a reference of what has this tag, if it is a value with a count.
+expose extern "C" rite necrosis_rt_release_tagged(tag: int, bits: int) {
+    if tag > 2 || tag == -1 {
+        if tag <= 6 {
+            necrosis_rt_release(bits);
+        }
+    }
+}
+
 // This is a rite of its own so that `necrosis_rt_release` keeps nothing on the stack.
 rite release_last(value: int) {
     memory::store(value, blocks::NEXT - blocks::HEADER, 0);
