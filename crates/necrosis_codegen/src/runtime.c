@@ -502,16 +502,22 @@ void *necrosis_rt_vec_new(int64_t tag) {
     return vector;
 }
 
+/* Not inlined, so that the rest of a push is small enough to be. */
+__attribute__((cold, noinline))
+static void vector_grow(Region *region, Vector *vector) {
+    if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
+        necrosis_rt_lesion_exit("lesion: vector is too large");
+    }
+    size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
+    vector->values = buffer_grow(region, vector->values,
+        vector->capacity * sizeof(*vector->values), capacity * sizeof(*vector->values));
+    vector->capacity = capacity;
+}
+
 /* Takes over one reference to a counted value. */
 static void push_in_region(Region *region, Vector *vector, uint64_t value) {
     if (vector->length == vector->capacity) {
-        if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
-            necrosis_rt_lesion_exit("lesion: vector is too large");
-        }
-        size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
-        vector->values = buffer_grow(region, vector->values,
-            vector->capacity * sizeof(*vector->values), capacity * sizeof(*vector->values));
-        vector->capacity = capacity;
+        vector_grow(region, vector);
     }
     vector->values[vector->length++] = value;
 }
@@ -560,6 +566,15 @@ void necrosis_rt_vec_set(void *handle, int64_t index, uint64_t value) {
     uint64_t previous = vector_index(vector, index);
     vector->values[index] = value;
     release_payload(vector->tag, previous);
+}
+
+/* For vectors whose elements are not counted. */
+void necrosis_rt_vec_put(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    if (!vector_has_index(vector, index)) {
+        necrosis_rt_lesion_exit("lesion: index out of bounds");
+    }
+    vector->values[index] = value;
 }
 
 int64_t necrosis_rt_div(int64_t left, int64_t right) {

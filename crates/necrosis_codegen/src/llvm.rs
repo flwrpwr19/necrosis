@@ -385,6 +385,12 @@ impl Emitter<'_> {
     }
 }
 
+impl Emitter<'_> {
+    fn double(&mut self, bits: Operand) -> Operand {
+        self.register(format_args!("bitcast i64 {bits} to double"))
+    }
+}
+
 impl Machine for Emitter<'_> {
     type Value = Operand;
 
@@ -503,5 +509,118 @@ impl Machine for Emitter<'_> {
         } else {
             self.register(format_args!("zext i1 {result} to i64"))
         }
+    }
+
+    fn float_binary(
+        &mut self,
+        op: Binary,
+        left: Operand,
+        right: Operand,
+    ) -> Result<Operand, CodegenError> {
+        // Comparisons with NaN are false, except `!=`.
+        let instruction = match op {
+            Binary::Add => "fadd",
+            Binary::Sub => "fsub",
+            Binary::Mul => "fmul",
+            Binary::Div => "fdiv",
+            Binary::Rem => "frem",
+            Binary::Eq => "fcmp oeq",
+            Binary::Ne => "fcmp une",
+            Binary::Lt => "fcmp olt",
+            Binary::Le => "fcmp ole",
+            Binary::Gt => "fcmp ogt",
+            Binary::Ge => "fcmp oge",
+        };
+        let left = self.double(left);
+        let right = self.double(right);
+        let result = self.register(format_args!("{instruction} double {left}, {right}"));
+        Ok(if instruction.starts_with("fcmp") {
+            self.register(format_args!("zext i1 {result} to i64"))
+        } else {
+            self.register(format_args!("bitcast double {result} to i64"))
+        })
+    }
+
+    fn float_neg(&mut self, input: Operand) -> Result<Operand, CodegenError> {
+        let input = self.double(input);
+        let result = self.register(format_args!("fneg double {input}"));
+        Ok(self.register(format_args!("bitcast double {result} to i64")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::module_text;
+    use crate::Options;
+    use necrosis_ir::Program;
+    use necrosis_resolve::SymbolId;
+
+    fn text(rite: &str) -> String {
+        let main = "rite 1 0 void 0:0:1\nname main\nlocals\ntemps\nblock\n  return\nend\n";
+        let program: Program = format!("mir 1\n{rite}{main}").parse().unwrap();
+        module_text(&program, SymbolId(1), Options::default(), &[], "", None).unwrap()
+    }
+
+    #[test]
+    fn float_arithmetic_is_native() {
+        // a * b + c < -c
+        let text = text(
+            "rite 0 3 bool 0:0:1
+name blend
+locals float float float
+temps float float float float float float float bool
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 load 1 1
+  at 0:0:1 mul 2 %0 %1
+  at 0:0:1 load 3 2
+  at 0:0:1 add 4 %2 %3
+  at 0:0:1 load 5 2
+  at 0:0:1 neg 6 %5
+  at 0:0:1 lt 7 %4 %6
+  return %7
+end
+",
+        );
+        for instruction in [
+            "fmul double",
+            "fadd double",
+            "fneg double",
+            "fcmp olt double",
+        ] {
+            assert!(text.contains(instruction), "{instruction}: {text}");
+        }
+        assert!(!text.contains("necrosis_rt_float_"), "{text}");
+    }
+
+    #[test]
+    fn only_vectors_of_counted_values_release_what_they_lose() {
+        let text = text(
+            "rite 0 0 void 0:0:1
+name edit
+locals
+temps handle float_vec str_vec str
+block
+  at 0:0:1 call 0 vec_new
+  at 0:0:1 call _ vec_set %0 0 7
+  at 0:0:1 call 1 typed_vec_new
+  at 0:0:1 call _ typed_vec_set %1 0 f64:3ff0000000000000
+  at 0:0:1 call 2 str_vec_new
+  at 0:0:1 string 3 -61
+  at 0:0:1 call _ str_vec_set %2 0 %3
+  return
+end
+",
+        );
+        assert_eq!(
+            text.matches("call void @necrosis_rt_vec_put(").count(),
+            2,
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("call void @necrosis_rt_vec_set(").count(),
+            1,
+            "{text}"
+        );
     }
 }

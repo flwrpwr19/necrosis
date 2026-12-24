@@ -52,6 +52,16 @@ pub(crate) fn symbol(
     (format!("necrosis_rite_{}", function.symbol.0), linkage)
 }
 
+/// Only a counted value has to be released when another takes its place.
+fn vector_set(vector: Scalar) -> &'static str {
+    let element = vector.vector_element().expect("verified vector");
+    if element.is_counted() {
+        "necrosis_rt_vec_set"
+    } else {
+        "necrosis_rt_vec_put"
+    }
+}
+
 fn text_runtime(intrinsic: Intrinsic, tissue: Scalar) -> &'static str {
     match (intrinsic, tissue) {
         (Intrinsic::Println, Scalar::Int) => "necrosis_rt_print_int",
@@ -103,6 +113,33 @@ pub(crate) trait Machine {
     ) -> Result<Vec<Self::Value>, CodegenError>;
     fn integer_binary(&mut self, op: Binary, left: Self::Value, right: Self::Value) -> Self::Value;
 
+    /// Operands and results are the bits of floats, and a comparison gives a boolean.
+    fn float_binary(
+        &mut self,
+        op: Binary,
+        left: Self::Value,
+        right: Self::Value,
+    ) -> Result<Self::Value, CodegenError> {
+        let (runtime, result) = match op {
+            Binary::Add => ("necrosis_rt_float_add", Scalar::Float),
+            Binary::Sub => ("necrosis_rt_float_sub", Scalar::Float),
+            Binary::Mul => ("necrosis_rt_float_mul", Scalar::Float),
+            Binary::Div => ("necrosis_rt_float_div", Scalar::Float),
+            Binary::Rem => ("necrosis_rt_float_rem", Scalar::Float),
+            Binary::Eq => ("necrosis_rt_float_eq", Scalar::Bool),
+            Binary::Ne => ("necrosis_rt_float_ne", Scalar::Bool),
+            Binary::Lt => ("necrosis_rt_float_lt", Scalar::Bool),
+            Binary::Le => ("necrosis_rt_float_le", Scalar::Bool),
+            Binary::Gt => ("necrosis_rt_float_gt", Scalar::Bool),
+            Binary::Ge => ("necrosis_rt_float_ge", Scalar::Bool),
+        };
+        Ok(self.runtime(runtime, &[left, right], Some(result))?[0])
+    }
+
+    fn float_neg(&mut self, input: Self::Value) -> Result<Self::Value, CodegenError> {
+        Ok(self.runtime("necrosis_rt_float_neg", &[input], Some(Scalar::Float))?[0])
+    }
+
     fn value(&mut self, value: MirValue) -> Self::Value {
         match value {
             MirValue::Int(value) => self.constant(value),
@@ -117,7 +154,7 @@ pub(crate) trait Machine {
         let tissue = self.scalar(input);
         let input = self.value(input);
         if tissue == Scalar::Float {
-            return Ok(self.runtime("necrosis_rt_float_neg", &[input], Some(tissue))?[0]);
+            return self.float_neg(input);
         }
         let zero = self.constant(0);
         match op {
@@ -136,20 +173,7 @@ pub(crate) trait Machine {
         let left = self.value(left);
         let right = self.value(right);
         if tissue == Scalar::Float {
-            let (runtime, result) = match op {
-                Binary::Add => ("necrosis_rt_float_add", Scalar::Float),
-                Binary::Sub => ("necrosis_rt_float_sub", Scalar::Float),
-                Binary::Mul => ("necrosis_rt_float_mul", Scalar::Float),
-                Binary::Div => ("necrosis_rt_float_div", Scalar::Float),
-                Binary::Rem => ("necrosis_rt_float_rem", Scalar::Float),
-                Binary::Eq => ("necrosis_rt_float_eq", Scalar::Bool),
-                Binary::Ne => ("necrosis_rt_float_ne", Scalar::Bool),
-                Binary::Lt => ("necrosis_rt_float_lt", Scalar::Bool),
-                Binary::Le => ("necrosis_rt_float_le", Scalar::Bool),
-                Binary::Gt => ("necrosis_rt_float_gt", Scalar::Bool),
-                Binary::Ge => ("necrosis_rt_float_ge", Scalar::Bool),
-            };
-            return Ok(self.runtime(runtime, &[left, right], Some(result))?[0]);
+            return self.float_binary(op, left, right);
         }
         if tissue == Scalar::Str {
             if op == Binary::Eq {
@@ -579,7 +603,8 @@ pub(crate) trait Machine {
             .expect("verified owner");
         let (name, args, result) = match op {
             VectorOperation::Set => {
-                self.runtime("necrosis_rt_vec_set", &[vector, args[0], args[1]], None)?;
+                let name = vector_set(self.owner_payload_tissue(place));
+                self.runtime(name, &[vector, args[0], args[1]], None)?;
                 return Ok(None);
             }
             VectorOperation::Len => ("necrosis_rt_vec_len", vec![vector], Scalar::Int),
@@ -644,7 +669,7 @@ pub(crate) trait Machine {
             Intrinsic::StrVecIndex => "necrosis_rt_str_vec_index",
             Intrinsic::VecPush => "necrosis_rt_vec_push",
             Intrinsic::VecSet | Intrinsic::StrVecSet | Intrinsic::TypedVecSet => {
-                "necrosis_rt_vec_set"
+                vector_set(self.scalar(arguments[0]))
             }
             Intrinsic::VecGet => "necrosis_rt_vec_get",
             Intrinsic::VecPop => "necrosis_rt_vec_pop",

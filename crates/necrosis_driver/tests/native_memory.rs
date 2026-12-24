@@ -70,6 +70,54 @@ macro_rules! programs {
 }
 
 programs! {
+    floats_that_are_not_numbers(r"
+        rite compare(left: float, right: float) {
+            io::println(left == right);
+            io::println(left != right);
+            io::println(left < right);
+            io::println(left <= right);
+            io::println(left > right);
+            io::println(left >= right);
+        }
+        rite main() {
+            vessel zero = 0.0;
+            vessel nan = zero / zero;
+            compare(nan, nan);
+            compare(nan, 1.0);
+            compare(1.0, nan);
+            compare(zero, -0.0);
+            io::println(-zero);
+            io::println(1.0 / -0.0);
+            io::println(5.5 % -2.0);
+            io::println(-5.5 % 2.0);
+            compare(1.0 % zero, 1.0);
+        }") => "false\ntrue\nfalse\nfalse\nfalse\nfalse\n\
+                false\ntrue\nfalse\nfalse\nfalse\nfalse\n\
+                false\ntrue\nfalse\nfalse\nfalse\nfalse\n\
+                true\nfalse\nfalse\ntrue\nfalse\ntrue\n\
+                -0\n-inf\n1.5\n-1.5\n\
+                false\ntrue\nfalse\nfalse\nfalse\nfalse\n";
+    vectors_of_texts_release_what_they_lose(r#"
+        rite edit(texts: &mut Vec[str], options: &mut Vec[Option[str]]) {
+            for n in 0..texts.len() {
+                texts[n] = fmt::format("new {}", n);
+                options[n] = Some(fmt::format("some {}", n));
+            }
+            options[1] = None;
+        }
+        rite main() {
+            vessel mut texts: Vec[str] = Vec::new();
+            vessel mut options: Vec[Option[str]] = Vec::new();
+            for n in 0..9 {
+                texts.push(fmt::format("old {}", n));
+                options.push(Some(fmt::format("old {}", n)));
+            }
+            edit(&mut texts, &mut options);
+            for n in 0..9 { texts[n] = texts[n] ++ "!"; options[8 - n] = options[n]; }
+            io::println(texts[8]);
+            match options[8] { Some(text) => { io::println(text); }, None => { io::println("none"); }, }
+            match options[7] { Some(text) => { io::println(text); }, None => { io::println("none"); }, }
+        }"#) => "new 8!\nsome 0\nnone\n";
     a_borrowed_vector_is_filled_and_edited_by_other_rites(r#"
         rite push(items: &mut Vec[str], n: int) { items.push(fmt::format("item {}", n)); }
         rite fill(items: &mut Vec[str], count: int) {
