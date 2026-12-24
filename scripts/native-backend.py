@@ -91,6 +91,40 @@ def written():
         f"overflow-{name}": f"{NUMBER}rite main() {{ io::println(1); io::println({text}); }}"
         for name, text in OVERFLOWS.items()
     }
+    # What is in use after a call in a block that returns, and what is not.
+    cases["last-calls"] = "graft std::fmt;\n" + NUMBER + """
+rite sum(a: int, b: int, c: int, d: int) -> int { return a * 1000 + b * 100 + c * 10 + d; }
+rite ways(way: int, a: int, b: int, c: int) -> int {
+    if way == 0 { return n(b); }
+    if way == 1 {
+        vessel first = n(a);
+        vessel second = n(b);
+        return sum(second, first, c, a) + n(c) * b + way;
+    }
+    for i in 0..way {
+        if i * a > b {
+            vessel found = n(i);
+            return sum(n(found), a, b, c) + n(i) + found;
+        }
+        if i == c { return n(sum(i, a, b, c)); }
+    }
+    return a + b + c;
+}
+rite words(way: int, left: str, right: str) -> str {
+    if way == 0 { return fmt::format("{}{}", left, right); }
+    if way == 1 {
+        vessel joined = fmt::format("{}{}", right, left);
+        return fmt::format("{}{}{}{}", joined, right, left, joined);
+    }
+    return right;
+}
+rite main() {
+    for way in 0..9 {
+        io::println(ways(way, 3, 7, 5));
+        io::println(ways(way, 1, 9, 3));
+        io::println(words(way, "a", fmt::format("b{}", way)));
+    }
+}"""
     cases["products"] = NUMBER + "rite main() {\n" + "".join(
         f"io::println(n({left}) * n({right}));\n"
         for left, right in [

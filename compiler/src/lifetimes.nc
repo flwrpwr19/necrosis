@@ -37,7 +37,9 @@ fossil IS_BORROWED: int = 13;
 /// The blocks that need the value of a slot from before them, and the ones that set it.
 fossil NEEDED: int = 14;
 fossil SET: int = 15;
-expose fossil SLOT: int = 16;
+/// Whether a block that ends the rite uses it after a call there.
+expose fossil IS_LATE: int = 16;
+expose fossil SLOT: int = 17;
 
 expose fossil GONE: int = -1;
 fossil MANY: int = -2;
@@ -54,6 +56,7 @@ expose fossil BRIEF: int = 3;
 expose fossil LENT: int = 4;
 
 fossil DEEPEST: int = 8;
+fossil MOST_CALLS: int = 9223372036854775807;
 
 /* ----------------------------------------------------------------- operands */
 
@@ -147,6 +150,7 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
         slots[slot + WEIGHT] = 0;
         slots[slot + USES] = 0;
         slots[slot + IS_BORROWED] = 0;
+        slots[slot + IS_LATE] = 0;
         row = code[row + mir::NEXT];
     }
 }
@@ -439,9 +443,12 @@ rite add_block(lists: &mut Vec[int], slots: &mut Vec[int], list: int, number: in
     slots[list] = lists.len() - 2;
 }
 
-rite read(slots: &mut Vec[int], lists: &mut Vec[int], slot: int, number: int, position: int, cost: int) {
+rite read(slots: &mut Vec[int], lists: &mut Vec[int], slot: int, number: int, position: int, cost: int, is_late: bool) {
     if !is_free(&*slots, slot) {
         return;
+    }
+    if is_late {
+        slots[slot + IS_LATE] = 1;
     }
     extend(&mut *slots, slot, position);
     slots[slot + WEIGHT] = slots[slot + WEIGHT] + cost;
@@ -461,13 +468,21 @@ rite write(slots: &mut Vec[int], lists: &mut Vec[int], slot: int, number: int, p
 }
 
 // Note where one instruction reads and writes its slots. `calls` counts the positions
-// after which a call has changed registers.
-rite note(code: &Vec[int], locals: int, slots: &mut Vec[int], lists: &mut Vec[int], row: int, number: int, at: int, cost: int, calls: &mut Vec[int]) {
+// after which a call has changed registers. `first_calls` is how many there are before the
+// block if that ends the rite, or else more than there can be.
+rite note(code: &Vec[int], locals: int, slots: &mut Vec[int], lists: &mut Vec[int], row: int, number: int, at: int, cost: int, first_calls: int, calls: &mut Vec[int]) {
+    vessel mut before = calls[calls.len() - 1];
+    vessel mut is_late = before > first_calls;
+    if !is_quiet(code, locals, &*slots, row) {
+        before = before + 1;
+    }
+    vessel is_later = before > first_calls;
     vessel operation = code[row + mir::OPERATION];
     vessel out = code[row + mir::OUT];
     vessel mut late = at * 2;
     if !reads_first(code, locals, &*slots, row) {
         late = late + 1;
+        is_late = is_later;
     }
     vessel mut gives_up = 0;
     for i in 0..operand_count(code, row) {
@@ -475,15 +490,15 @@ rite note(code: &Vec[int], locals: int, slots: &mut Vec[int], lists: &mut Vec[in
         if value != mir::NONE {
             vessel slot = index_of(code, locals, &*slots, value);
             if slots[slot + HOLDS] == BRIEF {
-                read(&mut *slots, &mut *lists, slot, number, at * 2 + 1, cost);
+                read(&mut *slots, &mut *lists, slot, number, at * 2 + 1, cost, is_later);
                 gives_up = 1;
             } else if operation != mir::STORE || slot != own_index(code, locals, code[row + mir::FIRST]) {
-                read(&mut *slots, &mut *lists, slot, number, late, cost);
+                read(&mut *slots, &mut *lists, slot, number, late, cost, is_late);
             }
         }
     }
     if operation == mir::LOAD && slots[own_index(code, locals, out) + SAME] != own_index(code, locals, code[row + mir::FIRST]) {
-        read(&mut *slots, &mut *lists, own_index(code, locals, code[row + mir::FIRST]), number, late, cost);
+        read(&mut *slots, &mut *lists, own_index(code, locals, code[row + mir::FIRST]), number, late, cost, is_late);
     }
     if operation == mir::STORE || operation == mir::RELEASE {
         vessel local = own_index(code, locals, code[row + mir::FIRST]);
@@ -498,10 +513,6 @@ rite note(code: &Vec[int], locals: int, slots: &mut Vec[int], lists: &mut Vec[in
         if slots[slot + HOLDS] == BRIEF {
             gives_up = 1;
         }
-    }
-    vessel mut before = calls[calls.len() - 1];
-    if !is_quiet(code, locals, &*slots, row) {
-        before = before + 1;
     }
     calls.push(before);
     calls.push(before + gives_up);
@@ -539,10 +550,23 @@ rite follow(slots: &mut Vec[int], slot: int, spans: &Vec[int], before: &Vec[int]
     }
 }
 
+// Count the calls of the last two positions, unless their block ends the rite.
+rite count_lasting(calls: &Vec[int], is_last: bool, lasting: &mut Vec[int]) {
+    for i in calls.len() - 2..calls.len() {
+        vessel mut made = 0;
+        if !is_last {
+            made = calls[i] - calls[i - 1];
+        }
+        lasting.push(lasting[i - 1] + made);
+    }
+}
+
 /// Fill `slots` with the locals and then the temporaries of a rite. `calls` gets the
-/// number of calls until each position. The result is how many arguments a call has at
+/// number of calls until each position, and `lasting` the same without those in blocks that
+/// end the rite: what no such block needs after a call can be in a register that calls
+/// change. The result is how many arguments a call has at
 /// most.
-expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls: &mut Vec[int]) -> int {
+expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls: &mut Vec[int], lasting: &mut Vec[int]) -> int {
     add_slots(code, code[function + mir::FIRST_LOCAL], COUNTED, &mut *slots);
     vessel locals = slots.len() / SLOT;
     add_slots(code, code[function + mir::FIRST_TEMP], BRIEF, &mut *slots);
@@ -568,15 +592,23 @@ expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls:
         }
     }
     calls.push(calls[0]);
+    lasting.push(calls[0]);
+    lasting.push(calls[0]);
     vessel mut number = 0;
     vessel mut at = 0;
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
         vessel mut is_fused = false;
+        vessel is_last = code[block + mir::END] == mir::RETURN || code[block + mir::END] == mir::PANIC;
+        vessel mut first_calls = MOST_CALLS;
+        if is_last {
+            first_calls = calls[calls.len() - 1];
+        }
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
             at = at + 1;
-            note(code, locals, &mut *slots, &mut lists, row, number, at, costs[number], &mut *calls);
+            note(code, locals, &mut *slots, &mut lists, row, number, at, costs[number], first_calls, &mut *calls);
+            count_lasting(&*calls, is_last, &mut *lasting);
             if is_condition(code, locals, &*slots, block, row) {
                 // Nothing makes the answer, as the branch uses the flags.
                 is_fused = true;
@@ -587,10 +619,11 @@ expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls:
         at = at + 1;
         if is_temporary(code, code[block + mir::VALUE]) && !is_fused {
             vessel slot = index_of(code, locals, &*slots, code[block + mir::VALUE]);
-            read(&mut *slots, &mut lists, slot, number, at * 2, costs[number]);
+            read(&mut *slots, &mut lists, slot, number, at * 2, costs[number], calls[calls.len() - 1] > first_calls);
         }
         calls.push(calls[calls.len() - 1]);
         calls.push(calls[calls.len() - 1]);
+        count_lasting(&*calls, is_last, &mut *lasting);
         number = number + 1;
         block = code[block + mir::NEXT];
     }

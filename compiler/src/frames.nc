@@ -63,9 +63,21 @@ rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: boo
     return lightest;
 }
 
+// How many calls there are while a slot is in use.
+rite passed_calls(calls: &Vec[int], start: int, stop: int) -> int {
+    vessel mut passed = 0;
+    if stop > 0 {
+        passed = calls[stop - 1];
+    }
+    if start > 0 {
+        passed = passed - calls[start - 1];
+    }
+    return passed;
+}
+
 // Give registers to slots in the order in which they start. When there is none left, the
 // slot with the least use goes to the stack. The result is how many have to be saved.
-rite assign(slots: &mut Vec[int], calls: &Vec[int], processor: int) -> int {
+rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processor: int) -> int {
     vessel mut starts = Vec::new();
     vessel mut others = Vec::new();
     vessel mut holders = Vec::new();
@@ -88,12 +100,10 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], processor: int) -> int {
         vessel mut i = starts[start];
         while i != lifetimes::GONE {
             vessel slot = i * lifetimes::SLOT;
-            vessel mut passed = 0;
-            if slots[slot + lifetimes::STOP] > 0 {
-                passed = calls[slots[slot + lifetimes::STOP] - 1];
-            }
-            if start > 0 {
-                passed = passed - calls[start - 1];
+            vessel stop = slots[slot + lifetimes::STOP];
+            vessel mut passed = passed_calls(lasting, start, stop);
+            if slots[slot + lifetimes::IS_LATE] == 1 {
+                passed = passed_calls(calls, start, stop);
             }
             vessel register = find_register(&*slots, &holders, slot, passed > 0, used, processor);
             if register != lifetimes::GONE {
@@ -136,11 +146,12 @@ rite place_all(holds: int, first: int, slots: &mut Vec[int]) -> int {
 
 expose rite layout(code: &Vec[int], function: int, checked: bool, processor: int, slots: &mut Vec[int]) -> Frame {
     vessel mut calls = Vec::new();
-    vessel mut passed = lifetimes::measure(code, function, &mut *slots, &mut calls) - machine::arguments(processor);
+    vessel mut lasting = Vec::new();
+    vessel mut passed = lifetimes::measure(code, function, &mut *slots, &mut calls, &mut lasting) - machine::arguments(processor);
     if passed < 0 {
         passed = 0;
     }
-    vessel saved = assign(&mut *slots, &calls, processor);
+    vessel saved = assign(&mut *slots, &calls, &lasting, processor);
     vessel counted = place_all(lifetimes::COUNTED, passed, &mut *slots);
     vessel owned = place_all(lifetimes::OWNED, passed + counted, &mut *slots);
     vessel spare = passed + counted + owned + place_all(lifetimes::NOTHING, passed + counted + owned, &mut *slots);

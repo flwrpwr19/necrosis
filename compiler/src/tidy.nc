@@ -1,7 +1,7 @@
 // Fewer steps for a rite, before they become code.
 //
-// Jumps go to where they end, steps that nothing reaches are left out, and so is the
-// frame of a rite that keeps nothing on the stack and calls nothing.
+// Jumps go to where they end, steps that nothing reaches are left out, and so are
+// moves of a result that change nothing before the end, and the frame of a rite that keeps nothing on the stack and calls nothing.
 
 graft machine;
 graft std::collections::Vec;
@@ -74,11 +74,61 @@ rite find_reached(steps: &Vec[int]) -> Vec[bool] {
     return reached;
 }
 
+// The first of these rows that stays.
+rite next_kept(kept: &Vec[bool], from: int) -> int {
+    vessel mut row = from;
+    while row < kept.len() && !kept[row] {
+        row = row + 1;
+    }
+    return row;
+}
+
+// Whether two steps take the result to another register and back right before the end.
+rite is_detour(steps: &Vec[int], row: int) -> bool {
+    if row + 2 >= machine::here(steps) {
+        return false;
+    }
+    vessel at = row * machine::STEP;
+    vessel back = at + machine::STEP;
+    if steps[at] != machine::MOVE || steps[back] != machine::MOVE {
+        return false;
+    }
+    if steps[at + 2] != machine::RESULT || steps[back + 1] != machine::RESULT || steps[at + 1] != steps[back + 2] {
+        return false;
+    }
+    return is_leave(steps, end_of(steps, row + 2));
+}
+
+// The reached steps without the detours of a result. A jump can go to the start of one,
+// but not between its steps.
+rite without_detours(steps: &Vec[int], reached: &Vec[bool]) -> Vec[bool] {
+    vessel mut is_aim = Vec::new();
+    for _ in reached {
+        is_aim.push(false);
+    }
+    for i in 0..reached.len() {
+        vessel what = steps[i * machine::STEP];
+        if reached[i] && is_jump(what) {
+            vessel to = end_of(steps, steps[i * machine::STEP + 1]);
+            if to < reached.len() {
+                is_aim[to] = true;
+            }
+        }
+    }
+    vessel mut kept = Vec::new();
+    for i in 0..reached.len() {
+        vessel is_first = is_detour(steps, i) && !is_aim[i + 1];
+        vessel is_second = i > 0 && is_detour(steps, i - 1) && !is_aim[i];
+        kept.push(reached[i] && !is_first && !is_second);
+    }
+    return kept;
+}
+
 // Whether the rite needs a frame. A call right before the end needs none if it can become
 // a jump.
-rite needs_frame(steps: &Vec[int], reached: &Vec[bool], can_end_with_jump: bool) -> bool {
+rite needs_frame(steps: &Vec[int], kept: &Vec[bool], can_end_with_jump: bool) -> bool {
     for i in 0..machine::here(steps) {
-        if reached[i] {
+        if kept[i] {
             vessel what = steps[i * machine::STEP];
             vessel second = steps[i * machine::STEP + 2];
             if what == machine::START && second != 0 || what == machine::LOAD_PASSED {
@@ -87,7 +137,7 @@ rite needs_frame(steps: &Vec[int], reached: &Vec[bool], can_end_with_jump: bool)
             if has_base(what) && second == machine::SP {
                 return true;
             }
-            if is_call(what) && !(can_end_with_jump && is_leave(steps, end_of(steps, i + 1))) {
+            if is_call(what) && !(can_end_with_jump && is_leave(steps, end_of(steps, next_kept(kept, i + 1)))) {
                 return true;
             }
         }
@@ -99,13 +149,13 @@ rite needs_frame(steps: &Vec[int], reached: &Vec[bool], can_end_with_jump: bool)
 /// a program that calls itself without an end must run out of stack.
 expose rite shorten(steps: &Vec[int], is_runtime: bool) -> Vec[int] {
     vessel count = machine::here(steps);
-    vessel reached = find_reached(steps);
-    vessel has_frame = needs_frame(steps, &reached, is_runtime);
+    vessel kept = without_detours(steps, &find_reached(steps));
+    vessel has_frame = needs_frame(steps, &kept, is_runtime);
     vessel mut short = Vec::new();
     vessel mut places = Vec::new();
     for i in 0..count {
         places.push(machine::here(&short));
-        if !reached[i] {
+        if !kept[i] {
             continue;
         }
         vessel what = steps[i * machine::STEP];
@@ -116,11 +166,7 @@ expose rite shorten(steps: &Vec[int], is_runtime: bool) -> Vec[int] {
             first = end_of(steps, first);
         }
         if what == machine::JUMP {
-            vessel mut next = i + 1;
-            while next < count && !reached[next] {
-                next = next + 1;
-            }
-            if first == next {
+            if next_kept(&kept, first) == next_kept(&kept, i + 1) {
                 continue;
             }
         }
