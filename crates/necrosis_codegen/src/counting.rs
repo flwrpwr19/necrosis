@@ -447,7 +447,9 @@ pub(crate) fn references(intrinsic: Intrinsic) -> References {
         | Intrinsic::OptionIsSome
         | Intrinsic::OptionInt
         | Intrinsic::Len
-        | Intrinsic::Index => References::Borrows,
+        | Intrinsic::Index
+        | Intrinsic::VecRead
+        | Intrinsic::VecWrite => References::Borrows,
     }
 }
 

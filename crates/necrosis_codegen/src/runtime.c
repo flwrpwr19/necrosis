@@ -595,6 +595,17 @@ void necrosis_rt_vec_put(void *handle, int64_t index, uint64_t value) {
     vector->values[index] = value;
 }
 
+/* The program has checked the index. */
+uint64_t necrosis_rt_vec_read(const void *handle, int64_t index) {
+    const Vector *vector = handle;
+    return vector->values[index];
+}
+
+void necrosis_rt_vec_write(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    vector->values[index] = value;
+}
+
 int64_t necrosis_rt_div(int64_t left, int64_t right) {
     if (right == 0) {
         necrosis_rt_lesion_exit("lesion: division by zero");

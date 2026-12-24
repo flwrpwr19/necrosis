@@ -575,6 +575,9 @@ fn verify_call(
         ) => {
             return verify_typed_vector(location, intrinsic, arguments, available, actual);
         }
+        Callee::Intrinsic(intrinsic @ (Intrinsic::VecRead | Intrinsic::VecWrite)) => {
+            return verify_unchecked_access(location, intrinsic, arguments, available, actual);
+        }
         Callee::Intrinsic(
             op @ (Intrinsic::OwnVector
             | Intrinsic::OwnCollection
@@ -908,6 +911,35 @@ fn verify_typed_vector(
     location.require(
         valid,
         "typed vector operation does not match its element tissue",
+    )
+}
+
+/// The accesses without checks are for elements that are not counted.
+fn verify_unchecked_access(
+    location: Location<'_>,
+    intrinsic: Intrinsic,
+    arguments: &[Value],
+    available: &Availability,
+    actual: Option<Scalar>,
+) -> Result<(), VerifyError> {
+    let [vector, index, rest @ ..] = arguments else {
+        return Err(location.problem("vector access requires a vector and an index"));
+    };
+    let element = match location.value(*vector, available)? {
+        Scalar::Handle => Some(Scalar::Int),
+        Scalar::Vector(element) => Some(element.tissue()).filter(|tissue| !tissue.is_counted()),
+        _ => None,
+    };
+    let valid = match (intrinsic, rest) {
+        (Intrinsic::VecRead, []) => actual == element,
+        (Intrinsic::VecWrite, [value]) => {
+            actual.is_none() && Some(location.value(*value, available)?) == element
+        }
+        _ => return Err(location.problem("vector access has the wrong argument count")),
+    };
+    location.require(
+        element.is_some() && valid && location.value(*index, available)? == Scalar::Int,
+        "vector access does not match an element tissue that is not counted",
     )
 }
 

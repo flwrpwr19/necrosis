@@ -98,6 +98,8 @@ const INTRINSICS: &[(&str, Intrinsic)] = &[
     ("option_payload", Intrinsic::OptionPayload),
     ("len", Intrinsic::Len),
     ("index", Intrinsic::Index),
+    ("vec_read", Intrinsic::VecRead),
+    ("vec_write", Intrinsic::VecWrite),
 ];
 
 const VECTORS: &[(&str, VectorOperation)] = &[

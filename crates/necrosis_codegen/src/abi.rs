@@ -52,6 +52,15 @@ pub(crate) fn symbol(
     (format!("necrosis_rite_{}", function.symbol.0), linkage)
 }
 
+/// Access to an element that a check before its loop covers.
+fn unchecked_access(intrinsic: Intrinsic) -> &'static str {
+    if intrinsic == Intrinsic::VecWrite {
+        "necrosis_rt_vec_write"
+    } else {
+        "necrosis_rt_vec_read"
+    }
+}
+
 /// Only a counted value has to be released when another takes its place.
 fn vector_set(vector: Scalar) -> &'static str {
     let element = vector.vector_element().expect("verified vector");
@@ -720,6 +729,7 @@ pub(crate) trait Machine {
             Intrinsic::OptionInt => "necrosis_rt_option_int",
             Intrinsic::Len | Intrinsic::StrVecLen | Intrinsic::TypedVecLen => "necrosis_rt_vec_len",
             Intrinsic::Index => "necrosis_rt_vec_index",
+            Intrinsic::VecRead | Intrinsic::VecWrite => unchecked_access(intrinsic),
             Intrinsic::Eprintln => "necrosis_rt_eprint_str",
             Intrinsic::Print => "necrosis_rt_print",
             Intrinsic::StrConcat => "necrosis_rt_str_concat",

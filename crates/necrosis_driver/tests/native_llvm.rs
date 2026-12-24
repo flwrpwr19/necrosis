@@ -282,3 +282,56 @@ int64_t twice(int64_t n) { return filled(n) + filled(n); }
     assert_eq!(output.stdout, b"100\n");
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn a_loop_that_leaves_its_range_keeps_what_it_did() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |start: i64, base: i64, arguments: &[&str]| {
+        let source = format!(
+            "graft std::io;
+             graft std::collections::Vec;
+             rite fill(cells: &mut Vec[int], start: int, end: int, base: int) {{
+                 for i in start..end {{
+                     io::println(i);
+                     cells[base + i] = i + 10;
+                     io::println(cells[base + i]);
+                 }}
+             }}
+             rite main() {{
+                 vessel mut cells: Vec[int] = Vec::new();
+                 for _ in 0..3 {{ cells.push(0); }}
+                 fill(&mut cells, 0, 3, 0);
+                 fill(&mut cells, {start}, 4, {base});
+                 io::println(999);
+             }}"
+        );
+        fs::write(root.path().join("main.nc"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(root.path())
+            .args(["run", "main.nc", "--no-color"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        let lesion = String::from_utf8(output.stderr).unwrap();
+        (output.stdout, lesion, output.status.code())
+    };
+    let mut backends = vec![&["--release"][..]];
+    if std::env::var_os("NECROSIS_TEST_LLVM").is_some() {
+        backends.push(&["--release", "--backend", "llvm"]);
+    }
+    for (start, base, lines) in [
+        (0, 0, "0\n10\n1\n11\n2\n12\n3\n"),
+        (-1, 0, "-1\n"),
+        (1, i64::MAX, "1\n"),
+    ] {
+        let (printed, _, code) = run(start, base, &[]);
+        let expected = format!("0\n10\n1\n11\n2\n12\n{lines}");
+        assert_eq!(String::from_utf8(printed).unwrap(), expected);
+        for backend in &backends {
+            let (printed, lesion, released) = run(start, base, backend);
+            assert_eq!(String::from_utf8(printed).unwrap(), expected, "{backend:?}");
+            assert!(lesion.contains("lesion: index out of bounds"), "{lesion}");
+            assert_eq!(released, code, "{backend:?}");
+        }
+    }
+}

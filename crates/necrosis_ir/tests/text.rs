@@ -708,3 +708,23 @@ fn collection_references_and_index_stores_round_trip() {
         assert!(damaged.parse::<Program>().is_err(), "{damaged}");
     }
 }
+
+#[test]
+fn unchecked_access_is_for_elements_that_are_not_counted() {
+    let text = |vector: &str, read: &str, tissue: &str| {
+        format!(
+            "mir 1\nrite 0 1 int 0:0:1\nname read\nlocals {vector}\n\
+             temps {vector} {tissue}\nblock\n  at 0:0:1 load 0 0\n  at 0:0:1 {read}\n  return 0\nend\n"
+        )
+    };
+    let valid = |vector, read, tissue| text(vector, read, tissue).parse::<Program>().is_ok();
+    assert!(valid("handle", "call 1 vec_read %0 0", "int"));
+    assert!(valid("float_vec", "call 1 vec_read %0 0", "float"));
+    assert!(valid("bool_vec", "call _ vec_write %0 0 true", ""));
+    assert!(!valid("float_vec", "call 1 vec_read %0 0", "int"));
+    assert!(!valid("float_vec", "call 1 vec_read %0 true", "float"));
+    assert!(!valid("record_vec", "call 1 vec_read %0 0", "record"));
+    assert!(!valid("str_vec", "call 1 vec_read %0 0", "str"));
+    assert!(!valid("bool_vec", "call _ vec_write %0 0 1", ""));
+    assert!(!valid("bool_vec", "call _ vec_write %0 0", ""));
+}

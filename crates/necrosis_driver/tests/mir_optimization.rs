@@ -97,3 +97,40 @@ fn release_keeps_calls_that_cannot_be_inlined() {
         assert!(mir.contains("callee: Rite"), "{source}");
     }
 }
+
+#[test]
+fn release_checks_a_range_before_its_loop() {
+    let matrix = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/matrix.nc");
+    let mir = released(&fs::read_to_string(matrix).unwrap());
+    let count = |name: &str| mir.matches(&format!("Intrinsic({name})")).count();
+    // The inner loop reads twice and writes once, and the last loop reads once.
+    assert_eq!((count("VecRead"), count("VecWrite")), (3, 1), "{mir}");
+    // Those loops exist with their checks too, and `scale` is read outside of them.
+    let checked = (count("TypedVecIndex"), count("TypedVecSet"));
+    assert_eq!(checked, (4, 1), "{mir}");
+}
+
+#[test]
+fn release_checks_each_index_of_a_loop_that_changes_more_than_elements() {
+    for body in [
+        "cells[i] = i; cells.push(i);",
+        "cells[i] = i; cells.pop();",
+        "cells[i] = depth(i);",
+        "cells[i] = i; cells = Vec::new();",
+        "cells[i * i] = i;",
+    ] {
+        let mir = released(&format!(
+            "graft std::io;
+             graft std::collections::Vec;
+             rite depth(n: int) -> int {{ if n == 0 {{ return 0; }} return depth(n - 1); }}
+             rite main() {{
+                 vessel mut cells: Vec[int] = Vec::new();
+                 cells.push(0);
+                 for i in 0..1 {{ {body} }}
+                 io::println(cells.len());
+             }}"
+        ));
+        assert!(!mir.contains("VecRead"), "{body}");
+        assert!(!mir.contains("VecWrite"), "{body}");
+    }
+}

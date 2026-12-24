@@ -61,6 +61,7 @@ pub fn wrapping(program: &mut Program) {
         prune_values(function);
     }
     crate::inline::rites(program);
+    crate::ranges::check_before_loops(program);
 }
 
 fn scalar_function(function: &Function) -> bool {

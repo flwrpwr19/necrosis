@@ -4,6 +4,7 @@ mod dot;
 mod inline;
 mod lower;
 mod optimize;
+mod ranges;
 mod text;
 mod verify;
 
@@ -532,6 +533,10 @@ pub enum Intrinsic {
     OptionPayload,
     Len,
     Index,
+    /// Reads an element that is not counted. The index is in range.
+    VecRead,
+    /// Writes an element that is not counted. The index is in range.
+    VecWrite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

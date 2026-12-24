@@ -70,6 +70,72 @@ macro_rules! programs {
 }
 
 programs! {
+    loops_inside_and_outside_their_range(r#"
+        rite show(cells: &mut Vec[int]) {
+            for i in 0..cells.len() { io::print(fmt::format("{} ", cells[i])); }
+            io::println(cells.len());
+        }
+        rite add(cells: &mut Vec[int], start: int, end: int, base: int, step: int) {
+            for i in start..end {
+                cells[base + i * step] = cells[base + i * step] * 2 + i;
+            }
+            show(cells);
+        }
+        rite reverse(cells: &mut Vec[int], n: int) {
+            for i in 0..n / 2 {
+                vessel left = cells[i];
+                cells[i] = cells[n - 1 - i];
+                cells[n - 1 - i] = left;
+            }
+            show(cells);
+        }
+        rite first_over(cells: &mut Vec[int], limit: int) -> int {
+            vessel mut i = 0;
+            while i < cells.len() {
+                if cells[i] > limit { return i; }
+                i = i + 1;
+            }
+            return -1;
+        }
+        rite main() {
+            vessel mut cells: Vec[int] = Vec::new();
+            for i in 0..7 { cells.push(i); }
+            add(&mut cells, 0, 0, 100, 1);
+            add(&mut cells, 3, -3, 0, 1);
+            add(&mut cells, 0, 7, 0, 1);
+            add(&mut cells, 0, 4, 3, 0);
+            add(&mut cells, 0, 7, 6, -1);
+            add(&mut cells, 0, 3, 0, 3);
+            add(&mut cells, -2, 1, 6, 3);
+            add(&mut cells, 1099511627776, 1099511627778, -1099511627776, 1);
+            reverse(&mut cells, 7);
+            io::println(first_over(&mut cells, 100));
+            io::println(first_over(&mut cells, 100000));
+            vessel mut halves: Vec[float] = Vec::new();
+            vessel mut marks: Vec[bool] = Vec::new();
+            for i in 0..3 { halves.push(0.5); marks.push(false); }
+            for i in 0..3 {
+                halves[2 - i] = halves[i] + 1.0;
+                marks[i] = halves[i] > 2.0;
+            }
+            for i in 0..3 { io::println(halves[i]); io::println(marks[i]); }
+        }"#) => "0 1 2 3 4 5 6 7\n\
+                0 1 2 3 4 5 6 7\n\
+                0 3 6 9 12 15 18 7\n\
+                0 3 6 155 12 15 18 7\n\
+                6 11 16 313 26 31 36 7\n\
+                12 11 16 627 26 31 74 7\n\
+                22 11 16 1253 26 31 148 7\n\
+                1099511627820 1099511627799 16 1253 26 31 148 7\n\
+                148 31 26 1253 16 1099511627799 1099511627820 7\n\
+                0\n\
+                5\n\
+                2.5\n\
+                false\n\
+                1.5\n\
+                false\n\
+                1.5\n\
+                false\n";
     floats_that_are_not_numbers(r"
         rite compare(left: float, right: float) {
             io::println(left == right);
