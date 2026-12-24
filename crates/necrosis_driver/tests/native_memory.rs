@@ -118,6 +118,113 @@ programs! {
             match options[8] { Some(text) => { io::println(text); }, None => { io::println("none"); }, }
             match options[7] { Some(text) => { io::println(text); }, None => { io::println("none"); }, }
         }"#) => "new 8!\nsome 0\nnone\n";
+    options_in_options(r#"
+        rite show(value: Option[Option[str]]) {
+            match value {
+                Some(inner) => {
+                    match inner {
+                        Some(text) => { io::println(text); },
+                        None => { io::println("inner"); },
+                    }
+                },
+                None => { io::println("outer"); },
+            }
+        }
+        rite main() {
+            vessel nothing: Option[str] = None;
+            vessel outer: Option[Option[str]] = None;
+            show(Some(nothing));
+            show(Some(Some(fmt::format("{}", "a"))));
+            show(Some(Some("b")));
+            show(outer);
+        }"#) => "inner\na\nb\nouter\n";
+    options_that_leave_their_owner(r#"
+        tissue Point { name: str, x: int, }
+        rite text(n: int) -> Option[str] {
+            vessel owner: ~Option[str] = ~Some(fmt::format("text {}", n));
+            return *owner;
+        }
+        rite point(n: int) -> Option[Point] {
+            vessel owner: ~Option[Point] = ~Some(Point { name: fmt::format("point {}", n), x: n });
+            return *owner;
+        }
+        rite nested(n: int) -> Option[Option[str]] {
+            vessel owner: ~Option[Option[str]] = ~Some(text(n));
+            return *owner;
+        }
+        rite nothing() -> Option[str] {
+            vessel owner: ~Option[str] = ~None;
+            return *owner;
+        }
+        rite main() {
+            for n in 0..2 {
+                match text(n) { Some(found) => { io::println(found); }, None => { io::println("none"); }, }
+                match point(n) {
+                    Some(found) => { io::println(fmt::format("{} {}", found.name, found.x)); },
+                    None => { io::println("none"); },
+                }
+                match nested(n) {
+                    Some(inner) => {
+                        match inner { Some(found) => { io::println(found); }, None => { io::println("none"); }, }
+                    },
+                    None => { io::println("none"); },
+                }
+            }
+            match nothing() { Some(found) => { io::println(found); }, None => { io::println("none"); }, }
+        }"#) => "text 0\npoint 0 0\ntext 0\ntext 1\npoint 1 1\ntext 1\nnone\n";
+    options_in_collections(r#"
+        tissue Point { name: str, x: int, }
+        rite show(value: Option[str]) {
+            match value { Some(text) => { io::println(text); }, None => { io::println("none"); }, }
+        }
+        rite place(value: Option[Point]) {
+            match value { Some(point) => { io::println(point.name); }, None => { io::println("none"); }, }
+        }
+        rite main() {
+            vessel mut texts: Vec[Option[str]] = Vec::new();
+            texts.push(Some(fmt::format("old {}", 1)));
+            texts.push(None);
+            vessel first = texts[0];
+            vessel again: Option[Option[str]] = match texts.get(0) { Some(inner) => Some(*inner), None => None, };
+            texts[0] = Some("new");
+            show(first);
+            match again { Some(inner) => { show(inner); }, None => { io::println("outside"); }, }
+            show(texts[0]);
+            show(texts[1]);
+            match texts.pop() { Some(inner) => { show(inner); }, None => { io::println("outside"); }, }
+            vessel mut queue: Queue[Point] = Queue::new();
+            queue.push(Point { name: fmt::format("point {}", 1), x: 1 });
+            vessel seen: Option[str] = match queue.peek() { Some(point) => Some(point.name), None => None, };
+            vessel taken = queue.pop();
+            queue.push(Point { name: "other", x: 2 });
+            show(seen);
+            place(taken);
+            vessel mut names: Map[str, str] = Map::new();
+            vessel mut points: Map[int, Point] = Map::new();
+            names.insert("key", fmt::format("value {}", 1));
+            points.insert(7, Point { name: fmt::format("point {}", 7), x: 7 });
+            vessel name: Option[str] = match names.get("key") { Some(text) => Some(*text), None => None, };
+            vessel point: Option[str] = match points.get(7) { Some(point) => Some(point.name), None => None, };
+            names.insert("key", "changed");
+            points.insert(7, Point { name: "changed", x: 0 });
+            show(name);
+            show(point);
+            match names.get("key") { Some(text) => { io::println(*text); }, None => { io::println("none"); }, }
+            match names.get("missing") { Some(text) => { io::println(*text); }, None => { io::println("none"); }, }
+            match points.get(8) { Some(point) => { io::println(point.name); }, None => { io::println("none"); }, }
+        }"#) => "old 1\nold 1\nnew\nnone\nnone\npoint 1\npoint 1\nvalue 1\npoint 7\nchanged\nnone\nnone\n";
+    options_of_literals(r#"
+        rite pick(n: int) -> Option[str] {
+            if n % 2 == 0 { return Some("literal"); }
+            return None;
+        }
+        rite main() {
+            vessel mut total = 0;
+            for n in 0..1000000 {
+                match pick(n) { Some(text) => { total = total + text.len(); }, None => { }, }
+            }
+            io::println(total);
+        }"#) => "3500000\n";
     a_borrowed_vector_is_filled_and_edited_by_other_rites(r#"
         rite push(items: &mut Vec[str], n: int) { items.push(fmt::format("item {}", n)); }
         rite fill(items: &mut Vec[str], count: int) {

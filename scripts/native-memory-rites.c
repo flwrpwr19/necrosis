@@ -86,7 +86,7 @@ extern int64_t necrosis_state[STATE_SIZE / 8];
 
 /* The kind of a value that holds no others. */
 enum { PLAIN = 1, VECTOR_KIND = 5, MAP_KIND = 6, QUEUE_KIND = 7 };
-enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5 };
+enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5, RESULT = 6 };
 
 static int failures;
 
@@ -326,6 +326,26 @@ static void check_none(void) {
     expect(count_of(none) == 0x80000000, "none", "it went with what held it");
 }
 
+/* An option of a text, a record or a result is that value itself. */
+static void check_direct_options(void) {
+    const void *words = necrosis_rt_display_int(1);
+    expect(necrosis_rt_option_wrap(TEXT, bits(words)) == words, "options", "one of a text is another object");
+    expect(necrosis_rt_option_is_some(words) == 1, "options", "one of a text has nothing");
+    expect(necrosis_rt_option_payload(words, TEXT) == bits(words), "options", "one of a text has another");
+    void *record = necrosis_rt_record_new(0);
+    expect(necrosis_rt_option_wrap(RECORD, bits(record)) == record, "options", "one of a record is another object");
+    expect(necrosis_rt_option_payload(record, RECORD) == bits(record), "options", "one of a record has another");
+    necrosis_rt_release(record);
+    const void *result = necrosis_rt_result_ok(1);
+    expect(necrosis_rt_option_wrap(RESULT, bits(result)) == result, "options", "one of a result is another object");
+    expect(necrosis_rt_option_payload(result, RESULT) == bits(result), "options", "one of a result has another");
+    necrosis_rt_release(result);
+    const void *outer = necrosis_rt_option_wrap(OPTION, bits(words));
+    expect(outer != words, "options", "one of an option is that option");
+    expect(necrosis_rt_option_payload(outer, OPTION) == bits(words), "options", "one of an option has another");
+    necrosis_rt_release(outer);
+}
+
 static void check_results(void) {
     const void *some = necrosis_rt_option_wrap(INT, UINT64_MAX);
     expect(necrosis_rt_option_is_some(some) == 1, "results", "an option has nothing");
@@ -404,6 +424,10 @@ static void open_none_as_none(void) {
     necrosis_rt_option_payload(necrosis_rt_option_none(), 0);
 }
 
+static void open_text_as_record(void) {
+    necrosis_rt_option_payload(necrosis_rt_option_wrap(TEXT, text(1)), RECORD);
+}
+
 static void open_another_option(void) {
     necrosis_rt_option_payload(necrosis_rt_option_wrap(INT, 1), TEXT);
 }
@@ -427,6 +451,7 @@ static void check_lesions(void) {
         {open_none, "lesion: accessed an absent Option payload"},
         {open_none_as_none, "lesion: accessed an absent Option payload"},
         {open_another_option, "lesion: invalid native Option payload"},
+        {open_text_as_record, "lesion: invalid native Option payload"},
         {open_another_result, "lesion: invalid native Result payload"},
     };
     for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) {
@@ -1099,7 +1124,7 @@ static void check_high(void) {
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
-        check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
+        check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds,
         check_high,

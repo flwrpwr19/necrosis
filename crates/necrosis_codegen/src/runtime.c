@@ -489,6 +489,24 @@ static void release_payload(int64_t tag, uint64_t bits) {
     }
 }
 
+/* The kind of an object that is an option of itself, or the kind of an option. */
+static ObjectKind option_kind(int64_t tag) {
+    switch (tag) {
+    case PAYLOAD_STR:
+        return KIND_STRING;
+    case PAYLOAD_RECORD:
+        return KIND_RECORD;
+    case PAYLOAD_RESULT:
+        return KIND_RESULT;
+    default:
+        return KIND_OPTION;
+    }
+}
+
+static ObjectKind object_kind(const void *handle) {
+    return ((const ObjectHeader *)handle - 1)->kind;
+}
+
 typedef struct {
     size_t length;
     size_t capacity;

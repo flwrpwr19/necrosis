@@ -1,5 +1,8 @@
 /* Included after the object allocator, Vector, and String definitions.
- * Insertions take over one reference to each counted key and value. */
+ * Insertions take over one reference to each counted key and value.
+ *
+ * An option of a text, a record or a result is that value itself, without an object of its
+ * own: the kind in the header tells them apart. `Option` is the object for the others. */
 
 typedef struct {
     int64_t tag;
@@ -12,8 +15,28 @@ static const struct {
 } none_object = {.header = {.count = IMMORTAL, .kind = KIND_OPTION}};
 static const Option *const none = &none_object.value;
 
-void *necrosis_rt_own_option(const Option *source) {
-    return own_copy(source, sizeof(*source), KIND_OPTION);
+/* What an option holds, also if it has no object of its own. */
+static Option option_read(const void *handle) {
+    int64_t tag;
+    switch (object_kind(handle)) {
+    case KIND_OPTION:
+        return *(const Option *)handle;
+    case KIND_STRING:
+        tag = PAYLOAD_STR;
+        break;
+    case KIND_RECORD:
+        tag = PAYLOAD_RECORD;
+        break;
+    default:
+        tag = PAYLOAD_RESULT;
+    }
+    return (Option){.tag = tag, .bits = (uintptr_t)handle};
+}
+
+/* An owned option always has its object, so that its region can hold it. */
+void *necrosis_rt_own_option(const void *source) {
+    Option option = option_read(source);
+    return own_copy(&option, sizeof(option), KIND_OPTION);
 }
 
 void *necrosis_rt_read_owned_option(const OwnerAllocation *owner) {
@@ -22,6 +45,9 @@ void *necrosis_rt_read_owned_option(const OwnerAllocation *owner) {
 
 /* Takes over one reference to a counted payload. */
 const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits) {
+    if (option_kind(tag) != KIND_OPTION) {
+        return (const void *)(uintptr_t)bits;
+    }
     Option *option = object_alloc(sizeof(Option), KIND_OPTION);
     *option = (Option){.tag = tag, .bits = bits};
     return option;
@@ -79,11 +105,16 @@ const void *necrosis_rt_str_vec_pop(void *handle) {
 }
 
 int64_t necrosis_rt_option_is_some(const void *handle) {
-    const Option *option = handle;
-    return option->tag != 0;
+    return object_kind(handle) != KIND_OPTION || ((const Option *)handle)->tag != 0;
 }
 
 uint64_t necrosis_rt_option_payload(const void *handle, int64_t tag) {
+    if (object_kind(handle) != KIND_OPTION) {
+        if (object_kind(handle) != option_kind(tag)) {
+            necrosis_rt_lesion_exit("lesion: invalid native Option payload");
+        }
+        return (uintptr_t)handle;
+    }
     const Option *option = handle;
     if (!option->tag) {
         necrosis_rt_lesion_exit("lesion: accessed an absent Option payload");

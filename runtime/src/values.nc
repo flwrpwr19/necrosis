@@ -3,6 +3,9 @@
 // An option and a result have a tag, and what they hold. A record has the number of its
 // fields, and then each as a tag and what it holds. What goes into one of these gives its
 // reference away.
+//
+// An option of a text, a record or a result is that value itself, without an object of its
+// own. The kind in the header tells which it is.
 
 graft blocks;
 graft counts;
@@ -12,8 +15,11 @@ graft memory;
 /// is not set yet too.
 expose fossil INT: int = 1;
 expose fossil TEXT: int = 3;
+fossil RECORD: int = 4;
+fossil RESULT: int = 6;
 fossil ERROR: int = -1;
 
+fossil TEXT_KIND: int = 1;
 fossil RECORD_KIND: int = 2;
 fossil OPTION_KIND: int = 3;
 fossil RESULT_KIND: int = 4;
@@ -22,6 +28,8 @@ fossil RESULT_KIND: int = 4;
 fossil TAG: int = 0;
 fossil BITS: int = 8;
 fossil PAIR: int = 16;
+/// The place of the kind, which is in the header before the value.
+fossil KIND: int = -12;
 
 // The places in a record.
 fossil LENGTH: int = 0;
@@ -65,25 +73,41 @@ expose extern "C" rite necrosis_rt_option_none() -> int {
 }
 
 expose extern "C" rite necrosis_rt_option_wrap(tag: int, bits: int) -> int {
+    if tag == TEXT || tag == RECORD || tag == RESULT {
+        return bits;
+    }
     return pair(OPTION_KIND, tag, bits);
 }
 
 /// An option with what a collection keeps, which gets a reference more.
 expose rite option_copy(tag: int, bits: int) -> int {
-    if tag != INT {
-        counts::necrosis_rt_retain_tagged(tag, bits);
+    if tag == INT {
+        return pair(OPTION_KIND, tag, bits);
     }
-    return pair(OPTION_KIND, tag, bits);
+    counts::necrosis_rt_retain_tagged(tag, bits);
+    return necrosis_rt_option_wrap(tag, bits);
 }
 
 expose extern "C" rite necrosis_rt_option_is_some(option: int) -> int {
-    if memory::load(option, TAG) == 0 {
+    if memory::load_byte(option, KIND) == OPTION_KIND && memory::load(option, TAG) == 0 {
         return 0;
     }
     return 1;
 }
 
+// The payload of an option that has no object of its own.
+rite direct_payload(value: int, kind: int, tag: int) -> int {
+    if kind == TEXT_KIND && tag == TEXT || kind == RECORD_KIND && tag == RECORD || kind == RESULT_KIND && tag == RESULT {
+        return value;
+    }
+    return refuse(OPTION_TAG);
+}
+
 expose extern "C" rite necrosis_rt_option_payload(option: int, tag: int) -> int {
+    vessel kind = memory::load_byte(option, KIND);
+    if kind != OPTION_KIND {
+        return direct_payload(option, kind, tag);
+    }
     vessel found = memory::load(option, TAG);
     if found == 0 {
         return refuse(OPTION_IS_NONE);
