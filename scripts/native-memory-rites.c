@@ -33,14 +33,36 @@ void *necrosis_rt_record_new(int64_t count);
 void necrosis_rt_record_set(void *record, int64_t index, int64_t tag, uint64_t bits);
 uint64_t necrosis_rt_record_get(void *record, int64_t index, int64_t tag);
 void *necrosis_rt_vec_new(int64_t tag);
+void necrosis_rt_vec_push(void *vector, int64_t value);
 void necrosis_rt_vec_push_bits(void *vector, uint64_t value);
+void necrosis_rt_str_vec_push(void *vector, const void *text);
+int64_t necrosis_rt_vec_len(const void *vector);
+int64_t necrosis_rt_vec_index(const void *vector, int64_t index);
+uint64_t necrosis_rt_vec_index_bits(const void *vector, int64_t index);
+const void *necrosis_rt_str_vec_index(const void *vector, int64_t index);
+void necrosis_rt_vec_set(void *vector, int64_t index, uint64_t value);
+const void *necrosis_rt_vec_get(const void *vector, int64_t index);
+const void *necrosis_rt_vec_get_tagged(const void *vector, int64_t index, int64_t tag);
+const void *necrosis_rt_str_vec_get(const void *vector, int64_t index);
+const void *necrosis_rt_vec_pop(void *vector);
+const void *necrosis_rt_vec_pop_tagged(void *vector, int64_t tag);
+const void *necrosis_rt_str_vec_pop(void *vector);
 void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag);
 void necrosis_rt_map_insert(void *map, uint64_t key, uint64_t value);
+const void *necrosis_rt_map_get(const void *map, uint64_t key, int64_t value_tag);
+int64_t necrosis_rt_map_len(const void *map);
+int64_t necrosis_rt_set_insert(void *map, uint64_t key);
+int64_t necrosis_rt_set_contains(const void *map, uint64_t key);
 void *necrosis_rt_queue_new(int64_t tag);
 void necrosis_rt_queue_push(void *queue, uint64_t value);
+const void *necrosis_rt_queue_pop(void *queue);
 const void *necrosis_rt_queue_pop_tagged(void *queue, int64_t tag);
+const void *necrosis_rt_queue_peek(const void *queue);
+const void *necrosis_rt_queue_peek_tagged(const void *queue, int64_t tag);
+int64_t necrosis_rt_queue_len(const void *queue);
 
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
+int64_t necrosis_rt_new_text(int64_t length);
 
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
@@ -55,7 +77,7 @@ enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
 
 /* The kind of a value that holds no others. */
-enum { PLAIN = 1 };
+enum { PLAIN = 1, VECTOR_KIND = 5, MAP_KIND = 6, QUEUE_KIND = 7 };
 enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5 };
 
 static int failures;
@@ -404,6 +426,301 @@ static void check_lesions(void) {
     }
 }
 
+/* Whether an option has these bits. Its reference goes. */
+static int gives(const void *option, int64_t tag, uint64_t wanted) {
+    int same = necrosis_rt_option_is_some(option) && necrosis_rt_option_payload(option, tag) == wanted;
+    necrosis_rt_release(option);
+    return same;
+}
+
+static int gives_none(const void *option) {
+    int none = !necrosis_rt_option_is_some(option);
+    necrosis_rt_release(option);
+    return none;
+}
+
+static void check_vectors(void) {
+    enum { COUNT = 1000 };
+    void *vector = necrosis_rt_vec_new(INT);
+    expect(necrosis_rt_vec_len(vector) == 0, "vectors", "a new vector has values");
+    expect(gives_none(necrosis_rt_vec_pop_tagged(vector, INT)), "vectors", "an empty vector gives a value");
+    expect(gives_none(necrosis_rt_vec_get_tagged(vector, 0, INT)), "vectors", "an empty vector has a first value");
+    for (int64_t i = 0; i < COUNT; i++) {
+        if (i % 2) {
+            necrosis_rt_vec_push(vector, -i);
+        } else {
+            necrosis_rt_vec_push_bits(vector, (uint64_t)-i);
+        }
+    }
+    expect(necrosis_rt_vec_len(vector) == COUNT, "vectors", "the length is not the number of values");
+    for (int64_t i = 0; i < COUNT; i++) {
+        expect(necrosis_rt_vec_index(vector, i) == -i, "vectors", "a number is not at its index");
+        expect(necrosis_rt_vec_index_bits(vector, i) == (uint64_t)-i, "vectors", "bits are not at their index");
+        expect(gives(necrosis_rt_vec_get(vector, i), INT, (uint64_t)-i), "vectors", "an option has another number");
+    }
+    static const int64_t outside[] = {-1, COUNT, INT64_MIN, INT64_MAX};
+    for (size_t i = 0; i < sizeof outside / sizeof *outside; i++) {
+        expect(gives_none(necrosis_rt_vec_get_tagged(vector, outside[i], INT)), "vectors", "there is a value outside");
+    }
+    for (int64_t i = COUNT; i-- > 0;) {
+        expect(gives(i % 2 ? necrosis_rt_vec_pop(vector) : necrosis_rt_vec_pop_tagged(vector, INT), INT, (uint64_t)-i),
+               "vectors", "the last value is not first to go");
+    }
+    expect(gives_none(necrosis_rt_vec_pop(vector)), "vectors", "a vector gives more than it had");
+    necrosis_rt_release(vector);
+
+    void *texts = necrosis_rt_vec_new(TEXT);
+    const void *first = necrosis_rt_display_int(1);
+    const void *second = necrosis_rt_display_int(2);
+    necrosis_rt_retain(first);
+    necrosis_rt_str_vec_push(texts, first);
+    expect(count_of(first) == 2, "vectors", "a push changes the count");
+    expect(necrosis_rt_str_vec_index(texts, 0) == first && count_of(first) == 2, "vectors", "a read by index is not as it was");
+    const void *found = necrosis_rt_vec_get_tagged(texts, 0, TEXT);
+    expect(count_of(first) == 3, "vectors", "an option does not add a reference");
+    expect(gives(found, TEXT, bits(first)) && count_of(first) == 2, "vectors", "an option keeps its reference");
+    expect(gives(necrosis_rt_str_vec_get(texts, 0), TEXT, bits(first)), "vectors", "an option has another text");
+    necrosis_rt_retain(first);
+    necrosis_rt_vec_set(texts, 0, bits(first));
+    expect(count_of(first) == 2, "vectors", "setting a value to itself changes its count");
+    necrosis_rt_retain(second);
+    necrosis_rt_vec_set(texts, 0, bits(second));
+    expect(count_of(first) == 1 && count_of(second) == 2, "vectors", "setting a value does not release the old one");
+    found = necrosis_rt_str_vec_pop(texts);
+    expect(count_of(second) == 2, "vectors", "a pop changes the count");
+    expect(gives(found, TEXT, bits(second)) && count_of(second) == 1, "vectors", "a pop gives another text");
+    necrosis_rt_release(texts);
+    necrosis_rt_release(first);
+    necrosis_rt_release(second);
+}
+
+/* A text of these bytes, with one byte changed if `at` is not negative. */
+static uint64_t text_of(int64_t length, int64_t at) {
+    char *made = (char *)(uintptr_t)necrosis_rt_new_text(length);
+    for (int64_t i = 0; i < length; i++) {
+        /* Some bytes are above 127, which must not be taken as negative. */
+        made[8 + i] = (char)(0xf0 + i % 16);
+    }
+    if (at >= 0) {
+        made[8 + at] = 'x';
+    }
+    return bits(made);
+}
+
+static int contains_text(const void *set, int64_t length, int64_t at) {
+    uint64_t key = text_of(length, at);
+    int found = (int)necrosis_rt_set_contains(set, key);
+    necrosis_rt_release((const void *)(uintptr_t)key);
+    return found;
+}
+
+static void check_number_keys(void) {
+    enum { FEW = 5, MANY = 1000, COUNT = FEW + 2 * MANY };
+    static uint64_t keys[COUNT] = {0, UINT64_MAX, 1, (uint64_t)INT64_MIN, INT64_MAX};
+    for (int64_t i = 0; i < MANY; i++) {
+        keys[FEW + i] = (uint64_t)(i + 1) << 32;
+        keys[FEW + MANY + i] = (uint64_t)(1000000 + i);
+    }
+    void *map = necrosis_rt_map_new(INT, INT);
+    expect(gives_none(necrosis_rt_map_get(map, 0, INT)), "maps", "an empty map has a value");
+    expect(!necrosis_rt_set_contains(map, 0), "maps", "an empty map has a key");
+    for (int i = 0; i < COUNT; i++) {
+        necrosis_rt_map_insert(map, keys[i], (uint64_t)-i);
+        expect(necrosis_rt_map_len(map) == i + 1, "maps", "the length is not the number of keys");
+    }
+    for (int i = 0; i < COUNT; i++) {
+        expect(gives(necrosis_rt_map_get(map, keys[i], INT), INT, (uint64_t)-i), "maps", "a key has another value");
+    }
+    static const uint64_t absent[] = {2, UINT64_MAX - 1, (uint64_t)INT64_MIN + 1, INT64_MAX - 1, 999999, 1001000};
+    for (size_t i = 0; i < sizeof absent / sizeof *absent; i++) {
+        expect(gives_none(necrosis_rt_map_get(map, absent[i], INT)), "maps", "a key that is not there has a value");
+    }
+    for (uint64_t i = 1; i <= MANY; i++) {
+        expect(!necrosis_rt_set_contains(map, (i << 32) + 1) && !necrosis_rt_set_contains(map, (i << 32) - 1),
+               "maps", "there is a key next to a multiple");
+    }
+    necrosis_rt_release(map);
+}
+
+static void check_text_keys(void) {
+    static const int64_t lengths[] = {0, 1, 7, 8, 9, 16, 17};
+    enum { COUNT = sizeof lengths / sizeof *lengths };
+    void *set = necrosis_rt_map_new(TEXT, INT);
+    for (int i = 0; i < COUNT; i++) {
+        expect(necrosis_rt_set_insert(set, text_of(lengths[i], -1)) == 1, "text-keys", "a new text is not new");
+    }
+    for (int i = 0; i < COUNT; i++) {
+        int64_t length = lengths[i];
+        expect(contains_text(set, length, -1), "text-keys", "the same bytes are not found");
+        if (length) {
+            expect(!contains_text(set, length, 0), "text-keys", "another first byte is found");
+            expect(!contains_text(set, length, length - 1), "text-keys", "another last byte is found");
+            expect(necrosis_rt_set_insert(set, text_of(length, 0)) == 1, "text-keys", "another first byte is not new");
+            if (length > 1) {
+                expect(necrosis_rt_set_insert(set, text_of(length, length - 1)) == 1, "text-keys", "another last byte is not new");
+            }
+            expect(contains_text(set, length, 0) && contains_text(set, length, length - 1), "text-keys", "a pair is not found");
+        }
+    }
+    expect(!contains_text(set, 6, -1) && !contains_text(set, 18, -1), "text-keys", "another length is found");
+    expect(necrosis_rt_map_len(set) == 7 + 6 + 5, "text-keys", "the length is not the number of texts");
+    necrosis_rt_release(set);
+}
+
+static void check_maps(void) {
+    void *map = necrosis_rt_map_new(TEXT, TEXT);
+    const void *key = (const void *)(uintptr_t)text_of(9, -1);
+    const void *same = (const void *)(uintptr_t)text_of(9, -1);
+    const void *old = necrosis_rt_display_int(1);
+    const void *new = necrosis_rt_display_int(2);
+    necrosis_rt_retain(key);
+    necrosis_rt_retain(same);
+    necrosis_rt_retain(old);
+    necrosis_rt_retain(new);
+    necrosis_rt_map_insert(map, bits(key), bits(old));
+    expect(count_of(key) == 2 && count_of(old) == 2, "maps", "an insert changes a count");
+    const void *found = necrosis_rt_map_get(map, bits(same), TEXT);
+    expect(count_of(old) == 3, "maps", "an option does not add a reference");
+    expect(gives(found, TEXT, bits(old)) && count_of(old) == 2, "maps", "an option keeps its reference");
+    necrosis_rt_map_insert(map, bits(same), bits(new));
+    expect(necrosis_rt_map_len(map) == 1, "maps", "a key that is there again changes the length");
+    expect(count_of(key) == 2, "maps", "the first key does not stay");
+    expect(count_of(same) == 1, "maps", "the second key is not released");
+    expect(count_of(old) == 1 && count_of(new) == 2, "maps", "the old value is not released");
+    expect(gives(necrosis_rt_map_get(map, bits(key), TEXT), TEXT, bits(new)), "maps", "the value is not the new one");
+    /* The same key and value as before, each with a reference to give away. */
+    necrosis_rt_retain(key);
+    necrosis_rt_retain(new);
+    necrosis_rt_map_insert(map, bits(key), bits(new));
+    expect(count_of(key) == 2 && count_of(new) == 2, "maps", "the same key and value change their counts");
+    necrosis_rt_release(map);
+    expect(count_of(key) == 1 && count_of(new) == 1, "maps", "a released map keeps a reference");
+    necrosis_rt_release(key);
+    necrosis_rt_release(same);
+    necrosis_rt_release(old);
+    necrosis_rt_release(new);
+
+    void *set = necrosis_rt_map_new(INT, INT);
+    expect(necrosis_rt_set_insert(set, 5) == 1, "maps", "a new key is not new");
+    expect(necrosis_rt_set_insert(set, 5) == 0, "maps", "a key is new again");
+    expect(necrosis_rt_set_contains(set, 5) == 1 && necrosis_rt_map_len(set) == 1, "maps", "a set does not have its key");
+    necrosis_rt_release(set);
+}
+
+/* A queue with the numbers from 3 to 9. When it grew, its values went around the end. */
+static void *turned_queue(int64_t tag) {
+    void *queue = necrosis_rt_queue_new(tag);
+    for (int64_t i = 0; i < 4; i++) {
+        necrosis_rt_queue_push(queue, tag == TEXT ? text(i) : (uint64_t)i);
+    }
+    for (int64_t i = 0; i < 3; i++) {
+        necrosis_rt_release(necrosis_rt_queue_pop_tagged(queue, tag));
+    }
+    for (int64_t i = 4; i < 10; i++) {
+        necrosis_rt_queue_push(queue, tag == TEXT ? text(i) : (uint64_t)i);
+    }
+    return queue;
+}
+
+static void check_queues(void) {
+    void *queue = turned_queue(INT);
+    expect(necrosis_rt_queue_len(queue) == 7, "queues", "the length is not the number of values");
+    for (uint64_t i = 3; i < 10; i++) {
+        expect(gives(necrosis_rt_queue_peek(queue), INT, i), "queues", "the first value is another");
+        expect(gives(i % 2 ? necrosis_rt_queue_pop(queue) : necrosis_rt_queue_pop_tagged(queue, INT), INT, i),
+               "queues", "the values have another order");
+    }
+    expect(necrosis_rt_queue_len(queue) == 0, "queues", "an empty queue has a length");
+    expect(gives_none(necrosis_rt_queue_pop(queue)) && gives_none(necrosis_rt_queue_peek(queue)), "queues", "an empty queue has a value");
+    necrosis_rt_release(queue);
+    queue = necrosis_rt_queue_new(INT);
+    expect(gives_none(necrosis_rt_queue_pop_tagged(queue, INT)) && gives_none(necrosis_rt_queue_peek_tagged(queue, INT)),
+           "queues", "a new queue has a value");
+    necrosis_rt_release(queue);
+
+    queue = turned_queue(TEXT);
+    /* Take four more and add as many, so that the values go around the end of 8 places. */
+    for (int64_t i = 0; i < 4; i++) {
+        necrosis_rt_release(necrosis_rt_queue_pop_tagged(queue, TEXT));
+        necrosis_rt_queue_push(queue, text(10 + i));
+    }
+    necrosis_rt_release(queue);
+    queue = necrosis_rt_queue_new(TEXT);
+    const void *value = necrosis_rt_display_int(1);
+    necrosis_rt_retain(value);
+    necrosis_rt_queue_push(queue, bits(value));
+    const void *found = necrosis_rt_queue_peek_tagged(queue, TEXT);
+    expect(count_of(value) == 3 && necrosis_rt_queue_len(queue) == 1, "queues", "a look at the first value does not add a reference");
+    expect(gives(found, TEXT, bits(value)), "queues", "the first text is another");
+    found = necrosis_rt_queue_pop_tagged(queue, TEXT);
+    expect(count_of(value) == 2 && necrosis_rt_queue_len(queue) == 0, "queues", "a pop changes the count");
+    necrosis_rt_release(found);
+    necrosis_rt_release(queue);
+    necrosis_rt_release(value);
+}
+
+static void *vector_of_one(void) {
+    void *vector = necrosis_rt_vec_new(INT);
+    necrosis_rt_vec_push_bits(vector, 1);
+    return vector;
+}
+
+static void read_before_first(void) { necrosis_rt_vec_index_bits(vector_of_one(), -1); }
+static void read_after_last(void) { necrosis_rt_vec_index_bits(vector_of_one(), 1); }
+static void read_least(void) { necrosis_rt_vec_index_bits(vector_of_one(), INT64_MIN); }
+static void read_number_after_last(void) { necrosis_rt_vec_index(vector_of_one(), 1); }
+static void read_text_after_last(void) { necrosis_rt_str_vec_index(vector_of_one(), 1); }
+static void set_before_first(void) { necrosis_rt_vec_set(vector_of_one(), -1, 1); }
+static void set_after_last_value(void) { necrosis_rt_vec_set(vector_of_one(), 1, 1); }
+static void set_least(void) { necrosis_rt_vec_set(vector_of_one(), INT64_MIN, 1); }
+
+/* Collections that say they have this many places, which no memory has. */
+static const int64_t PLACES = INT64_C(1) << 61;
+
+static void *written(int64_t kind, const int64_t *fields, size_t size) {
+    void *value = (void *)(uintptr_t)necrosis_rt_object_new((int64_t)size, kind);
+    memcpy(value, fields, size);
+    return value;
+}
+
+static void fill_vector(void) {
+    const int64_t fields[] = {PLACES, PLACES, 0, INT};
+    necrosis_rt_vec_push_bits(written(VECTOR_KIND, fields, sizeof fields), 1);
+}
+
+static void fill_map(void) {
+    static const int64_t empty[3];
+    const int64_t fields[] = {PLACES / 2, PLACES, address_of(empty), INT, INT, 0};
+    necrosis_rt_map_insert(written(MAP_KIND, fields, sizeof fields), 0, 1);
+}
+
+static void fill_queue(void) {
+    const int64_t fields[] = {0, PLACES, PLACES, 0, INT, 0};
+    necrosis_rt_queue_push(written(QUEUE_KIND, fields, sizeof fields), 1);
+}
+
+static void check_collection_lesions(void) {
+    static const struct {
+        void (*work)(void);
+        const char *lesion;
+    } ends[] = {
+        {read_before_first, "lesion: index out of bounds"},
+        {read_after_last, "lesion: index out of bounds"},
+        {read_least, "lesion: index out of bounds"},
+        {read_number_after_last, "lesion: index out of bounds"},
+        {read_text_after_last, "lesion: index out of bounds"},
+        {set_before_first, "lesion: index out of bounds"},
+        {set_after_last_value, "lesion: index out of bounds"},
+        {set_least, "lesion: index out of bounds"},
+        {fill_vector, "lesion: vector is too large"},
+        {fill_map, "lesion: map is too large"},
+        {fill_queue, "lesion: queue is too large"},
+    };
+    for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) {
+        expect(ends_with(ends[i].work, ends[i].lesion), "collection-lesions", ends[i].lesion);
+    }
+}
+
 /* Values and the counts that they must have. Each has some references from here, and one
  * from every value that holds it. */
 enum { NODES = 256, STEPS = 200000 };
@@ -502,11 +819,149 @@ static void check_model(void) {
     }
 }
 
+/* One vector, map and queue of the same texts, next to arrays with what they must have. */
+enum { TEXTS = 600, PHASE = 7000 };
+
+typedef struct {
+    const void *texts[TEXTS];
+    uint32_t counts[TEXTS];
+    int vector[STEPS], length;
+    int map[TEXTS], keys; /* The value of each key, or -1. */
+    int queue[STEPS], head, tail;
+} Model;
+
+static Model model;
+
+/* A reference to a text, to be given away. */
+static uint64_t lend(int at) {
+    necrosis_rt_retain(model.texts[at]);
+    model.counts[at]++;
+    return bits(model.texts[at]);
+}
+
+static uint64_t bits_at(int at) {
+    return bits(model.texts[at]);
+}
+
+static int step_vector(void *vector, int grows) {
+    int value = below(TEXTS);
+    int index = model.length ? below(model.length) : 0;
+    switch (below(5)) {
+    case 0:
+        if (!model.length) {
+            return gives_none(necrosis_rt_vec_get_tagged(vector, 0, TEXT));
+        }
+        return gives(necrosis_rt_vec_get_tagged(vector, index, TEXT), TEXT, bits_at(model.vector[index]))
+            && necrosis_rt_vec_index_bits(vector, index) == bits_at(model.vector[index]);
+    case 1:
+        if (model.length) {
+            necrosis_rt_vec_set(vector, index, lend(value));
+            model.counts[model.vector[index]]--;
+            model.vector[index] = value;
+        }
+        break;
+    case 2:
+        grows = !grows;
+        /* fall through */
+    default:
+        if (grows) {
+            necrosis_rt_vec_push_bits(vector, lend(value));
+            model.vector[model.length++] = value;
+        } else if (model.length) {
+            int last = model.vector[--model.length];
+            model.counts[last]--;
+            return gives(necrosis_rt_vec_pop_tagged(vector, TEXT), TEXT, bits_at(last));
+        } else {
+            return gives_none(necrosis_rt_vec_pop_tagged(vector, TEXT));
+        }
+    }
+    return necrosis_rt_vec_len(vector) == model.length;
+}
+
+static int step_map(void *map) {
+    int key = below(TEXTS);
+    int value = below(TEXTS);
+    if (below(20)) {
+        const void *found = necrosis_rt_map_get(map, bits_at(key), TEXT);
+        return (model.map[key] < 0 ? gives_none(found) : gives(found, TEXT, bits_at(model.map[key])))
+            && necrosis_rt_set_contains(map, bits_at(key)) == (model.map[key] >= 0);
+    }
+    uint64_t lent = lend(key);
+    necrosis_rt_map_insert(map, lent, lend(value));
+    if (model.map[key] < 0) {
+        model.keys++;
+    } else {
+        model.counts[key]--;
+        model.counts[model.map[key]]--;
+    }
+    model.map[key] = value;
+    return necrosis_rt_map_len(map) == model.keys;
+}
+
+static int step_queue(void *queue, int grows) {
+    if (below(3) == 0) {
+        grows = !grows;
+    }
+    if (grows) {
+        int value = below(TEXTS);
+        necrosis_rt_queue_push(queue, lend(value));
+        model.queue[model.tail++] = value;
+    } else if (model.head == model.tail) {
+        return gives_none(necrosis_rt_queue_pop_tagged(queue, TEXT));
+    } else {
+        int first = model.queue[model.head++];
+        int same = gives(necrosis_rt_queue_peek_tagged(queue, TEXT), TEXT, bits_at(first));
+        model.counts[first]--;
+        return gives(necrosis_rt_queue_pop_tagged(queue, TEXT), TEXT, bits_at(first)) && same;
+    }
+    return necrosis_rt_queue_len(queue) == model.tail - model.head;
+}
+
+static int text_counts_match(void) {
+    for (int i = 0; i < TEXTS; i++) {
+        if (count_of(model.texts[i]) != model.counts[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void check_collection_model(void) {
+    void *vector = necrosis_rt_vec_new(TEXT);
+    void *map = necrosis_rt_map_new(TEXT, TEXT);
+    void *queue = necrosis_rt_queue_new(TEXT);
+    for (int i = 0; i < TEXTS; i++) {
+        model.texts[i] = necrosis_rt_display_int(INT64_C(1000000007) * i);
+        model.counts[i] = 1;
+        model.map[i] = -1;
+    }
+    int same = 1;
+    int counted = 1;
+    for (int step = 0; same && counted && step < STEPS; step++) {
+        int grows = step / PHASE % 2 == 0;
+        int which = below(3);
+        same = which == 0 ? step_vector(vector, grows) : which == 1 ? step_map(map) : step_queue(queue, grows);
+        if (step % 1000 == 999) {
+            counted = text_counts_match();
+        }
+    }
+    expect(same, "collection-model", "a collection does not have what it must");
+    expect(counted, "collection-model", "a count is not what it must be");
+    necrosis_rt_release(vector);
+    necrosis_rt_release(map);
+    necrosis_rt_release(queue);
+    for (int i = 0; i < TEXTS; i++) {
+        expect(count_of(model.texts[i]) == 1, "collection-model", "a released collection keeps a reference");
+        necrosis_rt_release(model.texts[i]);
+    }
+}
+
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
-        check_lesions,
+        check_lesions, check_vectors, check_number_keys, check_text_keys, check_maps, check_queues,
+        check_collection_lesions, check_collection_model,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {
@@ -560,6 +1015,75 @@ static void new_chain(void) {
     necrosis_rt_release(chain);
 }
 
+/* Each of these collections has as many values as there are places here. */
+enum { VALUES = 1024 };
+static void *numbers, *number_map, *number_set, *text_set, *number_queue;
+static uint64_t text_values[VALUES];
+static int64_t turn;
+
+static void read_index(void) {
+    sink = necrosis_rt_vec_index_bits(numbers, turn++ % VALUES);
+}
+
+static void set_index(void) {
+    necrosis_rt_vec_set(numbers, turn++ % VALUES, 5);
+}
+
+static void new_vector(void) {
+    void *vector = necrosis_rt_vec_new(INT);
+    for (uint64_t i = 0; i < 1000; i++) {
+        necrosis_rt_vec_push_bits(vector, i);
+    }
+    necrosis_rt_release(vector);
+}
+
+static void push_and_pop(void) {
+    necrosis_rt_vec_push_bits(numbers, 1);
+    necrosis_rt_release(necrosis_rt_vec_pop_tagged(numbers, INT));
+}
+
+static void get_number(void) {
+    necrosis_rt_release(necrosis_rt_map_get(number_map, (uint64_t)(turn++ % VALUES), INT));
+}
+
+static void find_number(void) {
+    sink = (uint64_t)necrosis_rt_set_contains(number_set, (uint64_t)(turn++ % VALUES));
+}
+
+static void find_text(void) {
+    sink = (uint64_t)necrosis_rt_set_contains(text_set, text_values[turn++ % VALUES]);
+}
+
+static void new_map(void) {
+    void *map = necrosis_rt_map_new(INT, INT);
+    for (uint64_t i = 0; i < 1000; i++) {
+        necrosis_rt_map_insert(map, i * 7, i);
+    }
+    necrosis_rt_release(map);
+}
+
+static void queue_push_and_pop(void) {
+    necrosis_rt_queue_push(number_queue, 1);
+    necrosis_rt_release(necrosis_rt_queue_pop_tagged(number_queue, INT));
+}
+
+static void fill_collections(void) {
+    numbers = necrosis_rt_vec_new(INT);
+    number_map = necrosis_rt_map_new(INT, INT);
+    number_set = necrosis_rt_map_new(INT, INT);
+    text_set = necrosis_rt_map_new(TEXT, INT);
+    number_queue = necrosis_rt_queue_new(INT);
+    for (uint64_t i = 0; i < VALUES; i++) {
+        necrosis_rt_vec_push_bits(numbers, i);
+        necrosis_rt_map_insert(number_map, i, i);
+        necrosis_rt_set_insert(number_set, i);
+        text_values[i] = text(INT64_C(1000000007) * (int64_t)i);
+        necrosis_rt_retain((const void *)(uintptr_t)text_values[i]);
+        necrosis_rt_set_insert(text_set, text_values[i]);
+        necrosis_rt_queue_push(number_queue, i);
+    }
+}
+
 /* Inlined, so that no call is timed that is not the runtime's. */
 static inline __attribute__((always_inline)) void row(const char *name, int64_t turns, void (*work)(void)) {
     double best = 1e18;
@@ -571,7 +1095,7 @@ static inline __attribute__((always_inline)) void row(const char *name, int64_t 
         double each = (now() - start) / (double)turns;
         best = each < best ? each : best;
     }
-    printf("%-32s %8.2f ns\n", name, best);
+    printf("%-34s %8.2f ns\n", name, best);
 }
 
 static int speed(void) {
@@ -585,6 +1109,16 @@ static int speed(void) {
     row("new record of 4, released", 5000000, new_record);
     row("field of a record", 20000000, read_field);
     row("chain of 100 options, released", 50000, new_chain);
+    fill_collections();
+    row("read by index", 20000000, read_index);
+    row("set by index", 20000000, set_index);
+    row("new vector, 1000 pushes, released", 50000, new_vector);
+    row("vector push and pop", 10000000, push_and_pop);
+    row("map get, number", 10000000, get_number);
+    row("set contains, number", 10000000, find_number);
+    row("set contains, text", 10000000, find_text);
+    row("new map, 1000 inserts, released", 10000, new_map);
+    row("queue push and pop", 10000000, queue_push_and_pop);
     return 0;
 }
 
