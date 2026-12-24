@@ -89,6 +89,7 @@ COLLECTION_RITES = """
 vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
+queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
 """.split()
 
 LOWEST = "(-9223372036854775807 - 1)"
@@ -308,6 +309,33 @@ rite main() {
     }
     io::println(map.len());
     io::println(seen.len());
+}
+"""
+    cases["owned-queues"] = """
+graft std::fmt;
+graft std::collections::Queue;
+rite main() {
+    vessel mut words = Queue::new();
+    for i in 0..4 {
+        words.push(fmt::format("q{}", i));
+    }
+    vessel mut queue: ~Queue[str] = ~words;
+    for i in 0..3 {
+        match queue.pop() {
+            Some(text) => io::println(text),
+            None => io::println("none"),
+        }
+    }
+    for i in 0..50 {
+        queue.push(fmt::format("r{}", i));
+    }
+    io::println(queue.len());
+    for i in 0..52 {
+        match queue.pop() {
+            Some(text) => io::println(text),
+            None => io::println("none"),
+        }
+    }
 }
 """
     return cases

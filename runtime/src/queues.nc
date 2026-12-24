@@ -1,0 +1,116 @@
+// Queues.
+//
+// A queue has the place of its first value, the number of its values, how many its memory
+// has room for, the address of that memory, the tag of them all, and the region of its
+// owner, or zero. The values go on at the start of the memory after its end. What goes
+// into a queue gives its reference away.
+
+graft blocks;
+graft buffers;
+graft memory;
+graft values;
+
+fossil QUEUE_KIND: int = 7;
+
+// The places in a queue.
+fossil HEAD: int = 0;
+fossil LENGTH: int = 8;
+fossil CAPACITY: int = 16;
+fossil VALUES: int = 24;
+fossil TAG: int = 32;
+fossil REGION: int = 40;
+fossil SIZE: int = 48;
+
+fossil FIRST_CAPACITY: int = 4;
+// Twice as many values are more bytes than a number without a sign can count.
+fossil MOST: int = 1152921504606846975;
+
+expose extern "C" rite necrosis_rt_queue_new(tag: int) -> int {
+    vessel queue = blocks::necrosis_rt_object_new(SIZE, QUEUE_KIND);
+    memory::store(queue, HEAD, 0);
+    memory::store(queue, LENGTH, 0);
+    memory::store(queue, CAPACITY, 0);
+    memory::store(queue, VALUES, 0);
+    memory::store(queue, TAG, tag);
+    memory::store(queue, REGION, 0);
+    return queue;
+}
+
+// Move the values of a full queue to memory with more room, where the first one is at the
+// start. This is a rite of its own so that most pushes keep nothing on the stack.
+rite grow_and_push(queue: int, value: int) {
+    vessel capacity = memory::load(queue, CAPACITY);
+    if capacity > MOST {
+        blocks::necrosis_rt_memory_lesion(blocks::QUEUE_TOO_LARGE);
+    }
+    vessel mut next = FIRST_CAPACITY;
+    if capacity != 0 {
+        next = capacity * 2;
+    }
+    vessel region = memory::load(queue, REGION);
+    vessel previous = memory::load(queue, VALUES);
+    vessel address = buffers::take(region, next * 8);
+    if capacity != 0 {
+        vessel before = memory::load(queue, HEAD) * 8;
+        vessel after = capacity * 8 - before;
+        memory::memcpy(address, previous + before, after);
+        memory::memcpy(address + after, previous, before);
+        buffers::give(region, previous, capacity * 8);
+    }
+    memory::store(address, capacity * 8, value);
+    memory::store(queue, HEAD, 0);
+    memory::store(queue, LENGTH, capacity + 1);
+    memory::store(queue, CAPACITY, next);
+    memory::store(queue, VALUES, address);
+}
+
+expose extern "C" rite necrosis_rt_queue_push(queue: int, value: int) {
+    vessel length = memory::load(queue, LENGTH);
+    vessel capacity = memory::load(queue, CAPACITY);
+    if length == capacity {
+        grow_and_push(queue, value);
+        return;
+    }
+    vessel mut place = memory::load(queue, HEAD) + length;
+    if place >= capacity {
+        place = place - capacity;
+    }
+    memory::store(memory::load(queue, VALUES) + place * 8, 0, value);
+    memory::store(queue, LENGTH, length + 1);
+}
+
+/// Take the first value out. Its reference goes to the option.
+expose extern "C" rite necrosis_rt_queue_pop_tagged(queue: int, tag: int) -> int {
+    vessel length = memory::load(queue, LENGTH);
+    if length == 0 {
+        return values::necrosis_rt_option_none();
+    }
+    vessel head = memory::load(queue, HEAD);
+    vessel mut next = head + 1;
+    if next == memory::load(queue, CAPACITY) {
+        next = 0;
+    }
+    memory::store(queue, HEAD, next);
+    memory::store(queue, LENGTH, length - 1);
+    return values::necrosis_rt_option_wrap(tag, memory::load(memory::load(queue, VALUES) + head * 8, 0));
+}
+
+expose extern "C" rite necrosis_rt_queue_pop(queue: int) -> int {
+    return necrosis_rt_queue_pop_tagged(queue, values::INT);
+}
+
+/// An option with the first value, or none.
+expose extern "C" rite necrosis_rt_queue_peek_tagged(queue: int, tag: int) -> int {
+    if memory::load(queue, LENGTH) == 0 {
+        return values::necrosis_rt_option_none();
+    }
+    return values::option_copy(tag, memory::load(memory::load(queue, VALUES) + memory::load(queue, HEAD) * 8, 0));
+}
+
+expose extern "C" rite necrosis_rt_queue_peek(queue: int) -> int {
+    return necrosis_rt_queue_peek_tagged(queue, values::INT);
+}
+
+expose extern "C" rite necrosis_rt_queue_len(queue: int) -> int {
+    return memory::load(queue, LENGTH);
+}
