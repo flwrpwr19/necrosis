@@ -1,0 +1,313 @@
+/* Checks and times the runtime's memory from C, whichever language it is written in.
+ * `native-backend.py --part memory` builds this with a runtime.
+ *
+ * `check` prints a line for each failure, and `speed` one for each kind of work. */
+
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+void necrosis_rt_retain(const void *value);
+void necrosis_rt_release(const void *value);
+void necrosis_rt_check_live(void);
+const void *necrosis_rt_display_int(int64_t value);
+const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits);
+uint64_t necrosis_rt_option_payload(const void *option, int64_t tag);
+const void *necrosis_rt_result_wrap(int64_t tag, uint64_t bits);
+void *necrosis_rt_record_new(int64_t count);
+void necrosis_rt_record_set(void *record, int64_t index, int64_t tag, uint64_t bits);
+uint64_t necrosis_rt_record_get(void *record, int64_t index, int64_t tag);
+void *necrosis_rt_vec_new(int64_t tag);
+void necrosis_rt_vec_push_bits(void *vector, uint64_t value);
+void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag);
+void necrosis_rt_map_insert(void *map, uint64_t key, uint64_t value);
+void *necrosis_rt_queue_new(int64_t tag);
+void necrosis_rt_queue_push(void *queue, uint64_t value);
+const void *necrosis_rt_queue_pop_tagged(void *queue, int64_t tag);
+
+enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5 };
+
+static int failures;
+
+static void expect(int holds, const char *check, const char *what) {
+    if (!holds) {
+        failures++;
+        printf("%s: %s\n", check, what);
+    }
+}
+
+/* The count is the first part of the header, 16 bytes before the value. */
+static uint32_t count_of(const void *value) {
+    uint32_t count;
+    memcpy(&count, (const char *)value - 16, sizeof count);
+    return count;
+}
+
+static uint64_t bits(const void *value) {
+    return (uint64_t)(uintptr_t)value;
+}
+
+static uint64_t text(int64_t value) {
+    return bits(necrosis_rt_display_int(value));
+}
+
+static void check_reuse(void) {
+#ifndef NECROSIS_DEBUG_ALLOC
+    const void *first = necrosis_rt_option_wrap(INT, 1);
+    uintptr_t address = (uintptr_t)first;
+    necrosis_rt_release(first);
+    const void *second = necrosis_rt_option_wrap(INT, 2);
+    expect((uintptr_t)second == address, "reuse", "a released block is not used again");
+    necrosis_rt_release(second);
+#endif
+}
+
+static void check_chain(void) {
+    const void *chain = necrosis_rt_option_wrap(INT, 7);
+    for (int i = 0; i < 1000000; i++) {
+        chain = necrosis_rt_option_wrap(OPTION, bits(chain));
+    }
+    necrosis_rt_release(chain);
+}
+
+static void check_shared(void) {
+    void *record = necrosis_rt_record_new(1);
+    necrosis_rt_record_set(record, 0, INT, 7);
+    necrosis_rt_retain(record);
+    const void *first = necrosis_rt_option_wrap(RECORD, bits(record));
+    const void *second = necrosis_rt_option_wrap(RECORD, bits(record));
+    necrosis_rt_release(first);
+    expect(count_of(record) == 1, "shared", "the record does not have one reference");
+    expect(necrosis_rt_record_get(record, 0, INT) == 7, "shared", "the field is not 7");
+    necrosis_rt_release(second);
+}
+
+/* What these leave behind is found by `necrosis_rt_check_live`. */
+static void check_kinds(void) {
+    necrosis_rt_release(necrosis_rt_option_wrap(TEXT, text(1)));
+    necrosis_rt_release(necrosis_rt_result_wrap(TEXT, text(2)));
+    necrosis_rt_release(necrosis_rt_result_wrap(-1, text(3)));
+    void *record = necrosis_rt_record_new(3);
+    necrosis_rt_record_set(record, 0, TEXT, text(4));
+    necrosis_rt_record_set(record, 2, TEXT, text(5));
+    necrosis_rt_release(record);
+
+    void *vector = necrosis_rt_vec_new(TEXT);
+    void *map = necrosis_rt_map_new(TEXT, TEXT);
+    void *half = necrosis_rt_map_new(INT, TEXT);
+    void *queue = necrosis_rt_queue_new(TEXT);
+    for (int i = 0; i < 100; i++) {
+        necrosis_rt_vec_push_bits(vector, text(i));
+        necrosis_rt_map_insert(map, text(i), text(-i));
+        necrosis_rt_map_insert(half, (uint64_t)i, text(i));
+        necrosis_rt_queue_push(queue, text(i));
+        /* The queue's first value moves on, so that its values wrap. */
+        if (i % 3 == 0) {
+            necrosis_rt_release(necrosis_rt_queue_pop_tagged(queue, TEXT));
+        }
+    }
+    necrosis_rt_release(vector);
+    necrosis_rt_release(map);
+    necrosis_rt_release(half);
+    necrosis_rt_release(queue);
+
+    necrosis_rt_release(necrosis_rt_vec_new(TEXT));
+    necrosis_rt_release(necrosis_rt_map_new(TEXT, TEXT));
+    necrosis_rt_release(necrosis_rt_queue_new(TEXT));
+}
+
+/* Values and the counts that they must have. Each has some references from here, and one
+ * from every value that holds it. */
+enum { NODES = 256, STEPS = 200000 };
+
+typedef struct {
+    const void *value;
+    uint32_t count;
+    uint32_t ours;
+    int held[2]; /* The nodes of what it holds, or -1. */
+} Node;
+
+static Node nodes[NODES];
+static uint64_t seed = 1;
+
+static int below(int limit) {
+    seed = seed * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    return (int)((seed >> 33) % (uint64_t)limit);
+}
+
+static void forget(int at) {
+    if (at >= 0 && --nodes[at].count == 0) {
+        nodes[at].value = NULL;
+        forget(nodes[at].held[0]);
+        forget(nodes[at].held[1]);
+    }
+}
+
+/* A live node that takes one more reference, or -1. */
+static int hold(void) {
+    int at = below(NODES);
+    if (!nodes[at].value) {
+        return -1;
+    }
+    necrosis_rt_retain(nodes[at].value);
+    nodes[at].count++;
+    return at;
+}
+
+static void make(int at) {
+    Node node = {.count = 1, .ours = 1, .held = {-1, -1}};
+    int kind = below(3);
+    if (kind == 0) {
+        node.value = necrosis_rt_display_int(at);
+    } else if (kind == 1) {
+        node.held[0] = hold();
+        node.value = node.held[0] < 0 ? necrosis_rt_option_wrap(INT, 5)
+            : necrosis_rt_option_wrap(OPTION, bits(nodes[node.held[0]].value));
+    } else {
+        void *record = necrosis_rt_record_new(2);
+        for (int i = 0; i < 2; i++) {
+            node.held[i] = hold();
+            if (node.held[i] >= 0) {
+                necrosis_rt_record_set(record, i, RECORD, bits(nodes[node.held[i]].value));
+            }
+        }
+        node.value = record;
+    }
+    nodes[at] = node;
+}
+
+static int counts_match(void) {
+    for (int i = 0; i < NODES; i++) {
+        if (nodes[i].value && count_of(nodes[i].value) != nodes[i].count) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void check_model(void) {
+    int matched = 1;
+    for (int step = 0; matched && step < STEPS; step++) {
+        int at = below(NODES);
+        if (!nodes[at].value) {
+            make(at);
+        } else if (below(3) == 0) {
+            necrosis_rt_retain(nodes[at].value);
+            nodes[at].count++;
+            nodes[at].ours++;
+        } else if (nodes[at].ours) {
+            const void *value = nodes[at].value;
+            nodes[at].ours--;
+            forget(at);
+            necrosis_rt_release(value);
+        }
+        matched = counts_match();
+    }
+    expect(matched, "model", "a count is not what it must be");
+    for (int i = 0; matched && i < NODES; i++) {
+        while (nodes[i].value && nodes[i].ours) {
+            const void *value = nodes[i].value;
+            nodes[i].ours--;
+            forget(i);
+            necrosis_rt_release(value);
+        }
+    }
+}
+
+static int check(void) {
+    static void (*const checks[])(void) = {
+        check_reuse, check_chain, check_shared, check_kinds, check_model,
+    };
+    size_t count = sizeof checks / sizeof *checks;
+    for (size_t i = 0; i < count; i++) {
+        checks[i]();
+    }
+    if (failures) {
+        return 1;
+    }
+    setenv("NECROSIS_DEBUG_LEAKS", "1", 1);
+    necrosis_rt_check_live();
+    printf("memory: %zu checks\n", count);
+    return 0;
+}
+
+static double now(void) {
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return (double)time.tv_sec * 1e9 + (double)time.tv_nsec;
+}
+
+static const void *shared_option;
+static void *shared_record;
+static volatile uint64_t sink;
+
+static void count_up_and_down(void) {
+    necrosis_rt_retain(shared_option);
+    necrosis_rt_release(shared_option);
+}
+
+static void new_option(void) {
+    necrosis_rt_release(necrosis_rt_option_wrap(INT, 1));
+}
+
+static void new_record(void) {
+    void *record = necrosis_rt_record_new(4);
+    for (int i = 0; i < 4; i++) {
+        necrosis_rt_record_set(record, i, INT, 1);
+    }
+    necrosis_rt_release(record);
+}
+
+static void read_field(void) {
+    sink = necrosis_rt_record_get(shared_record, 2, INT);
+}
+
+static void new_chain(void) {
+    const void *chain = necrosis_rt_option_wrap(INT, 0);
+    for (int i = 0; i < 100; i++) {
+        chain = necrosis_rt_option_wrap(OPTION, bits(chain));
+    }
+    necrosis_rt_release(chain);
+}
+
+/* Inlined, so that no call is timed that is not the runtime's. */
+static inline __attribute__((always_inline)) void row(const char *name, int64_t turns, void (*work)(void)) {
+    double best = 1e18;
+    for (int round = 0; round < 7; round++) {
+        double start = now();
+        for (int64_t i = 0; i < turns; i++) {
+            work();
+        }
+        double each = (now() - start) / (double)turns;
+        best = each < best ? each : best;
+    }
+    printf("%-32s %8.2f ns\n", name, best);
+}
+
+static int speed(void) {
+    shared_option = necrosis_rt_option_wrap(INT, 5);
+    shared_record = necrosis_rt_record_new(4);
+    for (int i = 0; i < 4; i++) {
+        necrosis_rt_record_set(shared_record, i, INT, (uint64_t)i);
+    }
+    row("retain and release", 20000000, count_up_and_down);
+    row("new option, released", 10000000, new_option);
+    row("new record of 4, released", 5000000, new_record);
+    row("field of a record", 20000000, read_field);
+    row("chain of 100 options, released", 50000, new_chain);
+    return 0;
+}
+
+int main(int count, char **values) {
+    if (count == 2 && !strcmp(values[1], "check")) {
+        return check();
+    }
+    if (count == 2 && !strcmp(values[1], "speed")) {
+        return speed();
+    }
+    fputs("usage: native-memory-rites check|speed\n", stderr);
+    return 2;
+}

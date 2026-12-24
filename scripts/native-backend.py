@@ -29,6 +29,7 @@ import elf_for_rosetta
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
 RUNTIME_TOMES = ROOT / "runtime/src"
+MEMORY_RITES = ROOT / "scripts/native-memory-rites.c"
 RANDOM_PROGRAMS = 60
 MAC = "aarch64-apple-darwin"
 LINUX = "x86_64-unknown-linux-gnu"
@@ -554,7 +555,9 @@ class Builds:
         self.runtime = [directory / "runtime.o"]
         self.target = target
         self.moves = target == LINUX and platform.system() == "Darwin"
-        self.flags = (["-fsanitize=address"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
+        self.sanitize = sanitize
+        # Without the second flag, small blocks stay in the runtime and nothing sees their release.
+        self.flags = (["-fsanitize=address", "-DNECROSIS_DEBUG_ALLOC"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
         tomes = sorted(RUNTIME_TOMES.glob("*.nc"))
         ours = [name for tome in tomes for name in re.findall(r'^extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
         renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
@@ -607,6 +610,19 @@ class Builds:
             elif first.with_suffix(".o").read_bytes() != second.with_suffix(".o").read_bytes():
                 found.append(f"{name} ({label}) is not the same from the compiler that the backend makes")
         return found
+
+    def memory(self):
+        """Whether the memory of the runtime does what it must. Prints what it finds, and its speed."""
+        program = self.directory / "memory-rites"
+        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, *self.runtime, "-lm", "-o", program], check=True)
+        # The leaks are counted by the runtime itself.
+        environment = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}
+        ended = subprocess.run([program, "check"], env=environment, timeout=600).returncode
+        if ended:
+            print(f"the checks of memory ended with {ended}", flush=True)
+        elif not self.sanitize:
+            subprocess.run([program, "speed"], check=True)
+        return not ended
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -663,7 +679,7 @@ def main():
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
     parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
     parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
-    parser.add_argument("--part", choices=("golden", "written", "random", "others"), help="compare only these programs")
+    parser.add_argument("--part", choices=("golden", "written", "random", "others", "memory"), help="run only this part")
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
@@ -680,6 +696,9 @@ def main():
             sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]
             return builds.native(sources, output, ["--release"] if arguments.release else [])
 
+        matched = arguments.part not in (None, "memory") or builds.memory()
+        if arguments.part == "memory":
+            return not matched
         goldens = directory / "golden"
         goldens.mkdir()
         seeds = range(arguments.first_seed, arguments.first_seed + RANDOM_PROGRAMS)
@@ -689,7 +708,6 @@ def main():
             "random": lambda: save(directory / "random", {f"random-{seed}": Writer(seed).program() for seed in seeds}),
         }
         groups = {group: make() for group, make in groups.items() if arguments.part in (None, group)}
-        matched = True
         with ThreadPoolExecutor(arguments.jobs) as pool:
             for group, paths in groups.items():
                 compared = 0
