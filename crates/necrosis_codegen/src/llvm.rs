@@ -12,13 +12,14 @@ use necrosis_resolve::SymbolId;
 
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
+use crate::llvm_runtime::Copies;
 use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
 
-fn clang() -> Command {
+pub(crate) fn clang() -> Command {
     Command::new(std::env::var_os("NECROSIS_CLANG").unwrap_or_else(|| "clang".into()))
 }
 
-fn invoke(command: &mut Command) -> Result<String, CodegenError> {
+pub(crate) fn invoke(command: &mut Command) -> Result<String, CodegenError> {
     let program = command.get_program().to_os_string();
     let error = |message| CodegenError::Backend(format!("LLVM backend via {program:?}: {message}"));
     let output = command
@@ -47,35 +48,47 @@ pub(crate) fn identity() -> Result<String, CodegenError> {
     ))
 }
 
+pub(crate) const fn triple(target: Target) -> &'static str {
+    match target {
+        Target::MacosArm64 => "arm64-apple-macosx",
+        Target::LinuxX64 => target.triple(),
+    }
+}
+
+/// Compile the rites of `file`, or all, with the runtime ready to inline.
 pub(crate) fn emit(
     program: &Program,
     entry: SymbolId,
     options: Options,
     bindings: &[CBinding<'_>],
+    runtime: &Copies,
     file: Option<FileId>,
 ) -> Result<Vec<u8>, CodegenError> {
     let target = options.target()?;
-    let triple = match target {
-        Target::MacosArm64 => "arm64-apple-macosx",
-        Target::LinuxX64 => target.triple(),
-    };
-    let text = module_text(program, entry, options, bindings, file)?;
+    let text = module_text(program, entry, options, bindings, &runtime.attributes, file)?;
     let directory = tempfile::tempdir()?;
     let ir = directory.path().join("tome.ll");
     let object = directory.path().join("tome.o");
     fs::write(&ir, text)?;
+    let mut command = clang();
+    command.args([
+        "-O3",
+        "-fPIC",
+        "-Wno-override-module",
+        "-target",
+        triple(target),
+    ]);
+    if let Some(bitcode) = &runtime.bitcode {
+        let path = directory.path().join("runtime.bc");
+        fs::write(&path, bitcode)?;
+        // This takes only the functions that the tome needs, unlike -mlink-bitcode-file.
+        command
+            .args(["-Xclang", "-mlink-builtin-bitcode", "-Xclang"])
+            .arg(path);
+    }
     invoke(
-        clang()
-            .args([
-                "-O3",
-                "-fPIC",
-                "-Wno-override-module",
-                "-target",
-                triple,
-                "-x",
-                "ir",
-                "-c",
-            ])
+        command
+            .args(["-x", "ir", "-c"])
             .arg(ir)
             .arg("-o")
             .arg(&object),
@@ -90,6 +103,7 @@ struct Module {
     runtime: BTreeMap<&'static str, (usize, bool)>,
     symbols: BTreeMap<usize, (String, bool)>,
     c_imports: BTreeSet<usize>,
+    attributes: String,
 }
 
 fn module_text(
@@ -97,6 +111,7 @@ fn module_text(
     entry: SymbolId,
     options: Options,
     bindings: &[CBinding<'_>],
+    attributes: &str,
     file: Option<FileId>,
 ) -> Result<String, CodegenError> {
     let defined = |function: &Function| file.map_or(true, |file| function.span.file == file);
@@ -125,6 +140,7 @@ fn module_text(
             .filter(|binding| binding.linkage == CLinkage::Import)
             .map(|binding| binding.rite.0)
             .collect(),
+        attributes: attributes.into(),
     };
     for function in &program.functions {
         let (name, _) = symbol(function, entry, bindings, file);
@@ -216,8 +232,9 @@ impl Emitter<'_> {
             Target::MacosArm64 => "__chkstk_darwin",
             Target::LinuxX64 => "inline-asm",
         };
+        let attributes = self.module.attributes.clone();
         self.line(format_args!(
-            "define {linkage}{ret} @{name}({args}) \"probe-stack\"=\"{stack_probe}\" {{\nentry:"
+            "define {linkage}{ret} @{name}({args}) {attributes} \"probe-stack\"=\"{stack_probe}\" {{\nentry:"
         ));
         // The optimization pipeline promotes frame slots to SSA except for
         // locals whose addresses escape through MIR borrow instructions.
@@ -456,7 +473,7 @@ impl Machine for Emitter<'_> {
     ) -> Result<Vec<Operand>, CodegenError> {
         // On the supported 64-bit native ABIs signed integers, the language's
         // 64-bit booleans, and pointer bits use the same argument/return registers.
-        // LLVM objects are linked against the C runtime without cross-language LTO.
+        // LLVM gives these calls the C types when it links the runtime's bitcode.
         let signature = (args.len(), result.is_some());
         let known = self.module.runtime.entry(name).or_insert(signature);
         if *known != signature {

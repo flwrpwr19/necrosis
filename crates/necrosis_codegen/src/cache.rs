@@ -19,7 +19,6 @@ pub(crate) fn objects(
     directory: &Path,
     mut compile: impl FnMut(FileId) -> Result<Vec<u8>, CodegenError>,
 ) -> Result<Vec<Vec<u8>>, CodegenError> {
-    fs::create_dir_all(directory)?;
     let mut configuration = format!("{} {entry:?} {options:?}", compiler_identity()?);
     if options.backend == Backend::Llvm {
         configuration.push_str(&llvm::identity()?);
@@ -47,6 +46,21 @@ pub(crate) fn objects(
         }
     }
     Ok(objects)
+}
+
+pub(crate) fn llvm_runtime(
+    directory: &Path,
+    name: &str,
+    startup: &str,
+    target: Target,
+    compile: &dyn Fn() -> Result<Vec<u8>, CodegenError>,
+) -> Result<Vec<u8>, CodegenError> {
+    let key = format!(
+        "{} {target:?} {} {startup:?}\0",
+        compiler_identity()?,
+        llvm::identity()?
+    );
+    cached_object(&directory.join(name), key.as_bytes(), compile)
 }
 
 fn linked_tomes(

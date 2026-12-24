@@ -6,6 +6,7 @@ mod bootstrap_runtime;
 mod cache;
 mod counting;
 mod llvm;
+mod llvm_runtime;
 mod native;
 mod wasm;
 
@@ -21,6 +22,8 @@ use std::process::Command;
 use necrosis_diags::{FileId, SourceMap};
 use necrosis_ir::{Program, Scalar, VerifyError};
 use necrosis_resolve::SymbolId;
+
+use llvm_runtime::{Copies, Runtime};
 
 const RUNTIME: &str = concat!(
     include_str!("runtime.c"),
@@ -235,17 +238,45 @@ pub fn emit_incremental_with_options(
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     let (program, entry) = cache::canonicalize(program, entry, sources);
+    fs::create_dir_all(directory)?;
+    let mut runtime = llvm_runtime(options, startup, target, Some(directory))?;
+    let linked = runtime.as_mut().and_then(|runtime| runtime.object.take());
     let mut objects = cache::objects(&program, entry, options, directory, |file| {
-        emit_object(&program, entry, options, &[], Some(file))
+        let copies = runtime.as_ref().map(|runtime| &runtime.copies);
+        emit_object(&program, entry, options, &[], copies, Some(file))
     })?;
-    objects.push(cache::runtime(
-        directory,
-        startup,
-        target,
-        &compiler,
-        || compile_runtime(directory, startup, target, &compiler),
-    )?);
+    objects.push(match linked {
+        Some(object) => object,
+        None => cache::runtime(directory, startup, target, &compiler, || {
+            compile_runtime(directory, startup, target, &compiler)
+        })?,
+    });
     link(destination, &objects, None, &[], target, &compiler)
+}
+
+fn llvm_runtime(
+    options: Options,
+    startup: &str,
+    target: Target,
+    directory: Option<&Path>,
+) -> Result<Option<Runtime>, CodegenError> {
+    (options.backend == Backend::Llvm)
+        .then(|| Runtime::new(startup, target, directory))
+        .transpose()
+}
+
+fn emit_object(
+    program: &Program,
+    entry: SymbolId,
+    options: Options,
+    bindings: &[CBinding<'_>],
+    runtime: Option<&Copies>,
+    file: Option<FileId>,
+) -> Result<Vec<u8>, CodegenError> {
+    match runtime {
+        None => native::emit(program, entry, options, bindings, file),
+        Some(runtime) => llvm::emit(program, entry, options, bindings, runtime, file),
+    }
 }
 
 /// Direction of a C ABI symbol binding.
@@ -283,28 +314,14 @@ pub fn emit_executable_with_c(
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     verify_bindings(program, entry, bindings)?;
-    let object = emit_object(program, entry, options, bindings, None)?;
-    link(
-        destination,
-        &[object],
-        Some(startup),
-        sources,
-        target,
-        &compiler,
-    )
-}
-
-fn emit_object(
-    program: &Program,
-    entry: SymbolId,
-    options: Options,
-    bindings: &[CBinding<'_>],
-    file: Option<FileId>,
-) -> Result<Vec<u8>, CodegenError> {
-    match options.backend {
-        Backend::Cranelift => native::emit(program, entry, options, bindings, file),
-        Backend::Llvm => llvm::emit(program, entry, options, bindings, file),
-    }
+    let (copies, runtime) = llvm_runtime(options, startup, target, None)?
+        .map(|runtime| (runtime.copies, runtime.object))
+        .unzip();
+    let runtime = runtime.flatten();
+    let object = emit_object(program, entry, options, bindings, copies.as_ref(), None)?;
+    let startup = runtime.is_none().then_some(startup);
+    let objects: Vec<_> = std::iter::once(object).chain(runtime).collect();
+    link(destination, &objects, startup, sources, target, &compiler)
 }
 
 fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, CodegenError> {
@@ -379,6 +396,7 @@ fn verify_bindings(
     Ok(())
 }
 
+/// Link `objects` with C `sources`, and with the runtime if `startup` has its `main`.
 fn link(
     destination: &Path,
     objects: &[Vec<u8>],
@@ -410,15 +428,12 @@ fn link(
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut command = Command::new(compiler);
-    command.args(object_paths);
+    command.args(object_paths).args(["-std=c11", "-O2"]);
     if let Some(startup) = startup {
         fs::write(&runtime, format!("{RUNTIME}\n{startup}"))?;
-        command
-            .args(["-std=c11", "-O2"])
-            .arg(&runtime)
-            .args(sources);
+        command.arg(&runtime);
     }
-    invoke_c_compiler(command.arg("-lm").arg("-o").arg(&executable))?;
+    invoke_c_compiler(command.args(sources).arg("-lm").arg("-o").arg(&executable))?;
     if !target.is_host() {
         validate_executable(&executable, target)?;
     }

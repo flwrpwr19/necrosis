@@ -125,3 +125,154 @@ fn llvm_selection_is_release_only_and_a_missing_clang_preserves_the_binary() {
     assert!(String::from_utf8_lossy(&failed.stderr).contains("could not launch Clang"));
     assert_eq!(fs::read(artifact).unwrap(), before);
 }
+
+fn release(root: &std::path::Path, command: &str) -> std::process::Output {
+    let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(root)
+        .env("NECROSIS_DEBUG_LEAKS", "1")
+        .args([command, "--release", "--backend", "llvm"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[test]
+fn llvm_release_inlines_the_runtime() {
+    if std::env::var_os("NECROSIS_TEST_LLVM").is_none() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    fs::write(
+        root.path().join("Necrosis.toml"),
+        "[project]\nname = 'sum'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("src/main.nc"),
+        r"
+        graft std::collections::Vec;
+        rite main() {
+            vessel mut values: Vec[int] = Vec::new();
+            for n in 0..100 { values.push(n); }
+            vessel mut sum = 0;
+            for i in 0..values.len() { sum = sum + values[i]; }
+            io::println(sum);
+        }
+    ",
+    )
+    .unwrap();
+    assert_eq!(release(root.path(), "run").stdout, b"4950\n");
+    let code = Command::new("objdump")
+        .args(["-d", "--no-show-raw-insn"])
+        .arg(root.path().join("target/release/sum"))
+        .output()
+        .unwrap();
+    let code = String::from_utf8(code.stdout).unwrap();
+    let entry = code
+        .split_once("necrosis_entry>:")
+        .map_or_else(|| code.split_once("<_main>:").unwrap().1, |(_, code)| code)
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert!(!entry.contains("necrosis_rt_vec_index"), "{entry}");
+}
+
+#[test]
+fn llvm_release_shows_an_edit_in_one_tome() {
+    if std::env::var_os("NECROSIS_TEST_LLVM").is_none() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join("main.nc"),
+        "graft number::number; rite main() { io::println(number(1)); }",
+    )
+    .unwrap();
+    let mut compiled = Vec::new();
+    for number in ["1", "2", "1"] {
+        fs::write(
+            src.join("number.nc"),
+            // The loop keeps the MIR optimizer from putting the number into `main`.
+            format!(
+                "expose rite number(n: int) -> int {{
+                    vessel mut sum = 0;
+                    for i in 0..n {{ sum = sum + {number}; }}
+                    return sum;
+                }}"
+            ),
+        )
+        .unwrap();
+        let printed = release(root.path(), "run").stdout;
+        assert_eq!(printed, format!("{number}\n").as_bytes());
+        compiled.push(object_times(&root.path().join("target")));
+    }
+    // An edit compiles its own tome again, and neither the others nor the runtime.
+    for times in compiled.windows(2) {
+        let same = times[1].iter().filter(|time| times[0].contains(time));
+        assert_eq!(same.count() + 1, times[1].len(), "{compiled:?}");
+        assert!(times[1].len() > 2, "{compiled:?}");
+    }
+}
+
+fn object_times(directory: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+    let mut times = Vec::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            times.extend(object_times(&path));
+        } else if path.extension().is_some_and(|kind| kind == "object") {
+            let time = fs::metadata(&path).unwrap().modified().unwrap();
+            times.push((path, time));
+        }
+    }
+    times
+}
+
+#[test]
+fn llvm_release_has_one_runtime_with_c_sources() {
+    if std::env::var_os("NECROSIS_TEST_LLVM").is_none() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("Necrosis.toml"),
+        "[project]\nname = 'ffi'\n[native]\nsources = ['callback.c']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("callback.c"),
+        r"
+#include <stdint.h>
+extern int64_t filled(int64_t);
+int64_t twice(int64_t n) { return filled(n) + filled(n); }
+",
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    fs::write(
+        root.path().join("src/main.nc"),
+        r#"
+        graft std::collections::Vec;
+        graft std::fmt;
+        extern "C" rite twice(n: int) -> int;
+        extern "C" rite filled(n: int) -> int {
+            vessel mut values: Vec[str] = Vec::new();
+            for i in 0..n { values.push(fmt::format("{}", i)); }
+            return values.len();
+        }
+        rite main() { io::println(twice(50)); }
+    "#,
+    )
+    .unwrap();
+    let output = release(root.path(), "run");
+    assert_eq!(output.stdout, b"100\n");
+    assert!(output.stderr.is_empty());
+}
