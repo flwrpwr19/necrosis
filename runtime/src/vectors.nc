@@ -80,9 +80,12 @@ rite refuse_index() -> int {
     return 0;
 }
 
+// Here and in `necrosis_rt_vec_set`, one `if` in another takes fewer steps than `&&`.
 expose extern "C" rite necrosis_rt_vec_index_bits(vector: int, index: int) -> int {
-    if index >= 0 && index < memory::load(vector, LENGTH) {
-        return memory::load(memory::load(vector, VALUES), index * 8);
+    if index >= 0 {
+        if index < memory::load(vector, LENGTH) {
+            return memory::load(memory::load(vector, VALUES), index * 8);
+        }
     }
     return refuse_index();
 }
@@ -97,12 +100,21 @@ expose extern "C" rite necrosis_rt_str_vec_index(vector: int, index: int) -> int
 
 /// Put a value in the place of another, whose reference goes away after that.
 expose extern "C" rite necrosis_rt_vec_set(vector: int, index: int, value: int) {
-    if index >= 0 && index < memory::load(vector, LENGTH) {
-        vessel place = memory::load(vector, VALUES) + index * 8;
-        vessel previous = memory::load(place, 0);
-        memory::store(place, 0, value);
-        counts::necrosis_rt_release_tagged(memory::load(vector, TAG), previous);
-        return;
+    if index >= 0 {
+        if index < memory::load(vector, LENGTH) {
+            vessel place = memory::load(vector, VALUES) + index * 8;
+            vessel previous = memory::load(place, 0);
+            memory::store(place, 0, value);
+            // Numbers have tags from zero to two. They need no call, and no jump here.
+            vessel tag = memory::load(vector, TAG);
+            if tag <= 2 {
+                if tag >= 0 {
+                    return;
+                }
+            }
+            counts::necrosis_rt_release_tagged(tag, previous);
+            return;
+        }
     }
     blocks::necrosis_rt_memory_lesion(blocks::INDEX_OUT_OF_BOUNDS);
 }
