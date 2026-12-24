@@ -30,18 +30,12 @@ static FILE *spool;
 static off_t start;
 static int64_t line_offset, next_offset;
 
-FILE *bootstrap_lower_source(FILE *source);
-
 static bool enabled(const char *name) {
     const char *value = getenv(name);
     return value && strcmp(value, "1") == 0;
 }
 
 int64_t bootstrap_prepare_input(void) {
-    if (enabled("NECROSIS_BOOTSTRAP_SOURCE")) {
-        input = spool = bootstrap_lower_source(stdin);
-        return spool != NULL;
-    }
     input = stdin;
     start = ftello(stdin);
     if (start >= 0) return 1;
@@ -60,10 +54,6 @@ int64_t bootstrap_replay_input(void) {
     return fseeko(input, start, SEEK_SET) == 0;
 }
 
-int64_t bootstrap_emit_mir_requested(void) {
-    return enabled("NECROSIS_BOOTSTRAP_EMIT_MIR");
-}
-
 static bool copy_to_stdout(FILE *source) {
     char buffer[8192];
     size_t count;
@@ -71,10 +61,6 @@ static bool copy_to_stdout(FILE *source) {
         if (fwrite(buffer, 1, count, stdout) != count) return false;
     }
     return !ferror(source) && fflush(stdout) == 0;
-}
-
-int64_t bootstrap_emit_verified_mir(void) {
-    return bootstrap_replay_input() && copy_to_stdout(input);
 }
 
 static bool utf8(const unsigned char *input, size_t length, bool allow_nul) {

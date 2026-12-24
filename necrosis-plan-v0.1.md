@@ -338,13 +338,11 @@ and follows those writes to projections and returns, including through
 record arguments and results. The native prototype lowers every verified
 instruction and intrinsic to C11 and embeds the native runtime. The MIR
 handoff preserves C export metadata and the emitter generates both import
-and export wrappers. The C seed front end now builds the two-module
-bootstrap compiler directly from Necrosis source. Two successive C-built
-generations reproduce byte-identical C and the second compiles and runs
-Fibonacci. The [C-only bootstrap build](bootstrap/README.md#rebuild-the-bootstrap-executable-from-necrosis-source)
-starts from checked-in generated C and verifies reproduction from a clean
-source archive. The C front end also lowers exhaustive integer and Boolean
-pattern matches to verified MIR switches. Rust retirement still requires the release dependency audit,
+and export wrappers. The
+[C-only bootstrap build](bootstrap/README.md#build-the-compiler-with-only-a-c-compiler)
+starts from checked-in generated C of this reader and of the compiler in
+Necrosis. It translates the current source of both until a compiler writes
+exactly the C that it was built from, from a clean source archive. Rust retirement still requires the release dependency audit,
 full front-end and toolchain parity, and qualification under the
 [memory and throughput gates](docs/compiler-scaling.md).
 
@@ -355,7 +353,8 @@ resolution, type checking, the check of moves and borrows, and lowering to MIR f
 `scripts/compiler-parity.py` checks in CI that its tokens, syntax trees, symbols,
 types, borrows, MIR and lesions match the Rust compiler's over source files, native goldens,
 documentation examples, whole projects, and malformed and damaged programs.
-The compiler in Necrosis compiling itself through the C backend comes next. Surfaces and design tokens follow.
+It compiles itself through the C backend, without Rust. The Rust memory baseline and an LLVM
+backend come next. Surfaces and design tokens follow.
 
 The first replacement candidates are LLVM’s C API for native code generation, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. MacBook Air qualification follows Phase 9 and is independent of the Rust cutover. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
 

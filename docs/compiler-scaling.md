@@ -74,14 +74,10 @@ in the block that defines them. They need no cleanup slot. This uses one small
 record per temporary and is reused between rites. Owned slots clear on move,
 release displaced values, and clean up on return.
 
-The bootstrap compiles its full two-module Necrosis source through the C
-seed front end and the native verifier. Two successive C-built generations
-produce identical C from that source. The C-only build starts from a
-checked-in generated C seed whose translation is checked at each rebuild.
-The memory gate for the full release toolchain remains open.
-
-The seed indexes rite signatures, scalar fossils, and exposed imports
-across the reachable module graph, then lowers one body at a time. It
-reuses token and slot storage, reads one module file at a time, and patches
-fixed-width branch targets in a rite-local spill file. The generated MIR
-goes through the same verifier as MIR input.
+The [compiler in Necrosis](../compiler/README.md) and the bootstrap reader
+rebuild each other without Rust. `bootstrap/build.sh` starts from their generated
+C and stops when a compiler writes exactly the C that it was built from. On macOS
+ARM64, lowering the compiler's own source to 2.4 MB of MIR takes 0.18 s and 52 MB
+at its peak, and turning that MIR into 3.8 MB of C takes 0.06 s and 2.2 MB. Clang
+then needs about 6 s at `-O2`. The memory gate for the full release toolchain
+remains open.

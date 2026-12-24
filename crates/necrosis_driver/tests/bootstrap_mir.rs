@@ -81,8 +81,6 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_collection_references(root, &reader, &sample);
     verify_flow(root, &reader, &sample);
     reject_malformed(&reader, &sample, &export(&root.join("fib.nc")));
-    verify_source_rebuild(root, &bootstrap, &reader);
-    verify_source_matches(root, &reader);
     verify_c_emission(root, &reader);
     verify_c_culture_emission(root, &reader);
     verify_c_reference_emission(root, &reader);
@@ -93,9 +91,7 @@ fn bootstrap_reader_agrees_on_generated_and_malformed_mir() {
     verify_c_collection_reference_emission(root, &reader);
     verify_c_input_emission(root, &reader);
     verify_c_self_emission(root, &bootstrap, &reader, &self_mir);
-    verify_source_seed(root, &reader);
-    verify_source_types_and_loans(root, &reader);
-    verify_source_modules(root, &reader);
+    verify_c_program_emission(root, &reader);
 }
 
 fn build_bootstrap_reader(root: &Path) -> (PathBuf, PathBuf) {
@@ -117,10 +113,6 @@ fn build_bootstrap_reader(root: &Path) -> (PathBuf, PathBuf) {
         (
             "src/runtime.h",
             include_str!("../../../bootstrap/src/runtime.h"),
-        ),
-        (
-            "src/source.c",
-            include_str!("../../../bootstrap/src/source.c"),
         ),
         (
             "src/flow.nc",
@@ -410,16 +402,6 @@ fn verify_c_import_emission(root: &Path, reader: &Path) {
     fs::write(&generated, emitted.stdout).unwrap();
     compile_c(&[&generated, &bridge], &executable);
     let actual = Command::new(executable).output().unwrap();
-    let source_text = fs::read_to_string(&source).unwrap();
-    let seed = run_bootstrap(reader, &source_text, true, true, false);
-    success(&seed);
-    let seed_c = project.join("source-generated.c");
-    let seed_executable = project.join("source-generated");
-    fs::write(&seed_c, seed.stdout).unwrap();
-    compile_c(&[&seed_c, &project.join("bridge.c")], &seed_executable);
-    let seed_output = Command::new(seed_executable).output().unwrap();
-    success(&seed_output);
-    assert_eq!(seed_output.stdout, actual.stdout);
     let rust = Command::new(DRIVER)
         .arg("run")
         .arg("--release")
@@ -675,14 +657,13 @@ fn with_input(command: &mut Command, input: &[u8]) -> Output {
 
 fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str) {
     let support = bootstrap.join("src/stream.c");
-    let frontend = bootstrap.join("src/source.c");
     let c_source = root.join("bootstrap-generated.c");
     let first = root.join("bootstrap-first");
     let second = root.join("bootstrap-second");
     let seed_c = run_reader(seed, mir, true);
     success(&seed_c);
     fs::write(&c_source, &seed_c.stdout).unwrap();
-    compile_c(&[&c_source, &support, &frontend], &first);
+    compile_c(&[&c_source, &support], &first);
 
     let first_c = run_reader(&first, mir, true);
     success(&first_c);
@@ -691,7 +672,7 @@ fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str)
         "first generation changed C output"
     );
     fs::write(&c_source, &first_c.stdout).unwrap();
-    compile_c(&[&c_source, &support, &frontend], &second);
+    compile_c(&[&c_source, &support], &second);
 
     let second_c = run_reader(&second, mir, true);
     success(&second_c);
@@ -705,66 +686,9 @@ fn verify_c_self_emission(root: &Path, bootstrap: &Path, seed: &Path, mir: &str)
     success(&seed_check);
     success(&second_check);
     assert_eq!(seed_check.stdout, second_check.stdout);
-    let source = fs::read_to_string(root.join("fib.nc")).unwrap();
-    let seed_c = run_bootstrap(seed, &source, true, true, false);
-    let rebuilt_c = run_bootstrap(&second, &source, true, true, false);
-    success(&seed_c);
-    success(&rebuilt_c);
-    assert!(
-        seed_c.stdout == rebuilt_c.stdout,
-        "rebuilt compiler changed source output"
-    );
-    let c_source = root.join("source-fib.c");
-    fs::write(&c_source, rebuilt_c.stdout).unwrap();
-    let executable = root.join("source-fib");
-    compile_c(&[&c_source], &executable);
-    let ran = Command::new(executable).output().unwrap();
-    success(&ran);
-    assert_eq!(ran.stdout, b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n");
 }
 
-fn verify_source_rebuild(root: &Path, bootstrap: &Path, seed: &Path) {
-    let modules = bootstrap.join("src");
-    let input = fs::read_to_string(modules.join("main.nc")).unwrap();
-    let checked_mir = run_bootstrap_from(seed, &input, true, false, true, Some(&modules));
-    success(&checked_mir);
-    let checked_mir = String::from_utf8(checked_mir.stdout).unwrap();
-    agree(root, seed, &root.join("source-rebuild.mir"), &checked_mir);
-
-    let native_c = run_bootstrap_from(seed, &input, true, true, false, Some(&modules));
-    success(&native_c);
-    let source = root.join("source-rebuild.c");
-    fs::write(&source, &native_c.stdout).unwrap();
-    let support = modules.join("stream.c");
-    let frontend = modules.join("source.c");
-    let mut compiler = seed.to_path_buf();
-    for stage in 1..=2 {
-        compiler = root.join(format!("source-stage-{stage}"));
-        compile_c(&[&source, &support, &frontend], &compiler);
-        let emitted = run_bootstrap_from(&compiler, &input, true, true, false, Some(&modules));
-        success(&emitted);
-        assert!(
-            emitted.stdout == native_c.stdout,
-            "source rebuild drifted at stage {stage}"
-        );
-    }
-
-    let fib = fs::read_to_string(root.join("fib.nc")).unwrap();
-    let emitted = run_bootstrap(&compiler, &fib, true, true, false);
-    success(&emitted);
-    let seed_fib = run_bootstrap(seed, &fib, true, true, false);
-    success(&seed_fib);
-    assert_eq!(emitted.stdout, seed_fib.stdout);
-    fs::write(&source, &emitted.stdout).unwrap();
-    let executable = root.join("source-rebuild-fib");
-    compile_c(&[&source], &executable);
-    let ran = Command::new(executable).output().unwrap();
-    success(&ran);
-    assert_eq!(ran.stdout, b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n");
-}
-
-fn verify_source_matches(root: &Path, reader: &Path) {
-    let source = r#"
+const MATCHES: &str = r#"
         graft std::io;
         rite classify(n: int) -> int {
             return match n {
@@ -803,61 +727,8 @@ fn verify_source_matches(root: &Path, reader: &Path) {
             }
         }
     "#;
-    let mir = run_bootstrap(reader, source, true, false, true);
-    success(&mir);
-    let mir = String::from_utf8(mir.stdout).unwrap();
-    agree(root, reader, &root.join("source-match.mir"), &mir);
-    assert!(mir
-        .lines()
-        .any(|line| line.trim_start().starts_with("switch %")));
-    let path = root.join("source-match.nc");
-    fs::write(&path, source).unwrap();
-    compare_native_output(root, reader, &path, &mir, 0);
 
-    for (invalid, expected) in [
-        (
-            "rite main() { match 0 { 0 => {}, } }",
-            "match is not exhaustive",
-        ),
-        (
-            "rite main() { match true { false => {}, } }",
-            "match is not exhaustive",
-        ),
-        (
-            "rite main() { match 0 { 0 => {}, -0 => {}, _ => {}, } }",
-            "duplicate match pattern",
-        ),
-        (
-            "rite main() { match true { true => {}, true => {}, _ => {}, } }",
-            "duplicate match pattern",
-        ),
-        (
-            "rite main() { match 0 { _ => {}, 0 => {}, } }",
-            "unreachable match arm",
-        ),
-        (
-            "rite main() { match true { 0 => {}, _ => {}, } }",
-            "tissue mismatch",
-        ),
-        (
-            "rite main() { vessel value = match 0 { 0 => 1, _ => false, }; }",
-            "tissue mismatch",
-        ),
-        (
-            "rite main() { match 0 { binding => {}, } io::println(binding); }",
-            "unknown local name",
-        ),
-    ] {
-        let rejected = run_bootstrap(reader, invalid, true, true, false);
-        assert!(!rejected.status.success(), "{invalid}");
-        assert!(rejected.stdout.is_empty(), "{invalid}");
-        let stderr = String::from_utf8_lossy(&rejected.stderr);
-        assert!(stderr.contains(expected), "{invalid} produced {stderr}");
-    }
-}
-
-fn verify_source_types_and_loans(root: &Path, reader: &Path) {
-    let source = r#"
+const SCALARS: &str = r#"
         graft std::io;
         graft std::fmt;
         rite main() {
@@ -891,103 +762,8 @@ fn verify_source_types_and_loans(root: &Path, reader: &Path) {
         fossil FRACTION: float = 0.5;
         fossil TEXT: str = "necrosis";
     "#;
-    let path = root.join("source-scalars.nc");
-    fs::write(&path, source).unwrap();
-    let c = run_bootstrap(reader, source, true, true, false);
-    success(&c);
-    let c_path = root.join("source-scalars.c");
-    let executable = root.join("source-scalars");
-    fs::write(&c_path, c.stdout).unwrap();
-    compile_c(&[&c_path], &executable);
-    let actual = Command::new(executable).output().unwrap();
-    let expected = Command::new(DRIVER)
-        .args(["run", "--release"])
-        .arg(path)
-        .output()
-        .unwrap();
-    success(&expected);
-    success(&actual);
-    assert_eq!(actual.stdout, expected.stdout);
-    assert_eq!(actual.stderr, expected.stderr);
-    verify_source_rejections(reader);
-}
 
-fn verify_source_rejections(reader: &Path) {
-    for (source, message) in [
-        ("rite main() { io::println('ab'); }", "one Unicode scalar"),
-        ("rite main() { io::println(1.2__3); }", "invalid decimal separator"),
-        ("fossil INVALID: bool = 1; rite main() {}", "fossil tissue mismatch"),
-        ("rite main() { panic(\"{} {}\", 1); }", "missing format argument"),
-        ("rite main() { fmt::format(\"{}\", 1.0); }", "format argument must have tissue"),
-        ("rite main() { vessel n = 1; take(&mut n); } rite take(n: &mut int) {}", "mutable vessel"),
-        ("rite main() { vessel mut n = 1; take(&mut n, &mut n); } rite take(n: &mut int, m: &mut int) {}", "already mutably borrowed"),
-        ("rite main() { vessel mut n = 1; take(&mut n, read(&mut n)); } rite take(n: &mut int, v: int) {} rite read(n: &mut int) -> int { return *n; }", "already mutably borrowed"),
-        ("rite main() { vessel mut n = 1; take(&mut n, n); } rite take(n: &mut int, v: int) {}", "already mutably borrowed"),
-        ("rite main() {} rite escape(n: &mut int) -> int { return n; }", "requires dereference"),
-    ] {
-        let rejected = run_bootstrap(reader, source, true, true, false);
-        assert!(!rejected.status.success(), "{source}");
-        assert!(rejected.stdout.is_empty(), "{source}");
-        let stderr = String::from_utf8_lossy(&rejected.stderr);
-        assert!(stderr.contains(message), "{source} produced {stderr}");
-    }
-}
-
-fn verify_source_modules(root: &Path, reader: &Path) {
-    let directory = root.join("seed-modules");
-    fs::create_dir(&directory).unwrap();
-    // Use an unimported same-name declaration in the root and the helper's
-    // private namespace to ensure lookups are keyed by both name and module.
-    fs::write(
-        directory.join("helpers.nc"),
-        "expose rite twice(n: int) -> int { return n * 2; } expose fossil OFFSET: int = 2;
-         rite scale() -> int { return 0; }",
-    )
-    .unwrap();
-    fs::write(
-        directory.join("math.nc"),
-        "graft helpers::twice; graft helpers::OFFSET; expose rite scale(n: int) -> int { return twice(n) + OFFSET; }
-         rite private() -> int { return 0; }",
-    )
-    .unwrap();
-    let source = "graft math::scale; graft helpers::OFFSET; rite twice() -> int { return 0; }
-                  rite main() -> int { return scale(20) + twice() + OFFSET - 2; }";
-    let emitted = run_bootstrap_from(reader, source, true, true, false, Some(&directory));
-    success(&emitted);
-    let c_path = root.join("source-modules.c");
-    let executable = root.join("source-modules");
-    fs::write(&c_path, emitted.stdout).unwrap();
-    compile_c(&[&c_path], &executable);
-    assert_eq!(Command::new(executable).status().unwrap().code(), Some(42));
-
-    for (source, expected) in [
-        (
-            "graft math::private; rite main() {}",
-            "requires an exposed declaration",
-        ),
-        (
-            "graft missing::rite_name; rite main() {}",
-            "could not open module",
-        ),
-        (
-            "graft math::scale; graft math::scale; rite main() {}",
-            "duplicate graft name",
-        ),
-        (
-            "graft math::scale; rite scale() {} rite main() {}",
-            "graft conflicts",
-        ),
-    ] {
-        let rejected = run_bootstrap_from(reader, source, true, true, false, Some(&directory));
-        assert!(!rejected.status.success(), "{source}");
-        assert!(rejected.stdout.is_empty(), "{source}");
-        let stderr = String::from_utf8_lossy(&rejected.stderr);
-        assert!(stderr.contains(expected), "{source} produced {stderr}");
-    }
-}
-
-fn verify_source_seed(root: &Path, reader: &Path) {
-    let text = r#"
+const CONTROL: &str = r#"
         graft std::io;
         /* A nested /* block */ comment. */
         rite main() -> int {
@@ -1022,53 +798,16 @@ fn verify_source_seed(root: &Path, reader: &Path) {
             else { return "no"; }
         }
     "#;
-    let path = root.join("source-seed.nc");
-    fs::write(&path, text).unwrap();
-    let mir = run_bootstrap(reader, text, true, false, true);
-    success(&mir);
-    let parsed = String::from_utf8(mir.stdout)
-        .unwrap()
-        .parse::<necrosis_ir::Program>()
-        .unwrap();
-    assert_eq!(parsed.functions.len(), 3);
 
-    let c = run_bootstrap(reader, text, true, true, false);
-    success(&c);
-    let c_file = root.join("source-seed.c");
-    fs::write(&c_file, c.stdout).unwrap();
-    let executable = root.join("source-seed");
-    compile_c(&[&c_file], &executable);
-    let actual = Command::new(executable).output().unwrap();
-    let expected = Command::new(DRIVER)
-        .args(["run", "--release"])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert_eq!(actual.status.code(), Some(42));
-    assert_eq!(actual.status.code(), expected.status.code());
-    assert_eq!(actual.stdout, expected.stdout);
-    assert_eq!(actual.stderr, expected.stderr);
-
-    for (invalid, message) in [
-        ("rite main() { vessel n = 1; n = 2; }", "immutable vessel"),
-        (
-            "rite main() { io::println(missing); }",
-            "unknown local name",
-        ),
-        ("rite main() { io::println(1 + true); }", "tissue mismatch"),
-        ("rite main() { fake(); }", "unknown rite"),
-        ("rite main() { break; }", "outside a loop"),
-        (
-            "rite main() { io::println(9223372036854775808); }",
-            "literal is out of range",
-        ),
-        ("rite main() { /* open", "unterminated block comment"),
-        ("rite main() { io::println(1);", "unterminated rite body"),
+fn verify_c_program_emission(root: &Path, reader: &Path) {
+    for (name, text, exit) in [
+        ("matches", MATCHES, 0),
+        ("scalars", SCALARS, 0),
+        ("control", CONTROL, 42),
     ] {
-        let rejected = run_bootstrap(reader, invalid, true, true, false);
-        assert!(!rejected.status.success());
-        assert!(rejected.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&rejected.stderr).contains(message));
+        let source = root.join(format!("{name}.nc"));
+        fs::write(&source, text).unwrap();
+        compare_native_output(root, reader, &source, &export(&source), exit);
     }
 }
 
@@ -2239,44 +1978,10 @@ fn read(reader: &Path, mir: &str) -> Output {
 }
 
 fn run_reader(reader: &Path, mir: &str, emit_c: bool) -> Output {
-    run_bootstrap(reader, mir, false, emit_c, false)
-}
-
-fn run_bootstrap(reader: &Path, input: &str, source: bool, emit_c: bool, emit_mir: bool) -> Output {
-    run_bootstrap_from(reader, input, source, emit_c, emit_mir, None)
-}
-
-fn run_bootstrap_from(
-    reader: &Path,
-    input: &str,
-    source: bool,
-    emit_c: bool,
-    emit_mir: bool,
-    modules: Option<&Path>,
-) -> Output {
-    let mut child = Command::new(reader)
-        .env(
-            "NECROSIS_BOOTSTRAP_MODULE_DIR",
-            modules.unwrap_or_else(|| Path::new("")),
-        )
-        .env("NECROSIS_BOOTSTRAP_SOURCE", if source { "1" } else { "0" })
-        .env("NECROSIS_BOOTSTRAP_EMIT_C", if emit_c { "1" } else { "0" })
-        .env(
-            "NECROSIS_BOOTSTRAP_EMIT_MIR",
-            if emit_mir { "1" } else { "0" },
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+    with_input(
+        Command::new(reader).env("NECROSIS_BOOTSTRAP_EMIT_C", if emit_c { "1" } else { "0" }),
+        mir.as_bytes(),
+    )
 }
 
 fn success(output: &Output) {

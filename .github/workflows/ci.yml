@@ -45,6 +45,11 @@ jobs:
           target/debug/necrosis build --release compiler
           python3 scripts/compiler-parity.py
 
+      - name: Compare the compiler that rebuilt itself with the Rust compiler
+        run: |
+          ./bootstrap/build.sh bootstrap/target/clean
+          python3 scripts/compiler-parity.py --stage mir --compiler bootstrap/target/clean/necrosis
+
       - name: Check that native loops reuse memory
         run: python3 scripts/native-memory.py target/debug/necrosis
 
@@ -96,13 +101,14 @@ jobs:
         runner: [ubuntu-24.04, macos-15]
     steps:
       - uses: actions/checkout@v4
-      - name: Rebuild twice from a clean source archive
+      - name: Rebuild the compiler with itself from a clean source archive
         shell: bash
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           mkdir "$work/src" "$work/home"
-          git archive HEAD bootstrap crates/necrosis_syntax/tests/cases/positive/fib.nc |
+          git archive HEAD bootstrap compiler crates/necrosis_driver/stdlib \
+            crates/necrosis_syntax/tests/cases/positive/fib.nc |
             tar -x -C "$work/src"
           env -i PATH=/usr/bin:/bin HOME="$work/home" /bin/sh -eu -c '
             if command -v cargo || command -v rustc; then

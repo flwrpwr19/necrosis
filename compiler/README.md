@@ -2,10 +2,15 @@
 
 This project will replace the Rust front end. It holds the lexer, the parser,
 name resolution, the type checker, the check of moves and borrows and the
-lowering to MIR without surfaces today. It does not write C yet, and the Rust
-compiler builds it.
-[`bootstrap/`](../bootstrap/README.md) stays separate until this compiler can
-compile itself.
+lowering to MIR without surfaces today. [`bootstrap/`](../bootstrap/README.md)
+turns that MIR into C. Together they compile themselves, from C seeds and without
+Rust:
+
+```sh
+./bootstrap/build.sh bootstrap/target/clean
+```
+
+The Rust compiler can also build it, and stays the reference for its output.
 
 ```sh
 cargo build -p necrosis_driver
@@ -50,8 +55,8 @@ goldens, the documentation examples, generated malformed text, damaged copies of
 real programs, random syntax, both sides of every nesting and chain limit, and
 both sides of every Unicode range edge. It prints the matches per stage and
 fails if any program differs, or if no program reaches some node kind or parser
-lesion. CI runs it. Pass `--compiler` to test another build, such as one made
-through the bootstrap's C backend, and `--stage` to run one stage.
+lesion. CI runs it. Pass `--compiler` to test another build, and `--stage` to run
+one stage. CI also compares the MIR of the compiler that `build.sh` makes.
 
 For the stages of whole projects, each of those programs becomes a project with the standard
 library. [`compiler_projects.py`](../scripts/compiler_projects.py) adds written

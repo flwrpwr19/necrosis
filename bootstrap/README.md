@@ -1,7 +1,8 @@
 # Necrosis bootstrap
 
-This project is the first Necrosis-written reader for the compiler's
-versioned textual MIR. It reads a canonical MIR stream from standard input
+This project is the back end of the compiler in Necrosis. It reads the
+versioned textual MIR that [`compiler/`](../compiler/README.md) writes, checks
+it and emits C. It reads a canonical MIR stream from standard input
 and reports the rite and block counts after checking the file envelope,
 source spans, instruction arity, terminators, branch targets, and a subset
 of the typed MIR rules.
@@ -66,8 +67,7 @@ local already guarantees, so they count less often. Set `NECROSIS_DEBUG_LEAKS=1`
 when running an emitted program to report values that survive exit.
 
 The runtime copy is `src/runtime.h`. A test in `necrosis_codegen` fails when it
-differs from the runtime. Regenerate it, then regenerate the C seed, which
-contains it too:
+differs from the runtime. Regenerate it with:
 
 ```sh
 NECROSIS_UPDATE_BOOTSTRAP_RUNTIME=1 cargo test -p necrosis_codegen --lib bootstrap
@@ -84,99 +84,47 @@ objects needed by the program. The emitter stages C output until lowering
 succeeds. The regular `necrosis build` and `necrosis run` commands use
 the existing backend.
 
-### Compile source with the C seed front end
+### Build the compiler with only a C compiler
 
-The seed accepts integer, Boolean, string, binary64 float, and Unicode
-character expressions. It supports local variables, scalar fossils, direct
-calls and recursion, explicit returns, control flow, scalar output,
-literal formatting, and integer or void C imports and exports. Integer and
-Boolean `match` can produce a value or act as a statement. Patterns can
-be literals, a wildcard, or a binding for the remaining cases. The seed
-requires exhaustive arms and diagnoses duplicate and unreachable arms. Mutable
-reference parameters can be dereferenced and reborrowed for a call.
+`build.sh` needs a POSIX shell, a C11 compiler compatible with Clang or GCC, and
+the host C library and linker. It uses `cc`, or the executable that `CC` names.
 
 ```sh
-target/debug/necrosis build --release bootstrap
-NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1 \
-  bootstrap/target/release/mir-reader \
-  < crates/necrosis_syntax/tests/cases/positive/fib.nc > /tmp/necrosis-source-fib.c
-clang -std=c11 -O2 /tmp/necrosis-source-fib.c -lm -o /tmp/necrosis-source-fib
-/tmp/necrosis-source-fib
+./bootstrap/build.sh bootstrap/target/clean
 ```
 
-Set `NECROSIS_BOOTSTRAP_EMIT_MIR=1` in place of C output to inspect the
-verified MIR. The seed indexes rite signatures before lowering bodies and
-uses one scratch file for instruction emission and branch patching.
-Seekable source files replay in place, and pipes use a temporary file.
-The test suite compiles Fibonacci from source with both the initial and
-the second-generation bootstrap executables and compares the emitted C.
+Two programs make the compiler. [`compiler/`](../compiler/README.md) turns
+Necrosis source into MIR, and `mir-reader` checks the MIR and writes C. The
+script compiles the C seed of each, [`necrosis.c`](seed/necrosis.c) and
+[`mir-reader.c`](seed/mir-reader.c), and uses them to translate the current
+source of both. It repeats this with the result until a compiler writes exactly
+the C that it was built from, and fails if the third one still does not. Then it
+checks a valid and an invalid program. The output directory gets both programs
+and their C. With current seeds this takes about 8 s on macOS ARM64, nearly all
+of it in Clang.
 
-### Rebuild the bootstrap executable from Necrosis source
+CI runs it on Linux x64 and macOS ARM64 from a source archive with a fresh home
+directory and a system-only path. The build uses no downloaded seed and no cached
+compiler.
 
-Build the bootstrap from a fresh checkout with a POSIX shell, a C11
-compiler compatible with Clang or GCC, and the host C library and linker.
-The script defaults to `cc`. Set `CC` to select a compiler executable.
+#### The C seeds
+
+The seeds are unmodified output of `mir-reader`. The first `necrosis.c` came from
+MIR of the Rust compiler, which `compiler/` reproduces byte for byte.
+
+A seed only has to translate the current source, so it may be older than that
+source. Refresh both when `build.sh` can no longer build from them, for example
+before `compiler/` starts to use a language feature that the seeds lack:
 
 ```sh
-./bootstrap/build.sh bootstrap/target/release
+./bootstrap/build.sh bootstrap/target/clean
+cp bootstrap/target/clean/necrosis.c bootstrap/target/clean/mir-reader.c bootstrap/seed/
 ```
 
-The build compiles the checked-in [C seed](seed/mir-reader.c) together with
-`src/source.c` and `src/stream.c`, which includes `src/runtime.h`. It rebuilds twice from `src/main.nc`
-and its imports, checks byte-for-byte reproduction, then tests valid and
-invalid source with the last generation. The output is
-`bootstrap/target/release/mir-reader`. CI runs the build on Linux x64 and
-macOS ARM64 from a source archive with a fresh home directory and a
-system-only path.
-
-Set `NECROSIS_BOOTSTRAP_MODULE_DIR` when invoking the compiler directly
-to resolve flat `graft module::member;` imports from sibling `module.nc`
-files. A graft requires an `expose` declaration in its target module.
-The root source is read from standard input, and the seed indexes the
-reachable graph before lowering bodies. The seed covers the bootstrap
-compiler's source subset. General source with higher-level module forms,
-generics, aggregates, and reference or ownership patterns outside
-call-scoped mutable parameters uses the Rust front end.
-
-#### C seed provenance and regeneration
-
-`seed/mir-reader.c` is the unmodified C11 emitter output for
-`src/main.nc` and `src/flow.nc`. The first snapshot came from a native
-generation rebuilt from Necrosis source at commit `0ebdbfd`. The script
-checks the snapshot against current sources on every build. The seed's
-inputs are the checked-in C and Necrosis files, the Fibonacci test fixture,
-and the host C toolchain. The build uses no downloaded seed or cached
-compiler executable.
-
-When a bootstrap source or emitter change alters its C output, regenerate
-the snapshot with a compatible seed. For changes that keep the C support
-interface compatible, compile the previous snapshot against the current
-support files and use it to emit the new translation.
-
-```sh
-work=$(mktemp -d)
-cc -std=c11 -O2 -Werror bootstrap/seed/mir-reader.c \
-  bootstrap/src/stream.c bootstrap/src/source.c -lm -o "$work/seed"
-NECROSIS_BOOTSTRAP_SOURCE=1 NECROSIS_BOOTSTRAP_EMIT_C=1 NECROSIS_BOOTSTRAP_EMIT_MIR=0 \
-  NECROSIS_BOOTSTRAP_MODULE_DIR=bootstrap/src "$work/seed" \
-  < bootstrap/src/main.nc > "$work/mir-reader.c" &&
-  cp "$work/mir-reader.c" bootstrap/seed/mir-reader.c &&
-  ./bootstrap/build.sh "$work/verified"
-```
-
-Review the snapshot diff alongside the corresponding Necrosis or emitter
-changes. Changes to the support interface may require staging a compatible
-seed before updating that interface.
-
-Measured with a C-built generation on macOS ARM64, using five runs per
-fixture from opening source through verified C output. Peak RSS excludes
-Clang and the linker.
-
-| Source workload | Median wall time | Peak RSS |
-| --- | ---: | ---: |
-| Bootstrap's two modules | 13.94 ms | 1.94 MiB |
-| One file with 25,001 scalar rites | 373.44 ms | 6.61 MiB |
-| Root grafting 2,000 one-rite modules | 80.24 ms | 2.44 MiB |
+Add the feature to the compiler first, refresh the seeds, and then use it. The
+seed of `mir-reader` links with the current `src/stream.c`. A change to the
+interface between them must keep the rites that the seed calls until the seed is
+refreshed.
 
 ### Rebuild the bootstrap executable from MIR
 
@@ -185,7 +133,6 @@ target/debug/necrosis mir bootstrap > /tmp/necrosis-bootstrap.mir
 NECROSIS_BOOTSTRAP_EMIT_C=1 bootstrap/target/release/mir-reader \
   < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap.c
 clang -std=c11 -O2 /tmp/necrosis-bootstrap.c bootstrap/src/stream.c \
-  bootstrap/src/source.c \
   -lm -o /tmp/necrosis-bootstrap
 NECROSIS_BOOTSTRAP_EMIT_C=1 /tmp/necrosis-bootstrap \
   < /tmp/necrosis-bootstrap.mir > /tmp/necrosis-bootstrap-rebuilt.c
