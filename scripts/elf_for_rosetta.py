@@ -7,6 +7,7 @@ bytes stay as they are, except where the linker fills in an address.
 
 import struct
 
+SHARED = 0xFFF2
 CODE, CONSTANTS, FIXES, SYMBOLS, NAMES = 1, 2, 3, 4, 5
 DISTANCE, CALL_DISTANCE = 2, 4
 CALL, JUMP = 0xE8, 0xE9
@@ -23,11 +24,14 @@ def assembly(elf):
 
     names = content(NAMES)
     symbols = []
-    for name, info, _, section, place, _ in struct.iter_unpack("<IBBHQQ", content(SYMBOLS)):
+    lines = []
+    for name, info, _, section, place, size in struct.iter_unpack("<IBBHQQ", content(SYMBOLS)):
         text = names[name:names.index(0, name)].decode()
         # The linker of macOS drops names with this letter.
         symbols.append((("L_" if section == CONSTANTS else "_") + text, info >> 4, section, place))
-    lines = []
+        if section == SHARED:
+            assert place == 16
+            lines.append(f".comm _{text},{size},4")
     for section, title in ((CODE, ".text"), (CONSTANTS, ".section __TEXT,__const")):
         code = content(section)
         lines += [title, ".p2align 4"]

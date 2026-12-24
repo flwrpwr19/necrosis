@@ -89,6 +89,9 @@ rite memory_operation(name: str) -> int {
         "load_byte" => mir::READ_BYTE,
         "store" => mir::WRITE,
         "store_byte" => mir::WRITE_BYTE,
+        "load_four" => mir::READ_FOUR,
+        "store_four" => mir::WRITE_FOUR,
+        "state" => mir::STATE,
         _ => mir::NONE,
     };
 }
@@ -141,37 +144,48 @@ rite find_in_block(operations: &Map[int, int], code: &mut Vec[int], block: int) 
     }
 }
 
-// Read or write memory. The result is the register with what was read.
+// Read or write memory, or find that of the runtime. The result is the register with what
+// was read.
 rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
     vessel operation = code[row + mir::FIRST];
+    if operation == mir::STATE {
+        vessel place = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+        machine::step(&mut *steps, machine::STATE, place, 0, 0);
+        return place;
+    }
     vessel distance = code[row + mir::VALUES + 1];
-    vessel is_byte = operation == mir::READ_BYTE || operation == mir::WRITE_BYTE;
+    vessel mut unit = 8;
+    if operation == mir::READ_BYTE || operation == mir::WRITE_BYTE {
+        unit = 1;
+    } else if operation == mir::READ_FOUR || operation == mir::WRITE_FOUR {
+        unit = 4;
+    }
     vessel mut base = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
     vessel mut at = LARGEST_AMOUNT + 1;
     if !frames::is_slot(code, distance) {
         at = code[distance + mir::NUMBER];
     }
     // ARM64 counts the distance in units of what it reads.
-    if at < 0 || at > LARGEST_AMOUNT || !is_byte && at % 8 != 0 {
+    if at < 0 || at > LARGEST_AMOUNT || at % unit != 0 {
         combine(code, frame, slots, &mut *steps, true, 2, base, distance);
         base = 2;
         at = 0;
     }
-    if operation == mir::WRITE || operation == mir::WRITE_BYTE {
+    if operation == mir::WRITE || operation == mir::WRITE_BYTE || operation == mir::WRITE_FOUR {
         vessel from = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 2]);
-        vessel what = if is_byte {
-            machine::STORE_BYTE
-        } else {
-            machine::STORE
+        vessel what = match unit {
+            1 => machine::STORE_BYTE,
+            4 => machine::STORE_FOUR,
+            _ => machine::STORE,
         };
         machine::step(&mut *steps, what, from, base, at);
         return from;
     }
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
-    vessel what = if is_byte {
-        machine::LOAD_BYTE
-    } else {
-        machine::LOAD
+    vessel what = match unit {
+        1 => machine::LOAD_BYTE,
+        4 => machine::LOAD_FOUR,
+        _ => machine::LOAD,
     };
     machine::step(&mut *steps, what, target, base, at);
     return target;
@@ -912,6 +926,7 @@ rite resolve(processor: int, words: &mut Vec[int], fixes: &Vec[int], starts: &Ve
             machine::symbol(&mut *symbols, machine::MISSING, 0);
         }
     }
+    vessel state = labels.len();
     for i in 0..fixes.len() / machine::FIX {
         vessel at = fixes[i * machine::FIX];
         vessel kind = fixes[i * machine::FIX + 1];
@@ -922,6 +937,12 @@ rite resolve(processor: int, words: &mut Vec[int], fixes: &Vec[int], starts: &Ve
             arm64::aim(&mut *words, at, starts[target]);
         } else if kind == machine::TO_OTHER {
             machine::fix(&mut *left, at, kind, first + target);
+        } else if kind == machine::TO_STATE || kind == machine::TO_STATE_PLACE {
+            if labels.len() == state {
+                labels.push("necrosis_state");
+                machine::symbol(&mut *symbols, machine::ZEROED, machine::STATE_SIZE);
+            }
+            machine::fix(&mut *left, at, kind, state);
         } else {
             machine::fix(&mut *left, at, kind, target);
         }

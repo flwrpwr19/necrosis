@@ -28,6 +28,18 @@ void *necrosis_rt_queue_new(int64_t tag);
 void necrosis_rt_queue_push(void *queue, uint64_t value);
 const void *necrosis_rt_queue_pop_tagged(void *queue, int64_t tag);
 
+/* From `native-memory-rites.nc`. */
+int64_t test_load_at(int64_t address, int64_t distance);
+int64_t test_load(int64_t address, int64_t which);
+void test_store_at(int64_t address, int64_t distance, int64_t value);
+void test_store(int64_t address, int64_t which, int64_t value);
+void test_store_zero(int64_t address);
+int64_t test_state(void);
+int64_t test_state_twice(int64_t distance);
+/* The memory that the runtime has of its own. */
+enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
+extern int64_t necrosis_state[STATE_SIZE / 8];
+
 enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5 };
 
 static int failures;
@@ -52,6 +64,47 @@ static uint64_t bits(const void *value) {
 
 static uint64_t text(int64_t value) {
     return bits(necrosis_rt_display_int(value));
+}
+
+static int64_t address_of(const void *place) {
+    return (int64_t)(uintptr_t)place;
+}
+
+static void check_access(void) {
+    static const int64_t distances[] = {0, 4, 6, 4092, -16};
+    static const uint32_t values[] = {0x80000000, 0x7fffffff, 0xffffffff, 1};
+    unsigned char bytes[8192];
+    for (size_t i = 0; i < sizeof distances / sizeof *distances; i++) {
+        int64_t distance = distances[i];
+        unsigned char *base = bytes + 64;
+        for (size_t j = 0; j < sizeof values / sizeof *values; j++) {
+            int32_t expected = (int32_t)values[j];
+            for (int constant = 0; constant < 2; constant++) {
+                unsigned char wanted[sizeof bytes];
+                memset(bytes, 0x5a, sizeof bytes);
+                memset(wanted, 0x5a, sizeof wanted);
+                memcpy(wanted + 64 + distance, &values[j], 4);
+                /* The upper half must not go anywhere. */
+                (constant ? test_store : test_store_at)(address_of(base), distance, expected + (INT64_C(3) << 32));
+                expect(!memcmp(bytes, wanted, sizeof bytes), "access", "four bytes are not stored alone");
+                expect((constant ? test_load : test_load_at)(address_of(base), distance) == expected,
+                       "access", "four bytes are not read with their sign");
+            }
+        }
+    }
+    uint32_t guarded[3] = {1, 2, 3};
+    test_store_zero(address_of(guarded));
+    expect(guarded[0] == 1 && !guarded[1] && guarded[2] == 3, "access", "a zero is not stored alone");
+}
+
+/* The first check, since the others use this memory. */
+static void check_state(void) {
+    expect(test_state() == address_of(necrosis_state), "state", "C has another address");
+    expect(test_state_twice(8) == address_of(necrosis_state) + 8, "state", "the address changes");
+    expect(test_state() % 16 == 0, "state", "the address is not a multiple of 16");
+    for (int place = 0; place < STATE_SIZE; place += 8) {
+        expect(place == STATE_MALLOC || !necrosis_state[place / 8], "state", "the memory does not start as zeros");
+    }
 }
 
 static void check_reuse(void) {
@@ -219,7 +272,7 @@ static void check_model(void) {
 
 static int check(void) {
     static void (*const checks[])(void) = {
-        check_reuse, check_chain, check_shared, check_kinds, check_model,
+        check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {

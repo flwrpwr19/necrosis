@@ -16,6 +16,10 @@ fossil SYMBOL_SECTION: int = 4;
 fossil NAME_SECTION: int = 5;
 fossil SECTION_NAMES: int = 6;
 fossil SECTIONS: int = 8;
+/// Instead of a section, for memory that starts as zeros. Its symbol has an alignment as
+/// its place.
+fossil SHARED_SECTION: int = 65522;
+fossil STATE_ALIGNMENT: int = 16;
 
 // What a section has.
 fossil CONTENT: int = 1;
@@ -49,12 +53,12 @@ rite section(bytes: &mut Vec[int], name_at: int, kind: int, flags: int, start: i
     octets::number(&mut *bytes, row, 8);
 }
 
-rite symbol(bytes: &mut Vec[int], name_at: int, kind: int, section_number: int, at: int) {
+rite symbol(bytes: &mut Vec[int], name_at: int, kind: int, section_number: int, at: int, size: int) {
     octets::number(&mut *bytes, name_at, 4);
     octets::number(&mut *bytes, kind, 2);
     octets::number(&mut *bytes, section_number, 2);
     octets::number(&mut *bytes, at, 8);
-    octets::number(&mut *bytes, 0, 8);
+    octets::number(&mut *bytes, size, 8);
 }
 
 // A multiple of eight that is not less.
@@ -130,25 +134,29 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
         if fixes[row + 1] == machine::TO_TEXT {
             kind = DISTANCE;
             more = machine::TEXT_HEADER - 4;
+        } else if fixes[row + 1] == machine::TO_STATE {
+            kind = DISTANCE;
         }
         octets::number(&mut *bytes, (fixes[row + 2] + 1) * UPPER + kind, 8);
         octets::number(&mut *bytes, more, 8);
     }
 
-    symbol(&mut *bytes, 0, 0, 0, 0);
+    symbol(&mut *bytes, 0, 0, 0, 0, 0);
     vessel mut name_at = 1;
     for i in 0..names.len() {
         vessel kind = symbols[i * machine::SYMBOL];
         vessel at = symbols[i * machine::SYMBOL + 1];
         // Whether others see it, and then whether it is data or code.
         if kind == machine::MISSING {
-            symbol(&mut *bytes, name_at, 16, 0, 0);
+            symbol(&mut *bytes, name_at, 16, 0, 0, 0);
+        } else if kind == machine::ZEROED {
+            symbol(&mut *bytes, name_at, 17, SHARED_SECTION, STATE_ALIGNMENT, at);
         } else if kind == machine::CONSTANT_TEXT {
-            symbol(&mut *bytes, name_at, 1, CONSTANT_SECTION, at);
+            symbol(&mut *bytes, name_at, 1, CONSTANT_SECTION, at, 0);
         } else if kind == machine::EXPOSED {
-            symbol(&mut *bytes, name_at, 18, CODE_SECTION, at);
+            symbol(&mut *bytes, name_at, 18, CODE_SECTION, at, 0);
         } else {
-            symbol(&mut *bytes, name_at, 2, CODE_SECTION, at);
+            symbol(&mut *bytes, name_at, 2, CODE_SECTION, at, 0);
         }
         name_at = name_at + names[i].len() + 1;
     }

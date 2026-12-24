@@ -17,6 +17,8 @@ fossil ZERO: int = -1;
 
 fossil STACK_PAGE: int = 4096;
 fossil WIDE: int = 72; // 48
+/// The same without the size.
+fossil NARROW: int = 64; // 40
 /// Before the codes of 256 and more.
 fossil SECOND_TABLE: int = 15; // 0f
 
@@ -32,6 +34,10 @@ fossil LOAD: int = 139; // 8b
 fossil ADDRESS: int = 141; // 8d
 fossil MULTIPLY: int = 431; // 0f af
 fossil LOAD_BYTE: int = 438; // 0f b6
+/// Four bytes with their sign.
+fossil LOAD_FOUR: int = 99; // 63
+/// Added to a code whose operands have four bytes instead of eight.
+fossil FOUR: int = 512;
 
 // Codes with a number, where the field of the other register tells what to do.
 fossil WITH_BYTE: int = 131; // 83
@@ -117,8 +123,13 @@ rite number(words: &mut Vec[int], value: int, size: int) {
 }
 
 rite start_code(words: &mut Vec[int], code: int, register: int, other: int) {
-    words.push(WIDE + register / 8 * 4 + other / 8);
-    if code >= 256 {
+    vessel size = if code >= FOUR {
+        NARROW
+    } else {
+        WIDE
+    };
+    words.push(size + register / 8 * 4 + other / 8);
+    if code % FOUR >= 256 {
         words.push(SECOND_TABLE);
     }
     words.push(code % 256);
@@ -153,6 +164,14 @@ rite access(words: &mut Vec[int], code: int, register: int, base: int, at: int) 
     } else {
         number(&mut *words, at, 4);
     }
+}
+
+// The address of a symbol, as a place that counts from the next instruction.
+rite address(words: &mut Vec[int], fixes: &mut Vec[int], target: int, kind: int, symbol: int) {
+    start_code(&mut *words, ADDRESS, target, 0);
+    words.push(target % 8 * 8 + RBP);
+    machine::fix(&mut *fixes, words.len(), kind, symbol);
+    number(&mut *words, 0, 4);
 }
 
 rite move(words: &mut Vec[int], target: int, from: int) {
@@ -383,14 +402,19 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             access(&mut *words, LOAD_BYTE, target, first, third);
         } else if what == machine::STORE_BYTE {
             access(&mut *words, STORE_BYTE, target, first, third);
+        } else if what == machine::LOAD_FOUR {
+            access(&mut *words, LOAD_FOUR, target, first, third);
+        } else if what == machine::STORE_FOUR && target == ZERO {
+            access(&mut *words, FOUR + MOVE_NUMBER, 0, first, third);
+            number(&mut *words, 0, 4);
+        } else if what == machine::STORE_FOUR {
+            access(&mut *words, FOUR + MOVE, target, first, third);
         } else if what == machine::ADDRESS {
             access(&mut *words, ADDRESS, target, first, third);
         } else if what == machine::TEXT {
-            // A place that counts from the next instruction.
-            start_code(&mut *words, ADDRESS, target, 0);
-            words.push(target % 8 * 8 + RBP);
-            machine::fix(&mut *fixes, words.len(), machine::TO_TEXT, second);
-            number(&mut *words, 0, 4);
+            address(&mut *words, &mut *fixes, target, machine::TO_TEXT, second);
+        } else if what == machine::STATE {
+            address(&mut *words, &mut *fixes, target, machine::TO_STATE, 0);
         } else if what == machine::LOAD_PASSED {
             access(&mut *words, LOAD, target, RSP, above + second * 8);
         } else if what == machine::ADD {

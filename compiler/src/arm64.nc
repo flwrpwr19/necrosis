@@ -37,6 +37,9 @@ fossil STORE: int = 4177526784; // f9000000
 /// The same for one byte.
 fossil LOAD_BYTE: int = 960495616; // 39400000
 fossil STORE_BYTE: int = 956301312; // 39000000
+/// The same for four bytes, which are loaded with their sign.
+fossil LOAD_FOUR: int = 3112173568; // b9800000
+fossil STORE_FOUR: int = 3103784960; // b9000000
 
 // Instructions with a target, a base and an amount of twelve bits.
 fossil ADD_AMOUNT: int = 2432696320; // 91000000
@@ -270,6 +273,10 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             based(&mut *words, LOAD_BYTE, target, first, third);
         } else if what == machine::STORE_BYTE {
             based(&mut *words, STORE_BYTE, target, first, third);
+        } else if what == machine::LOAD_FOUR {
+            based(&mut *words, LOAD_FOUR, target, first, third / 4);
+        } else if what == machine::STORE_FOUR {
+            based(&mut *words, STORE_FOUR, target, first, third / 4);
         } else if what == machine::ADDRESS {
             address(&mut *words, target, first, third);
         } else if what == machine::TEXT {
@@ -278,6 +285,11 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             machine::fix(&mut *fixes, words.len(), machine::TO_TEXT_PLACE, steps[row + 2]);
             based(&mut *words, ADD_AMOUNT, target, target, 0);
             based(&mut *words, ADD_AMOUNT, target, target, machine::TEXT_HEADER);
+        } else if what == machine::STATE {
+            machine::fix(&mut *fixes, words.len(), machine::TO_STATE, 0);
+            words.push(PAGE + target);
+            machine::fix(&mut *fixes, words.len(), machine::TO_STATE_PLACE, 0);
+            based(&mut *words, ADD_AMOUNT, target, target, 0);
         } else if what == machine::LOAD_PASSED {
             // The frame of the caller starts after the two registers that are saved.
             access(&mut *words, LOAD, target, FRAME, 16 + steps[row + 2] * 8);

@@ -12,6 +12,14 @@ expose extern "C" rite load_byte(address: int, distance: int) -> int;
 /// Store the lowest byte of a number.
 expose extern "C" rite store_byte(address: int, distance: int, value: int);
 
+/// Four bytes, as a number with a sign.
+expose extern "C" rite load_four(address: int, distance: int) -> int;
+/// Store the lowest four bytes of a number.
+expose extern "C" rite store_four(address: int, distance: int, value: int);
+
+/// The address of the runtime's own memory: 208 bytes that start as zeros.
+expose extern "C" rite state() -> int;
+
 // The C library has these. The first one copies bytes to an address from another, and
 // the second one finds a byte, or gives zero.
 expose extern "C" rite memcpy(to: int, from: int, count: int) -> int;

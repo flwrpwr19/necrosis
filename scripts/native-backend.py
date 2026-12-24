@@ -614,7 +614,12 @@ class Builds:
     def memory(self):
         """Whether the memory of the runtime does what it must. Prints what it finds, and its speed."""
         program = self.directory / "memory-rites"
-        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, *self.runtime, "-lm", "-o", program], check=True)
+        operations = self.directory / "memory-operations.o"
+        refused = self.object([MEMORY_RITES.with_suffix(".nc")], operations, ["--runtime"])
+        if refused is not None:
+            print(f"the operations on memory are refused: {refused.strip()}")
+            return False
+        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, self.movable(operations), *self.runtime, "-lm", "-o", program], check=True)
         # The leaks are counted by the runtime itself.
         environment = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}
         ended = subprocess.run([program, "check"], env=environment, timeout=600).returncode

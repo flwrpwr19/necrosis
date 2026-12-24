@@ -9,6 +9,9 @@ fossil BRANCH: int = 2;
 fossil PAGE: int = 3;
 fossil PAGE_OFFSET: int = 4;
 
+/// An external symbol, with a multiple of 2^4 as its address: 0400 0001.
+fossil SHARED: int = 67108865;
+
 fossil HEADER_SIZE: int = 32;
 fossil SEGMENT_SIZE: int = 232;
 fossil VERSION_SIZE: int = 24;
@@ -48,7 +51,7 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
     vessel mut given = 0;
     vessel mut needed = 0;
     for i in 0..names.len() {
-        if symbols[i * machine::SYMBOL] == machine::MISSING {
+        if symbols[i * machine::SYMBOL] >= machine::MISSING {
             needed = needed + 1;
         } else if symbols[i * machine::SYMBOL] == machine::EXPOSED {
             given = given + 1;
@@ -114,9 +117,9 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
     for i in 0..fix_count {
         vessel to = fixes[i * machine::FIX + 1];
         vessel mut kind = BRANCH;
-        if to == machine::TO_TEXT {
+        if to == machine::TO_TEXT || to == machine::TO_STATE {
             kind = PAGE;
-        } else if to == machine::TO_TEXT_PLACE {
+        } else if to == machine::TO_TEXT_PLACE || to == machine::TO_STATE_PLACE {
             kind = PAGE_OFFSET;
         }
         octets::number(&mut *bytes, fixes[i * machine::FIX] * 4, 4);
@@ -138,6 +141,9 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
         if kind == machine::MISSING {
             octets::number(&mut *bytes, 1, 4);
             octets::number(&mut *bytes, 0, 8);
+        } else if kind == machine::ZEROED {
+            octets::number(&mut *bytes, SHARED, 4);
+            octets::number(&mut *bytes, at, 8);
         } else if kind == machine::CONSTANT_TEXT {
             octets::number(&mut *bytes, 14 + 2 * 256, 4);
             octets::number(&mut *bytes, data_at + at, 8);

@@ -89,6 +89,11 @@ expose fossil STOP: int = 29;
 
 /// Store the lowest byte of a register, like `STORE`.
 expose fossil STORE_BYTE: int = 30;
+/// Load four bytes with their sign, or store the lowest ones of a register.
+expose fossil LOAD_FOUR: int = 31;
+expose fossil STORE_FOUR: int = 32;
+/// The address of the memory that the runtime has of its own.
+expose fossil STATE: int = 33;
 
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
@@ -97,6 +102,8 @@ expose fossil TO_RITE: int = 1;
 expose fossil TO_OTHER: int = 2;
 expose fossil TO_TEXT: int = 3;
 expose fossil TO_TEXT_PLACE: int = 4;
+expose fossil TO_STATE: int = 5;
+expose fossil TO_STATE_PLACE: int = 6;
 
 /// A symbol of an object: what it is, and its place there. Those of the object come
 /// first, then what it gives to others, and then what it needs from them.
@@ -106,6 +113,12 @@ expose fossil CONSTANT_TEXT: int = 1;
 /// Code that other objects can call.
 expose fossil EXPOSED: int = 2;
 expose fossil MISSING: int = 3;
+/// Memory that starts as zeros. It has a size instead of a place, and the linker finds
+/// a place for one that all objects share.
+expose fossil ZEROED: int = 4;
+
+/// How much memory the runtime has of its own.
+expose fossil STATE_SIZE: int = 208;
 
 /// How many bytes a text has before its value.
 expose fossil TEXT_HEADER: int = 16;
