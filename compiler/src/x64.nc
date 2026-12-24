@@ -46,6 +46,9 @@ fossil MOVE_NUMBER: int = 199; // c7
 fossil DO_ADD: int = 0;
 fossil DO_SUBTRACT: int = 5;
 fossil DO_COMPARE: int = 7;
+// The same for moving bits by a number of one byte.
+fossil SHIFT: int = 193; // c1
+fossil DO_SHIFT_UP: int = 4;
 // Another code of that sort, with one operand.
 fossil ON_ONE: int = 247; // f7
 fossil DO_NEGATE: int = 3;
@@ -451,6 +454,10 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             combine(&mut *words, MULTIPLY, target, first, register_of(third));
         } else if what == machine::HIGH {
             multiply_high(&mut *words, target, first, register_of(third));
+        } else if what == machine::SHIFT {
+            move(&mut *words, target, first);
+            pair(&mut *words, SHIFT, target, DO_SHIFT_UP);
+            words.push(third);
         } else if what == machine::DIVIDE {
             divide(&mut *words, RAX, target, first, register_of(third));
         } else if what == machine::REMAINDER {

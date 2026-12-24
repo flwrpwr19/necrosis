@@ -263,6 +263,24 @@ rite fail(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut 
     call(&mut *steps, &mut *ids, &mut *others, name);
 }
 
+// The places that a multiplication by this value moves bits up, or zero if it is no
+// constant that is a power of two.
+rite shift_of(code: &Vec[int], value: int) -> int {
+    if frames::is_slot(code, value) {
+        return 0;
+    }
+    vessel mut rest = code[value + mir::NUMBER];
+    vessel mut places = 0;
+    while rest > 1 && rest % 2 == 0 {
+        rest = rest / 2;
+        places = places + 1;
+    }
+    if rest != 1 {
+        return 0;
+    }
+    return places;
+}
+
 // Do arithmetic on integers in one register, which may have an operand too.
 rite arithmetic(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, left: int, right: int, target: int) {
     vessel first = frames::find(code, frame, slots, &mut *steps, 0, left);
@@ -276,7 +294,9 @@ rite arithmetic(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps:
         answer = 2;
     }
     vessel mut condition = machine::NO_OVERFLOW;
-    if operator == mir::MUL {
+    if operator == mir::MUL && !frame.checked && shift_of(code, right) > 0 {
+        machine::step(&mut *steps, machine::SHIFT, answer, first, shift_of(code, right));
+    } else if operator == mir::MUL {
         vessel second = frames::find(code, frame, slots, &mut *steps, 1, right);
         vessel mut what = machine::MULTIPLY;
         if frame.checked {

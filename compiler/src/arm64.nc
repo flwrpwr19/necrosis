@@ -30,6 +30,8 @@ fossil MUL_HIGH: int = 2604694528; // 9b407c00
 /// The upper half of a product without signs.
 fossil UPPER_HALF: int = 2613083136; // 9bc07c00
 fossil DIVIDE: int = 2596277248; // 9ac00c00
+/// Move up by nothing. Each place more takes one from both of its amounts.
+fossil SHIFT: int = 3544251392; // d340fc00
 /// Compare with the sign of the second operand, as a target that is dropped.
 fossil SUBS_SIGN: int = 3951098880; // eb80fc00
 
@@ -326,6 +328,8 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             }
         } else if what == machine::HIGH {
             registers(&mut *words, UPPER_HALF, target, first, register_of(third));
+        } else if what == machine::SHIFT {
+            words.push(SHIFT + (64 - third) * 65536 - third * 1024 + first * 32 + target);
         } else if what == machine::DIVIDE {
             registers(&mut *words, DIVIDE, target, first, register_of(third));
         } else if what == machine::REMAINDER {

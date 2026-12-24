@@ -78,6 +78,8 @@ int64_t test_state_twice(int64_t distance);
 int64_t test_high(int64_t left, int64_t right);
 int64_t test_high_same(int64_t value);
 int64_t test_high_busy(int64_t left, int64_t right);
+int64_t test_times(int64_t value, int64_t which);
+int64_t test_times_busy(int64_t value);
 /* The memory that the runtime has of its own. */
 enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
@@ -1000,7 +1002,16 @@ static uint64_t upper_half(uint64_t left, uint64_t right) {
     return (uint64_t)(((unsigned __int128)left * right) >> 64);
 }
 
+static void check_times(uint64_t value) {
+    static const uint64_t by[] = {2, 8, UINT64_C(1) << 32, UINT64_C(1) << 62, 1, 0, 6, (uint64_t)-8};
+    for (int i = 0; i < (int)(sizeof by / sizeof *by); i++) {
+        expect((uint64_t)test_times((int64_t)value, i) == value * by[i], "times", "another product");
+    }
+    expect((uint64_t)test_times_busy((int64_t)value) == value * 369, "times", "it changes other values");
+}
+
 static void check_product(uint64_t left, uint64_t right) {
+    check_times(left);
     uint64_t other = left * 3 + right;
     uint64_t busy = upper_half(left, right) + upper_half(other, left) * 11 + left * 5 + right * 7 + other;
     expect((uint64_t)test_high((int64_t)left, (int64_t)right) == upper_half(left, right), "high", "another product");

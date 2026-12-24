@@ -103,6 +103,10 @@ expose fossil RETURN: int = 35;
 /// anything reads.
 expose fossil HIGH: int = 36;
 
+/// Move the bits of a register up by an amount, which multiplies by a power of two. This
+/// sets no flags that anything reads.
+expose fossil SHIFT: int = 37;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

@@ -74,3 +74,30 @@ extern "C" rite test_high_busy(left: int, right: int) -> int {
     vessel second = high(other, left);
     return first + second * 11 + left * 5 + right * 7 + other;
 }
+
+/// Multiply by powers of two, which are moves of bits, and by numbers close to them.
+extern "C" rite test_times(value: int, which: int) -> int {
+    if which == 0 {
+        return value * 2;
+    } else if which == 1 {
+        return value * 8;
+    } else if which == 2 {
+        return value * 4294967296;
+    } else if which == 3 {
+        return value * 4611686018427387904;
+    } else if which == 4 {
+        return value * 1;
+    } else if which == 5 {
+        return value * 0;
+    } else if which == 6 {
+        return value * 6;
+    }
+    return value * -8;
+}
+
+/// The value and the first product are still needed after the second one.
+extern "C" rite test_times_busy(value: int) -> int {
+    vessel first = value * 16;
+    vessel second = first * 4;
+    return value + first * 3 + second * 5;
+}
