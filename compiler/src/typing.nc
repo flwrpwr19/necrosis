@@ -16,6 +16,7 @@ graft machine;
 graft mir;
 graft native;
 graft outline;
+graft placement;
 graft prepare;
 graft project;
 graft solver;
@@ -222,6 +223,8 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
     }
     if purpose == machine::RUNTIME {
         native::find_memory(names, &mut code);
+    } else if purpose == machine::RELEASE {
+        placement::replace(&mut code);
     }
     vessel mut bytes = Vec::new();
     native::write(texts, names, &*rows, &code, processor, purpose, &mut bytes)?;

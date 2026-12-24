@@ -118,9 +118,103 @@ IN_PLACE = {
     "float-pairs": [f"float_{name}" for name in ("add", "sub", "mul", "div", "neg", "eq", "ne", "lt", "le", "gt", "ge")],
     "items": ["vec_len", "float_add", "float_mul"],
 }
+OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "record_new", "record_set", "record_get"]
+# What a release program must not call the runtime for, as its options and records are numbers.
+WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
 RETURNS_SOON = {"early": (0, 5)}
 NUMBER = "rite n(value: int) -> int { return value; }\n"
+
+
+# Options and records of numbers that stay in one rite. Some outlive a turn of a loop, where
+# a copy must keep its own fields.
+PLACED = """graft std::io;
+tissue Spot { x: int, y: float, mark: char, seen: bool, }
+rite n(value: int) -> int { return value; }
+rite main() {
+    vessel mut previous = Spot { x: 0, y: -0.0, mark: 'a', seen: false };
+    vessel mut best: Option[int] = None;
+    vessel mut low: Option[float] = None;
+    vessel zero = 0.0;
+    for i in 0..n(6) {
+        vessel current = Spot { x: i * 7 % 5, y: zero / zero, mark: 'é', seen: i % 2 == 0 };
+        vessel old = best;
+        if current.x > previous.x { best = Some(current.x); }
+        if current.seen { low = Some(previous.y); } else { low = None; }
+        match old { Some(value) => io::println(value), None => io::println("none"), }
+        match best { Some(value) => io::println(value), None => io::println("none"), }
+        match low { Some(value) => io::println(1.0 / value), None => io::println("low"), }
+        io::println(previous.x); io::println(previous.y); io::println(previous.mark); io::println(previous.seen);
+        previous = current;
+    }
+    vessel mut spot: Option[Spot] = None;
+    for i in 0..n(4) {
+        match spot { Some(found) => { io::println(found.x); io::println(found.y); }, None => io::println("no spot"), }
+        if i == 2 { spot = None; continue; }
+        spot = Some(Spot { x: i, y: 0.5, mark: 'z', seen: true });
+    }
+}
+"""
+
+# A record with the most fields, options that never have a value, and fields that change places.
+PLACED_WIDE = """graft std::io;
+tissue Eight { a: int, b: float, c: char, d: bool, e: int, f: float, g: int, h: int, }
+
+rite main() {
+    vessel gone: Option[int] = None;
+    io::println(match gone { Some(value) => 10 / value + 10 % value, None => 5, });
+    vessel point: Option[float] = None;
+    io::println(match point { Some(value) => 1.0 / value, None => 0.5, });
+    vessel mut letter: Option[char] = None;
+    for i in 0..3 { match letter { Some(value) => io::println(value), None => io::println("no letter"), } letter = Some('é'); }
+    vessel mut one = Eight { a: 1, b: -0.0, c: 'x', d: true, e: 5, f: 1.5, g: 7, h: -8 };
+    vessel mut two = Eight { a: 0, b: 0.0, c: 'y', d: false, e: 0, f: 0.0, g: 0, h: 0 };
+    for i in 0..20 {
+        two = Eight { a: one.a, b: one.b, c: one.c, d: one.d, e: one.e, f: one.f, g: one.g, h: one.h };
+        one = Eight { a: two.h, b: two.f, c: two.c, d: !two.d, e: two.a, f: two.b, g: two.e, h: two.g + i };
+    }
+    io::println(one.a); io::println(one.b); io::println(one.c); io::println(one.d); io::println(one.e); io::println(one.f); io::println(one.g); io::println(one.h);
+    io::println(two.a); io::println(two.b); io::println(two.c); io::println(two.d); io::println(two.e); io::println(two.f); io::println(two.g); io::println(two.h);
+    vessel maybe = Some(one);
+    match maybe { Some(found) => { io::println(found.f); io::println(found.h); }, None => {}, }
+}
+"""
+
+# Options and records that must stay objects.
+KEPT = """graft std::io;
+graft std::fmt;
+graft std::collections::Vec;
+tissue Named { name: str, size: int, }
+tissue Spot { x: int, y: int, }
+rite n(value: int) -> int { return value; }
+rite given(spot: Option[Spot], size: Option[int]) -> int {
+    vessel first = match spot { Some(found) => found.x * 10 + found.y, None => 1, };
+    return first + match size { Some(value) => value, None => 2, };
+}
+rite pick(i: int) -> Option[int] {
+    vessel mut found: Option[int] = None;
+    if i > 1 { found = Some(i); }
+    return found;
+}
+rite next(i: int) -> Option[int] { vessel value = pick(i)?; return Some(value + 1); }
+rite main() {
+    vessel mut all = Vec::new();
+    for i in 0..n(4) {
+        vessel named = Some(Named { name: fmt::format("n{}", i), size: i });
+        match named { Some(found) => { io::println(found.name); io::println(found.size); }, None => {}, }
+        vessel mut inner: Option[int] = None;
+        if i == 1 { inner = Some(i); }
+        vessel outer: Option[Option[int]] = Some(inner);
+        match outer { Some(Some(value)) => io::println(value), Some(None) => io::println("inner"), None => io::println("outer"), }
+        vessel spot = Spot { x: i, y: i * i };
+        io::println(given(Some(spot), inner));
+        all.push(Spot { x: i, y: i + 7 });
+        io::println(given(None, Some(i)));
+        match next(i) { Some(value) => io::println(value), None => io::println("next"), }
+    }
+    for spot in &all { io::println(spot.y); }
+}
+"""
 
 
 # Vectors that are read and written where many registers are in use. A text that was read
@@ -599,6 +693,9 @@ rite main() {
     }
 }
 """
+    cases["placed"] = PLACED
+    cases["placed-wide"] = PLACED_WIDE
+    cases["kept"] = KEPT
     return cases
 
 
@@ -766,6 +863,7 @@ HELPERS = """graft std::fmt;
 graft std::collections::Map;
 graft std::collections::Vec;
 tissue Pair { left: str, right: str, }
+tissue Spot { x: int, y: float, }
 rite pick(flag: bool, text: str) -> Option[str] { if flag { return Some(text); } return None; }
 rite check(flag: bool, text: str) -> Result[str, str] { if flag { return Ok(text); } return Err("no " ++ text); }
 rite tried(a: bool, b: bool, text: str) -> Result[str, str] { vessel first = check(a, text)?; vessel second = check(b, first ++ "1")?; return Ok(second ++ first); }
@@ -868,6 +966,13 @@ class Writer:
                 if self.random.random() < 0.5:
                     lines += ["} else {", *self.statements(numbers, texts, depth - 1)]
                 lines.append("}")
+            elif shape < 0.47:
+                lines.append(choose([
+                    f"spot = Spot {{ x: {number}, y: 0.5 }};",
+                    "other = spot; spot = Spot { x: other.x + 1, y: other.y };",
+                    choose([f"maybe = Some({number});", "maybe = None;"]),
+                    f"match maybe {{ Some(value) => {{ {number} = value; }}, None => {{ {number} = 7; }}, }}",
+                ]))
             elif shape < 0.65:
                 operator = choose(["+", "-", "*", "/", "%"])
                 right = str(choose([1, 2, 3, 7, -1, 4096])) if operator in "/%" else choose(numbers)
@@ -898,7 +1003,10 @@ class Writer:
         lines = [f"rite {name}(first: int, given: str, last: int) -> str {{"]
         lines += [f"vessel mut {number} = {self.random.choice(['first', 'last', str(index)])};" for index, number in enumerate(numbers)]
         lines += [f"vessel mut {text} = {self.random.choice(['given', chr(34) * 2, 'short(given)'])};" for text in texts]
+        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;"]
         lines += self.statements(numbers, texts, 3) + self.statements(numbers, texts, 2)
+        lines += ["io::println(spot.x); io::println(spot.y); io::println(other.x); io::println(other.y);"]
+        lines += ['match maybe { Some(value) => io::println(value), None => io::println("none"), }']
         lines += [f"io::println({value});" for value in numbers + texts]
         return "\n".join([*lines, f"return {self.random.choice([*texts, 'given'])};", "}"])
 
@@ -1069,7 +1177,7 @@ class Builds:
             if refused is not None:
                 return refused, []
             code = program.with_suffix(".o").read_bytes()
-            for called in IN_PLACE.get(source.stem, []):
+            for called in IN_PLACE.get(source.stem, []) + (WITHOUT_OBJECTS.get(source.stem, []) if mode else []):
                 if f"necrosis_rt_{called}\0".encode() in code:
                     differences.append(f"{source.stem} ({label}): it still calls {called}")
             if self.target == MAC and source.stem in RETURNS_SOON:
