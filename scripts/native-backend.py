@@ -52,6 +52,17 @@ int main(void) {
 RUNTIME_ACCESS = """
 void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length); }
 """
+# The tomes that take the place of the memory of the runtime in C, with what the other tomes
+# need of them when the memory stays in C. The checks of memory need the last text.
+MEMORY_TOMES = {
+    "blocks": None,
+    "counts": 'expose extern "C" rite necrosis_rt_retain(value: int);\n',
+}
+C_MEMORY_ACCESS = """
+int64_t necrosis_rt_object_new(int64_t size, int64_t kind) {
+    return (int64_t)(uintptr_t)object_alloc((size_t)size, (ObjectKind)kind);
+}
+"""
 
 LOWEST = "(-9223372036854775807 - 1)"
 HIGHEST = "9223372036854775807"
@@ -542,31 +553,43 @@ class Writer:
 
 
 class Builds:
-    def __init__(self, directory, rust, compiler, sanitize, target):
+    def __init__(self, directory, rust, compiler, sanitize, target, memories):
         self.directory = directory
         self.rust = rust.resolve()
         self.compiler = compiler.resolve()
-        writer = directory / "writer.c"
-        writer.write_text(RUNTIME_WRITER % RUNTIME)
-        subprocess.run(["cc", writer, "-o", directory / "writer"], check=True)
-        source = directory / "runtime.c"
-        lines = subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE, text=True).stdout
-        source.write_text(lines + RUNTIME_ACCESS)
-        self.runtime = [directory / "runtime.o"]
         self.target = target
         self.moves = target == LINUX and platform.system() == "Darwin"
         self.sanitize = sanitize
         # Without the second flag, small blocks stay in the runtime and nothing sees their release.
         self.flags = (["-fsanitize=address", "-DNECROSIS_DEBUG_ALLOC"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
+        writer = directory / "writer.c"
+        writer.write_text(RUNTIME_WRITER % RUNTIME)
+        subprocess.run(["cc", writer, "-o", directory / "writer"], check=True)
+        self.c_runtime = subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE, text=True).stdout + RUNTIME_ACCESS
+        self.runtimes = {memory: self.runtime(memory) for memory in memories}
+
+    def runtime(self, memory):
+        """What to link for a runtime whose memory is in C or our own."""
         tomes = sorted(RUNTIME_TOMES.glob("*.nc"))
-        ours = [name for tome in tomes for name in re.findall(r'^extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
+        if memory == "c":
+            tomes = [tome for tome in tomes if tome.stem not in MEMORY_TOMES]
+            tomes += save(self.directory / "c-memory", {name: text for name, text in MEMORY_TOMES.items() if text})
+        # The C runtime has no other version of the rites on memory.
+        ours = [name for tome in tomes if tome.stem not in MEMORY_TOMES
+                for name in re.findall(r'^(?:expose )?extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
         renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
-        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, *renamed, "-c", source, "-o", *self.runtime], check=True)
-        found = directory / "runtime-tomes.o"
+        source = self.directory / f"runtime-{memory}.c"
+        source.write_text(self.c_runtime + (C_MEMORY_ACCESS if memory == "c" else ""))
+        built = source.with_suffix(".o")
+        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, *self.memory_flags(memory), *renamed, "-c", source, "-o", built], check=True)
+        found = self.directory / f"runtime-tomes-{memory}.o"
         refused = self.object(tomes, found, ["--runtime"])
         if refused is not None:
             sys.exit(f"the runtime has no object: {refused}")
-        self.runtime.append(self.movable(found))
+        return [built, self.movable(found)]
+
+    def memory_flags(self, memory):
+        return ["-DNECROSIS_OWN_MEMORY"] if memory == "own" else []
 
     def object(self, sources, output, mode, compiler=None):
         """Why there is no object file, or None."""
@@ -588,12 +611,19 @@ class Builds:
         return moved
 
     def native(self, sources, output, mode, compiler=None, c_sources=()):
-        """Why there is no program, or None. Its object file is next to it."""
+        """Why there is no program, or None. Its object file is next to it.
+
+        The first runtime makes the program, and each other one a program of its own."""
         found = output.with_suffix(".o")
         refused = self.object(sources, found, mode, compiler)
         if refused is None:
-            subprocess.run(["cc", *self.flags, self.movable(found), *c_sources, *self.runtime, "-lm", "-o", output], check=True)
+            moved = self.movable(found)
+            for program, runtime in zip(self.programs(output), self.runtimes.values()):
+                subprocess.run(["cc", *self.flags, moved, *c_sources, *runtime, "-lm", "-o", program], check=True)
         return refused
+
+    def programs(self, output):
+        return [output, *(output.with_name(f"{output.name}-{memory}") for memory in list(self.runtimes)[1:])]
 
     def rebuild(self, name, folder, c_sources=()):
         """What goes wrong when the compiler from this backend builds a project of ours."""
@@ -613,21 +643,25 @@ class Builds:
 
     def memory(self):
         """Whether the memory of the runtime does what it must. Prints what it finds, and its speed."""
-        program = self.directory / "memory-rites"
         operations = self.directory / "memory-operations.o"
         refused = self.object([MEMORY_RITES.with_suffix(".nc")], operations, ["--runtime"])
         if refused is not None:
             print(f"the operations on memory are refused: {refused.strip()}")
             return False
-        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, self.movable(operations), *self.runtime, "-lm", "-o", program], check=True)
-        # The leaks are counted by the runtime itself.
-        environment = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}
-        ended = subprocess.run([program, "check"], env=environment, timeout=600).returncode
-        if ended:
-            print(f"the checks of memory ended with {ended}", flush=True)
-        elif not self.sanitize:
-            subprocess.run([program, "speed"], check=True)
-        return not ended
+        moved = self.movable(operations)
+        # The leaks are counted by the runtime itself, and a block that is too large must give null.
+        environment = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1"}
+        matched = True
+        for memory, runtime in self.runtimes.items():
+            program = self.directory / f"memory-rites-{memory}"
+            subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, *self.memory_flags(memory), MEMORY_RITES, moved, *runtime, "-lm", "-o", program], check=True)
+            ended = subprocess.run([program, "check"], env=environment, timeout=600).returncode
+            if ended:
+                matched = False
+                print(f"the checks of memory ({memory}) ended with {ended}", flush=True)
+            elif not self.sanitize:
+                subprocess.run([program, "speed"], check=True)
+        return matched
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -644,16 +678,17 @@ class Builds:
             refused = self.native([source], program, mode)
             if refused is not None:
                 return refused, []
-            expected, actual = (
+            expected, *found = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})
-                for path in (self.reference(source, mode), program)
+                for path in (self.reference(source, mode), *self.programs(program))
             )
-            for part in ("returncode", "stdout", "stderr"):
-                if getattr(expected, part) != getattr(actual, part):
-                    differences.append(
-                        f"{source.stem} ({label}): {part} is {getattr(actual, part)!r}, not {getattr(expected, part)!r}"
-                    )
+            for memory, actual in zip(self.runtimes, found):
+                for part in ("returncode", "stdout", "stderr"):
+                    if getattr(expected, part) != getattr(actual, part):
+                        differences.append(
+                            f"{source.stem} ({label}, memory {memory}): {part} is {getattr(actual, part)!r}, not {getattr(expected, part)!r}"
+                        )
         return None, differences
 
 
@@ -683,6 +718,7 @@ def main():
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
     parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
+    parser.add_argument("--memory", choices=("own", "c"), help="the language of the runtime's memory; both with --sanitize, or else our own")
     parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
     parser.add_argument("--part", choices=("golden", "written", "random", "others", "memory"), help="run only this part")
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
@@ -695,7 +731,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="necrosis-native-") as name:
         directory = Path(name)
-        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target)
+        memories = [arguments.memory] if arguments.memory else ["own", "c"] if arguments.sanitize else ["own"]
+        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target, memories)
         if arguments.build:
             source, output = (path.resolve() for path in arguments.build)
             sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]

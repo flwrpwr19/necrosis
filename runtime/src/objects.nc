@@ -11,9 +11,6 @@ expose fossil TEXT: int = 3;
 expose fossil COUNT: int = 0;
 expose fossil VALUES: int = 16;
 
-/// Add a reference.
-expose extern "C" rite necrosis_rt_retain(value: int);
-
 expose extern "C" rite necrosis_rt_option_none() -> int;
 expose extern "C" rite necrosis_rt_option_wrap(kind: int, value: int) -> int;
 

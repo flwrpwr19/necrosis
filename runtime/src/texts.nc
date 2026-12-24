@@ -3,6 +3,7 @@
 // A text is the address of its length, and its bytes come after that. The sum of the
 // lengths of texts in memory always fits in a number, so that nothing checks it.
 
+graft counts;
 graft memory;
 graft objects;
 graft scalars;
@@ -94,7 +95,7 @@ extern "C" rite necrosis_rt_str_concat(left: int, right: int) -> int {
 // The bytes from one place to another as a text, which is the same one for all of them.
 rite copy(text: int, start: int, end: int) -> int {
     if start == 0 && end == memory::load(text, 0) {
-        objects::necrosis_rt_retain(text);
+        counts::necrosis_rt_retain(text);
         return text;
     }
     vessel part = objects::necrosis_rt_new_text(end - start);
@@ -299,7 +300,7 @@ extern "C" rite necrosis_rt_display_bool(value: int) -> int {
 }
 
 extern "C" rite necrosis_rt_display_str(text: int) -> int {
-    objects::necrosis_rt_retain(text);
+    counts::necrosis_rt_retain(text);
     return text;
 }
 

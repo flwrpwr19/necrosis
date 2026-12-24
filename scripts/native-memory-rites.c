@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 void necrosis_rt_retain(const void *value);
 void necrosis_rt_release(const void *value);
@@ -28,6 +30,8 @@ void *necrosis_rt_queue_new(int64_t tag);
 void necrosis_rt_queue_push(void *queue, uint64_t value);
 const void *necrosis_rt_queue_pop_tagged(void *queue, int64_t tag);
 
+int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
+
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
 int64_t test_load(int64_t address, int64_t which);
@@ -40,6 +44,8 @@ int64_t test_state_twice(int64_t distance);
 enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
 
+/* The kind of a value that holds no others. */
+enum { PLAIN = 1 };
 enum { INT = 1, TEXT = 3, RECORD = 4, OPTION = 5 };
 
 static int failures;
@@ -172,6 +178,97 @@ static void check_kinds(void) {
     necrosis_rt_release(necrosis_rt_queue_new(TEXT));
 }
 
+/* With their headers, the first two are the largest of the small blocks. */
+static void check_edges(void) {
+    static const int64_t sizes[] = {240, 240, 241, 241};
+    enum { COUNT = sizeof sizes / sizeof *sizes };
+    for (int turn = 0; turn < 2; turn++) {
+        unsigned char *values[COUNT];
+        for (int i = 0; i < COUNT; i++) {
+            values[i] = (unsigned char *)(uintptr_t)necrosis_rt_object_new(sizes[i], PLAIN);
+            expect(address_of(values[i]) % 16 == 0, "edges", "a value is not at a multiple of 16");
+            memset(values[i], i + 1, (size_t)sizes[i]);
+        }
+        for (int i = 0; i < COUNT; i++) {
+            expect(count_of(values[i]) == 1, "edges", "a value does not have one reference");
+            for (int64_t at = 0; at < sizes[i]; at++) {
+                expect(values[i][at] == i + 1, "edges", "two values share memory");
+            }
+            necrosis_rt_release(values[i]);
+        }
+    }
+}
+
+/* A literal is in memory that is only for reading, so that a write ends this program. */
+static void check_untouched(void) {
+    static const struct {
+        uint32_t count;
+        uint16_t kind;
+        uint16_t size_class;
+        uint64_t next;
+        int64_t length;
+        char bytes[8];
+    } literal = {.count = 0x80000000, .kind = PLAIN, .length = 4, .bytes = "text"};
+    for (int i = 0; i < 1000; i++) {
+        necrosis_rt_retain(NULL);
+        necrosis_rt_release(NULL);
+        necrosis_rt_retain(&literal.length);
+        necrosis_rt_release(&literal.length);
+        necrosis_rt_release(&literal.length);
+    }
+    expect(count_of(&literal.length) == 0x80000000, "untouched", "a literal has another count");
+}
+
+/* Whether a child process ends with this lesion. */
+static int ends_with(void (*work)(void), const char *lesion) {
+    FILE *errors = tmpfile();
+    if (!errors) {
+        return 0;
+    }
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+        dup2(fileno(errors), STDERR_FILENO);
+        work();
+        _exit(0);
+    }
+    int status = 0;
+    char printed[256] = "";
+    int ended = child > 0 && waitpid(child, &status, 0) == child;
+    rewind(errors);
+    size_t length = fread(printed, 1, sizeof printed - 1, errors);
+    fclose(errors);
+    size_t expected = strlen(lesion);
+    /* A sanitizer can print a warning before the lesion. */
+    return ended && WIFEXITED(status) && WEXITSTATUS(status) == 1
+        && length > expected && printed[length - 1] == '\n'
+        && !strncmp(printed + length - 1 - expected, lesion, expected);
+}
+
+static void take_the_most(void) {
+    necrosis_rt_object_new(INT64_MAX, PLAIN);
+}
+
+static void take_too_much(void) {
+    necrosis_rt_object_new(INT64_MAX - 16, PLAIN);
+}
+
+static void take_less_than_none(void) {
+    necrosis_rt_object_new(-1, PLAIN);
+}
+
+static void check_too_large(void) {
+#ifdef NECROSIS_OWN_MEMORY
+    const char *most = "lesion: native allocation is too large";
+#else
+    /* A size in C has one more bit, and only the C library refuses this one. */
+    const char *most = "lesion: native allocation failed";
+#endif
+    expect(ends_with(take_the_most, most), "too-large", "the highest number of bytes has another end");
+    expect(ends_with(take_too_much, "lesion: native allocation failed"), "too-large", "a refusal has another end");
+    expect(ends_with(take_less_than_none, "lesion: native allocation is too large"), "too-large", "a negative size has another end");
+}
+
 /* Values and the counts that they must have. Each has some references from here, and one
  * from every value that holds it. */
 enum { NODES = 256, STEPS = 200000 };
@@ -273,6 +370,7 @@ static void check_model(void) {
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
+        check_edges, check_untouched, check_too_large,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {

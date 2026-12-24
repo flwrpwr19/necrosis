@@ -1,0 +1,138 @@
+// Blocks of memory, and the headers of values.
+//
+// A small block has a multiple of 16 bytes, up to 256, and that multiple is its class.
+// Its memory is part of a chunk, and it waits in the list of its class to be used again.
+// Class zero is for the others, which come from the C library.
+
+graft memory;
+
+// The places in the runtime's own memory. It starts with the first free block of each
+// class. A free block has the address of the next one.
+fossil CHUNK_NEXT: int = 136;
+fossil CHUNK_LEFT: int = 144;
+/// How many values there are.
+expose fossil LIVE: int = 152;
+// Every block comes from the C library if this is not zero.
+fossil NO_CLASSES: int = 160;
+
+fossil UNIT: int = 16;
+fossil LARGEST: int = 256;
+fossil CHUNK: int = 65536;
+
+/// The bytes of a header, which is before its value.
+expose fossil HEADER: int = 16;
+/// The places of a header: a count of four bytes, a kind and a class of two bytes, and the
+/// next of the values that wait for their release.
+expose fossil KIND: int = 4;
+expose fossil CLASS: int = 6;
+expose fossil NEXT: int = 8;
+// A header with a count of one is a sum with these.
+fossil KINDS: int = 4294967296;
+fossil CLASSES: int = 281474976710656;
+// The highest number without the bytes of a header.
+fossil MOST: int = 9223372036854775791;
+
+fossil FAILED: int = 0;
+fossil TOO_LARGE: int = 1;
+
+extern "C" rite malloc(size: int) -> int;
+extern "C" rite free(address: int);
+/// End the program with one of the lesions of memory.
+expose extern "C" rite necrosis_rt_memory_lesion(number: int);
+
+rite from_library(size: int) -> int {
+    vessel address = malloc(size);
+    if address == 0 {
+        necrosis_rt_memory_lesion(FAILED);
+    }
+    return address;
+}
+
+rite class_of(size: int) -> int {
+    if size > LARGEST || memory::load(memory::state(), NO_CLASSES) != 0 {
+        return 0;
+    }
+    return (size + UNIT - 1) / UNIT;
+}
+
+rite take(class: int, size: int) -> int {
+    if class == 0 {
+        return from_library(size);
+    }
+    vessel state = memory::state();
+    vessel list = state + class * 8;
+    vessel block = memory::load(list, 0);
+    if block != 0 {
+        memory::store(list, 0, memory::load(block, 0));
+        return block;
+    }
+    vessel bytes = class * UNIT;
+    if memory::load(state, CHUNK_LEFT) < bytes {
+        memory::store(state, CHUNK_NEXT, from_library(CHUNK));
+        memory::store(state, CHUNK_LEFT, CHUNK);
+    }
+    vessel next = memory::load(state, CHUNK_NEXT);
+    memory::store(state, CHUNK_NEXT, next + bytes);
+    memory::store(state, CHUNK_LEFT, memory::load(state, CHUNK_LEFT) - bytes);
+    return next;
+}
+
+/// Give back a block of this class.
+expose rite give(address: int, class: int) {
+    if class == 0 {
+        free(address);
+        return;
+    }
+    vessel list = memory::state() + class * 8;
+    memory::store(address, 0, memory::load(list, 0));
+    memory::store(list, 0, address);
+}
+
+/// A block without a header.
+expose extern "C" rite necrosis_rt_block_take(size: int) -> int {
+    if size < 0 {
+        necrosis_rt_memory_lesion(TOO_LARGE);
+    }
+    return take(class_of(size), size);
+}
+
+/// Give back a block that had this size. Its address can be zero.
+expose extern "C" rite necrosis_rt_block_give(address: int, size: int) {
+    if address != 0 {
+        give(address, class_of(size));
+    }
+}
+
+// A new value, when no block that waits is right for it.
+rite object_from_chunk(size: int, kind: int) -> int {
+    if size < 0 || size > MOST {
+        necrosis_rt_memory_lesion(TOO_LARGE);
+    }
+    vessel bytes = size + HEADER;
+    vessel class = class_of(bytes);
+    vessel header = take(class, bytes);
+    memory::store(header, 0, 1 + kind * KINDS + class * CLASSES);
+    return header + HEADER;
+}
+
+/// A value with one reference, whose bytes are still to be written.
+expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int {
+    vessel state = memory::state();
+    memory::store(state, LIVE, memory::load(state, LIVE) + 1);
+    // Most values take a block that waits, and need no other rite. When every block comes
+    // from the C library, none waits.
+    vessel bytes = size + HEADER;
+    if bytes <= LARGEST {
+        if bytes >= HEADER {
+            vessel class = (bytes + UNIT - 1) / UNIT;
+            vessel list = state + class * 8;
+            vessel header = memory::load(list, 0);
+            if header != 0 {
+                memory::store(list, 0, memory::load(header, 0));
+                memory::store(header, 0, 1 + kind * KINDS + class * CLASSES);
+                return header + HEADER;
+            }
+        }
+    }
+    return object_from_chunk(size, kind);
+}

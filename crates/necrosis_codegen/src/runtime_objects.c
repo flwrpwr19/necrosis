@@ -71,6 +71,8 @@ static void retain_children(void *value, ObjectKind kind) {
     visit_children(value, kind, retain_child, NULL);
 }
 
+#ifndef NECROSIS_OWN_MEMORY
+
 static void release_children(void *value, ObjectKind kind, ObjectHeader **pending) {
     visit_children(value, kind, drop_reference, pending);
 }
@@ -88,3 +90,42 @@ static void release_buffers(void *value, ObjectKind kind) {
         block_free(queue->values, queue->capacity * sizeof(*queue->values));
     }
 }
+
+#else
+
+/* The offsets that runtime/src/counts.nc has as numbers. */
+#define EXPECT_OFFSET(type, field, offset) \
+    _Static_assert(offsetof(type, field) == (offset), "runtime/src/counts.nc depends on this offset")
+
+EXPECT_OFFSET(ObjectHeader, count, 0);
+EXPECT_OFFSET(ObjectHeader, kind, 4);
+EXPECT_OFFSET(ObjectHeader, size_class, 6);
+EXPECT_OFFSET(ObjectHeader, next, 8);
+EXPECT_OFFSET(Record, length, 0);
+EXPECT_OFFSET(Record, fields, 8);
+EXPECT_OFFSET(RecordField, tag, 0);
+EXPECT_OFFSET(RecordField, bits, 8);
+_Static_assert(sizeof(RecordField) == 16, "runtime/src/counts.nc depends on this size");
+EXPECT_OFFSET(Option, tag, 0);
+EXPECT_OFFSET(Option, bits, 8);
+EXPECT_OFFSET(Result, tag, 0);
+EXPECT_OFFSET(Result, bits, 8);
+EXPECT_OFFSET(Vector, length, 0);
+EXPECT_OFFSET(Vector, capacity, 8);
+EXPECT_OFFSET(Vector, values, 16);
+EXPECT_OFFSET(Vector, tag, 24);
+EXPECT_OFFSET(Map, capacity, 8);
+EXPECT_OFFSET(Map, entries, 16);
+EXPECT_OFFSET(Map, key_tag, 24);
+EXPECT_OFFSET(Map, value_tag, 32);
+EXPECT_OFFSET(MapEntry, key, 0);
+EXPECT_OFFSET(MapEntry, value, 8);
+EXPECT_OFFSET(MapEntry, occupied, 16);
+_Static_assert(sizeof(MapEntry) == 24, "runtime/src/counts.nc depends on this size");
+EXPECT_OFFSET(Queue, head, 0);
+EXPECT_OFFSET(Queue, length, 8);
+EXPECT_OFFSET(Queue, capacity, 16);
+EXPECT_OFFSET(Queue, values, 24);
+EXPECT_OFFSET(Queue, tag, 32);
+
+#endif
