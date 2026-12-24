@@ -54,6 +54,14 @@ jobs:
         id: budgets
         run: python3 scripts/phase5-perf.py --check-native --report "$EVIDENCE/native.json"
 
+      - name: Compare the speed of programs with C and Rust
+        if: always() && !cancelled() && (steps.budgets.outcome == 'success' || steps.budgets.outcome == 'failure')
+        shell: bash
+        run: |
+          set -o pipefail
+          target/release/necrosis build --release compiler
+          python3 scripts/speed-benchmark.py | tee "$EVIDENCE/speed.md"
+
       - name: Check physical input-to-pixels capture
         if: always() && !cancelled() && (steps.budgets.outcome == 'success' || steps.budgets.outcome == 'failure')
         run: |

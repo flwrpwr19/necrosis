@@ -20,7 +20,11 @@ from time import perf_counter_ns
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ROOT / "benchmarks"
 FIGURES = ROOT / "docs/perf/speed.json"
-NAMES = ["calls", "sieve", "matrix", "numbers", "words", "points", "maze", "pieces"]
+NAMES = ["calls", "sieve", "matrix", "numbers", "words", "points", "maze", "pieces", "trees"]
+
+# How many times as long as C a release build in Necrosis may take: each program, and their mean.
+EACH_LIMIT = 1.5
+ALL_LIMIT = 1.1
 
 
 def build(work, name):
@@ -88,6 +92,15 @@ def table(times):
     return "\n".join(rows)
 
 
+def over_limits(against, language, each, total):
+    """What takes longer in `language` than the limits allow, where `against` comes from `ratios`."""
+    found = [f"{name} takes {ratio:.2f} times as long as C, over {each:.2f}"
+             for name, ratio in against[language].items() if name != "all" and ratio > each]
+    if against[language]["all"] > total:
+        found.append(f"all take {against[language]['all']:.2f} times as long as C, over {total:.2f}")
+    return found
+
+
 def machine():
     if sys.platform == "darwin":
         return subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
@@ -103,12 +116,16 @@ def main():
     parser.add_argument("--trials", type=int, default=11, help="runs of each program (default 11)")
     parser.add_argument("--check", action="store_true", help="only check that the programs print the same")
     parser.add_argument("--record", metavar="COMMIT", help="write the figures, measured at COMMIT, to docs/perf")
+    parser.add_argument("--limit", action="store_true",
+                        help=f"fail if a program takes over {EACH_LIMIT} times as long as C, or all over {ALL_LIMIT}")
     args = parser.parse_args()
     for name in args.names:
         if name not in NAMES:
             parser.error(f"there is no program {name}")
     if args.record and (args.names or args.check):
         parser.error("--record measures every program")
+    if args.limit and (args.names or args.check):
+        parser.error("--limit measures every program")
     names, times, printed = args.names or NAMES, {}, {}
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory).resolve()
@@ -134,6 +151,10 @@ def main():
             "times_over_c": {language: {name: round(value, 2) for name, value in each.items()}
                              for language, each in ratios(times).items()},
         }, indent=2) + "\n")
+    if args.limit:
+        over = over_limits(ratios(times), "Necrosis", EACH_LIMIT, ALL_LIMIT)
+        if over:
+            sys.exit("\n".join(over))
 
 
 if __name__ == "__main__":

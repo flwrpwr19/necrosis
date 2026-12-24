@@ -145,6 +145,11 @@ jobs:
           python3 scripts/native-backend.py
           python3 scripts/native-backend.py --sanitize --part memory
 
+      - name: Check that the benchmarks print the same in every language
+        run: |
+          cargo build --locked --release -p necrosis_driver
+          python3 scripts/speed-benchmark.py --check
+
       - name: Run standard library cultures with a JUnit report
         run: target/debug/necrosis test crates/necrosis_driver/tests/fixtures/std_cultures.nc --junit target/std-cultures.xml
       - uses: actions/upload-artifact@v4
