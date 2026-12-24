@@ -5,6 +5,7 @@
 //   @N  the same, with a reference of its own
 //   #N  the tag of its tissue; #r of the result, and #k and #v of a key and a value
 //   ^   the owner itself
+//   &   the address of the spare place of the frame, for a second result
 
 graft std::fmt;
 graft mir;
@@ -92,6 +93,8 @@ expose rite owned_operation(operation: int) -> int {
         2 => mir::RT_INDEX,
         3 => mir::RT_VEC_GET,
         5 => mir::RT_VEC_POP,
+        7 => mir::RT_VEC_FIND,
+        8 => mir::RT_VEC_TAKE,
         _ => mir::RT_VEC_SET,
     };
 }
@@ -166,6 +169,11 @@ expose rite form(intrinsic: int, receiver: int) -> str {
         73 => "vec_len 0",
         74 => "vec_index_bits 0 1",
         75 => "write_bytes 0 1",
+        76 => "vec_find 0 1 &",
+        77 => "vec_take 0 &",
+        78 => "map_find 0 1 &",
+        79 => "queue_first 0 &",
+        80 => "queue_take 0 &",
         // What is left makes an owner of a text, a collection or an aggregate.
         _ => fmt::format("own_{} 0", word(receiver)),
     };

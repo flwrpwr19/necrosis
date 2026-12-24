@@ -223,15 +223,34 @@ expose extern "C" rite necrosis_rt_set_insert(map: int, key: int) -> int {
 
 /* -------------------------------------------------------------------- read */
 
-/// An option with the value of a key, or none.
-expose extern "C" rite necrosis_rt_map_get(map: int, key: int, value_tag: int) -> int {
+// The entry of a key, or 0 if the map does not have it.
+rite entry_of(map: int, key: int) -> int {
     if memory::load(map, CAPACITY) != 0 {
         vessel entry = find(map, key, mark_of(map, key));
         if memory::load_four(entry, MARK) != 0 {
-            return values::option_copy(value_tag, memory::load(entry, VALUE));
+            return entry;
         }
     }
-    return values::necrosis_rt_option_none();
+    return 0;
+}
+
+/// An option with the value of a key, or none.
+expose extern "C" rite necrosis_rt_map_get(map: int, key: int, value_tag: int) -> int {
+    vessel entry = entry_of(map, key);
+    if entry == 0 {
+        return values::necrosis_rt_option_none();
+    }
+    return values::option_copy(value_tag, memory::load(entry, VALUE));
+}
+
+/// Whether the map has a key. Its value is then at the address `bits`, without an option.
+expose extern "C" rite necrosis_rt_map_find(map: int, key: int, bits: int) -> int {
+    vessel entry = entry_of(map, key);
+    if entry == 0 {
+        return 0;
+    }
+    memory::store(bits, 0, memory::load(entry, VALUE));
+    return 1;
 }
 
 expose extern "C" rite necrosis_rt_map_len(map: int) -> int {
@@ -239,10 +258,7 @@ expose extern "C" rite necrosis_rt_map_len(map: int) -> int {
 }
 
 expose extern "C" rite necrosis_rt_set_contains(map: int, key: int) -> int {
-    if memory::load(map, CAPACITY) == 0 {
-        return 0;
-    }
-    if memory::load_four(find(map, key, mark_of(map, key)), MARK) == 0 {
+    if entry_of(map, key) == 0 {
         return 0;
     }
     return 1;

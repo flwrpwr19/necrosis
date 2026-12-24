@@ -514,13 +514,6 @@ rite owner_address(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], ste
     }
 }
 
-rite owned_tissue(code: &Vec[int], owner: int) -> int {
-    if owner < 0 {
-        return tissues::owned_value(tissues::referent(code[mir::TISSUE - owner]));
-    }
-    return tissues::owned_value(code[owner + mir::TISSUE]);
-}
-
 /* ------------------------------------------------------------------- runtime */
 
 // Do an operation with the runtime. An owned one has its value in the spare place, and
@@ -560,6 +553,8 @@ rite supplied(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], step
             machine::step(&mut *steps, machine::CONSTANT, i - 1, supply::tag(tissue_kind), 0);
         } else if is_owned && (first == 94 || first == 48) {
             machine::step(&mut *steps, machine::LOAD, i - 1, machine::SP, frame.spare);
+        } else if first == 38 {
+            machine::step(&mut *steps, machine::ADDRESS, i - 1, machine::SP, frame.spare);
         } else {
             vessel mut index = first - 48;
             if first == 64 {
@@ -652,7 +647,7 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], ste
 }
 
 rite owned(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) {
-    vessel receiver = owned_tissue(code, code[row + mir::FIRST]);
+    vessel receiver = lifetimes::owned_tissue(code, code[row + mir::FIRST]);
     vessel out = code[row + mir::OUT];
     vessel mut number = code[row + mir::SECOND];
     vessel is_vector = code[row + mir::OPERATION] == mir::OWNED_VECTOR;
@@ -753,6 +748,9 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     } else if operation == mir::BORROW_LOCAL {
         made = frames::target(code, frame, &*slots, 0, out);
         machine::step(&mut *steps, machine::ADDRESS, made, machine::SP, frames::place_of(code, frame, &*slots, first));
+    } else if operation == mir::SPARE {
+        made = frames::target(code, frame, &*slots, 0, out);
+        machine::step(&mut *steps, machine::LOAD, made, machine::SP, frame.spare);
     } else if operation == mir::LOAD_REF {
         vessel from = frames::find(code, frame, &*slots, &mut *steps, 0, first);
         if !tissues::is_counted(code[out + mir::TISSUE]) {
@@ -777,7 +775,7 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     } else if operation == mir::READ_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 0, first);
         machine::step(&mut *steps, machine::LOAD, 0, 0, 0);
-        call(&mut *steps, &mut *ids, &mut *others, supply::reader(owned_tissue(code, first)));
+        call(&mut *steps, &mut *ids, &mut *others, supply::reader(lifetimes::owned_tissue(code, first)));
     } else if operation == mir::DROP_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 1, first);
         machine::step(&mut *steps, machine::LOAD, 0, 1, 0);

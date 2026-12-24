@@ -79,24 +79,46 @@ expose extern "C" rite necrosis_rt_queue_push(queue: int, value: int) {
     memory::store(queue, LENGTH, length + 1);
 }
 
-/// Take the first value out. Its reference goes to the option.
-expose extern "C" rite necrosis_rt_queue_pop_tagged(queue: int, tag: int) -> int {
-    vessel length = memory::load(queue, LENGTH);
-    if length == 0 {
-        return values::necrosis_rt_option_none();
-    }
+// Take the first value out. The queue has one.
+rite take_first(queue: int) -> int {
     vessel head = memory::load(queue, HEAD);
     vessel mut next = head + 1;
     if next == memory::load(queue, CAPACITY) {
         next = 0;
     }
     memory::store(queue, HEAD, next);
-    memory::store(queue, LENGTH, length - 1);
-    return values::necrosis_rt_option_wrap(tag, memory::load(memory::load(queue, VALUES) + head * 8, 0));
+    memory::store(queue, LENGTH, memory::load(queue, LENGTH) - 1);
+    return memory::load(memory::load(queue, VALUES) + head * 8, 0);
+}
+
+/// Take the first value out, if there is one, and store it at the address `bits`.
+expose extern "C" rite necrosis_rt_queue_take(queue: int, bits: int) -> int {
+    if memory::load(queue, LENGTH) == 0 {
+        return 0;
+    }
+    memory::store(bits, 0, take_first(queue));
+    return 1;
+}
+
+/// Take the first value out. Its reference goes to the option.
+expose extern "C" rite necrosis_rt_queue_pop_tagged(queue: int, tag: int) -> int {
+    if memory::load(queue, LENGTH) == 0 {
+        return values::necrosis_rt_option_none();
+    }
+    return values::necrosis_rt_option_wrap(tag, take_first(queue));
 }
 
 expose extern "C" rite necrosis_rt_queue_pop(queue: int) -> int {
     return necrosis_rt_queue_pop_tagged(queue, values::INT);
+}
+
+/// Whether there is a first value. It is then at the address `bits`, without an option.
+expose extern "C" rite necrosis_rt_queue_first(queue: int, bits: int) -> int {
+    if memory::load(queue, LENGTH) == 0 {
+        return 0;
+    }
+    memory::store(bits, 0, memory::load(memory::load(queue, VALUES) + memory::load(queue, HEAD) * 8, 0));
+    return 1;
 }
 
 /// An option with the first value, or none.

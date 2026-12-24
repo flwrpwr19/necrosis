@@ -68,6 +68,14 @@ expose rite tissue_of(code: &Vec[int], value: int) -> int {
     return code[value + mir::KIND];
 }
 
+/// The tissue of the value of an owner. One below zero is a reference to an owner.
+expose rite owned_tissue(code: &Vec[int], owner: int) -> int {
+    if owner < 0 {
+        return tissues::owned_value(tissues::referent(code[mir::TISSUE - owner]));
+    }
+    return tissues::owned_value(code[owner + mir::TISSUE]);
+}
+
 /// How many operands an instruction may have. `operand` gives `NONE` for some of them.
 expose rite operand_count(code: &Vec[int], row: int) -> int {
     if code[row + mir::OPERATION] == mir::STRING {
@@ -341,7 +349,7 @@ rite is_quiet(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool 
     vessel operation = code[row + mir::OPERATION];
     vessel first = code[row + mir::FIRST];
     vessel out = code[row + mir::OUT];
-    if operation == mir::STRING || operation == mir::BORROW_LOCAL || operation == mir::MEMORY {
+    if operation == mir::STRING || operation == mir::BORROW_LOCAL || operation == mir::MEMORY || operation == mir::SPARE {
         return true;
     } else if operation == mir::LOAD {
         return slots[own_index(code, locals, out) + SAME] != GONE || slots[own_index(code, locals, out) + HOLDS] == NOTHING;

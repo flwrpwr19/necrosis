@@ -112,6 +112,8 @@ expose fossil WRITE_FOUR: int = 6;
 expose fossil STATE: int = 7;
 /// The upper half of the product of two numbers without signs.
 expose fossil HIGH: int = 8;
+/// What the operation before this one put in the spare place of the frame.
+expose fossil SPARE: int = 18;
 
 /// A literal, a part of a template, or the message of a match that fits nothing.
 expose fossil QUOTED: int = 1;
@@ -331,6 +333,13 @@ expose fossil RT_OPTION_PAYLOAD: int = 72;
 expose fossil RT_LEN: int = 73;
 expose fossil RT_INDEX: int = 74;
 expose fossil RT_WRITE_BYTES: int = 75;
+// These read a number from a collection, or take it out, and tell whether there is one.
+// `SPARE` directly after one of them gives the number. Only `placement` makes them.
+expose fossil RT_VEC_FIND: int = 76;
+expose fossil RT_VEC_TAKE: int = 77;
+expose fossil RT_MAP_FIND: int = 78;
+expose fossil RT_QUEUE_FIRST: int = 79;
+expose fossil RT_QUEUE_TAKE: int = 80;
 
 expose rite intrinsic_name(intrinsic: int) -> str {
     return match intrinsic {
@@ -419,6 +428,8 @@ expose fossil VEC_OP_GET: int = 3;
 expose fossil VEC_OP_PUSH: int = 4;
 expose fossil VEC_OP_POP: int = 5;
 expose fossil VEC_OP_SET: int = 6;
+expose fossil VEC_OP_FIND: int = 7;
+expose fossil VEC_OP_TAKE: int = 8;
 
 rite vector_name(operation: int) -> str {
     return match operation {

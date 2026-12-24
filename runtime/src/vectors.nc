@@ -119,6 +119,15 @@ expose extern "C" rite necrosis_rt_vec_set(vector: int, index: int, value: int) 
     blocks::necrosis_rt_memory_lesion(blocks::INDEX_OUT_OF_BOUNDS);
 }
 
+/// Whether there is a value at an index. It is then at the address `bits`, without an option.
+expose extern "C" rite necrosis_rt_vec_find(vector: int, index: int, bits: int) -> int {
+    if index >= 0 && index < memory::load(vector, LENGTH) {
+        memory::store(bits, 0, memory::load(memory::load(vector, VALUES), index * 8));
+        return 1;
+    }
+    return 0;
+}
+
 /// An option with the value at an index, or none.
 expose extern "C" rite necrosis_rt_vec_get_tagged(vector: int, index: int, tag: int) -> int {
     if index >= 0 && index < memory::load(vector, LENGTH) {
@@ -133,6 +142,17 @@ expose extern "C" rite necrosis_rt_vec_get(vector: int, index: int) -> int {
 
 expose extern "C" rite necrosis_rt_str_vec_get(vector: int, index: int) -> int {
     return necrosis_rt_vec_get_tagged(vector, index, values::TEXT);
+}
+
+/// Take the last value out, if there is one, and store it at the address `bits`.
+expose extern "C" rite necrosis_rt_vec_take(vector: int, bits: int) -> int {
+    vessel length = memory::load(vector, LENGTH);
+    if length == 0 {
+        return 0;
+    }
+    memory::store(vector, LENGTH, length - 1);
+    memory::store(bits, 0, memory::load(memory::load(vector, VALUES), length * 8 - 8));
+    return 1;
 }
 
 /// Take the last value out. Its reference goes to the option.

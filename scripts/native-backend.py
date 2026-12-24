@@ -92,6 +92,7 @@ vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get 
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
 queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
+vec_find vec_take map_find queue_first queue_take
 """.split()
 
 LOWEST = "(-9223372036854775807 - 1)"
@@ -120,7 +121,8 @@ IN_PLACE = {
 }
 OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "record_new", "record_set", "record_get"]
 # What a release program must not call the runtime for, as its options and records are numbers.
-WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS}
+COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", "map_get", "queue_pop", "queue_pop_tagged", "queue_peek", "queue_peek_tagged"]
+WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
 RETURNS_SOON = {"early": (0, 5)}
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -177,6 +179,55 @@ rite main() {
     io::println(two.a); io::println(two.b); io::println(two.c); io::println(two.d); io::println(two.e); io::println(two.f); io::println(two.g); io::println(two.h);
     vessel maybe = Some(one);
     match maybe { Some(found) => { io::println(found.f); io::println(found.h); }, None => {}, }
+}
+"""
+
+# Numbers that come from collections, or that they do not have.
+FOUND = """graft std::io;
+graft std::collections::Map;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite n(value: int) -> int { return value; }
+rite sum(values: &mut Vec[int], places: &Map[int, int], line: &mut Queue[int]) -> int {
+    vessel mut total = 0;
+    for i in -1..n(5) {
+        match values.get(i) { Some(value) => { total = total * 3 + *value; }, None => { total = total - 1; }, }
+        match places.get(i) { Some(value) => { total = total * 5 + *value; }, None => { total = total - 2; }, }
+        match line.peek() { Some(value) => { total = total * 7 + *value; }, None => { total = total - 3; }, }
+        match line.pop() { Some(value) => { total = total + value; }, None => { total = total - 4; }, }
+        match values.pop() { Some(value) => { total = total + value; }, None => { total = total - 5; }, }
+    }
+    return total;
+}
+rite main() {
+    vessel mut values = Vec::new();
+    vessel mut places = Map::new();
+    vessel mut line = Queue::new();
+    vessel mut parts = Vec::new();
+    vessel mut marks = Vec::new();
+    vessel mut flags = Vec::new();
+    vessel zero = 0.0;
+    for i in 0..n(3) {
+        values.push(i + 4); places.insert(i * 2, -i); line.push(9223372036854775807 - i);
+    }
+    parts.push(-0.0); parts.push(zero / zero); parts.push(2.5);
+    marks.push('a'); marks.push('🦠'); flags.push(true); flags.push(false);
+    io::println(sum(&mut values, &places, &mut line));
+    for i in 0..n(4) {
+        match parts.get(i) { Some(value) => { io::println(*value); io::println(1.0 / *value); }, None => io::println("no part"), }
+        match marks.pop() { Some(value) => io::println(value), None => io::println("no mark"), }
+        match flags.get(i) { Some(value) => io::println(*value), None => io::println("no flag"), }
+    }
+    vessel mut own: ~Vec[int] = ~values;
+    vessel mut kept: ~Map[int, int] = ~places;
+    vessel mut wait: ~Queue[int] = ~line;
+    own.push(8); wait.push(6); kept.insert(9, 10);
+    match own.get(0) { Some(value) => io::println(*value), None => io::println("no own"), }
+    match own.pop() { Some(value) => io::println(value), None => io::println("no own"), }
+    match kept.get(9) { Some(value) => io::println(*value), None => io::println("no kept"), }
+    match wait.peek() { Some(value) => io::println(*value), None => io::println("no wait"), }
+    match wait.pop() { Some(value) => io::println(value), None => io::println("no wait"), }
+    match wait.pop() { Some(value) => io::println(value), None => io::println("no wait"), }
 }
 """
 
@@ -695,6 +746,7 @@ rite main() {
 """
     cases["placed"] = PLACED
     cases["placed-wide"] = PLACED_WIDE
+    cases["found"] = FOUND
     cases["kept"] = KEPT
     return cases
 
@@ -966,8 +1018,10 @@ class Writer:
                 if self.random.random() < 0.5:
                     lines += ["} else {", *self.statements(numbers, texts, depth - 1)]
                 lines.append("}")
-            elif shape < 0.47:
+            elif shape < 0.53:
                 lines.append(choose([
+                    f"items.push({number});",
+                    f"match items.pop() {{ Some(value) => {{ {number} = value; }}, None => {{ {number} = 3; }}, }}",
                     f"spot = Spot {{ x: {number}, y: 0.5 }};",
                     "other = spot; spot = Spot { x: other.x + 1, y: other.y };",
                     choose([f"maybe = Some({number});", "maybe = None;"]),
@@ -1003,7 +1057,7 @@ class Writer:
         lines = [f"rite {name}(first: int, given: str, last: int) -> str {{"]
         lines += [f"vessel mut {number} = {self.random.choice(['first', 'last', str(index)])};" for index, number in enumerate(numbers)]
         lines += [f"vessel mut {text} = {self.random.choice(['given', chr(34) * 2, 'short(given)'])};" for text in texts]
-        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;"]
+        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;", "vessel mut items = Vec::new();", "items.push(5);"]
         lines += self.statements(numbers, texts, 3) + self.statements(numbers, texts, 2)
         lines += ["io::println(spot.x); io::println(spot.y); io::println(other.x); io::println(other.y);"]
         lines += ['match maybe { Some(value) => io::println(value), None => io::println("none"), }']

@@ -1,5 +1,8 @@
 // Options and records of numbers that stay in one rite, as plain values.
 //
+// A number that a collection gives needs no option either. The runtime then tells whether
+// there is one, and puts it in the spare place of the frame.
+//
 // Locals and temporaries that a load, a store or a wrapping connects are a group. A group
 // needs no objects if all of its options and records are made in the rite, hold only
 // numbers, and are only looked into. Each local of it then becomes a local for each number,
@@ -9,6 +12,7 @@
 graft std::collections::Vec;
 graft lifetimes;
 graft mir;
+graft supply;
 graft tissues;
 
 // What is known of each local, and then of each temporary.
@@ -77,6 +81,40 @@ rite called(code: &Vec[int], row: int) -> int {
         return code[row + mir::FIRST];
     }
     return mir::NONE;
+}
+
+/// The operation of the runtime that finds what this one gives as an option, or
+/// `mir::NONE`. An owned vector has its own numbers for both.
+rite finder(code: &Vec[int], row: int) -> int {
+    vessel operation = code[row + mir::OPERATION];
+    if operation == mir::OWNED_VECTOR {
+        return match code[row + mir::SECOND] {
+            3 => mir::VEC_OP_FIND,
+            5 => mir::VEC_OP_TAKE,
+            _ => mir::NONE,
+        };
+    }
+    vessel number = if operation == mir::OWNED_COLLECTION {
+        code[row + mir::SECOND]
+    } else {
+        called(code, row)
+    };
+    return match supply::plain(number) {
+        52 => mir::RT_VEC_FIND,
+        53 => mir::RT_VEC_TAKE,
+        57 => mir::RT_MAP_FIND,
+        65 => mir::RT_QUEUE_TAKE,
+        66 => mir::RT_QUEUE_FIRST,
+        _ => mir::NONE,
+    };
+}
+
+/// The tissue of what the collection of an instruction holds.
+rite element(code: &Vec[int], row: int) -> int {
+    if code[row + mir::OPERATION] == mir::CALL {
+        return tissues::value(lifetimes::tissue_of(code, code[row + mir::VALUES]));
+    }
+    return tissues::value(lifetimes::owned_tissue(code, code[row + mir::FIRST]));
 }
 
 /* ------------------------------------------------------------------- groups */
@@ -177,6 +215,9 @@ rite note_result(code: &Vec[int], row: int, index: int, groups: &mut Vec[int], s
             open.push(index);
             return;
         }
+    } else if finder(code, row) != mir::NONE && is_number(element(code, row)) {
+        hold(&mut *shapes, index, -element(code, row));
+        return;
     }
     groups[index + IS_REFUSED] = 1;
 }
@@ -422,9 +463,21 @@ rite replace_row(code: &mut Vec[int], locals: int, row: int, groups: &Vec[int], 
             taken = groups[member(&*code, locals, value) + PARTS];
         }
     }
+    vessel found = finder(&*code, row);
     if made == mir::NONE && taken == mir::NONE {
         vessel current = code[mir::CURRENT];
         mir::append(&mut *code, current + mir::INSTRUCTIONS, row);
+    } else if found != mir::NONE {
+        if operation == mir::CALL {
+            code[row + mir::FIRST] = found;
+        } else {
+            code[row + mir::SECOND] = found;
+        }
+        code[row + mir::OUT] = parts[made];
+        vessel current = code[mir::CURRENT];
+        mir::append(&mut *code, current + mir::INSTRUCTIONS, row);
+        // Another call would write over the spare place.
+        mir::emit(&mut *code, span, mir::SPARE, parts[made + 1], mir::NONE, mir::NONE);
     } else if number == mir::RT_OPTION_NONE || number == mir::RT_OPTION_SOME {
         vessel is_found = mir::constant(&mut *code, mir::BOOL, 0);
         if number == mir::RT_OPTION_SOME {
