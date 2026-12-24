@@ -61,14 +61,18 @@ command builds the runtime and links both:
 python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/positive/fib.nc fib
 ```
 
-The backend supports numbers, characters, booleans, literal strings, references to
-them, control flow, calls and lesions. It refuses a program with anything else, such
-as records, collections and joined strings, and says what the first one is. Every
-value stays on the stack between two operations, so programs are slower than those of
-the Rust compiler: `fib(40)` takes 0.71 s, against 0.32 s with Cranelift.
+`--build` also takes a folder with the tomes of a project, such as `compiler/src`:
+the compiler builds itself this way.
+
+The backend supports everything that MIR has. It still refuses a program for a rite in
+C whose name the runtime uses. Every value stays on the stack between two operations,
+so programs are slower than those of the Rust compiler: `fib(40)` takes 0.7 s, against
+0.32 s with Cranelift.
 
 Without `--build`, the script compares programs with the Rust compiler's builds in
-debug and release mode: their output, lesions and exit codes. CI runs it on macOS.
+debug and release mode: their output, lesions, exit codes and leaks. It also lets the
+compiler rebuild itself and compares the two object files. `--sanitize` uses a runtime
+that finds uses of released memory. CI runs the script on macOS.
 
 ## Comparing with Rust
 

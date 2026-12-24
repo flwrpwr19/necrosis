@@ -2151,7 +2151,7 @@ rite lower_rite(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links:
         }
         row = code[row + mir::NEXT];
     }
-    vessel function = mir::add(&mut *code, mir::FIRST_BLOCK + 1);
+    vessel function = mir::add(&mut *code, mir::FUNCTION_SIZE);
     code[function + mir::SYMBOL] = code[instance + shapes::NUMBER];
     code[function + mir::PARAMETERS] = count;
     code[function + mir::RESULT] = gives;
@@ -2160,6 +2160,9 @@ rite lower_rite(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links:
     code[function + mir::FIRST_LOCAL] = code[mir::LOCALS];
     code[function + mir::FIRST_TEMP] = code[mir::TEMPS];
     code[function + mir::FIRST_BLOCK] = code[mir::BLOCKS];
+    if nodes[node] == tree::EXTERN_C {
+        code[function + mir::IS_C] = 1;
+    }
     mir::append(&mut *code, mir::FUNCTIONS, function);
     return Some(function);
 }

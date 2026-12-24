@@ -105,8 +105,8 @@ expose fossil TEMPLATE: int = 2;
 expose fossil INVALID_MATCH: int = 3;
 expose fossil INVALID_MATCH_TEXT: str = "native match received an invalid value";
 
-// A function: its number, the count of its parameters, its result, place and name, and
-// the first of its locals, temporaries and blocks.
+// A function: its number, the count of its parameters, its result, place and name, the
+// first of its locals, temporaries and blocks, and whether C knows it by its name.
 expose fossil SYMBOL: int = 1;
 expose fossil PARAMETERS: int = 2;
 expose fossil RESULT: int = 3;
@@ -115,6 +115,8 @@ expose fossil NAME: int = 5;
 expose fossil FIRST_LOCAL: int = 6;
 expose fossil FIRST_TEMP: int = 7;
 expose fossil FIRST_BLOCK: int = 8;
+expose fossil IS_C: int = 9;
+expose fossil FUNCTION_SIZE: int = 10;
 
 expose rite create() -> Vec[int] {
     vessel mut code = Vec::new();

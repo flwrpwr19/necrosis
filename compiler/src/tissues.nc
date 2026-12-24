@@ -58,6 +58,26 @@ expose rite element(tissue_kind: int) -> int {
     return tissue_kind - VECTOR;
 }
 
+/// What a collection finds its values by.
+expose rite key(tissue_kind: int) -> int {
+    if is_set(tissue_kind) {
+        return tissue_kind - SET;
+    }
+    return (tissue_kind - MAP) / 8;
+}
+
+/// What a collection holds, which is an integer for each value of a set.
+expose rite value(tissue_kind: int) -> int {
+    if is_vector(tissue_kind) {
+        return element(tissue_kind);
+    } else if is_queue(tissue_kind) {
+        return tissue_kind - QUEUE;
+    } else if is_map(tissue_kind) {
+        return (tissue_kind - MAP) % 8 + 1;
+    }
+    return INT;
+}
+
 /// The tissue of a set or a map, or `NOTHING` when its parts do not fit one.
 expose rite set(key: int) -> int {
     if is_key(key) {
@@ -144,12 +164,10 @@ rite collection_name(tissue_kind: int) -> str {
         }
         return "queue:" ++ payload_name(tissue_kind - QUEUE);
     }
-    vessel key = (tissue_kind - MAP) / 8;
-    vessel value = (tissue_kind - MAP) % 8 + 1;
-    if key == STR && value == INT {
+    if key(tissue_kind) == STR && value(tissue_kind) == INT {
         return "map";
     }
-    return fmt::format("map:{}:{}", payload_name(key), payload_name(value));
+    return fmt::format("map:{}:{}", payload_name(key(tissue_kind)), payload_name(value(tissue_kind)));
 }
 
 /// The text of a tissue in MIR.

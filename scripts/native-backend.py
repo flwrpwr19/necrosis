@@ -2,8 +2,9 @@
 
 Both builds of a program must print the same and end the same way, in debug and
 release mode. The programs are the native goldens, written cases for the limits of
-the machine code, and random ones. A golden that the backend refuses is counted, and
-the script fails if fewer are compared than before.
+the machine code, and random ones, and none of them may leak. The compiler and the MIR
+reader must also build themselves: the compiler that the backend makes has to write the
+same objects as the one that made it.
 """
 
 import argparse
@@ -20,7 +21,6 @@ import compiler_projects
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
-LEAST_GOLDENS = 67
 RANDOM_PROGRAMS = 60
 MODES = ([], ["--release"])
 # Prints the C runtime, which the bootstrap compiler keeps as lines of text.
@@ -124,22 +124,153 @@ def written():
         "assert_eq(true, true); assert_eq('a', 'a'); io::println(1); assert_eq(1, 2); }"
     )
     cases["endless"] = "rite down(n: int) -> int { return down(n + 1) + 1; }\nrite main() { io::println(down(0)); }"
+    cases["counted"] = COUNTED
+    cases["owners"] = OWNERS
+    for name, result in (("ok", "Ok(9)"), ("ok-made", "made(true)"), ("err", 'Err("no " ++ "luck")'), ("err-made", "made(false)")):
+        cases[f"main-{name}"] = (
+            'rite made(good: bool) -> Result[int, str] { if good { return Ok(300); } return Err("a" ++ "b"); }\n'
+            f"rite main() -> Result[int, str] {{ io::println(made(true)?); return {result}; }}"
+        )
+    cases["main-void"] = 'rite main() -> Result[void, str] { vessel text = "a" ++ "b"; io::println(text); return Ok(()); }'
+    cases["libc"] = 'extern "C" rite labs(n: int) -> int;\nrite main() { io::println(labs(-3)); io::println(labs(4)); }'
+    # The slots that hold references are too far for one instruction.
+    cases["many-texts"] = (
+        "graft std::fmt;\nrite deep(n: int) -> str {\n"
+        + "".join(f'vessel mut v{index} = fmt::format("{{}}-{index}", n);\nif n > {index} {{ v{index} = v{index} ++ "+"; }}\n' for index in range(600))
+        + "if n > 0 { return deep(n - 1) ++ v599; }\nreturn v0 ++ v598;\n}\nrite main() { io::println(deep(3)); }"
+    )
     return cases
 
 
+# Every way that a reference moves between slots, records, collections and rites.
+COUNTED = """graft std::fmt;
+graft std::collections::Map;
+graft std::collections::Queue;
+graft std::collections::Set;
+graft std::collections::Vec;
+tissue Name { first: str, last: str, }
+tissue Shape { Dot, Line(str), Pair(str, int), }
+fossil FIXED: str = "fixed";
+rite same(text: str) -> str { return text; }
+rite longer(text: str) -> str { return text ++ "!"; }
+rite last(a: str, b: str, c: str, d: str, e: str, f: str, g: str, h: str, i: str, j: str) -> str { return a ++ j ++ i; }
+rite pick(flag: bool, text: str) -> Option[str] { if flag { return Some(text); } return None; }
+rite check(flag: bool, text: str) -> Result[str, str] { if flag { return Ok(text ++ "."); } return Err("not " ++ text); }
+rite both(a: bool, b: bool) -> Result[str, str] { vessel x = check(a, "x")?; vessel y = check(b, "y")?; return Ok(x ++ y); }
+rite show(result: Result[str, str]) { match result { Ok(text) => io::println(text), Err(text) => io::println("err " ++ text), } }
+rite named(n: int) -> Name { return Name { first: fmt::format("f{}", n), last: "l" ++ "ast" }; }
+rite shape(n: int) -> Shape { if n == 0 { return Shape::Dot; } if n == 1 { return Shape::Line("li" ++ "ne"); } return Shape::Pair("pa" ++ "ir", n); }
+rite tell(value: Shape) -> str { return match value { Shape::Dot => "dot", Shape::Line(text) => text, Shape::Pair(text, n) => fmt::format("{}{}", text, n), }; }
+rite set(target: &mut str, value: str) { *target = value; *target = *target ++ "&"; }
+rite main() {
+    vessel mut text = "a" ++ "b";
+    for i in 0..4 { text = text ++ "c"; if i == 2 { continue; } text = same(text); text = longer(text); }
+    io::println(text);
+    text = "literal"; text = same(text); io::println(text); io::println(same(FIXED));
+    set(&mut text, "se" ++ "t"); io::println(text); io::println(text == "set&"); io::println("a" ++ "b" < text);
+    io::println(last("a" ++ "1", "b", "c", "d", "e", "f", "g", "h", "i" ++ "2", "j" ++ "3"));
+    match pick(true, text) { Some(found) => io::println(found), None => io::println("none"), }
+    match pick(false, text) { Some(found) => io::println(found), None => io::println("none"), }
+    show(both(true, true)); show(both(true, false)); show(both(false, true));
+    vessel mut name = named(3); name.first = name.last ++ name.first; io::println(name.first); io::println(name.last);
+    for i in 0..3 { io::println(tell(shape(i))); }
+    vessel mut list: Vec[str] = Vec::new();
+    for i in 0..20 { list.push(fmt::format("{}", i)); }
+    list[3] = list[4] ++ list[5]; io::println(list[3]); io::println(list.len());
+    match list.pop() { Some(found) => io::println(found), None => {}, }
+    match list.get(99) { Some(found) => io::println(*found), None => io::println("outside"), }
+    vessel mut names: Vec[Name] = Vec::new(); names.push(named(1)); names.push(named(2)); io::println(names[1].first);
+    vessel mut map: Map[str, str] = Map::new();
+    for i in 0..30 { map.insert(fmt::format("k{}", i % 10), fmt::format("v{}", i)); }
+    match map.get("k" ++ "7") { Some(found) => io::println(*found), None => io::println("none"), }
+    io::println(map.len());
+    vessel mut seen: Set[str] = Set::new(); io::println(seen.insert("a" ++ "b")); io::println(seen.insert("ab")); io::println(seen.contains("ab"));
+    vessel mut queue: Queue[str] = Queue::new(); queue.push("q" ++ "1"); queue.push("q" ++ "2");
+    match queue.peek() { Some(found) => io::println(*found), None => {}, }
+    match queue.pop() { Some(found) => io::println(found), None => {}, }
+    io::println(queue.len());
+    for part in "a,b,,c".split(",") { io::println(part.uppercase() ++ "|"); }
+    io::println(" x ".trim());
+    match "hello".slice(1, 3) { Some(found) => io::println(found), None => {}, }
+    match "12".parse() { Some(found) => io::println(found), None => {}, }
+}"""
+
+OWNERS = """graft std::fmt;
+graft std::collections::Map;
+graft std::collections::Vec;
+rite give(n: int) -> ~str { vessel made = ~fmt::format("made {}", n); if n > 1 { return made; } return ~"few"; }
+rite drop(text: ~str) { io::println("dropped"); }
+rite read(text: ~str) -> str { return *text; }
+rite number(value: ~int) -> int { return *value + 1; }
+rite change(items: ~Vec[str]) -> ~Vec[str] { vessel mut kept = items; kept.push("n" ++ "ew"); (*kept)[0] = "fi" ++ "rst"; return kept; }
+rite early(n: int) -> int { vessel held = ~fmt::format("held {}", n); for i in 0..3 { vessel inner = ~"in"; if i == n { return i; } io::println(inner); } io::println(held); return -1; }
+rite main() {
+    vessel a = give(1); vessel b = give(2); io::println(a); io::println(read(b)); drop(give(3));
+    vessel mut c = ~"c"; c = give(4); c = ~(*c ++ "+"); io::println(c); io::println(number(~41));
+    vessel mut items: ~Vec[str] = ~Vec::new(); items.push("o" ++ "ld"); items.push("two");
+    vessel changed = change(items); for i in 0..changed.len() { io::println((*changed)[i]); }
+    vessel mut map: ~Map[str, str] = ~Map::new(); map.insert("k" ++ "1", "v" ++ "1"); io::println(map.len());
+    match map.get("k1") { Some(found) => io::println(*found), None => io::println("none"), }
+    io::println(early(1)); io::println(early(9));
+}"""
+
+# Programs with a part in C, and what they print.
+WITH_C = {
+    "both-ways": (
+        """graft std::fmt;
+extern "C" rite adjust(n: int) -> int;
+extern "C" rite many(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int) -> int;
+extern "C" rite nothing(n: int);
+extern "C" rite double_value(n: int) -> int { vessel text = fmt::format("{}", n); io::println(text ++ "!"); return n * 2; }
+extern "C" rite tenth(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int) -> int { return j * 10 + i + a + b + c + d + e + f + g + h; }
+extern "C" rite quiet(n: int) { io::println(n); }
+rite main() { io::println(adjust(20)); io::println(many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)); nothing(5); }""",
+        """#include <stdint.h>
+typedef int64_t n;
+extern n double_value(n), tenth(n, n, n, n, n, n, n, n, n, n);
+extern void quiet(n);
+n adjust(n value) { return double_value(value + 1); }
+n many(n a, n b, n c, n d, n e, n f, n g, n h, n i, n j) { return tenth(a, b, c, d, e, f, g, h, i, j) + j; }
+void nothing(n value) { quiet(value + 1); }
+""",
+        "21!\n42\n155\n6\n",
+    ),
+}
+
 REFUSED = {
-    "record": ("tissue P { x: int, }\nrite main() { vessel p = P { x: 1 }; io::println(p.x); }", "does not support"),
-    "vector": ("graft std::collections::Vec;\nrite main() { vessel mut v = Vec::new(); v.push(1); io::println(v.len()); }", "does not support"),
-    "joined": ('rite main() { io::println("a" ++ "b"); }', "does not support the operation str_concat"),
-    "extern": ('extern "C" rite abs(n: int) -> int;\nrite main() { io::println(abs(-1)); }', "does not support external rites"),
+    "name-in-c": ('extern "C" rite malloc(n: int) -> int { return n; }\nrite main() { io::println(malloc(1)); }', "`malloc` as the name"),
+    "name-of-runtime": ('extern "C" rite necrosis_x() { }\nrite main() { necrosis_x(); }', "`necrosis_x` as the name"),
     "no-main": ("rite other() { }", "there is no rite `main`"),
     "lesion": ("rite main() { io::println(missing); }", "with lesions"),
     "type": ('rite main() { vessel n: int = "a"; }', "with lesions"),
 }
 
 
+# Rites that take texts through every kind of value, for random programs.
+HELPERS = """graft std::fmt;
+graft std::collections::Map;
+graft std::collections::Vec;
+tissue Pair { left: str, right: str, }
+rite pick(flag: bool, text: str) -> Option[str] { if flag { return Some(text); } return None; }
+rite check(flag: bool, text: str) -> Result[str, str] { if flag { return Ok(text); } return Err("no " ++ text); }
+rite tried(a: bool, b: bool, text: str) -> Result[str, str] { vessel first = check(a, text)?; vessel second = check(b, first ++ "1")?; return Ok(second ++ first); }
+rite left(pair: Pair) -> str { return pair.left; }
+rite listed(a: str, b: str, n: int) -> str {
+    vessel mut items: Vec[str] = Vec::new(); items.push(a); items.push(b); items.push(a ++ b); items[0] = items[1];
+    if n > 0 { match items.pop() { Some(text) => { return text; }, None => {}, } }
+    return items[0] ++ items[2];
+}
+rite mapped(a: str, b: str) -> str {
+    vessel mut map: Map[str, str] = Map::new(); map.insert(a, b); map.insert(b, a);
+    return match map.get(a) { Some(text) => *text, None => "none", };
+}
+rite owned(text: ~str, flag: bool) -> ~str { if flag { return ~(*text ++ "~"); } return text; }
+rite held(text: str, flag: bool) -> str { vessel kept = owned(~text, flag); return *kept; }
+"""
+
+
 class Writer:
-    """Random programs with every scalar operation."""
+    """Random programs with every scalar operation, and texts made at run time."""
 
     TYPES = ("int", "float", "bool", "char", "str")
 
@@ -185,10 +316,22 @@ class Writer:
             # Most divisors are not zero, so that programs go on.
             right = "3" if ty == "int" and operator in "/%" and self.random.random() < 0.8 else value(ty)
             return f"({value(ty)} {operator} {right})"
+        if ty == "str" and self.random.random() < 0.75:
+            return self.random.choice([
+                lambda: f"({value('str')} ++ {value('str')})",
+                lambda: f"fmt::format(\"{{}}:{{}}\", {value('int')}, {value('str')})",
+                lambda: f"{value('str')}.uppercase()",
+                lambda: f"(match pick({value('bool')}, {value('str')}) {{ Some(t) => t, None => {value('str')}, }})",
+                lambda: f"(match tried({value('bool')}, {value('bool')}, {value('str')}) {{ Ok(t) => t, Err(t) => t ++ \"?\", }})",
+                lambda: f"left(Pair {{ left: {value('str')}, right: {value('str')} }})",
+                lambda: f"listed({value('str')}, {value('str')}, {value('int')})",
+                lambda: f"mapped({value('str')}, {value('str')})",
+                lambda: f"held({value('str')}, {value('bool')})",
+            ])()
         return f"(if {value('bool')} {{ {value(ty)} }} else {{ {value(ty)} }})"
 
     def program(self):
-        lines = []
+        lines = [HELPERS]
         for index in range(5):
             parameters = [self.random.choice(self.TYPES) for _ in range(self.random.randrange(1, 12))]
             names = [(f"a{place}", kind) for place, kind in enumerate(parameters)]
@@ -216,7 +359,7 @@ class Writer:
 
 
 class Builds:
-    def __init__(self, directory, rust, compiler):
+    def __init__(self, directory, rust, compiler, sanitize):
         self.directory = directory
         self.rust = rust.resolve()
         self.compiler = compiler.resolve()
@@ -226,20 +369,37 @@ class Builds:
         source = directory / "runtime.c"
         source.write_bytes(subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE).stdout)
         self.runtime = directory / "runtime.o"
-        subprocess.run(["cc", "-std=c11", "-O2", "-c", source, "-o", self.runtime], check=True)
+        self.flags = ["-fsanitize=address"] if sanitize else []
+        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, "-c", source, "-o", self.runtime], check=True)
 
-    def native(self, source, output, mode):
-        """Why there is no program, or None."""
+    def native(self, sources, output, mode, compiler=None, c_sources=()):
+        """Why there is no program, or None. Its object file is next to it."""
         folder = self.directory / f"{output.name}-tomes"
         folder.mkdir()
-        project = {"program": [("tome", "main", source), *compiler_projects.standard_library()]}
-        manifest = compiler_projects.manifest(folder, project)
-        found = folder / "program.o"
-        built = subprocess.run([self.compiler, "native", manifest, found, *mode], capture_output=True, text=True)
+        tomes = [("tome", source.stem if len(sources) > 1 else "main", source) for source in sources]
+        manifest = compiler_projects.manifest(folder, {"program": [*tomes, *compiler_projects.standard_library()]})
+        found = output.with_suffix(".o")
+        built = subprocess.run([compiler or self.compiler, "native", manifest, found, *mode], capture_output=True, text=True)
         if built.returncode:
-            return built.stdout + built.stderr
-        subprocess.run(["cc", found, self.runtime, "-lm", "-o", output], check=True)
+            return (built.stdout + built.stderr) or f"the compiler ended with {built.returncode}"
+        subprocess.run(["cc", *self.flags, found, *c_sources, self.runtime, "-lm", "-o", output], check=True)
         return None
+
+    def rebuild(self, name, folder, c_sources=()):
+        """What goes wrong when the compiler from this backend builds a project of ours."""
+        sources = sorted((ROOT / folder).glob("*.nc"))
+        found = []
+        for mode in MODES:
+            label = "release" if mode else "debug"
+            first, second = (self.directory / f"{name}-{label}-{turn}" for turn in (1, 2))
+            refused = self.native(sources, first, mode, c_sources=c_sources)
+            if refused is None:
+                refused = self.native(sources, second, mode, self.directory / f"compiler-{label}-1", c_sources)
+            if refused is not None:
+                found.append(f"{name} ({label}) is refused: {refused.strip()}")
+            elif first.with_suffix(".o").read_bytes() != second.with_suffix(".o").read_bytes():
+                found.append(f"{name} ({label}) is not the same from the compiler that the backend makes")
+        return found
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -253,11 +413,12 @@ class Builds:
         for mode in MODES:
             label = "release" if mode else "debug"
             program = self.directory / f"{source.stem}-{label}"
-            refused = self.native(source, program, mode)
+            refused = self.native([source], program, mode)
             if refused is not None:
                 return refused, []
             expected, actual = (
-                subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+                subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})
                 for path in (self.reference(source, mode), program)
             )
             for part in ("returncode", "stdout", "stderr"):
@@ -293,6 +454,7 @@ def main():
     parser.add_argument("--build", nargs=2, type=Path, metavar=("SOURCE", "OUTPUT"),
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
+    parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
@@ -300,10 +462,11 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="necrosis-native-") as name:
         directory = Path(name)
-        builds = Builds(directory, arguments.rust, arguments.compiler)
+        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize)
         if arguments.build:
             source, output = (path.resolve() for path in arguments.build)
-            return builds.native(source, output, ["--release"] if arguments.release else [])
+            sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]
+            return builds.native(sources, output, ["--release"] if arguments.release else [])
 
         goldens = directory / "golden"
         goldens.mkdir()
@@ -319,18 +482,31 @@ def main():
                 for path, (refused, differences) in zip(paths, pool.map(builds.compare, paths)):
                     if refused is None:
                         compared += 1
-                    elif group != "golden" or "native code does not support" not in refused:
+                    else:
                         differences = [f"{path.stem} is refused: {refused.strip()}"]
                     for difference in differences:
                         matched = False
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode")
-                if group == "golden" and compared < LEAST_GOLDENS:
-                    matched = False
-                    print(f"at least {LEAST_GOLDENS} goldens must be compared")
+        for path, (_, c_text, expected) in zip(save(directory / "with-c", {name: text for name, (text, *_) in WITH_C.items()}), WITH_C.values()):
+            path.with_suffix(".c").write_text(c_text)
+            program = directory / f"with-c-{path.stem}"
+            refused = builds.native([path], program, [], c_sources=[path.with_suffix(".c")])
+            printed = refused or subprocess.run([program], capture_output=True, text=True, timeout=60).stdout
+            if printed != expected:
+                matched = False
+                print(f"{path.stem}: printed {printed!r}, not {expected!r}")
+        print(f"with C: {len(WITH_C)} programs")
+        problems = builds.rebuild("compiler", "compiler/src")
+        if not problems:
+            problems = builds.rebuild("reader", "bootstrap/src", ["-I", ROOT / "bootstrap/src", ROOT / "bootstrap/src/stream.c"])
+        for problem in problems:
+            matched = False
+            print(problem)
+        print("rebuilt: the compiler and the MIR reader")
         sources = save(directory / "refused", {name: text for name, (text, _) in REFUSED.items()})
         for path, (_, reason) in zip(sources, REFUSED.values()):
-            refused = builds.native(path, directory / f"refused-{path.stem}", [])
+            refused = builds.native([path], directory / f"refused-{path.stem}", [])
             if refused is None or reason not in refused:
                 matched = False
                 print(f"{path.stem}: expected a refusal with {reason!r}, not {refused!r}")
