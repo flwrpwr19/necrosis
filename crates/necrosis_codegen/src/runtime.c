@@ -223,6 +223,22 @@ static void *checked_malloc(size_t size) {
     return block;
 }
 
+/* The runtime in Necrosis has no texts, so it gives the number of one here. */
+void necrosis_rt_memory_lesion(int64_t number) {
+    static const char *const messages[] = {
+        "lesion: native allocation failed",
+        "lesion: native allocation is too large",
+        "lesion: invalid record size",
+        "lesion: record field index is out of bounds",
+        "lesion: record field is already initialized",
+        "lesion: record field tissue does not match",
+        "lesion: accessed an absent Option payload",
+        "lesion: invalid native Option payload",
+        "lesion: invalid native Result payload",
+    };
+    necrosis_rt_lesion_exit(messages[number]);
+}
+
 #ifndef NECROSIS_OWN_MEMORY
 
 #define BLOCK_UNIT ((size_t)16)
@@ -321,21 +337,6 @@ __attribute__((constructor)) static void use_malloc(void) {
     necrosis_state[STATE_USE_MALLOC] = 1;
 }
 #endif
-
-void necrosis_rt_memory_lesion(int64_t number) {
-    static const char *const messages[] = {
-        "lesion: native allocation failed",
-        "lesion: native allocation is too large",
-        "lesion: invalid record size",
-        "lesion: record field index is out of bounds",
-        "lesion: record field is already initialized",
-        "lesion: record field tissue does not match",
-        "lesion: accessed an absent Option payload",
-        "lesion: invalid native Option payload",
-        "lesion: invalid native Result payload",
-    };
-    necrosis_rt_lesion_exit(messages[number]);
-}
 
 static void *block_alloc(size_t size) {
     return (void *)(uintptr_t)necrosis_rt_block_take((int64_t)size);

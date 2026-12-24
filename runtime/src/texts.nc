@@ -8,6 +8,7 @@ graft memory;
 graft objects;
 graft scalars;
 graft unicode;
+graft values;
 
 fossil BYTES: int = 8;
 fossil MINUS: int = 45;
@@ -143,16 +144,16 @@ rite is_boundary(text: int, at: int) -> bool {
 
 extern "C" rite necrosis_rt_str_slice(text: int, start: int, end: int) -> int {
     if start < 0 || end < start || end > memory::load(text, 0) || !is_boundary(text, start) || !is_boundary(text, end) {
-        return objects::necrosis_rt_option_none();
+        return values::necrosis_rt_option_none();
     }
-    return objects::necrosis_rt_option_wrap(objects::TEXT, copy(text, start, end));
+    return values::necrosis_rt_option_wrap(values::TEXT, copy(text, start, end));
 }
 
 extern "C" rite necrosis_rt_str_byte_at(text: int, index: int) -> int {
     if index < 0 || index >= memory::load(text, 0) {
-        return objects::necrosis_rt_option_none();
+        return values::necrosis_rt_option_none();
     }
-    return objects::necrosis_rt_option_wrap(objects::INT, memory::load_byte(text + BYTES, index));
+    return values::necrosis_rt_option_wrap(values::INT, memory::load_byte(text + BYTES, index));
 }
 
 // Split between all characters, with an empty text at both ends.
@@ -178,7 +179,7 @@ rite is_same(left: int, right: int, count: int) -> bool {
 }
 
 extern "C" rite necrosis_rt_str_split(text: int, separator: int) -> int {
-    vessel parts = objects::necrosis_rt_vec_new(objects::TEXT);
+    vessel parts = objects::necrosis_rt_vec_new(values::TEXT);
     vessel size = memory::load(separator, 0);
     if size == 0 {
         split_all(text, parts);
@@ -214,7 +215,7 @@ extern "C" rite necrosis_rt_str_split(text: int, separator: int) -> int {
 extern "C" rite necrosis_rt_str_parse(text: int) -> int {
     vessel length = memory::load(text, 0);
     if length == 0 {
-        return objects::necrosis_rt_option_none();
+        return values::necrosis_rt_option_none();
     }
     vessel first = memory::load_byte(text, BYTES);
     vessel is_negative = first == MINUS;
@@ -223,7 +224,7 @@ extern "C" rite necrosis_rt_str_parse(text: int) -> int {
         at = 1;
     }
     if at == length {
-        return objects::necrosis_rt_option_none();
+        return values::necrosis_rt_option_none();
     }
     // The last digit that fits after the tenth part of the least number.
     vessel mut last = 7;
@@ -234,7 +235,7 @@ extern "C" rite necrosis_rt_str_parse(text: int) -> int {
     while at < length {
         vessel digit = memory::load_byte(text + BYTES, at) - DIGIT;
         if digit < 0 || digit > 9 || value <= TENTH && (value < TENTH || digit > last) {
-            return objects::necrosis_rt_option_none();
+            return values::necrosis_rt_option_none();
         }
         value = value * 10 - digit;
         at = at + 1;
@@ -242,7 +243,7 @@ extern "C" rite necrosis_rt_str_parse(text: int) -> int {
     if !is_negative {
         value = -value;
     }
-    return objects::necrosis_rt_option_wrap(objects::INT, value);
+    return values::necrosis_rt_option_wrap(values::INT, value);
 }
 
 extern "C" rite necrosis_rt_display_int(value: int) -> int {

@@ -16,9 +16,19 @@ void necrosis_rt_retain(const void *value);
 void necrosis_rt_release(const void *value);
 void necrosis_rt_check_live(void);
 const void *necrosis_rt_display_int(int64_t value);
+const void *necrosis_rt_option_none(void);
 const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits);
+int64_t necrosis_rt_option_is_some(const void *option);
+int64_t necrosis_rt_option_int(const void *option);
 uint64_t necrosis_rt_option_payload(const void *option, int64_t tag);
 const void *necrosis_rt_result_wrap(int64_t tag, uint64_t bits);
+const void *necrosis_rt_result_ok(int64_t value);
+const void *necrosis_rt_result_ok_str(const void *text);
+const void *necrosis_rt_result_err(const void *text);
+int64_t necrosis_rt_result_is_ok(const void *result);
+int64_t necrosis_rt_result_int(const void *result);
+const void *necrosis_rt_result_str(const void *result);
+const void *necrosis_rt_result_error(const void *result);
 void *necrosis_rt_record_new(int64_t count);
 void necrosis_rt_record_set(void *record, int64_t index, int64_t tag, uint64_t bits);
 uint64_t necrosis_rt_record_get(void *record, int64_t index, int64_t tag);
@@ -269,6 +279,131 @@ static void check_too_large(void) {
     expect(ends_with(take_less_than_none, "lesion: native allocation is too large"), "too-large", "a negative size has another end");
 }
 
+static void check_none(void) {
+    for (int i = 0; i < 1000; i++) {
+        const void *none = necrosis_rt_option_none();
+        necrosis_rt_retain(none);
+        necrosis_rt_release(none);
+        necrosis_rt_release(none);
+    }
+    const void *none = necrosis_rt_option_none();
+    int64_t tag;
+    memcpy(&tag, none, sizeof tag);
+    expect(tag == 0 && !necrosis_rt_option_is_some(none), "none", "it has something");
+    expect(count_of(none) == 0x80000000, "none", "it has another count");
+    /* As part of other values, it goes with them and stays. */
+    necrosis_rt_release(necrosis_rt_option_wrap(OPTION, bits(none)));
+    expect(count_of(none) == 0x80000000, "none", "it went with what held it");
+}
+
+static void check_results(void) {
+    const void *some = necrosis_rt_option_wrap(INT, UINT64_MAX);
+    expect(necrosis_rt_option_is_some(some) == 1, "results", "an option has nothing");
+    expect(necrosis_rt_option_int(some) == -1, "results", "an option has another number");
+    necrosis_rt_release(some);
+    const void *number = necrosis_rt_result_ok(INT64_MIN);
+    expect(necrosis_rt_result_is_ok(number) == 1, "results", "a number is an error");
+    expect(necrosis_rt_result_int(number) == INT64_MIN, "results", "a result has another number");
+    necrosis_rt_release(number);
+    const void *words = necrosis_rt_display_int(1);
+    const void *good = necrosis_rt_result_ok_str(words);
+    expect(necrosis_rt_result_is_ok(good) == 1, "results", "a text is an error");
+    expect(necrosis_rt_result_str(good) == words, "results", "a result has another text");
+    necrosis_rt_release(good);
+    words = necrosis_rt_display_int(2);
+    const void *bad = necrosis_rt_result_err(words);
+    expect(necrosis_rt_result_is_ok(bad) == 0, "results", "an error is not one");
+    expect(necrosis_rt_result_error(bad) == words, "results", "an error has another text");
+    necrosis_rt_release(bad);
+}
+
+static void check_empty_record(void) {
+    void *empty = necrosis_rt_record_new(0);
+    int64_t length;
+    memcpy(&length, empty, sizeof length);
+    expect(length == 0, "empty-record", "a record without fields has some");
+    necrosis_rt_release(empty);
+    /* Its block has had other values, which must not stay in the fields. */
+    unsigned char *used = (unsigned char *)(uintptr_t)necrosis_rt_object_new(56, PLAIN);
+    memset(used, TEXT, 56);
+    necrosis_rt_release(used);
+    void *record = necrosis_rt_record_new(3);
+    for (int64_t i = 0; i < 3; i++) {
+        expect(necrosis_rt_record_get(record, i, 0) == 0, "empty-record", "a field that is not set has something");
+    }
+    necrosis_rt_release(record);
+}
+
+static void make_record_of_less_than_none(void) {
+    necrosis_rt_record_new(-1);
+}
+
+static void make_largest_record(void) {
+    necrosis_rt_record_new(INT64_MAX);
+}
+
+static void get_before_first(void) {
+    necrosis_rt_record_get(necrosis_rt_record_new(1), -1, INT);
+}
+
+static void get_after_last(void) {
+    necrosis_rt_record_get(necrosis_rt_record_new(1), 1, INT);
+}
+
+static void set_after_last(void) {
+    necrosis_rt_record_set(necrosis_rt_record_new(1), 1, INT, 1);
+}
+
+static void set_twice(void) {
+    void *record = necrosis_rt_record_new(1);
+    necrosis_rt_record_set(record, 0, INT, 1);
+    necrosis_rt_record_set(record, 0, INT, 1);
+}
+
+static void get_another_tag(void) {
+    void *record = necrosis_rt_record_new(1);
+    necrosis_rt_record_set(record, 0, INT, 1);
+    necrosis_rt_record_get(record, 0, TEXT);
+}
+
+static void open_none(void) {
+    necrosis_rt_option_payload(necrosis_rt_option_none(), INT);
+}
+
+static void open_none_as_none(void) {
+    necrosis_rt_option_payload(necrosis_rt_option_none(), 0);
+}
+
+static void open_another_option(void) {
+    necrosis_rt_option_payload(necrosis_rt_option_wrap(INT, 1), TEXT);
+}
+
+static void open_another_result(void) {
+    necrosis_rt_result_error(necrosis_rt_result_ok(1));
+}
+
+static void check_lesions(void) {
+    static const struct {
+        void (*work)(void);
+        const char *lesion;
+    } ends[] = {
+        {make_record_of_less_than_none, "lesion: invalid record size"},
+        {make_largest_record, "lesion: invalid record size"},
+        {get_before_first, "lesion: record field index is out of bounds"},
+        {get_after_last, "lesion: record field index is out of bounds"},
+        {set_after_last, "lesion: record field index is out of bounds"},
+        {set_twice, "lesion: record field is already initialized"},
+        {get_another_tag, "lesion: record field tissue does not match"},
+        {open_none, "lesion: accessed an absent Option payload"},
+        {open_none_as_none, "lesion: accessed an absent Option payload"},
+        {open_another_option, "lesion: invalid native Option payload"},
+        {open_another_result, "lesion: invalid native Result payload"},
+    };
+    for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) {
+        expect(ends_with(ends[i].work, ends[i].lesion), "lesions", ends[i].lesion);
+    }
+}
+
 /* Values and the counts that they must have. Each has some references from here, and one
  * from every value that holds it. */
 enum { NODES = 256, STEPS = 200000 };
@@ -370,7 +505,8 @@ static void check_model(void) {
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
-        check_edges, check_untouched, check_too_large,
+        check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
+        check_lesions,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {

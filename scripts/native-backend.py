@@ -55,7 +55,10 @@ void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length)
 # The tomes that take the place of the memory of the runtime in C, with what the other tomes
 # need of them when the memory stays in C. The checks of memory need the last text.
 MEMORY_TOMES = {
-    "blocks": None,
+    "blocks": """
+expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
+expose extern "C" rite necrosis_rt_memory_lesion(number: int);
+""",
     "counts": 'expose extern "C" rite necrosis_rt_retain(value: int);\n',
 }
 C_MEMORY_ACCESS = """
@@ -607,7 +610,7 @@ class Builds:
         tomes = sorted(RUNTIME_TOMES.glob("*.nc"))
         if memory == "c":
             tomes = [tome for tome in tomes if tome.stem not in MEMORY_TOMES]
-            tomes += save(self.directory / "c-memory", {name: text for name, text in MEMORY_TOMES.items() if text})
+            tomes += save(self.directory / "c-memory", MEMORY_TOMES)
         # The C runtime has no other version of the rites on memory.
         ours = [name for tome in tomes if tome.stem not in MEMORY_TOMES
                 for name in re.findall(r'^(?:expose )?extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
