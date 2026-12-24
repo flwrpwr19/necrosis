@@ -1,4 +1,4 @@
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 #[test]
 fn release_folds_and_inlines_scalar_rites_without_erasing_traps() {
@@ -46,4 +46,54 @@ fn release_folds_and_inlines_scalar_rites_without_erasing_traps() {
     fs::write(&source, "rite main() { vessel _dead = 4 / 0; }").unwrap();
     assert!(build(true).contains("op: Div"));
     assert!(!Command::new(executable).status().unwrap().success());
+}
+
+/// The MIR that a release build gives to its backend.
+fn released(source: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("optimizer.nc");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .env("NECROSIS_DUMP_MIR", "1")
+        .args(["build", "--release"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read_to_string(dir.path().join("target/mir.dot")).unwrap()
+}
+
+#[test]
+fn release_inlines_a_small_rite_with_branches() {
+    let points = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/points.nc");
+    let mir = released(&fs::read_to_string(points).unwrap());
+    assert!(!mir.contains("callee: Rite"), "{mir}");
+}
+
+#[test]
+fn release_keeps_calls_that_cannot_be_inlined() {
+    let main = "rite main() {";
+    for source in [
+        format!(
+            "rite sum(n: int) -> int {{ if n == 0 {{ return 0; }} return n + sum(n - 1); }}
+             {main} io::println(sum(4)); }}"
+        ),
+        format!(
+            "rite size(cells: ~Vec[int]) -> int {{ return cells.len(); }}
+             {main} vessel cells: ~Vec[int] = ~Vec::new(); io::println(size(cells)); }}"
+        ),
+        format!(
+            "rite grow(n: &mut int) {{ if *n > 0 {{ *n = *n + 1; }} }}
+             {main} vessel mut n = 1; grow(&mut n); io::println(n); }}"
+        ),
+    ] {
+        let mir = released(&format!(
+            "graft std::io;\ngraft std::collections::Vec;\n{source}"
+        ));
+        assert!(mir.contains("callee: Rite"), "{source}");
+    }
 }

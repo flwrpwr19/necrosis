@@ -1,6 +1,7 @@
 //! Typed, backend-independent control flow for verified Necrosis programs.
 
 mod dot;
+mod inline;
 mod lower;
 mod optimize;
 mod text;

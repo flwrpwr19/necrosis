@@ -200,12 +200,11 @@ fn llvm_release_shows_an_edit_in_one_tome() {
     for number in ["1", "2", "1"] {
         fs::write(
             src.join("number.nc"),
-            // The loop keeps the MIR optimizer from putting the number into `main`.
+            // A rite that calls itself is not inlined into `main`.
             format!(
                 "expose rite number(n: int) -> int {{
-                    vessel mut sum = 0;
-                    for i in 0..n {{ sum = sum + {number}; }}
-                    return sum;
+                    if n == 0 {{ return 0; }}
+                    return number(n - 1) + {number};
                 }}"
             ),
         )
@@ -219,6 +218,13 @@ fn llvm_release_shows_an_edit_in_one_tome() {
         let same = times[1].iter().filter(|time| times[0].contains(time));
         assert_eq!(same.count() + 1, times[1].len(), "{compiled:?}");
         assert!(times[1].len() > 2, "{compiled:?}");
+    }
+    // An edit of a rite that is inlined into another tome shows there too.
+    for number in ["3", "4"] {
+        let source = format!("expose rite number(n: int) -> int {{ return n * {number}; }}");
+        fs::write(src.join("number.nc"), source).unwrap();
+        let printed = release(root.path(), "run").stdout;
+        assert_eq!(printed, format!("{number}\n").as_bytes());
     }
 }
 

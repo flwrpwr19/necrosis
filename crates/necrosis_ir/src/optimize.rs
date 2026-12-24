@@ -60,6 +60,7 @@ pub fn wrapping(program: &mut Program) {
         prune_blocks(function);
         prune_values(function);
     }
+    crate::inline::rites(program);
 }
 
 fn scalar_function(function: &Function) -> bool {
@@ -201,22 +202,36 @@ fn folded(kind: &InstructionKind) -> Option<Value> {
     Some(value)
 }
 
-fn visit_inputs(kind: &mut InstructionKind, mut visit: impl FnMut(&mut Value)) {
+/// Visit the values an instruction reads, apart from an owner it works on in place.
+pub(crate) fn visit_inputs(kind: &mut InstructionKind, mut visit: impl FnMut(&mut Value)) {
     match kind {
-        InstructionKind::Store { value, .. } | InstructionKind::Unary { input: value, .. } => {
-            visit(value);
+        InstructionKind::Store { value, .. }
+        | InstructionKind::LoadRef {
+            reference: value, ..
         }
-        InstructionKind::Binary { left, right, .. } => {
+        | InstructionKind::Unary { input: value, .. } => visit(value),
+        InstructionKind::StoreRef {
+            reference: left,
+            value: right,
+        }
+        | InstructionKind::Binary { left, right, .. } => {
             visit(left);
             visit(right);
         }
-        InstructionKind::Call { args, .. } => args.iter_mut().for_each(visit),
-        InstructionKind::Load { .. } => {}
-        _ => unreachable!("only scalar instructions are optimized"),
+        InstructionKind::OwnedVector { args, .. }
+        | InstructionKind::OwnedCollection { args, .. }
+        | InstructionKind::Call { args, .. } => args.iter_mut().for_each(visit),
+        InstructionKind::String { .. }
+        | InstructionKind::Load { .. }
+        | InstructionKind::BorrowLocal { .. }
+        | InstructionKind::TakeOwned { .. }
+        | InstructionKind::ReadOwned { .. }
+        | InstructionKind::DropOwned { .. }
+        | InstructionKind::Release { .. } => {}
     }
 }
 
-fn visit_terminator(terminator: &mut Terminator, mut visit: impl FnMut(&mut Value)) {
+pub(crate) fn visit_terminator(terminator: &mut Terminator, mut visit: impl FnMut(&mut Value)) {
     match terminator {
         Terminator::Branch { condition, .. }
         | Terminator::Switch {
@@ -228,13 +243,40 @@ fn visit_terminator(terminator: &mut Terminator, mut visit: impl FnMut(&mut Valu
     }
 }
 
-fn output(kind: &mut InstructionKind) -> Option<&mut TempId> {
+pub(crate) fn output(kind: &mut InstructionKind) -> Option<&mut TempId> {
     match kind {
-        InstructionKind::Load { out, .. }
+        InstructionKind::String { out, .. }
+        | InstructionKind::Load { out, .. }
+        | InstructionKind::BorrowLocal { out, .. }
+        | InstructionKind::LoadRef { out, .. }
+        | InstructionKind::TakeOwned { out, .. }
+        | InstructionKind::ReadOwned { out, .. }
         | InstructionKind::Unary { out, .. }
         | InstructionKind::Binary { out, .. } => Some(out),
-        InstructionKind::Call { out, .. } => out.as_mut(),
-        _ => None,
+        InstructionKind::OwnedVector { out, .. }
+        | InstructionKind::OwnedCollection { out, .. }
+        | InstructionKind::Call { out, .. } => out.as_mut(),
+        InstructionKind::Store { .. }
+        | InstructionKind::StoreRef { .. }
+        | InstructionKind::DropOwned { .. }
+        | InstructionKind::Release { .. } => None,
+    }
+}
+
+pub(crate) fn visit_targets(terminator: &mut Terminator, mut visit: impl FnMut(&mut BlockId)) {
+    match terminator {
+        Terminator::Jump(id) => visit(id),
+        Terminator::Branch { yes, no, .. } => {
+            visit(yes);
+            visit(no);
+        }
+        Terminator::Switch {
+            cases, otherwise, ..
+        } => {
+            visit(otherwise);
+            cases.iter_mut().for_each(|(_, block)| visit(block));
+        }
+        Terminator::Return(_) | Terminator::Panic(_) | Terminator::Extern => {}
     }
 }
 
@@ -292,24 +334,8 @@ fn prune_blocks(function: &mut Function) {
     function
         .blocks
         .retain(|_| live.next().expect("one mark per block"));
-    let update = |id: &mut BlockId| *id = mapping[id.0];
     for block in &mut function.blocks {
-        match &mut block.terminator {
-            Terminator::Jump(id) => update(id),
-            Terminator::Branch { yes, no, .. } => {
-                update(yes);
-                update(no);
-            }
-            Terminator::Switch {
-                cases, otherwise, ..
-            } => {
-                update(otherwise);
-                for (_, block) in cases {
-                    update(block);
-                }
-            }
-            _ => {}
-        }
+        visit_targets(&mut block.terminator, |id| *id = mapping[id.0]);
     }
 }
 

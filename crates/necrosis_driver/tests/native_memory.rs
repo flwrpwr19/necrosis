@@ -886,3 +886,52 @@ fn a_rite_that_holds_strings_can_recurse_deeply() {
         );
     }
 }
+
+#[test]
+fn records_that_outlive_a_turn() {
+    for release in [false, true] {
+        released(
+            "tissue Point { x: int, y: int, }
+            rite main() {
+                vessel mut previous = Point { x: -1, y: 0 };
+                vessel mut current = Point { x: 0, y: 0 };
+                for i in 1..11 {
+                    previous = current;
+                    current = Point { x: i, y: i * 2 };
+                    io::println(fmt::format(\"{} {}\", previous.x, current.x));
+                }
+            }",
+            &(1..11)
+                .map(|i| format!("{} {i}\n", i - 1))
+                .collect::<Vec<_>>()
+                .concat(),
+            release,
+        );
+    }
+}
+
+#[test]
+fn inlined_rites_release_on_time() {
+    // Doubling 16 characters 16 times gives a text of 1 MB.
+    for release in [false, true] {
+        let output = peak_program(
+            "rite large(text: str) -> int {
+                vessel all = fmt::format(\"{}{}\", text, text);
+                if all.len() == 0 { return 0; }
+                return all.len();
+            }
+            rite main() {
+                vessel mut seed = \"0123456789abcdef\";
+                for _i in 0..15 { seed = fmt::format(\"{}{}\", seed, seed); }
+                vessel mut sum = 0;
+                for _i in 0..10000 { sum = sum + large(seed); }
+                io::println(sum);
+                io::println(peak_kib());
+            }",
+            release,
+        );
+        let (sum, peak) = output.trim_end().split_once('\n').unwrap();
+        assert_eq!(sum, "10485760000");
+        assert!(peak.parse::<i64>().unwrap() < 100 * 1024, "{peak} KiB");
+    }
+}
