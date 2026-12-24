@@ -40,13 +40,18 @@ rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: boo
     vessel mut least = weight;
     vessel last = machine::last_register(processor);
     vessel last_changed = machine::last_changed(processor);
+    // ARM64 saves registers in pairs, so that the second one of a pair costs nothing.
+    vessel mut saved = used;
+    if processor == machine::ARM64_MACOS {
+        saved = (used + 1) / 2 * 2;
+    }
     vessel mut register = machine::FREE;
     if is_kept {
         register = machine::KEPT;
     }
     while register <= last {
         vessel holder = holders[register];
-        if register < machine::KEPT + used || weight > SAVING {
+        if register < machine::KEPT + saved || weight > SAVING {
             if holder == lifetimes::GONE || slots[holder + lifetimes::STOP] < start {
                 return register;
             }

@@ -382,7 +382,7 @@ rite reads_first(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bo
 
 /* ---------------------------------------------------------------- positions */
 
-rite successor(code: &Vec[int], block: int, index: int) -> int {
+expose rite successor(code: &Vec[int], block: int, index: int) -> int {
     vessel kind = code[block + mir::END];
     if index == 0 && (kind == mir::JUMP || kind == mir::BRANCH || kind == mir::SWITCH) {
         return code[block + mir::YES];
@@ -394,7 +394,7 @@ rite successor(code: &Vec[int], block: int, index: int) -> int {
     return mir::NONE;
 }
 
-rite successor_count(code: &Vec[int], block: int) -> int {
+expose rite successor_count(code: &Vec[int], block: int) -> int {
     if code[block + mir::END] == mir::SWITCH {
         return code[code[block + mir::CASES]] + 2;
     }

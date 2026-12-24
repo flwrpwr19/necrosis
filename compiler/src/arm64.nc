@@ -5,6 +5,7 @@
 
 graft std::collections::Vec;
 graft machine;
+graft tidy;
 
 /// The stack pointer in an address, and zero as an operand.
 fossil SP: int = 31;
@@ -67,6 +68,8 @@ fossil SUB_AMOUNT: int = 3506438144; // d1000000
 /// The same with flags, where the target may be `ZERO`.
 fossil ADDS_AMOUNT: int = 2969567232; // b1000000
 fossil SUBS_AMOUNT: int = 4043309056; // f1000000
+/// Taken from an addition or a subtraction, it sets no flags.
+fossil WITH_FLAGS: int = 536870912; // 20000000
 /// Added to one of these, it counts in pages.
 fossil IN_PAGES: int = 4194304; // 00400000
 
@@ -320,6 +323,10 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
         vessel target = register_of(to);
         vessel first = register_of(steps[row + 2]);
         vessel third = steps[row + 3];
+        vessel mut flags = 0;
+        if what >= machine::ADD && what <= machine::SUBTRACT_AMOUNT && to != machine::ZERO && !tidy::needs_flags(steps, i) {
+            flags = WITH_FLAGS;
+        }
         if what == machine::MOVE {
             move(&mut *words, target, first);
         } else if what == machine::CONSTANT {
@@ -353,13 +360,13 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             // The frame of the caller starts after the two registers that are saved.
             access(&mut *words, LOAD, target, FRAME, 16 + steps[row + 2] * 8);
         } else if what == machine::ADD {
-            registers(&mut *words, ADDS, target, first, register_of(third));
+            registers(&mut *words, ADDS - flags, target, first, register_of(third));
         } else if what == machine::SUBTRACT {
-            registers(&mut *words, SUBS, target, first, register_of(third));
+            registers(&mut *words, SUBS - flags, target, first, register_of(third));
         } else if what == machine::ADD_AMOUNT {
-            based(&mut *words, ADDS_AMOUNT, target, first, third);
+            based(&mut *words, ADDS_AMOUNT - flags, target, first, third);
         } else if what == machine::SUBTRACT_AMOUNT {
-            based(&mut *words, SUBS_AMOUNT, target, first, third);
+            based(&mut *words, SUBS_AMOUNT - flags, target, first, third);
         } else if what == machine::NEGATE {
             registers(&mut *words, SUBS, target, ZERO, first);
         } else if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED {

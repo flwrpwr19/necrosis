@@ -2,12 +2,17 @@
 //
 // Jumps go to where they end. Steps that nothing reaches are left out, and so are moves of
 // a result that change nothing, and the frame of a rite that keeps nothing on the stack.
+// A value that is only moved on is made where it goes, or read where it was.
 
 graft machine;
 graft std::collections::Vec;
 
 /// A jump follows so many others at most, as a loop without steps has no end.
 fossil MOST_JUMPS: int = 8;
+/// How many steps to look at for a use of a register, or of the flags.
+fossil MOST_STEPS: int = 64;
+/// How many steps can be between one that makes a value and one that moves it.
+fossil MOST_BETWEEN: int = 8;
 
 rite is_jump(what: int) -> bool {
     return what >= machine::JUMP && what <= machine::JUMP_IF_FITS;
@@ -19,7 +24,7 @@ rite is_call(what: int) -> bool {
 
 // Whether the next step is reached from this one.
 rite goes_on(what: int) -> bool {
-    return what != machine::JUMP && what != machine::JUMP_OTHER && what != machine::LEAVE && what != machine::STOP;
+    return what != machine::JUMP && what != machine::JUMP_OTHER && what != machine::LEAVE && what != machine::STOP && what != machine::RETURN && what != machine::JUMP_RITE;
 }
 
 // Whether the second operand is a base or another register, which can be the stack pointer.
@@ -145,6 +150,265 @@ rite needs_frame(steps: &Vec[int], kept: &Vec[bool], can_end_with_jump: bool) ->
     return false;
 }
 
+/* ------------------------------------------------------------------- copies */
+
+// Whether a register is one for values, which only the steps of a rite read.
+rite is_value(register: int) -> bool {
+    return register >= machine::FREE && register < machine::RESULT || register >= machine::KEPT && register < machine::SP;
+}
+
+// The first registers that are the same one on some processor get one number.
+rite same_register(register: int) -> int {
+    if register == 0 || register >= 6 && register <= machine::EXTRA {
+        return machine::RESULT;
+    }
+    return register;
+}
+
+rite is_float(what: int) -> bool {
+    return what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE;
+}
+
+rite is_store(what: int) -> bool {
+    return what == machine::STORE || what == machine::STORE_BYTE || what == machine::STORE_FOUR || what == machine::STORE_ITEM;
+}
+
+// Whether an operand of a step, from the first to the third, is a register that it reads.
+rite reads_operand(what: int, place: int) -> bool {
+    vessel is_item = what == machine::LOAD_ITEM || what == machine::STORE_ITEM;
+    if place == 1 {
+        return is_store(what);
+    }
+    if what == machine::ADD || what == machine::SUBTRACT || is_float(what) || is_item || what == machine::HIGH || what == machine::JUMP_IF_FITS {
+        return true;
+    }
+    if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED || what == machine::DIVIDE || what == machine::REMAINDER {
+        return true;
+    }
+    if place == 3 {
+        return false;
+    }
+    if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT {
+        return true;
+    }
+    return has_base(what) || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
+}
+
+rite reads(steps: &Vec[int], row: int, register: int) -> bool {
+    vessel at = row * machine::STEP;
+    for place in 1..machine::STEP {
+        if reads_operand(steps[at], place) && same_register(steps[at + place]) == same_register(register) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a step has a target and changes no other register. The other ones, such as
+// a division, use some of the first registers for themselves.
+rite is_plain(what: int) -> bool {
+    if what == machine::MOVE || what == machine::CONSTANT || what == machine::LOAD || what == machine::LOAD_BYTE || what == machine::LOAD_FOUR {
+        return true;
+    }
+    if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::LOAD_ITEM || what == machine::SET {
+        return true;
+    }
+    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || is_float(what);
+}
+
+rite has_target(what: int) -> bool {
+    if is_plain(what) || what == machine::LOAD_PASSED || what == machine::HIGH || what == machine::MULTIPLY_CHECKED {
+        return true;
+    }
+    return what == machine::DIVIDE || what == machine::REMAINDER;
+}
+
+rite writes(steps: &Vec[int], row: int, register: int) -> bool {
+    vessel at = row * machine::STEP;
+    return has_target(steps[at]) && same_register(steps[at + 1]) == same_register(register);
+}
+
+// Whether x64 makes the flags of a step like ARM64. It subtracts from the target, so that
+// this must not be the register to subtract.
+rite is_sound(what: int, target: int, first: int, second: int) -> bool {
+    return what != machine::SUBTRACT || same_register(target) != same_register(second) || same_register(target) == same_register(first);
+}
+
+// Whether nothing reads a register for values from this row on. If that takes too long to
+// find out, something may.
+rite is_unread(steps: &Vec[int], kept: &Vec[bool], from: int, register: int) -> bool {
+    vessel mut starts = Vec::new();
+    starts.push(from);
+    vessel mut next = 0;
+    vessel mut left = MOST_STEPS;
+    while next < starts.len() {
+        vessel mut row = next_kept(kept, starts[next]);
+        next = next + 1;
+        while row < kept.len() {
+            vessel what = steps[row * machine::STEP];
+            left = left - 1;
+            if left == 0 || what == machine::START || reads(steps, row, register) {
+                return false;
+            }
+            // Calls do not keep the registers before the first one of those.
+            if writes(steps, row, register) || is_call(what) && register < machine::KEPT {
+                break;
+            }
+            if is_jump(what) {
+                starts.push(steps[row * machine::STEP + 1]);
+            }
+            if !goes_on(what) {
+                break;
+            }
+            row = next_kept(kept, row + 1);
+        }
+    }
+    return true;
+}
+
+// Make the value of a move where the move takes it, if it is made right before. The result
+// is whether the move can go.
+rite make_there(steps: &mut Vec[int], kept: &Vec[bool], is_aim: &Vec[bool], move: int) -> bool {
+    vessel target = steps[move * machine::STEP + 1];
+    vessel from = steps[move * machine::STEP + 2];
+    if !is_value(from) || target == machine::ZERO || target == machine::SP {
+        return false;
+    }
+    vessel mut row = move;
+    for _ in 0..MOST_BETWEEN {
+        // A jump to a step after the one that makes the value would miss it.
+        if is_aim[row] {
+            return false;
+        }
+        row = row - 1;
+        while row >= 0 && !kept[row] {
+            row = row - 1;
+        }
+        if row < 0 || !is_plain(steps[row * machine::STEP]) {
+            return false;
+        }
+        if writes(&*steps, row, from) {
+            vessel at = row * machine::STEP;
+            if !is_sound(steps[at], target, steps[at + 2], steps[at + 3]) || !is_unread(&*steps, kept, move + 1, from) {
+                return false;
+            }
+            steps[at + 1] = target;
+            return true;
+        }
+        if reads(&*steps, row, from) || reads(&*steps, row, target) || writes(&*steps, row, target) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Let the step after a move read what the move copies. The result is whether the move can
+// go.
+rite read_there(steps: &mut Vec[int], kept: &Vec[bool], is_aim: &Vec[bool], move: int) -> bool {
+    vessel copy = steps[move * machine::STEP + 1];
+    vessel from = steps[move * machine::STEP + 2];
+    vessel row = next_kept(kept, move + 1);
+    if !is_value(copy) || from == machine::ZERO || from == machine::SP || row >= kept.len() || is_aim[row] {
+        return false;
+    }
+    vessel at = row * machine::STEP;
+    vessel what = steps[at];
+    vessel is_test = what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
+    if !is_plain(what) && !is_store(what) && !is_test || !reads(&*steps, row, copy) {
+        return false;
+    }
+    vessel mut second = steps[at + 3];
+    if reads_operand(what, 3) && second == copy {
+        second = from;
+    }
+    if !is_sound(what, steps[at + 1], steps[at + 2], second) {
+        return false;
+    }
+    if !writes(&*steps, row, copy) {
+        if !is_unread(&*steps, kept, row + 1, copy) || is_test && !is_unread(&*steps, kept, steps[at + 1], copy) {
+            return false;
+        }
+    }
+    for place in 1..machine::STEP {
+        if reads_operand(what, place) && steps[at + place] == copy {
+            steps[at + place] = from;
+        }
+    }
+    return true;
+}
+
+// The steps without moves of values that nothing else needs.
+rite without_copies(steps: &mut Vec[int]) -> Vec[int] {
+    vessel count = machine::here(&*steps);
+    vessel mut kept = Vec::new();
+    vessel mut is_aim = Vec::new();
+    for _ in 0..count {
+        kept.push(true);
+        is_aim.push(false);
+    }
+    for i in 0..count {
+        if is_jump(steps[i * machine::STEP]) && steps[i * machine::STEP + 1] < count {
+            is_aim[steps[i * machine::STEP + 1]] = true;
+        }
+    }
+    for i in 0..count {
+        if steps[i * machine::STEP] == machine::MOVE {
+            if make_there(&mut *steps, &kept, &is_aim, i) || read_there(&mut *steps, &kept, &is_aim, i) {
+                kept[i] = false;
+                vessel next = next_kept(&kept, i + 1);
+                if is_aim[i] && next < count {
+                    is_aim[next] = true;
+                }
+            }
+        }
+    }
+    vessel mut short = Vec::new();
+    vessel mut places = Vec::new();
+    for i in 0..count {
+        places.push(machine::here(&short));
+        if kept[i] {
+            vessel at = i * machine::STEP;
+            machine::step(&mut short, steps[at], steps[at + 1], steps[at + 2], steps[at + 3]);
+        }
+    }
+    places.push(machine::here(&short));
+    aim_all(&mut short, &places);
+    return short;
+}
+
+// Let the jumps go to where their steps are now.
+rite aim_all(steps: &mut Vec[int], places: &Vec[int]) {
+    for i in 0..machine::here(&*steps) {
+        if is_jump(steps[i * machine::STEP]) {
+            vessel to = steps[i * machine::STEP + 1];
+            machine::aim(&mut *steps, i, places[to]);
+        }
+    }
+}
+
+/// Whether something may read the flags of this step.
+expose rite needs_flags(steps: &Vec[int], from: int) -> bool {
+    vessel mut row = from + 1;
+    for _ in 0..MOST_STEPS {
+        if row >= machine::here(steps) {
+            return true;
+        }
+        vessel what = steps[row * machine::STEP];
+        if what == machine::JUMP {
+            row = steps[row * machine::STEP + 1];
+        } else if is_jump(what) || what == machine::SET || what == machine::START {
+            return true;
+        } else if what >= machine::ADD && what <= machine::MULTIPLY_CHECKED || is_call(what) || !goes_on(what) {
+            return false;
+        } else {
+            row = row + 1;
+        }
+    }
+    return true;
+}
+
+/* -------------------------------------------------------------- all of them */
+
 /// Make the steps of a rite shorter. Only the runtime ends rites with jumps to others, as
 /// a program that calls itself without an end must run out of stack.
 expose rite shorten(steps: &Vec[int], is_runtime: bool) -> Vec[int] {
@@ -183,11 +447,6 @@ expose rite shorten(steps: &Vec[int], is_runtime: bool) -> Vec[int] {
         }
     }
     places.push(machine::here(&short));
-    for i in 0..machine::here(&short) {
-        if is_jump(short[i * machine::STEP]) {
-            vessel to = short[i * machine::STEP + 1];
-            machine::aim(&mut short, i, places[to]);
-        }
-    }
-    return short;
+    aim_all(&mut short, &places);
+    return without_copies(&mut short);
 }

@@ -118,6 +118,8 @@ IN_PLACE = {
     "float-pairs": [f"float_{name}" for name in ("add", "sub", "mul", "div", "neg", "eq", "ne", "lt", "le", "gt", "ge")],
     "items": ["vec_len", "float_add", "float_mul"],
 }
+# The rites, by the order of a program, that return early within so many instructions on ARM64.
+RETURNS_SOON = {"early": (0, 5)}
 NUMBER = "rite n(value: int) -> int { return value; }\n"
 
 
@@ -253,11 +255,124 @@ rite main() {{
 }}"""
 
 
+# Rites that return at once, or else call themselves. The first one is `fib`.
+EARLY = """rite fib(n: int) -> int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+rite last(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+    if a == b { return h; }
+    return last(a + 1, b, c * 3 + h, d + c, e - d, f + e, g + f, h + g) + c;
+}
+rite passed(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int) -> int {
+    if j <= a { return i; }
+    return passed(a + 1, c, b, e, d, g, f, i, h + 1, j) + b - i;
+}
+rite large(n: int, other: int, third: int) -> int {
+    if n > 4611686018427387904 { return other; }
+    return large(n + 1152921504606846976, other + 1, third + other) + third;
+}
+rite turned(n: int, other: int) -> int {
+    if -5000 >= n { return -7000000000; }
+    return turned(n - 1000, other + n) + other;
+}
+rite fixed(n: int, other: int) -> int {
+    if n != 0 { return fixed(n - 1, other * 2) + other; }
+    return 77;
+}
+rite nothing(n: int, values: &mut Vec[int]) {
+    if n == 0 { return; }
+    values.push(n);
+    nothing(n - 1, &mut *values);
+}
+rite holds(n: int, is_odd: bool) -> bool {
+    if n <= 0 { return is_odd; }
+    return holds(n - 1, !is_odd);
+}
+rite part(n: int, first: float, second: float) -> float {
+    if n < 1 { return second; }
+    return part(n - 1, second / 2.0, first + second);
+}
+rite chosen(is_done: bool, n: int) -> int {
+    if is_done { return n; }
+    return chosen(n > 5, n + 1) * 2;
+}
+rite close(first: float, second: float) -> int {
+    if first >= second { return 1; }
+    return close(first * 2.0, second) + 1;
+}
+rite counted(n: int, text: str) -> str {
+    if n == 0 { return text; }
+    return counted(n - 1, text ++ "+");
+}
+rite same(text: str, n: int) -> int {
+    if text == "aaaa" { return n; }
+    return same(text ++ "a", n + 1);
+}
+rite beside(n: int, text: str) -> int {
+    if n < 1 { return 5; }
+    return beside(n - 1, text ++ "b") + text.len();
+}
+rite owned(n: int, values: Vec[int]) -> int {
+    if n == 0 { return 3; }
+    vessel mut others = Vec::new();
+    others.push(values.len() + n);
+    return owned(n - 1, others) + values.len();
+}
+rite again(n: int) -> int {
+    vessel mut left = n;
+    while true {
+        if left < 3 { return left; }
+        left = left - 3;
+    }
+    return 0;
+}
+rite main() {
+    for i in -2..12 { io::println(fib(i)); }
+    io::println(last(0, 0, 1, 2, 3, 4, 5, 6));
+    io::println(last(-4, 3, 1, 2, 3, 4, 5, 6));
+    io::println(passed(9, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+    io::println(passed(2, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+    io::println(large(9223372036854775807, 3, 4));
+    io::println(large(0, 3, 4));
+    io::println(turned(-5000, 1));
+    io::println(turned(2500, 1));
+    io::println(fixed(0, 9));
+    io::println(fixed(6, 9));
+    vessel mut values = Vec::new();
+    nothing(0, &mut values);
+    nothing(5, &mut values);
+    io::println(values.len() * 10 + values[4]);
+    io::println(holds(0, true));
+    io::println(holds(7, true));
+    io::println(part(0, 1.5, -0.0));
+    io::println(part(9, 1.5, 2.5));
+    io::println(chosen(true, 4));
+    io::println(chosen(false, 4));
+    io::println(close(2.0, 1.0));
+    io::println(close(1.0, 100.0));
+    io::println(counted(0, "none"));
+    io::println(counted(3, "some"));
+    io::println(same("aaaa", 1));
+    io::println(same("a", 1));
+    io::println(beside(0, "text"));
+    io::println(beside(4, "text"));
+    vessel mut first = Vec::new();
+    first.push(1);
+    io::println(owned(0, first));
+    vessel mut second = Vec::new();
+    second.push(1);
+    io::println(owned(4, second));
+    io::println(again(2) * 100 + again(11));
+}"""
+
+
 def written():
     cases = {
         f"overflow-{name}": f"{NUMBER}rite main() {{ io::println(1); io::println({text}); }}"
         for name, text in OVERFLOWS.items()
     }
+    cases["early"] = "graft std::collections::Vec;\n" + EARLY
     # What is in use after a call in a block that returns, and what is not.
     cases["last-calls"] = "graft std::fmt;\n" + NUMBER + """
 rite sum(a: int, b: int, c: int, d: int) -> int { return a * 1000 + b * 100 + c * 10 + d; }
@@ -932,6 +1047,12 @@ class Builds:
                 subprocess.run([program, "speed"], check=True)
         return matched
 
+    def before_return(self, found, rite):
+        """How many instructions the rite with this number has up to its first return."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        lines = code.split(f"<_necrosis_rite_{rite}>:\n")[1].splitlines()
+        return next(place for place, line in enumerate(lines, 1) if line.split()[-1] == "ret")
+
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
         if built.returncode:
@@ -951,6 +1072,11 @@ class Builds:
             for called in IN_PLACE.get(source.stem, []):
                 if f"necrosis_rt_{called}\0".encode() in code:
                     differences.append(f"{source.stem} ({label}): it still calls {called}")
+            if self.target == MAC and source.stem in RETURNS_SOON:
+                rite, most = RETURNS_SOON[source.stem]
+                count = self.before_return(program.with_suffix(".o"), rite)
+                if count > most:
+                    differences.append(f"{source.stem} ({label}): the first return is instruction {count}, not one of the first {most}")
             expected, *found = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})

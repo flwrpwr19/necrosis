@@ -101,3 +101,33 @@ extern "C" rite test_times_busy(value: int) -> int {
     vessel second = first * 4;
     return value + first * 3 + second * 5;
 }
+
+// Rites that return at once, or else call themselves.
+extern "C" rite test_early(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return test_early(n - 1) + test_early(n - 2);
+}
+
+extern "C" rite test_early_last(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+    if a == b {
+        return h;
+    }
+    return test_early_last(a + 1, b, d, e, f, g, h, c) * 3 + c;
+}
+
+extern "C" rite test_early_constant(n: int, other: int) -> int {
+    if n > 5000000000 {
+        return -7;
+    }
+    return test_early_constant(n + 2500000000, other + 1) + other;
+}
+
+extern "C" rite test_early_nothing(address: int, n: int) {
+    if n == 0 {
+        return;
+    }
+    store_four(address, 0, n);
+    test_early_nothing(address + 4, n - 1);
+}

@@ -78,6 +78,10 @@ int64_t test_state_twice(int64_t distance);
 int64_t test_high(int64_t left, int64_t right);
 int64_t test_high_same(int64_t value);
 int64_t test_high_busy(int64_t left, int64_t right);
+int64_t test_early(int64_t n);
+int64_t test_early_last(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h);
+int64_t test_early_constant(int64_t n, int64_t other);
+void test_early_nothing(int64_t address, int64_t n);
 int64_t test_times(int64_t value, int64_t which);
 int64_t test_times_busy(int64_t value);
 /* The memory that the runtime has of its own. */
@@ -1121,13 +1125,45 @@ static void check_high(void) {
     }
 }
 
+static int64_t early_last(int64_t a, int64_t b, const int64_t *rest) {
+    int64_t turned[] = {rest[1], rest[2], rest[3], rest[4], rest[5], rest[0]};
+    return a == b ? rest[5] : early_last(a + 1, b, turned) * 3 + rest[0];
+}
+
+/* The sums are in registers that calls keep, for as long as there are enough. */
+static void check_early(void) {
+    static const int64_t rest[] = {11, -22, 33, -44, 55, -66};
+    static const int64_t fib[] = {0, 1, 1, 2, 3, 5, 8, 13, 21, 34};
+    int64_t s[8] = {0}, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8;
+    for (int64_t n = 0; n < 10; n++) {
+        int32_t written[10] = {0};
+        expect(test_early(n) == fib[n] && test_early(-n) == -n, "early", "another number");
+        expect(test_early_last(-n, 0, 11, -22, 33, -44, 55, -66) == early_last(-n, 0, rest), "early", "another one of eight");
+        test_early_nothing((int64_t)written, n);
+        for (int64_t i = 0; i < 10; i++) {
+            expect(written[i] == (i < n ? n - i : 0), "early", "another write");
+        }
+        a += b ^ n, b += c ^ n, c += d ^ n, d += e ^ n, e += f ^ n, f += g ^ n, g += h ^ n, h += a ^ n;
+    }
+    s[0] = 1, s[1] = 2, s[2] = 3, s[3] = 4, s[4] = 5, s[5] = 6, s[6] = 7, s[7] = 8;
+    for (int64_t n = 0; n < 10; n++) {
+        for (int i = 0; i < 8; i++) {
+            s[i] += s[(i + 1) % 8] ^ n;
+        }
+    }
+    expect(a == s[0] && b == s[1] && c == s[2] && d == s[3] && e == s[4] && f == s[5] && g == s[6] && h == s[7],
+           "early", "it changes registers that calls keep");
+    expect(test_early_constant(5000000001, 9) == -7 && test_early_constant(5000000000, 9) == 2, "early", "another constant");
+    expect(test_early_constant(0, 9) == 9 + 10 + 11 - 7, "early", "another constant");
+}
+
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds,
-        check_high,
+        check_high, check_early,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {

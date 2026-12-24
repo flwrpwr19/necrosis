@@ -39,6 +39,9 @@ fossil LARGEST: int = 9223372036854775807;
 // Where the runtime has the length of a vector, and the address of its elements.
 fossil VECTOR_LENGTH: int = 0;
 fossil VECTOR_VALUES: int = 16;
+// What `argument` gives for a value that is in no register for arguments.
+fossil IS_CONSTANT: int = -1;
+fossil IS_OTHER: int = -2;
 
 /* ---------------------------------------------------------------- what fits */
 
@@ -939,7 +942,159 @@ rite start(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], function: i
     }
 }
 
+/* ------------------------------------------------------------- early returns */
+
+// The register that has a value of a block when the rite starts, if the value is a
+// parameter or a copy of one. Or else `IS_CONSTANT` or `IS_OTHER`.
+rite argument(code: &Vec[int], function: int, block: int, value: int, arguments: int) -> int {
+    if !frames::is_slot(code, value) {
+        return IS_CONSTANT;
+    }
+    vessel mut from = value;
+    vessel mut row = code[block + mir::INSTRUCTIONS];
+    while row != mir::NONE {
+        if code[row + mir::OPERATION] == mir::LOAD && code[row + mir::OUT] == value {
+            from = code[row + mir::FIRST];
+        }
+        row = code[row + mir::NEXT];
+    }
+    vessel mut local = code[function + mir::FIRST_LOCAL];
+    for i in 0..code[function + mir::PARAMETERS] {
+        if local == from {
+            if i < arguments {
+                return i;
+            }
+            return IS_OTHER;
+        }
+        local = code[local + mir::NEXT];
+    }
+    return IS_OTHER;
+}
+
+// The first instruction of a block that is no copy of a local, or `NONE`.
+rite after_loads(code: &Vec[int], block: int) -> int {
+    vessel mut row = code[block + mir::INSTRUCTIONS];
+    while row != mir::NONE && code[row + mir::OPERATION] == mir::LOAD {
+        row = code[row + mir::NEXT];
+    }
+    return row;
+}
+
+// Whether a block only returns a parameter, a constant or nothing. What counts its uses
+// would need another one for the caller.
+rite returns_at_once(code: &Vec[int], function: int, block: int, arguments: int) -> bool {
+    if code[block + mir::END] != mir::RETURN || after_loads(code, block) != mir::NONE {
+        return false;
+    }
+    vessel value = code[block + mir::VALUE];
+    if value == mir::NONE {
+        return true;
+    }
+    return !tissues::is_counted(lifetimes::tissue_of(code, value)) && argument(code, function, block, value, arguments) != IS_OTHER;
+}
+
+// The block that can return before the frame of a rite exists, or `NONE`. The first block
+// must only compare parameters, or one with a constant. So many arguments are in
+// registers. A rite with owners has to give them up at its end.
+rite early(code: &Vec[int], function: int, arguments: int) -> int {
+    vessel mut local = code[function + mir::FIRST_LOCAL];
+    for _ in 0..code[function + mir::PARAMETERS] {
+        if tissues::is_owner(code[local + mir::TISSUE]) {
+            return mir::NONE;
+        }
+        local = code[local + mir::NEXT];
+    }
+    vessel block = code[function + mir::FIRST_BLOCK];
+    vessel row = after_loads(code, block);
+    if code[block + mir::END] != mir::BRANCH || row == mir::NONE {
+        return mir::NONE;
+    }
+    if code[row + mir::OPERATION] != mir::BINARY || code[row + mir::NEXT] != mir::NONE || code[row + mir::OUT] != code[block + mir::VALUE] {
+        return mir::NONE;
+    }
+    vessel operator = code[row + mir::FIRST];
+    vessel tissue_kind = lifetimes::tissue_of(code, code[row + mir::VALUES]);
+    if operator < mir::EQ || operator > mir::GE || tissue_kind == tissues::FLOAT || tissues::is_counted(tissue_kind) {
+        return mir::NONE;
+    }
+    vessel left = argument(code, function, block, code[row + mir::VALUES], arguments);
+    vessel right = argument(code, function, block, code[row + mir::VALUES + 1], arguments);
+    if left == IS_OTHER || right == IS_OTHER || left == IS_CONSTANT && right == IS_CONSTANT {
+        return mir::NONE;
+    }
+    if returns_at_once(code, function, code[block + mir::YES], arguments) {
+        return code[block + mir::YES];
+    }
+    if returns_at_once(code, function, code[block + mir::NO], arguments) {
+        return code[block + mir::NO];
+    }
+    return mir::NONE;
+}
+
+// Return from a rite as its early block does, or go on with its frame. The registers
+// still have the arguments, and no value is in the one for others.
+rite return_early(code: &Vec[int], function: int, block: int, frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int]) {
+    vessel first = code[function + mir::FIRST_BLOCK];
+    vessel row = after_loads(code, first);
+    vessel mut left = argument(code, function, first, code[row + mir::VALUES], frame.arguments);
+    vessel mut right = argument(code, function, first, code[row + mir::VALUES + 1], frame.arguments);
+    vessel number = code[code[row + mir::VALUES + 1] + mir::NUMBER];
+    if left == IS_CONSTANT {
+        frames::load(code, frame, slots, &mut *steps, machine::EXTRA, code[row + mir::VALUES]);
+        left = machine::EXTRA;
+    }
+    if right == IS_CONSTANT && number >= 0 && number <= LARGEST_AMOUNT {
+        machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, left, number);
+    } else if right == IS_CONSTANT && number < 0 && number >= -LARGEST_AMOUNT {
+        machine::step(&mut *steps, machine::ADD_AMOUNT, machine::ZERO, left, -number);
+    } else {
+        if right == IS_CONSTANT {
+            frames::load(code, frame, slots, &mut *steps, machine::EXTRA, code[row + mir::VALUES + 1]);
+            right = machine::EXTRA;
+        }
+        machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, left, right);
+    }
+    vessel mut condition = condition_of(code[row + mir::FIRST]);
+    if block == code[first + mir::YES] {
+        condition = machine::opposite(condition);
+    }
+    vessel other = machine::jump(&mut *steps, machine::JUMP_IF, condition, 0);
+    vessel value = code[block + mir::VALUE];
+    if value != mir::NONE {
+        vessel from = argument(code, function, block, value, frame.arguments);
+        if from == IS_CONSTANT {
+            frames::load(code, frame, slots, &mut *steps, machine::RESULT, value);
+        } else {
+            machine::move(&mut *steps, machine::RESULT, from);
+        }
+    }
+    machine::step(&mut *steps, machine::RETURN, 0, 0, 0);
+    vessel next = machine::here(&*steps);
+    machine::aim(&mut *steps, other, next);
+}
+
+// Whether a rite comes back to its first block.
+rite repeats_first(code: &Vec[int], function: int) -> bool {
+    vessel first = code[function + mir::FIRST_BLOCK];
+    vessel mut block = first;
+    while block != mir::NONE {
+        for i in 0..lifetimes::successor_count(code, block) {
+            if lifetimes::successor(code, block, i) == first {
+                return true;
+            }
+        }
+        block = code[block + mir::NEXT];
+    }
+    return false;
+}
+
 rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], data: &mut Vec[int], literals: &mut Vec[int]) {
+    vessel early_block = early(code, function, frame.arguments);
+    if early_block != mir::NONE {
+        return_early(code, function, early_block, frame, &*slots, &mut *steps);
+    }
+    // The first block does not have to compare again.
+    vessel is_settled = early_block != mir::NONE && !repeats_first(code, function);
     start(code, frame, &*slots, function, &mut *steps, &mut *ids, &mut *others);
     vessel mut blocks = Vec::new();
     vessel mut jumps = Vec::new();
@@ -948,15 +1103,28 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
         blocks.push(machine::here(&*steps));
         vessel mut row = code[block + mir::INSTRUCTIONS];
         vessel mut condition = lifetimes::GONE;
+        vessel mut is_known = false;
         while row != mir::NONE {
             if lifetimes::is_condition(code, frame.locals, &*slots, block, row) {
-                condition = compare(code, frame, &*slots, &mut *steps, row);
+                is_known = is_settled && block == code[function + mir::FIRST_BLOCK];
+                if !is_known {
+                    condition = compare(code, frame, &*slots, &mut *steps, row);
+                }
                 break;
             }
             instruction(texts, code, frame, &mut *slots, row, &mut *steps, &mut *ids, &mut *others, &mut *data, &mut *literals);
             row = code[row + mir::NEXT];
         }
-        end(code, frame, &*slots, block, condition, &mut *steps, &mut *ids, &mut *others, &mut jumps);
+        if is_known {
+            vessel other = if early_block == code[block + mir::YES] {
+                code[block + mir::NO]
+            } else {
+                code[block + mir::YES]
+            };
+            jump_to(code, &mut *steps, &mut jumps, machine::JUMP, 0, other);
+        } else {
+            end(code, frame, &*slots, block, condition, &mut *steps, &mut *ids, &mut *others, &mut jumps);
+        }
         block = code[block + mir::NEXT];
     }
     for i in 0..jumps.len() / 2 {
