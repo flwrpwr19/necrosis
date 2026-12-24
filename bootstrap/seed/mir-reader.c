@@ -41,6 +41,7 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define is_boundary necrosis_private_is_boundary
 #define is_counted necrosis_private_is_counted
 #define is_space necrosis_private_is_space
+#define live_object_count necrosis_private_live_object_count
 #define live_objects necrosis_private_live_objects
 #define map_entry necrosis_private_map_entry
 #define map_find necrosis_private_map_find
@@ -66,6 +67,7 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define record_field necrosis_private_record_field
 #define release_buffers necrosis_private_release_buffers
 #define release_children necrosis_private_release_children
+#define release_inside necrosis_private_release_inside
 #define release_owners necrosis_private_release_owners
 #define release_payload necrosis_private_release_payload
 #define release_pending necrosis_private_release_pending
@@ -303,6 +305,32 @@ _Static_assert(sizeof(ObjectHeader) == 16, "generated literals depend on the hea
  * leaks its object instead of releasing it early. */
 #define IMMORTAL UINT32_C(0x80000000)
 
+static void *checked_malloc(size_t size) {
+    void *block = malloc(size);
+    if (!block) {
+        necrosis_rt_lesion_exit("lesion: native allocation failed");
+    }
+    return block;
+}
+
+/* The runtime in Necrosis has no texts, so it gives the number of one here. */
+void necrosis_rt_memory_lesion(int64_t number) {
+    static const char *const messages[] = {
+        "lesion: native allocation failed",
+        "lesion: native allocation is too large",
+        "lesion: invalid record size",
+        "lesion: record field index is out of bounds",
+        "lesion: record field is already initialized",
+        "lesion: record field tissue does not match",
+        "lesion: accessed an absent Option payload",
+        "lesion: invalid native Option payload",
+        "lesion: invalid native Result payload",
+    };
+    necrosis_rt_lesion_exit(messages[number]);
+}
+
+#ifndef NECROSIS_OWN_MEMORY
+
 #define BLOCK_UNIT ((size_t)16)
 #define LARGEST_CLASS ((size_t)16)
 #define CHUNK_SIZE ((size_t)65536)
@@ -316,14 +344,6 @@ static FreeBlock *free_blocks[LARGEST_CLASS + 1];
 static unsigned char *chunk_next;
 static size_t chunk_remaining;
 static size_t live_objects;
-
-static void *checked_malloc(size_t size) {
-    void *block = malloc(size);
-    if (!block) {
-        necrosis_rt_lesion_exit("lesion: native allocation failed");
-    }
-    return block;
-}
 
 /* Class zero uses malloc. The sanitizer build puts every block there so that
  * AddressSanitizer can see each release. */
@@ -388,6 +408,40 @@ static void *object_alloc(size_t size, ObjectKind kind) {
     return header + 1;
 }
 
+#else
+
+/* The runtime in Necrosis allocates, counts and releases. See runtime/src. */
+int64_t necrosis_rt_block_take(int64_t size);
+void necrosis_rt_block_give(int64_t address, int64_t size);
+int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
+void necrosis_rt_retain(const void *handle);
+void necrosis_rt_release(const void *handle);
+void necrosis_rt_release_inside(int64_t value, int64_t kind);
+
+/* Its own memory, and the places there that matter here. */
+extern int64_t necrosis_state[26];
+enum { STATE_LIVE_OBJECTS = 19, STATE_USE_MALLOC = 20 };
+
+#ifdef NECROSIS_DEBUG_ALLOC
+__attribute__((constructor)) static void use_malloc(void) {
+    necrosis_state[STATE_USE_MALLOC] = 1;
+}
+#endif
+
+static void *block_alloc(size_t size) {
+    return (void *)(uintptr_t)necrosis_rt_block_take((int64_t)size);
+}
+
+static void block_free(void *pointer, size_t size) {
+    necrosis_rt_block_give((int64_t)(uintptr_t)pointer, (int64_t)size);
+}
+
+static void *object_alloc(size_t size, ObjectKind kind) {
+    return (void *)(uintptr_t)necrosis_rt_object_new((int64_t)size, kind);
+}
+
+#endif
+
 /* A null region selects the reusable block allocator for unowned values. */
 static void *buffer_alloc(Region *region, size_t size) {
     return region ? allocate_in_region(region, size) : block_alloc(size);
@@ -398,6 +452,10 @@ static void buffer_free(Region *region, void *buffer, size_t size) {
         block_free(buffer, size);
     }
 }
+
+static void retain_children(void *value, ObjectKind kind);
+
+#ifndef NECROSIS_OWN_MEMORY
 
 static ObjectHeader *counted_header(const void *handle) {
     if (!handle) {
@@ -416,7 +474,6 @@ void necrosis_rt_retain(const void *handle) {
 
 static void release_children(void *value, ObjectKind kind, ObjectHeader **pending);
 static void release_buffers(void *value, ObjectKind kind);
-static void retain_children(void *value, ObjectKind kind);
 
 static void drop_reference(const void *handle, ObjectHeader **pending) {
     ObjectHeader *header = counted_header(handle);
@@ -444,8 +501,30 @@ void necrosis_rt_release(const void *handle) {
     release_pending(pending);
 }
 
+static void release_inside(void *value, ObjectKind kind) {
+    ObjectHeader *pending = NULL;
+    release_children(value, kind, &pending);
+    release_pending(pending);
+}
+
+static size_t live_object_count(void) {
+    return live_objects;
+}
+
+#else
+
+static void release_inside(void *value, ObjectKind kind) {
+    necrosis_rt_release_inside((int64_t)(uintptr_t)value, kind);
+}
+
+static size_t live_object_count(void) {
+    return (size_t)necrosis_state[STATE_LIVE_OBJECTS];
+}
+
+#endif
+
 void necrosis_rt_check_live(void) {
-    if (live_objects && getenv("NECROSIS_DEBUG_LEAKS")) {
+    if (live_object_count() && getenv("NECROSIS_DEBUG_LEAKS")) {
         necrosis_rt_lesion_exit("lesion: native values survived program exit");
     }
 }
@@ -669,9 +748,7 @@ void necrosis_rt_drop_owned(OwnerAllocation *owner) {
     if (owner->next) {
         owner->next->previous = owner->previous;
     }
-    ObjectHeader *pending = NULL;
-    release_children(owner->value, owner->kind, &pending);
-    release_pending(pending);
+    release_inside(owner->value, owner->kind);
     release_region(&owner->region);
     free(owner);
 }
@@ -3371,6 +3448,8 @@ static void retain_children(void *value, ObjectKind kind) {
     visit_children(value, kind, retain_child, NULL);
 }
 
+#ifndef NECROSIS_OWN_MEMORY
+
 static void release_children(void *value, ObjectKind kind, ObjectHeader **pending) {
     visit_children(value, kind, drop_reference, pending);
 }
@@ -3388,6 +3467,45 @@ static void release_buffers(void *value, ObjectKind kind) {
         block_free(queue->values, queue->capacity * sizeof(*queue->values));
     }
 }
+
+#else
+
+/* The offsets that runtime/src/counts.nc has as numbers. */
+#define EXPECT_OFFSET(type, field, offset) \
+    _Static_assert(offsetof(type, field) == (offset), "runtime/src/counts.nc depends on this offset")
+
+EXPECT_OFFSET(ObjectHeader, count, 0);
+EXPECT_OFFSET(ObjectHeader, kind, 4);
+EXPECT_OFFSET(ObjectHeader, size_class, 6);
+EXPECT_OFFSET(ObjectHeader, next, 8);
+EXPECT_OFFSET(Record, length, 0);
+EXPECT_OFFSET(Record, fields, 8);
+EXPECT_OFFSET(RecordField, tag, 0);
+EXPECT_OFFSET(RecordField, bits, 8);
+_Static_assert(sizeof(RecordField) == 16, "runtime/src/counts.nc depends on this size");
+EXPECT_OFFSET(Option, tag, 0);
+EXPECT_OFFSET(Option, bits, 8);
+EXPECT_OFFSET(Result, tag, 0);
+EXPECT_OFFSET(Result, bits, 8);
+EXPECT_OFFSET(Vector, length, 0);
+EXPECT_OFFSET(Vector, capacity, 8);
+EXPECT_OFFSET(Vector, values, 16);
+EXPECT_OFFSET(Vector, tag, 24);
+EXPECT_OFFSET(Map, capacity, 8);
+EXPECT_OFFSET(Map, entries, 16);
+EXPECT_OFFSET(Map, key_tag, 24);
+EXPECT_OFFSET(Map, value_tag, 32);
+EXPECT_OFFSET(MapEntry, key, 0);
+EXPECT_OFFSET(MapEntry, value, 8);
+EXPECT_OFFSET(MapEntry, occupied, 16);
+_Static_assert(sizeof(MapEntry) == 24, "runtime/src/counts.nc depends on this size");
+EXPECT_OFFSET(Queue, head, 0);
+EXPECT_OFFSET(Queue, length, 8);
+EXPECT_OFFSET(Queue, capacity, 16);
+EXPECT_OFFSET(Queue, values, 24);
+EXPECT_OFFSET(Queue, tag, 32);
+
+#endif
 static inline int64_t necrosis_bootstrap_signed_value(uint64_t bits) {
   int64_t value;
   memcpy(&value, &bits, sizeof(value));
