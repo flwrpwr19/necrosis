@@ -124,9 +124,10 @@ two more multiplications and puts keys in sequence less neatly.
 
 ## Speed of release programs
 
-Measured on 2026-12-24 at `f001a71`, on an Apple M5 Pro with macOS 27.3.1 on
-mains power, as the median of 11 runs. The number after each time is the ratio
-to C. `speed.json` has the same figures.
+Measured on 2026-12-25 at `d445569`, on an Apple M5 Pro with macOS 27.3.1 on
+battery, as the median of 11 runs. The number after each time is the ratio to C.
+`speed.json` has the same figures. On battery everything takes about 1.6 times as
+long as on mains power, so compare ratios with earlier figures, and not times.
 
 ```sh
 cargo build --release -p necrosis_driver
@@ -136,18 +137,19 @@ python3 scripts/speed-benchmark.py --record COMMIT --limit
 
 | Program | Necrosis | Necrosis, own backend | C | Rust |
 | --- | --: | --: | --: | --: |
-| `calls` | 366 ms (0.99) | 600 ms (1.63) | 369 ms (1.00) | 367 ms (0.99) |
-| `sieve` | 122 ms (1.03) | 163 ms (1.37) | 119 ms (1.00) | 121 ms (1.02) |
-| `matrix` | 18 ms (1.02) | 162 ms (9.28) | 18 ms (1.00) | 18 ms (1.02) |
-| `numbers` | 75 ms (1.37) | 170 ms (3.10) | 55 ms (1.00) | 108 ms (1.96) |
-| `words` | 25 ms (1.83) | 31 ms (2.24) | 14 ms (1.00) | 18 ms (1.28) |
-| `points` | 84 ms (1.00) | 572 ms (6.82) | 84 ms (1.00) | 84 ms (1.00) |
-| `maze` | 15 ms (1.45) | 45 ms (4.38) | 10 ms (1.00) | 16 ms (1.58) |
-| `pieces` | 119 ms (0.52) | 178 ms (0.78) | 229 ms (1.00) | 148 ms (0.64) |
-| `trees` | 132 ms (0.77) | 278 ms (1.63) | 170 ms (1.00) | 186 ms (1.09) |
-| **All** | **1.05** | **2.60** | **1.00** | **1.13** |
+| `calls` | 578 ms (1.00) | 958 ms (1.65) | 580 ms (1.00) | 579 ms (1.00) |
+| `sieve` | 178 ms (0.96) | 236 ms (1.27) | 186 ms (1.00) | 188 ms (1.01) |
+| `matrix` | 27 ms (1.01) | 246 ms (9.37) | 26 ms (1.00) | 26 ms (1.00) |
+| `numbers` | 112 ms (1.33) | 187 ms (2.21) | 84 ms (1.00) | 164 ms (1.94) |
+| `words` | 38 ms (1.77) | 41 ms (1.91) | 21 ms (1.00) | 27 ms (1.27) |
+| `points` | 134 ms (1.00) | 167 ms (1.25) | 134 ms (1.00) | 134 ms (1.00) |
+| `maze` | 22 ms (1.51) | 45 ms (3.11) | 15 ms (1.00) | 24 ms (1.65) |
+| `pieces` | 182 ms (0.51) | 274 ms (0.77) | 355 ms (1.00) | 216 ms (0.61) |
+| `trees` | 215 ms (0.87) | 434 ms (1.75) | 248 ms (1.00) | 265 ms (1.07) |
+| **All** | **1.05** | **1.96** | **1.00** | **1.11** |
 
-`words` is the only program over the limit of 1.5 times as long as C.
+With LLVM, `words` is over the limit of 1.5 times as long as C, and `maze` is
+just over it at 1.51. It was 1.45 on mains power, with the same code.
 
 ### Where `words` spends its time
 
@@ -172,19 +174,33 @@ just under the limit. Counting also takes longer than in C, because `get` and
 
 ### Where our own backend spends its time
 
-These are its slowest three programs. The shares come from `sample` on longer
-versions of them, and leave out the start of the process.
+Options and records of numbers that stay inside one rite now take no allocated
+memory, reads of collections leave a number without making an option, and small
+rites are part of their callers. The whole set went from 2.60 to 1.96 times as long
+as C.
 
-- `matrix` (9.28): 97% is in `main`, whose inner loop has 42 instructions for each
-  element. Each turn checks three bounds, reads the vectors' addresses from the
-  stack again, and moves each float between two kinds of registers. Clang checks
-  the bounds once before the loop and then uses vector instructions.
-- `points` (6.82): over 80% is in the runtime, which allocates, fills, reads and
-  releases an option and a record in each turn. The Rust compiler removes both.
-- `maze` (4.38): 37% is in the program itself. About 11% is copying memory when
-  the vector and the queue grow, and most of the rest is pushes, pops and the
-  options that `pop` allocates.
+| Program | Before (`f001a71`) | Now | Expected |
+| --- | --: | --: | --: |
+| `points` | 6.82 | 1.25 | 1.3 |
+| `maze` | 4.38 | 3.11 | 2.1 |
+| `numbers` | 3.10 | 2.21 | 2.1 |
+| `words` | 2.24 | 1.91 | 2.0 |
 
-Options and records without allocated memory would help two of the three, so
-they should be written in Necrosis first. Checks of bounds before loops come
-next, for `matrix`.
+`maze` missed what was expected. The trial behind that figure used a vector and
+an index instead of the queue, so it had no calls to the queue. `numbers` is just
+above.
+
+The shares below come from `sample` on longer versions of the programs.
+
+- `matrix` (9.37) has not changed. Its inner loop checks three bounds in each
+  turn, reads the vectors' addresses from the stack again, and moves each float
+  between two kinds of registers. Clang checks the bounds once before the loop
+  and then uses vector instructions.
+- `maze` (3.11): 59% is in the program itself, and 36% in calls that push to the
+  vector and push to, take from and measure the queue.
+- `numbers` (2.21): 54% is the search for a number in the map. Most of the rest
+  is also in the map's rites.
+- `words` (1.91): about a third is the search for a word in the map, with its
+  hash and the comparison of texts.
+
+Checks of bounds before loops come next, for `matrix`.
