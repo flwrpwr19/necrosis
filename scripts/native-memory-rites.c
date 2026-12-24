@@ -72,6 +72,9 @@ void test_store(int64_t address, int64_t which, int64_t value);
 void test_store_zero(int64_t address);
 int64_t test_state(void);
 int64_t test_state_twice(int64_t distance);
+int64_t test_high(int64_t left, int64_t right);
+int64_t test_high_same(int64_t value);
+int64_t test_high_busy(int64_t left, int64_t right);
 /* The memory that the runtime has of its own. */
 enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
@@ -956,12 +959,39 @@ static void check_collection_model(void) {
     }
 }
 
+static uint64_t upper_half(uint64_t left, uint64_t right) {
+    return (uint64_t)(((unsigned __int128)left * right) >> 64);
+}
+
+static void check_product(uint64_t left, uint64_t right) {
+    uint64_t other = left * 3 + right;
+    uint64_t busy = upper_half(left, right) + upper_half(other, left) * 11 + left * 5 + right * 7 + other;
+    expect((uint64_t)test_high((int64_t)left, (int64_t)right) == upper_half(left, right), "high", "another product");
+    expect((uint64_t)test_high_same((int64_t)left) == upper_half(left, left), "high", "another square");
+    expect((uint64_t)test_high_busy((int64_t)left, (int64_t)right) == busy, "high", "it changes other values");
+}
+
+static void check_high(void) {
+    static const uint64_t edges[] = {0, 1, 2, UINT64_MAX, UINT64_C(1) << 63, INT64_MAX, UINT64_C(1) << 32,
+                                     UINT64_C(0x9E3779B97F4A7C15)};
+    enum { EDGES = sizeof edges / sizeof *edges };
+    for (int i = 0; i < EDGES * EDGES; i++) {
+        check_product(edges[i / EDGES], edges[i % EDGES]);
+    }
+    for (int i = 0; i < 10000; i++) {
+        below(1);
+        uint64_t left = seed;
+        below(1);
+        check_product(left, seed);
+    }
+}
+
 static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_maps, check_queues,
-        check_collection_lesions, check_collection_model,
+        check_collection_lesions, check_collection_model, check_high,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {

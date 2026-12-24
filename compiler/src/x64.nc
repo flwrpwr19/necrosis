@@ -49,6 +49,7 @@ fossil DO_COMPARE: int = 7;
 // Another code of that sort, with one operand.
 fossil ON_ONE: int = 247; // f7
 fossil DO_NEGATE: int = 3;
+fossil DO_MULTIPLY: int = 4;
 fossil DO_DIVIDE: int = 7;
 
 fossil PUSH: int = 80; // 50
@@ -266,6 +267,18 @@ rite divide(words: &mut Vec[int], result: int, target: int, first: int, second: 
     move(&mut *words, target, result);
 }
 
+// The processor multiplies by RAX, and gives the upper half in RDX.
+rite multiply_high(words: &mut Vec[int], target: int, first: int, second: int) {
+    vessel mut other = second;
+    if second == RAX {
+        other = first;
+    } else {
+        move(&mut *words, RAX, first);
+    }
+    pair(&mut *words, ON_ONE, other, DO_MULTIPLY);
+    move(&mut *words, target, RDX);
+}
+
 // Add a short jump, and give the place after it.
 rite short_jump(words: &mut Vec[int], code: int) -> int {
     words.push(code);
@@ -436,6 +449,8 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             pair(&mut *words, ON_ONE, target, DO_NEGATE);
         } else if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED {
             combine(&mut *words, MULTIPLY, target, first, register_of(third));
+        } else if what == machine::HIGH {
+            multiply_high(&mut *words, target, first, register_of(third));
         } else if what == machine::DIVIDE {
             divide(&mut *words, RAX, target, first, register_of(third));
         } else if what == machine::REMAINDER {

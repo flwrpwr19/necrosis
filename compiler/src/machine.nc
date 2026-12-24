@@ -99,6 +99,10 @@ expose fossil STATE: int = 33;
 expose fossil JUMP_RITE: int = 34;
 expose fossil RETURN: int = 35;
 
+/// The upper half of the product of two registers without signs. This sets no flags that
+/// anything reads.
+expose fossil HIGH: int = 36;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

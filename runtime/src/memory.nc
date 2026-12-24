@@ -20,6 +20,9 @@ expose extern "C" rite store_four(address: int, distance: int, value: int);
 /// The address of the runtime's own memory: 208 bytes that start as zeros.
 expose extern "C" rite state() -> int;
 
+/// The upper 64 bits of the product of two numbers without signs.
+expose extern "C" rite high(left: int, right: int) -> int;
+
 // The C library has these. The first one copies bytes to an address from another, and
 // the second one finds a byte, or gives zero.
 expose extern "C" rite memcpy(to: int, from: int, count: int) -> int;

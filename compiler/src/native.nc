@@ -95,6 +95,7 @@ rite memory_operation(name: str) -> int {
         "load_four" => mir::READ_FOUR,
         "store_four" => mir::WRITE_FOUR,
         "state" => mir::STATE,
+        "high" => mir::HIGH,
         _ => mir::NONE,
     };
 }
@@ -147,14 +148,21 @@ rite find_in_block(operations: &Map[int, int], code: &mut Vec[int], block: int) 
     }
 }
 
-// Read or write memory, or find that of the runtime. The result is the register with what
-// was read.
+// Read or write memory, find that of the runtime, or multiply for the upper half. The
+// result is the register with what was read or made.
 rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
     vessel operation = code[row + mir::FIRST];
     if operation == mir::STATE {
         vessel place = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
         machine::step(&mut *steps, machine::STATE, place, 0, 0);
         return place;
+    }
+    if operation == mir::HIGH {
+        vessel left = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+        vessel right = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);
+        vessel product = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+        machine::step(&mut *steps, machine::HIGH, product, left, right);
+        return product;
     }
     vessel distance = code[row + mir::VALUES + 1];
     vessel mut unit = 8;
