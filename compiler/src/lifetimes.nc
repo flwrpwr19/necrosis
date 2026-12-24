@@ -117,9 +117,33 @@ expose rite index_of(code: &Vec[int], locals: int, slots: &Vec[int], slot: int) 
     return own;
 }
 
-/// Whether the runtime does the arithmetic on this tissue.
-expose rite is_supplied(tissue_kind: int) -> bool {
+/// Whether an operation on two values of this tissue sets no flags for its answer.
+rite is_supplied(tissue_kind: int) -> bool {
     return tissue_kind == tissues::FLOAT || tissue_kind == tissues::STR;
+}
+
+/// Whether the runtime does an operation on this tissue.
+expose rite is_called(operator: int, tissue_kind: int) -> bool {
+    return tissue_kind == tissues::STR || tissue_kind == tissues::FLOAT && operator == mir::REM;
+}
+
+/// The operation on a vector that an instruction does itself, or `NONE`: the length, a
+/// read, or a write of what has no reference to give up.
+expose rite direct(code: &Vec[int], row: int) -> int {
+    if code[row + mir::OPERATION] != mir::CALL || code[row + mir::COUNT] == 0 {
+        return mir::NONE;
+    }
+    vessel receiver = tissue_of(code, code[row + mir::VALUES]);
+    if !tissues::is_vector(receiver) {
+        return mir::NONE;
+    }
+    vessel number = supply::plain(code[row + mir::FIRST]);
+    if (number == mir::RT_LEN || number == mir::RT_INDEX) && code[row + mir::OUT] != mir::NONE {
+        return number;
+    } else if number == mir::RT_VEC_SET && !tissues::is_counted(tissues::element(receiver)) {
+        return number;
+    }
+    return mir::NONE;
 }
 
 /// Whether the last instruction of a block only compares for the branch at its end.
@@ -328,17 +352,24 @@ rite is_quiet(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool 
     } else if operation == mir::STORE_REF {
         return !tissues::is_owner(tissues::referent(code[first + mir::TISSUE])) && !tissues::is_counted(tissues::referent(code[first + mir::TISSUE]));
     } else if operation == mir::UNARY {
-        return !is_supplied(tissue_of(code, code[row + mir::SECOND]));
+        return true;
     } else if operation == mir::BINARY {
-        return !is_supplied(tissue_of(code, code[row + mir::VALUES]));
+        return !is_called(first, tissue_of(code, code[row + mir::VALUES]));
     }
-    return false;
+    vessel number = direct(code, row);
+    if number == mir::RT_INDEX {
+        vessel holds = slots[own_index(code, locals, out) + HOLDS];
+        return holds == NOTHING || holds == LENT;
+    }
+    return number != mir::NONE;
 }
 
 // Whether an instruction reads its operands before it calls anything.
 rite reads_first(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool {
     vessel operation = code[row + mir::OPERATION];
-    if operation == mir::CALL {
+    if is_quiet(code, locals, slots, row) {
+        return true;
+    } else if operation == mir::CALL {
         for i in 0..code[row + mir::COUNT] {
             if tissues::is_counted(tissue_of(code, code[row + mir::VALUES + i])) {
                 return false;
@@ -346,7 +377,7 @@ rite reads_first(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bo
         }
         return true;
     }
-    return operation == mir::CALL_RITE || operation == mir::BINARY || operation == mir::UNARY || is_quiet(code, locals, slots, row);
+    return operation == mir::CALL_RITE || operation == mir::BINARY;
 }
 
 /* ---------------------------------------------------------------- positions */

@@ -18,6 +18,9 @@ fossil UPPER: int = 3;
 
 fossil IS_EQ: int = 0;
 fossil NO_OVERFLOW: int = 7;
+// After a comparison of numbers with a fraction, these are false for what is no number.
+fossil IS_MINUS: int = 4;
+fossil IS_LOW_OR_SAME: int = 9;
 fossil STACK_PAGE: int = 4096;
 /// So many steps make less code than a jump with a condition can pass.
 fossil NEAR_STEPS: int = 40000;
@@ -34,6 +37,19 @@ fossil DIVIDE: int = 2596277248; // 9ac00c00
 fossil SHIFT: int = 3544251392; // d340fc00
 /// Compare with the sign of the second operand, as a target that is dropped.
 fossil SUBS_SIGN: int = 3951098880; // eb80fc00
+
+// The same for the first registers for numbers with a fraction, and moves to and from them.
+fossil FLOAT_ADD: int = 509683712; // 1e612800
+fossil FLOAT_SUBTRACT: int = 509687808; // 1e613800
+fossil FLOAT_MULTIPLY: int = 509675520; // 1e610800
+fossil FLOAT_DIVIDE: int = 509679616; // 1e611800
+fossil FLOAT_COMPARE: int = 509681664; // 1e612000
+fossil TO_FLOAT: int = 2657550336; // 9e670000
+fossil FROM_FLOAT: int = 2657484800; // 9e660000
+
+// Instructions with a target, a base, and an index in units of eight bytes.
+fossil LOAD_ITEM: int = 4167071744; // f8607800
+fossil STORE_ITEM: int = 4162877440; // f8207800
 
 // Instructions with a target, a base and a place in units of eight bytes.
 fossil LOAD: int = 4181721088; // f9400000
@@ -215,6 +231,32 @@ rite condition_of(condition: int) -> int {
     return condition;
 }
 
+// Do an operation on two numbers with a fraction, whose bits are in other registers.
+rite float(words: &mut Vec[int], what: int, target: int, first: int, second: int) {
+    registers(&mut *words, TO_FLOAT, 0, first, 0);
+    registers(&mut *words, TO_FLOAT, 1, second, 0);
+    if what >= machine::FLOAT_EQ {
+        words.push(FLOAT_COMPARE);
+        vessel condition = match what {
+            42 => machine::IS_EQ,
+            43 => machine::IS_NE,
+            44 => IS_MINUS,
+            45 => IS_LOW_OR_SAME,
+            46 => machine::IS_GT,
+            _ => machine::IS_GE,
+        };
+        set_if(&mut *words, target, condition);
+        return;
+    }
+    words.push(match what {
+        38 => FLOAT_ADD,
+        39 => FLOAT_SUBTRACT,
+        40 => FLOAT_MULTIPLY,
+        _ => FLOAT_DIVIDE,
+    });
+    registers(&mut *words, FROM_FLOAT, target, 0, 0);
+}
+
 // Every page of the stack is touched in order, so that a program without any left stops
 // at the page that guards its end.
 rite start(words: &mut Vec[int], size: int, saved: int) {
@@ -370,6 +412,12 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             start(&mut *words, to, steps[row + 2]);
         } else if what == machine::LEAVE {
             leave(&mut *words, steps[row + 2]);
+        } else if what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE {
+            float(&mut *words, what, target, first, register_of(third));
+        } else if what == machine::LOAD_ITEM {
+            registers(&mut *words, LOAD_ITEM, target, first, register_of(third));
+        } else if what == machine::STORE_ITEM {
+            registers(&mut *words, STORE_ITEM, target, first, register_of(third));
         } else {
             words.push(STOP);
         }

@@ -14,11 +14,13 @@ Rosetta to run.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import decimal
 import os
 from pathlib import Path
 import platform
 import random
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -111,7 +113,144 @@ OVERFLOWS = {
     "div-zero": "n(1) / n(0)",
     "rem-zero": "n(1) % n(0)",
 }
+# What the runtime must not be called for: these are a few steps in the code itself.
+IN_PLACE = {
+    "float-pairs": [f"float_{name}" for name in ("add", "sub", "mul", "div", "neg", "eq", "ne", "lt", "le", "gt", "ge")],
+    "items": ["vec_len", "float_add", "float_mul"],
+}
 NUMBER = "rite n(value: int) -> int { return value; }\n"
+
+
+# Vectors that are read and written where many registers are in use. A text that was read
+# must outlive its place in the vector.
+ITEMS = """graft std::collections::Vec;
+rite n(value: int) -> int { return value; }
+rite mix(values: &Vec[int], a: int, b: int, c: int, d: int) -> int {
+    vessel last = values.len() - 1;
+    vessel first = values[0];
+    vessel end = values[last];
+    vessel both = values[first - first] * a + values[last] * b;
+    return both + first * c + end * d + a * 3 + b * 5 + c * 7 + d * 11 + last * 13 + values.len();
+}
+rite same(values: &Vec[int], start: int) -> int {
+    vessel mut at = start;
+    for _ in 0..5 { at = values[at]; }
+    return at;
+}
+rite change(values: &mut Vec[int], a: int, b: int) -> int {
+    vessel last = values.len() - 1;
+    values[0] = a * b;
+    values[last] = a - b;
+    values[last - 1] = 0;
+    values[1] = values[last];
+    values[a] = a;
+    return a * 100 + b * 10 + last;
+}
+rite sum(values: &Vec[float], factor: float) -> float {
+    vessel mut total = 0.0;
+    for i in 0..values.len() { total = total + values[i] * factor; }
+    return total;
+}
+rite scale(values: &mut Vec[float]) {
+    for i in 0..values.len() { values[i] = values[i] * 0.5; }
+}
+rite second(values: &Vec[str]) -> str { return values[1]; }
+rite texts(values: &mut Vec[str]) {
+    vessel kept = values[0];
+    values[0] = values[1] ++ "!";
+    values[1] = kept;
+    io::println(kept);
+    io::println(values[0] ++ values[1] ++ kept);
+    io::println(values[0] == values[1]);
+    vessel mut longest = values[0];
+    for i in 0..values.len() { if values[i].len() > longest.len() { longest = values[i]; } }
+    values[0] = "";
+    io::println(longest);
+}
+rite busy(a: float, b: float, c: int) -> float {
+    vessel x = a * b;
+    vessel y = a + b;
+    vessel z = x / y - a;
+    vessel mut w = -z;
+    if x < y && !(z >= w) || a != b { w = w + x * y * z; }
+    w = w - w * a;
+    if c > 0 { return busy(w, a, c - 1) + x - y / z; }
+    return x + y * z - w;
+}
+rite main() {
+    vessel mut values = Vec::new();
+    for i in 0..7 { values.push((i * 3 + 1) % 7); }
+    io::println(mix(&values, 2, 3, 5, 7));
+    io::println(same(&values, 0));
+    io::println(change(&mut values, 3, 4));
+    for i in 0..values.len() { io::println(values[i]); }
+    vessel mut one = Vec::new();
+    one.push(9);
+    io::println(mix(&one, 1, 2, 3, 4));
+    vessel mut floats = Vec::new();
+    for i in 0..5 { floats.push(1.0); floats.push(-0.0); }
+    floats[3] = 2.5;
+    scale(&mut floats);
+    for i in 0..floats.len() { io::println(floats[i]); }
+    io::println(sum(&floats, 3.0));
+    vessel mut words = Vec::new();
+    words.push("ab" ++ "c");
+    words.push("d" ++ "e");
+    words.push("fgh" ++ "ijk");
+    io::println(second(&words));
+    texts(&mut words);
+    vessel mut flags = Vec::new();
+    flags.push(true);
+    flags.push(false);
+    flags[1] = flags[0];
+    flags[0] = !flags[1];
+    if flags[1] { io::println(flags[0]); }
+    io::println(busy(1.5, 0.25, 4));
+}"""
+
+
+def digits(number):
+    """A number as the language writes it, without an exponent."""
+    return format(decimal.Decimal(repr(number)), "f")
+
+
+def float_pairs():
+    """Every operation on every pair of some special numbers and a hundred random ones."""
+    drawn = random.Random(8)
+    numbers = []
+    while len(numbers) < 100:
+        # Half of them have any exponent, and the others are close enough for their sums to matter.
+        exponent = drawn.randrange(2047) if len(numbers) % 2 else 1023 + drawn.randrange(-30, 30)
+        bits = drawn.getrandbits(1) << 63 | exponent << 52 | drawn.getrandbits(52)
+        numbers.append(digits(struct.unpack("<d", struct.pack("<Q", bits))[0]))
+    special = ["0.0", "-0.0", "1.0", "-1.5", digits(sys.float_info.min), digits(sys.float_info.max)]
+    pushes = "".join(f"values.push({number if '.' in number else number + '.0'});\n" for number in special + numbers)
+    operations = "".join(f"io::println(a {operator} b);\n" for operator in ("+", "-", "*", "/"))
+    compared = "".join(
+        f"if a {operator} b {{ found = found + {1 << place}; }}\nis = a {operator} b;\nif is {{ found = found + {64 << place}; }}\n"
+        for place, operator in enumerate(("==", "!=", "<", "<=", ">", ">="))
+    )
+    return f"""graft std::collections::Vec;
+rite main() {{
+    vessel mut values = Vec::new();
+    {pushes}
+    vessel large = values[5] * 10.0;
+    values.push(large);
+    values.push(-large);
+    values.push(large - large);
+    for i in 0..values.len() {{
+        io::println(-values[i]);
+        for j in 0..values.len() {{
+            vessel a = values[i];
+            vessel b = values[j];
+            {operations}
+            vessel mut found = 0;
+            vessel mut is = false;
+            {compared}
+            io::println(found);
+        }}
+    }}
+}}"""
 
 
 def written():
@@ -195,6 +334,13 @@ rite main() {
         for left, right in [("1.5", "0.1"), ("-0.0", "0.0"), (LARGE, LARGE), (SMALL, "2.0"), ("0.0", "0.0")]
         for operator in ("+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=")
     ) + "io::println(-f(0.0)); }"
+    cases["float-pairs"] = float_pairs()
+    cases["items"] = ITEMS
+    for name, index in {"below": "n(-1)", "length": "values.len()", "constant": "-1", "lowest": f"n({LOWEST})"}.items():
+        for kind, made in {"int": "7", "str": '"a"'}.items():
+            start = f"graft std::collections::Vec;\n{NUMBER}rite main() {{ vessel mut values = Vec::new(); values.push({made}); io::println(values[0]); "
+            cases[f"read-{kind}-{name}"] = start + f"io::println(values[{index}]); }}"
+            cases[f"write-{kind}-{name}"] = start + f"values[{index}] = {made}; io::println(2); }}"
     cases["references"] = (
         "rite swap(a: &mut int, b: &mut int) { vessel kept = *a; *a = *b; *b = kept; }\n"
         "rite text(a: &mut str) { *a = \"after\"; }\nrite read(a: &float) -> float { return *a * 2.0; }\n"
@@ -801,6 +947,10 @@ class Builds:
             refused = self.native([source], program, mode)
             if refused is not None:
                 return refused, []
+            code = program.with_suffix(".o").read_bytes()
+            for called in IN_PLACE.get(source.stem, []):
+                if f"necrosis_rt_{called}\0".encode() in code:
+                    differences.append(f"{source.stem} ({label}): it still calls {called}")
             expected, *found = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})

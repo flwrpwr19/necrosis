@@ -39,6 +39,19 @@ fossil LOAD_FOUR: int = 99; // 63
 /// Added to a code whose operands have four bytes instead of eight.
 fossil FOUR: int = 512;
 
+// Codes for the first two registers for numbers with a fraction, after a prefix. A move
+// has one of those and another register.
+fossil ONE_FLOAT: int = 242; // f2
+fossil MOVE_FLOAT: int = 102; // 66
+fossil TO_FLOAT: int = 366; // 0f 6e
+fossil FROM_FLOAT: int = 382; // 0f 7e
+fossil FLOAT_ADD: int = 88; // 58
+fossil FLOAT_MULTIPLY: int = 89; // 59
+fossil FLOAT_SUBTRACT: int = 92; // 5c
+fossil FLOAT_DIVIDE: int = 94; // 5e
+/// A comparison, which sets all bits of its first operand or none.
+fossil FLOAT_COMPARE: int = 194; // c2
+
 // Codes with a number, where the field of the other register tells what to do.
 fossil WITH_BYTE: int = 131; // 83
 fossil WITH_NUMBER: int = 129; // 81
@@ -106,6 +119,8 @@ rite condition_of(condition: int) -> int {
     return match condition {
         0 => IS_ZERO,
         1 => NOT_ZERO,
+        2 => 3,
+        3 => 2,
         10 => 13,
         11 => 12,
         12 => 15,
@@ -167,6 +182,22 @@ rite access(words: &mut Vec[int], code: int, register: int, base: int, at: int) 
         words.push((at + 256) % 256);
     } else {
         number(&mut *words, at, 4);
+    }
+}
+
+// An instruction with a register and a place at a base and eight times an index.
+rite item(words: &mut Vec[int], code: int, register: int, base: int, index: int) {
+    words.push(WIDE + register / 8 * 4 + index / 8 * 2 + base / 8);
+    words.push(code);
+    vessel names = 192 + index % 8 * 8 + base % 8;
+    if base % 8 == RBP {
+        // Without a distance, this base has another meaning.
+        words.push(64 + register % 8 * 8 + RSP);
+        words.push(names);
+        words.push(0);
+    } else {
+        words.push(register % 8 * 8 + RSP);
+        words.push(names);
     }
 }
 
@@ -280,6 +311,49 @@ rite multiply_high(words: &mut Vec[int], target: int, first: int, second: int) {
     }
     pair(&mut *words, ON_ONE, other, DO_MULTIPLY);
     move(&mut *words, target, RDX);
+}
+
+// Do an operation on two numbers with a fraction, whose bits are in other registers.
+rite float(words: &mut Vec[int], what: int, target: int, first: int, second: int) {
+    vessel is_turned = what == machine::FLOAT_GT || what == machine::FLOAT_GE;
+    words.push(MOVE_FLOAT);
+    pair(&mut *words, TO_FLOAT, first, if is_turned {
+        1
+    } else {
+        0
+    });
+    words.push(MOVE_FLOAT);
+    pair(&mut *words, TO_FLOAT, second, if is_turned {
+        0
+    } else {
+        1
+    });
+    words.push(ONE_FLOAT);
+    words.push(SECOND_TABLE);
+    words.push(match what {
+        38 => FLOAT_ADD,
+        39 => FLOAT_SUBTRACT,
+        40 => FLOAT_MULTIPLY,
+        41 => FLOAT_DIVIDE,
+        _ => FLOAT_COMPARE,
+    });
+    words.push(193);
+    if what >= machine::FLOAT_EQ {
+        // Equal, not equal, less, or less or equal. Only the second is true for what is
+        // no number.
+        words.push(match what {
+            42 => 0,
+            43 => 4,
+            44 => 1,
+            46 => 1,
+            _ => 2,
+        });
+    }
+    words.push(MOVE_FLOAT);
+    pair(&mut *words, FROM_FLOAT, target, 0);
+    if what >= machine::FLOAT_EQ {
+        pair(&mut *words, ON_ONE, target, DO_NEGATE);
+    }
 }
 
 // Add a short jump, and give the place after it.
@@ -505,6 +579,12 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             start(&mut *words, area, second);
         } else if what == machine::LEAVE {
             leave(&mut *words, area, second);
+        } else if what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE {
+            float(&mut *words, what, target, first, register_of(third));
+        } else if what == machine::LOAD_ITEM {
+            item(&mut *words, LOAD, target, first, register_of(third));
+        } else if what == machine::STORE_ITEM {
+            item(&mut *words, MOVE, target, first, register_of(third));
         } else {
             words.push(SECOND_TABLE);
             words.push(STOP);

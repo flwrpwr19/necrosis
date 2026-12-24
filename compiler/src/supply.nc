@@ -55,8 +55,8 @@ expose rite reader(tissue_kind: int) -> str {
     return "read_owned_" ++ word(tissue_kind);
 }
 
-// The operations on vectors have a name for each kind of element.
-rite plain(intrinsic: int) -> int {
+/// The operations on vectors have a name for each kind of element. This is the common one.
+expose rite plain(intrinsic: int) -> int {
     vessel mut found = intrinsic;
     if found >= mir::RT_STR_VEC_NEW && found <= mir::RT_STR_VEC_SET {
         found = found + mir::RT_TYPED_VEC_NEW - mir::RT_STR_VEC_NEW;

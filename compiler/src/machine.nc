@@ -33,6 +33,8 @@ expose fossil KEPT: int = 19;
 
 expose fossil IS_EQ: int = 0;
 expose fossil IS_NE: int = 1;
+/// Less, for numbers without a sign.
+expose fossil IS_BELOW: int = 3;
 expose fossil NO_OVERFLOW: int = 7;
 expose fossil IS_GE: int = 10;
 expose fossil IS_LT: int = 11;
@@ -106,6 +108,23 @@ expose fossil HIGH: int = 36;
 /// Move the bits of a register up by an amount, which multiplies by a power of two. This
 /// sets no flags that anything reads.
 expose fossil SHIFT: int = 37;
+
+// A target and two registers with the bits of numbers with a fraction. The comparisons
+// give 1 or 0. These set no flags that anything reads.
+expose fossil FLOAT_ADD: int = 38;
+expose fossil FLOAT_SUBTRACT: int = 39;
+expose fossil FLOAT_MULTIPLY: int = 40;
+expose fossil FLOAT_DIVIDE: int = 41;
+expose fossil FLOAT_EQ: int = 42;
+expose fossil FLOAT_NE: int = 43;
+expose fossil FLOAT_LT: int = 44;
+expose fossil FLOAT_LE: int = 45;
+expose fossil FLOAT_GT: int = 46;
+expose fossil FLOAT_GE: int = 47;
+
+/// Load or store a register, which is not `ZERO`, at a base and eight times an index.
+expose fossil LOAD_ITEM: int = 48;
+expose fossil STORE_ITEM: int = 49;
 
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.

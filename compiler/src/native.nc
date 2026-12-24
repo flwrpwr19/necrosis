@@ -35,6 +35,10 @@ fossil LARGEST_FRAME: int = 16776192;
 fossil LARGEST_AMOUNT: int = 4095;
 /// The least distance that ARM64 has in an instruction that loads or stores.
 fossil LEAST_DISTANCE: int = -256;
+fossil LARGEST: int = 9223372036854775807;
+// Where the runtime has the length of a vector, and the address of its elements.
+fossil VECTOR_LENGTH: int = 0;
+fossil VECTOR_VALUES: int = 16;
 
 /* ---------------------------------------------------------------- what fits */
 
@@ -362,10 +366,10 @@ rite compare(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &m
     return condition_of(code[row + mir::FIRST]);
 }
 
-// Do an operation on two texts or two numbers with a fraction in the first registers.
+// Do an operation of the runtime on the values in the first registers.
 rite make_supplied(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, tissue_kind: int) {
     if tissue_kind == tissues::FLOAT {
-        call(&mut *steps, &mut *ids, &mut *others, "float_" ++ mir::operator_name(operator));
+        call(&mut *steps, &mut *ids, &mut *others, "float_rem");
     } else if operator == mir::EQ || operator == mir::NE {
         call(&mut *steps, &mut *ids, &mut *others, "str_equal");
         if operator == mir::NE {
@@ -379,19 +383,38 @@ rite make_supplied(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut V
     }
 }
 
+rite float_step(operator: int) -> int {
+    return match operator {
+        1 => machine::FLOAT_ADD,
+        2 => machine::FLOAT_SUBTRACT,
+        3 => machine::FLOAT_MULTIPLY,
+        4 => machine::FLOAT_DIVIDE,
+        6 => machine::FLOAT_EQ,
+        7 => machine::FLOAT_NE,
+        8 => machine::FLOAT_LT,
+        9 => machine::FLOAT_LE,
+        10 => machine::FLOAT_GT,
+        _ => machine::FLOAT_GE,
+    };
+}
+
 // Make the result of an operation on two values in the register that this gives.
 rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
     vessel operator = code[row + mir::FIRST];
     vessel left = code[row + mir::VALUES];
     vessel right = code[row + mir::VALUES + 1];
-    if lifetimes::is_supplied(lifetimes::tissue_of(code, left)) {
+    if lifetimes::is_called(operator, lifetimes::tissue_of(code, left)) {
         frames::load(code, frame, slots, &mut *steps, 0, left);
         frames::load(code, frame, slots, &mut *steps, 1, right);
         make_supplied(&mut *steps, &mut *ids, &mut *others, operator, lifetimes::tissue_of(code, left));
         return machine::RESULT;
     }
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
-    if operator >= mir::EQ {
+    if lifetimes::tissue_of(code, left) == tissues::FLOAT {
+        vessel first = frames::find(code, frame, slots, &mut *steps, 0, left);
+        vessel second = frames::find(code, frame, slots, &mut *steps, 1, right);
+        machine::step(&mut *steps, float_step(operator), target, first, second);
+    } else if operator >= mir::EQ {
         vessel condition = compare(code, frame, slots, &mut *steps, row);
         machine::step(&mut *steps, machine::SET, target, condition, 0);
     } else {
@@ -402,16 +425,17 @@ rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
 
 rite unary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
     vessel value = code[row + mir::SECOND];
-    if lifetimes::tissue_of(code, value) == tissues::FLOAT {
-        frames::load(code, frame, slots, &mut *steps, 0, value);
-        call(&mut *steps, &mut *ids, &mut *others, "float_neg");
-        return machine::RESULT;
-    }
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
     vessel operand = frames::find(code, frame, slots, &mut *steps, 1, value);
     if code[row + mir::FIRST] == mir::NOT {
         machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, operand, 0);
         machine::step(&mut *steps, machine::SET, target, machine::IS_EQ, 0);
+        return target;
+    }
+    if lifetimes::tissue_of(code, value) == tissues::FLOAT {
+        // The sign is the highest bit, which this inverts.
+        machine::step(&mut *steps, machine::CONSTANT, 2, -LARGEST - 1, 0);
+        machine::step(&mut *steps, machine::ADD, target, operand, 2);
         return target;
     }
     machine::step(&mut *steps, machine::NEGATE, 2, operand, 0);
@@ -555,9 +579,56 @@ rite share(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int],
     }
 }
 
-rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) {
+// Do an operation on a vector without a call, and give the register with the result. The
+// runtime ends the program if the index has no element.
+rite direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, number: int) -> int {
+    vessel out = code[row + mir::OUT];
+    vessel vector = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    if number == mir::RT_LEN {
+        vessel target = frames::target(code, frame, slots, 0, out);
+        machine::step(&mut *steps, machine::LOAD, target, vector, VECTOR_LENGTH);
+        return target;
+    }
+    vessel index = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);
+    machine::step(&mut *steps, machine::LOAD, 2, vector, VECTOR_LENGTH);
+    // Without its sign, an index below zero is above every length.
+    machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, index, 2);
+    vessel skip = machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_BELOW, 0);
+    vessel name = if number == mir::RT_INDEX {
+        "vec_index_bits"
+    } else {
+        "vec_set"
+    };
+    fail(code, frame, slots, &mut *steps, &mut *ids, &mut *others, name, vector, code[row + mir::VALUES + 1]);
+    vessel after = machine::here(&*steps);
+    machine::aim(&mut *steps, skip, after);
+    if number == mir::RT_VEC_SET {
+        vessel value = frames::find(code, frame, slots, &mut *steps, 3, code[row + mir::VALUES + 2]);
+        machine::step(&mut *steps, machine::LOAD, 2, vector, VECTOR_VALUES);
+        machine::step(&mut *steps, machine::STORE_ITEM, value, 2, index);
+        return machine::RESULT;
+    }
+    vessel tissue_kind = code[out + mir::TISSUE];
+    vessel is_shared = tissues::is_counted(tissue_kind) && frames::holds(code, frame, slots, out) != lifetimes::LENT;
+    vessel mut target = machine::RESULT;
+    if !is_shared {
+        target = frames::target(code, frame, slots, 0, out);
+    }
+    machine::step(&mut *steps, machine::LOAD, 2, vector, VECTOR_VALUES);
+    machine::step(&mut *steps, machine::LOAD_ITEM, target, 2, index);
+    if is_shared {
+        share(frame, &mut *steps, &mut *ids, &mut *others, tissue_kind);
+    }
+    return target;
+}
+
+// The result is the register that has the one of the operation.
+rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
     vessel number = code[row + mir::FIRST];
     vessel out = code[row + mir::OUT];
+    if lifetimes::direct(code, row) != mir::NONE {
+        return direct(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, row, lifetimes::direct(code, row));
+    }
     vessel mut receiver = tissues::NOTHING;
     if code[row + mir::COUNT] > 0 {
         receiver = lifetimes::tissue_of(code, code[row + mir::VALUES]);
@@ -574,6 +645,7 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], ste
     if out != mir::NONE && supply::is_lent(number) && frames::holds(code, frame, &*slots, out) != lifetimes::LENT {
         share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     }
+    return machine::RESULT;
 }
 
 rite owned(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) {
@@ -717,7 +789,7 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     } else if operation == mir::BINARY {
         made = binary(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, row);
     } else if operation == mir::CALL {
-        intrinsic(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
+        made = intrinsic(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
     } else if operation == mir::MEMORY {
         made = memory(code, frame, &*slots, &mut *steps, row);
     } else {
