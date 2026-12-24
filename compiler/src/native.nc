@@ -1,8 +1,9 @@
 // MIR to ARM64 machine code, without a C compiler.
 //
-// Every slot and temporary has a place on the stack, and a value is in a register only
-// within one instruction of MIR. A slot has a reference of its own to what it holds, and
-// `frames` knows when it gives that up. Arguments are lent, and results are given.
+// `frames` has a register or a place on the stack for every value. The first registers
+// have arguments, and values within one instruction of MIR. `lifetimes` knows which slots
+// have a reference of their own, and when they give it up. Arguments are lent, and
+// results are given.
 
 graft std::collections::Map;
 graft std::collections::Vec;
@@ -11,6 +12,7 @@ graft arena;
 graft arm64;
 graft frames;
 graft lexer;
+graft lifetimes;
 graft literal;
 graft macho;
 graft mir;
@@ -30,6 +32,8 @@ fossil TO_OFFSET: int = 4;
 fossil LARGEST_FRAME: int = 16777216;
 fossil STACK_PAGE: int = 4096;
 fossil REGISTER_ARGUMENTS: int = 8;
+/// The largest amount that a comparison or an addition has in itself.
+fossil LARGEST_AMOUNT: int = 4095;
 /// How many bytes an object has before its value.
 fossil TEXT_HEADER: int = 16;
 
@@ -98,10 +102,8 @@ rite call(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], o
     words.push(arm64::CALL);
 }
 
-// Compare the first two registers, and leave the answer in the first.
-rite compare(words: &mut Vec[int], operator: int) {
-    arm64::registers(&mut *words, arm64::SUBS, arm64::ZERO, 0, 1);
-    vessel condition = match operator {
+rite condition_of(operator: int) -> int {
+    return match operator {
         6 => arm64::IS_EQ,
         7 => arm64::IS_NE,
         8 => arm64::IS_LT,
@@ -109,78 +111,194 @@ rite compare(words: &mut Vec[int], operator: int) {
         10 => arm64::IS_GT,
         _ => arm64::IS_GE,
     };
-    arm64::set_if(&mut *words, 0, condition);
 }
 
-// Do arithmetic on the first two registers, and leave the answer in the first. When the
-// answer does not fit, the runtime finds that again and ends the program.
-rite arithmetic(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, checked: bool) {
-    if operator == mir::REM {
-        call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "rem");
-    } else if operator == mir::DIV {
-        if checked {
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "div");
+// Add or subtract with flags. A small constant is a part of the instruction, and the
+// second register is only for others.
+rite combine(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], is_added: bool, target: int, first: int, value: int) {
+    vessel mut amount = LARGEST_AMOUNT + 1;
+    if !frames::is_slot(code, value) {
+        amount = code[value + mir::NUMBER];
+    }
+    vessel mut adds = is_added;
+    if amount < 0 && amount >= -LARGEST_AMOUNT {
+        amount = -amount;
+        adds = !is_added;
+    }
+    if amount >= 0 && amount <= LARGEST_AMOUNT {
+        vessel instruction = if adds {
+            arm64::ADDS_AMOUNT
         } else {
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "div_wrapping");
-        }
-    } else if operator == mir::MUL {
-        arm64::registers(&mut *words, arm64::MUL, 2, 0, 1);
-        if checked {
-            arm64::registers(&mut *words, arm64::MUL_HIGH, 3, 0, 1);
-            arm64::registers(&mut *words, arm64::SUBS_SIGN, arm64::ZERO, 3, 2);
-            arm64::skip_if(&mut *words, arm64::IS_EQ, 1);
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "mul");
-        }
-        arm64::move(&mut *words, 0, 2);
+            arm64::SUBS_AMOUNT
+        };
+        arm64::based(&mut *words, instruction, target, first, amount);
+        return;
+    }
+    vessel second = frames::find(code, frame, slots, &mut *words, 1, value);
+    vessel instruction = if is_added {
+        arm64::ADDS
     } else {
-        vessel mut instruction = arm64::ADDS;
-        vessel mut check = "add";
-        if operator == mir::SUB {
-            instruction = arm64::SUBS;
-            check = "sub";
+        arm64::SUBS
+    };
+    arm64::registers(&mut *words, instruction, target, first, second);
+}
+
+// Let the runtime find again what does not work, which ends the program.
+rite fail(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], name: str, first: int, value: int) {
+    arm64::move(&mut *words, 0, first);
+    frames::load(code, frame, slots, &mut *words, 1, value);
+    call(&mut *words, &mut *fixes, &mut *ids, &mut *others, name);
+}
+
+// Do arithmetic on integers in one register, which may have an operand too.
+rite arithmetic(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, left: int, right: int, target: int) {
+    vessel first = frames::find(code, frame, slots, &mut *words, 0, left);
+    if operator == mir::DIV || operator == mir::REM {
+        divide(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, operator, first, right, target);
+        return;
+    }
+    // The operands are still needed when the answer does not fit.
+    vessel mut answer = target;
+    if frame.checked && (target == first || frames::is_slot(code, right) && target == frames::target(code, frame, slots, 1, right)) {
+        answer = 2;
+    }
+    vessel mut condition = arm64::NO_OVERFLOW;
+    if operator == mir::MUL {
+        vessel second = frames::find(code, frame, slots, &mut *words, 1, right);
+        arm64::registers(&mut *words, arm64::MUL, answer, first, second);
+        if frame.checked {
+            arm64::registers(&mut *words, arm64::MUL_HIGH, 3, first, second);
+            arm64::registers(&mut *words, arm64::SUBS_SIGN, arm64::ZERO, 3, answer);
+            condition = arm64::IS_EQ;
         }
-        arm64::registers(&mut *words, instruction, 2, 0, 1);
-        if checked {
-            arm64::skip_if(&mut *words, arm64::NO_OVERFLOW, 1);
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, check);
+    } else {
+        combine(code, frame, slots, &mut *words, operator == mir::ADD, answer, first, right);
+    }
+    if frame.checked {
+        vessel skip = words.len();
+        words.push(arm64::JUMP_IF + condition);
+        fail(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, mir::operator_name(operator), first, right);
+        vessel after = words.len();
+        arm64::aim_near(&mut *words, skip, after);
+    }
+    arm64::move(&mut *words, target, answer);
+}
+
+// The machine gives zero for a division by zero. The least number divided by minus one
+// is itself, with a rest of zero, which is right only without checks or for the rest.
+rite divide(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, first: int, right: int, target: int) {
+    vessel second = frames::find(code, frame, slots, &mut *words, 1, right);
+    vessel is_constant = !frames::is_slot(code, right);
+    vessel may_be_zero = !is_constant || code[right + mir::NUMBER] == 0;
+    vessel may_not_fit = operator == mir::DIV && frame.checked && (!is_constant || code[right + mir::NUMBER] == -1);
+    vessel at = words.len();
+    if may_be_zero {
+        words.push(arm64::JUMP_IF_ZERO + second);
+    }
+    vessel mut skip = words.len();
+    if may_not_fit {
+        arm64::based(&mut *words, arm64::ADDS_AMOUNT, arm64::ZERO, second, 1);
+        words.push(arm64::COMPARE_ONE_IF_EQ + first * 32);
+        skip = words.len();
+        words.push(arm64::JUMP_IF + arm64::NO_OVERFLOW);
+    } else if may_be_zero {
+        words.push(arm64::JUMP);
+    }
+    if may_be_zero || may_not_fit {
+        vessel failure = words.len();
+        vessel mut name = mir::operator_name(operator);
+        if operator == mir::DIV && !frame.checked {
+            name = "div_wrapping";
         }
-        arm64::move(&mut *words, 0, 2);
+        fail(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, name, first, right);
+        vessel after = words.len();
+        if may_be_zero {
+            arm64::aim_near(&mut *words, at, failure);
+        }
+        if may_not_fit {
+            arm64::aim_near(&mut *words, skip, after);
+        } else {
+            arm64::aim(&mut *words, skip, after);
+        }
+    }
+    if operator == mir::DIV {
+        arm64::registers(&mut *words, arm64::DIVIDE, target, first, second);
+    } else {
+        arm64::registers(&mut *words, arm64::DIVIDE, 2, first, second);
+        arm64::take_product(&mut *words, target, first, 2, second);
     }
 }
 
-rite binary(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, tissue_kind: int, checked: bool) {
+// Compare two values, and give the condition for the flags. The runtime compares texts
+// and numbers with a fraction, and `make_supplied` has the answer for those.
+rite compare(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], row: int) -> int {
+    vessel first = frames::find(code, frame, slots, &mut *words, 0, code[row + mir::VALUES]);
+    combine(code, frame, slots, &mut *words, false, arm64::ZERO, first, code[row + mir::VALUES + 1]);
+    return condition_of(code[row + mir::FIRST]);
+}
+
+// Do an operation on two texts or two numbers with a fraction in the first registers.
+rite make_supplied(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, tissue_kind: int) {
     if tissue_kind == tissues::FLOAT {
         call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "float_" ++ mir::operator_name(operator));
-    } else if tissue_kind == tissues::STR {
-        if operator == mir::EQ || operator == mir::NE {
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "str_equal");
-            if operator == mir::EQ {
-                return;
-            }
-            arm64::constant(&mut *words, 1, 1);
-        } else {
-            call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "str_compare");
-            arm64::constant(&mut *words, 1, 0);
+    } else if operator == mir::EQ || operator == mir::NE {
+        call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "str_equal");
+        if operator == mir::NE {
+            arm64::based(&mut *words, arm64::SUBS_AMOUNT, arm64::ZERO, 0, 0);
+            arm64::set_if(&mut *words, 0, arm64::IS_EQ);
         }
-        compare(&mut *words, operator);
-    } else if operator >= mir::EQ {
-        compare(&mut *words, operator);
     } else {
-        arithmetic(&mut *words, &mut *fixes, &mut *ids, &mut *others, operator, checked);
+        call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "str_compare");
+        arm64::based(&mut *words, arm64::SUBS_AMOUNT, arm64::ZERO, 0, 0);
+        arm64::set_if(&mut *words, 0, condition_of(operator));
     }
 }
 
-rite unary(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, tissue_kind: int, checked: bool) {
-    if tissue_kind == tissues::FLOAT {
-        call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "float_neg");
-    } else if operator == mir::NOT {
-        arm64::constant(&mut *words, 1, 0);
-        compare(&mut *words, mir::EQ);
-    } else {
-        arm64::move(&mut *words, 1, 0);
-        arm64::constant(&mut *words, 0, 0);
-        arithmetic(&mut *words, &mut *fixes, &mut *ids, &mut *others, mir::SUB, checked);
+// Make the result of an operation on two values in the register that this gives.
+rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
+    vessel operator = code[row + mir::FIRST];
+    vessel left = code[row + mir::VALUES];
+    vessel right = code[row + mir::VALUES + 1];
+    if lifetimes::is_supplied(lifetimes::tissue_of(code, left)) {
+        frames::load(code, frame, slots, &mut *words, 0, left);
+        frames::load(code, frame, slots, &mut *words, 1, right);
+        make_supplied(&mut *words, &mut *fixes, &mut *ids, &mut *others, operator, lifetimes::tissue_of(code, left));
+        return 0;
     }
+    vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+    if operator >= mir::EQ {
+        vessel condition = compare(code, frame, slots, &mut *words, row);
+        arm64::set_if(&mut *words, target, condition);
+    } else {
+        arithmetic(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, operator, left, right, target);
+    }
+    return target;
+}
+
+rite unary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
+    vessel value = code[row + mir::SECOND];
+    if lifetimes::tissue_of(code, value) == tissues::FLOAT {
+        frames::load(code, frame, slots, &mut *words, 0, value);
+        call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "float_neg");
+        return 0;
+    }
+    vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+    vessel operand = frames::find(code, frame, slots, &mut *words, 1, value);
+    if code[row + mir::FIRST] == mir::NOT {
+        arm64::based(&mut *words, arm64::SUBS_AMOUNT, arm64::ZERO, operand, 0);
+        arm64::set_if(&mut *words, target, arm64::IS_EQ);
+        return target;
+    }
+    arm64::registers(&mut *words, arm64::SUBS, 2, arm64::ZERO, operand);
+    if frame.checked {
+        vessel skip = words.len();
+        words.push(arm64::JUMP_IF + arm64::NO_OVERFLOW);
+        fail(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, "sub", arm64::ZERO, value);
+        vessel after = words.len();
+        arm64::aim_near(&mut *words, skip, after);
+    }
+    arm64::move(&mut *words, target, 2);
+    return target;
 }
 
 /* ---------------------------------------------------------------- references */
@@ -197,12 +315,12 @@ rite give_up(words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int]
 // Make sure that there is a reference to give with this value. The last use of a
 // temporary gives the one that it has.
 rite acquire(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, value: int) {
-    if !tissues::is_counted(frames::tissue_of(code, value)) || frames::holds(code, frame, &*slots, value) == frames::NOTHING {
+    if !tissues::is_counted(lifetimes::tissue_of(code, value)) || frames::holds(code, frame, &*slots, value) == lifetimes::NOTHING {
         return;
     }
     vessel mut uses = 0;
-    for i in 0..frames::operand_count(code, row) {
-        vessel used = frames::operand(code, row, i);
+    for i in 0..lifetimes::operand_count(code, row) {
+        vessel used = lifetimes::operand(code, row, i);
         if used != mir::NONE && code[used + mir::NUMBER] == code[value + mir::NUMBER] {
             uses = uses + 1;
         }
@@ -214,23 +332,24 @@ rite acquire(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], words
     call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "retain");
 }
 
-// Load a value to give or lend it. An owner leaves its slot, as it has only one.
-rite pass(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], register: int, value: int) {
-    frames::load(code, frame, slots, &mut *words, register, value);
-    if tissues::is_owner(frames::tissue_of(code, value)) {
+// Find a value to give or lend it. An owner leaves its slot, as it has only one.
+rite pass(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], register: int, value: int) -> int {
+    vessel from = frames::find(code, frame, slots, &mut *words, register, value);
+    if tissues::is_owner(lifetimes::tissue_of(code, value)) {
         frames::store(code, frame, slots, &mut *words, arm64::ZERO, value);
     }
+    return from;
 }
 
-// Put the first register in a slot, which gives up what it had.
-rite put(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], slot: int) {
+// Put a register in a slot, which gives up what it had.
+rite put(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], from: int, slot: int) {
     vessel holds = frames::holds(code, frame, slots, slot);
-    if holds == frames::NOTHING || holds == frames::BRIEF {
-        frames::store(code, frame, slots, &mut *words, 0, slot);
+    if holds != lifetimes::COUNTED && holds != lifetimes::OWNED {
+        frames::store(code, frame, slots, &mut *words, from, slot);
         return;
     }
     frames::load(code, frame, slots, &mut *words, 1, slot);
-    frames::store(code, frame, slots, &mut *words, 0, slot);
+    frames::store(code, frame, slots, &mut *words, from, slot);
     arm64::move(&mut *words, 0, 1);
     give_up(&mut *words, &mut *fixes, &mut *ids, &mut *others, code[slot + mir::TISSUE]);
 }
@@ -283,7 +402,7 @@ rite supplied(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], word
                 107 => tissues::key(receiver),
                 118 => tissues::value(receiver),
                 114 => code[code[row + mir::OUT] + mir::TISSUE],
-                _ => frames::tissue_of(code, code[values + of - 48]),
+                _ => lifetimes::tissue_of(code, code[values + of - 48]),
             };
             arm64::constant(&mut *words, i - 1, supply::tag(tissue_kind));
         } else if is_owned && (first == 94 || first == 48) {
@@ -313,7 +432,7 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], wor
     vessel out = code[row + mir::OUT];
     vessel mut receiver = tissues::NOTHING;
     if code[row + mir::COUNT] > 0 {
-        receiver = frames::tissue_of(code, code[row + mir::VALUES]);
+        receiver = lifetimes::tissue_of(code, code[row + mir::VALUES]);
     } else if out != mir::NONE {
         receiver = code[out + mir::TISSUE];
     }
@@ -323,7 +442,8 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], wor
         form = supply::new_owner(receiver);
     }
     supplied(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, form, receiver, false);
-    if out != mir::NONE && supply::is_lent(number) {
+    // What an argument keeps alive needs no reference.
+    if out != mir::NONE && supply::is_lent(number) && frames::holds(code, frame, &*slots, out) != lifetimes::LENT {
         share(frame, &mut *words, &mut *fixes, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     }
 }
@@ -409,35 +529,49 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     vessel first = code[row + mir::FIRST];
     vessel second = code[row + mir::SECOND];
     vessel out = code[row + mir::OUT];
+    vessel mut made = 0;
     if operation == mir::STRING {
+        made = frames::target(code, frame, &*slots, 0, out);
         macho::fix(&mut *fixes, words.len(), TO_PAGE, literals.len());
-        words.push(arm64::PAGE);
+        words.push(arm64::PAGE + made);
         macho::fix(&mut *fixes, words.len(), TO_OFFSET, literals.len());
-        arm64::based(&mut *words, arm64::ADD_AMOUNT, 0, 0, 0);
-        arm64::based(&mut *words, arm64::ADD_AMOUNT, 0, 0, TEXT_HEADER);
+        arm64::based(&mut *words, arm64::ADD_AMOUNT, made, made, 0);
+        arm64::based(&mut *words, arm64::ADD_AMOUNT, made, made, TEXT_HEADER);
         add_text(texts, code, row, &mut *data, &mut *literals);
     } else if operation == mir::LOAD {
+        if frames::is_same(code, frame, &*slots, out, first) {
+            return;
+        }
         acquire(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, first);
-        frames::load(code, frame, &*slots, &mut *words, 0, first);
+        made = frames::find(code, frame, &*slots, &mut *words, frames::target(code, frame, &*slots, 0, out), first);
     } else if operation == mir::STORE {
+        if frames::is_same(code, frame, &*slots, first, second) {
+            return;
+        }
         acquire(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, second);
-        pass(code, frame, &*slots, &mut *words, 0, second);
-        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, first);
+        vessel from = pass(code, frame, &*slots, &mut *words, frames::target(code, frame, &*slots, 0, first), second);
+        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, from, first);
     } else if operation == mir::BORROW_LOCAL {
-        frames::address(&mut *words, 0, arm64::SP, frames::place_of(code, frame, &*slots, first));
+        made = frames::target(code, frame, &*slots, 0, out);
+        frames::address(&mut *words, made, arm64::SP, frames::place_of(code, frame, &*slots, first));
     } else if operation == mir::LOAD_REF {
-        frames::load(code, frame, &*slots, &mut *words, 0, first);
-        arm64::based(&mut *words, arm64::LOAD, 0, 0, 0);
+        vessel from = frames::find(code, frame, &*slots, &mut *words, 0, first);
+        if !tissues::is_counted(code[out + mir::TISSUE]) {
+            made = frames::target(code, frame, &*slots, 0, out);
+        }
+        arm64::based(&mut *words, arm64::LOAD, made, from, 0);
         share(frame, &mut *words, &mut *fixes, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     } else if operation == mir::STORE_REF {
         vessel tissue_kind = tissues::referent(code[first + mir::TISSUE]);
         acquire(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, second);
-        frames::load(code, frame, &*slots, &mut *words, 2, first);
-        pass(code, frame, &*slots, &mut *words, 1, second);
-        arm64::based(&mut *words, arm64::LOAD, 0, 2, 0);
-        arm64::based(&mut *words, arm64::STORE, 1, 2, 0);
+        vessel to = frames::find(code, frame, &*slots, &mut *words, 2, first);
+        vessel from = pass(code, frame, &*slots, &mut *words, 1, second);
         if tissues::is_owner(tissue_kind) || tissues::is_counted(tissue_kind) {
+            arm64::based(&mut *words, arm64::LOAD, 0, to, 0);
+            arm64::based(&mut *words, arm64::STORE, from, to, 0);
             give_up(&mut *words, &mut *fixes, &mut *ids, &mut *others, tissue_kind);
+        } else {
+            arm64::based(&mut *words, arm64::STORE, from, to, 0);
         }
     } else if operation == mir::TAKE_OWNED {
         pass(code, frame, &*slots, &mut *words, 0, first);
@@ -451,37 +585,34 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         arm64::based(&mut *words, arm64::STORE, arm64::ZERO, 1, 0);
         call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "drop_owned");
     } else if operation == mir::RELEASE {
-        arm64::constant(&mut *words, 0, 0);
-        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, first);
+        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, arm64::ZERO, first);
     } else if operation == mir::OWNED_VECTOR || operation == mir::OWNED_COLLECTION {
         owned(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row);
     } else if operation == mir::UNARY {
-        frames::load(code, frame, &*slots, &mut *words, 0, second);
-        unary(&mut *words, &mut *fixes, &mut *ids, &mut *others, first, frames::tissue_of(code, second), frame.checked);
+        made = unary(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row);
+    } else if operation == mir::BINARY {
+        made = binary(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row);
     } else if operation == mir::CALL {
         intrinsic(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row);
     } else {
         for i in 0..code[row + mir::COUNT] {
             vessel value = code[row + mir::VALUES + i];
             if i < REGISTER_ARGUMENTS {
-                pass(code, frame, &*slots, &mut *words, i, value);
+                vessel from = pass(code, frame, &*slots, &mut *words, i, value);
+                arm64::move(&mut *words, i, from);
             } else {
-                pass(code, frame, &*slots, &mut *words, REGISTER_ARGUMENTS, value);
-                frames::access(&mut *words, arm64::STORE, REGISTER_ARGUMENTS, arm64::SP, (i - REGISTER_ARGUMENTS) * 8);
+                vessel from = pass(code, frame, &*slots, &mut *words, REGISTER_ARGUMENTS, value);
+                frames::access(&mut *words, arm64::STORE, from, arm64::SP, (i - REGISTER_ARGUMENTS) * 8);
             }
         }
-        if operation == mir::BINARY {
-            binary(&mut *words, &mut *fixes, &mut *ids, &mut *others, first, frames::tissue_of(code, code[row + mir::VALUES]), frame.checked);
-        } else {
-            call_rite(&mut *words, &mut *fixes, first);
-        }
+        call_rite(&mut *words, &mut *fixes, first);
     }
     if out != mir::NONE {
-        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, out);
+        put(code, frame, &*slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, made, out);
         end_use(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, out);
     }
-    for i in 0..frames::operand_count(code, row) {
-        end_use(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, frames::operand(code, row, i));
+    for i in 0..lifetimes::operand_count(code, row) {
+        end_use(code, frame, &mut *slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, row, lifetimes::operand(code, row, i));
     }
 }
 
@@ -498,6 +629,21 @@ rite jump(code: &Vec[int], words: &mut Vec[int], jumps: &mut Vec[int], block: in
     words.push(arm64::JUMP);
 }
 
+// Jump with a condition. In a large rite a short jump goes around a long one, which can
+// reach every block.
+rite jump_if(code: &Vec[int], frame: &frames::Frame, words: &mut Vec[int], jumps: &mut Vec[int], condition: int, block: int) {
+    if frame.is_near {
+        jumps.push(words.len());
+        jumps.push(code[block + mir::BLOCK_NUMBER]);
+        words.push(condition);
+        return;
+    }
+    vessel at = words.len();
+    words.push(arm64::opposite(condition));
+    arm64::aim_near(&mut *words, at, at + 2);
+    jump(code, &mut *words, &mut *jumps, block);
+}
+
 // Leave the rite with the first register as its result.
 rite leave(frame: &frames::Frame, words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     if frame.counted + frame.owned > 0 {
@@ -508,45 +654,76 @@ rite leave(frame: &frames::Frame, words: &mut Vec[int], fixes: &mut Vec[int], id
         call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "clean_up");
         frames::access(&mut *words, arm64::LOAD, 0, arm64::SP, frame.spare);
     }
+    for i in 0..(frame.saved + 1) / 2 {
+        arm64::restore_pair(&mut *words, frames::KEPT + i * 2, i);
+    }
     words.push(arm64::END_FRAME);
     words.push(arm64::RESTORE_FRAME);
     words.push(arm64::RETURN);
 }
 
-rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], jumps: &mut Vec[int]) {
+// Return a value with a reference for the caller.
+rite give_back(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], value: int) {
+    frames::load(code, frame, slots, &mut *words, 0, value);
+    if !frames::is_slot(code, value) {
+        return;
+    }
+    vessel holds = frames::holds(code, frame, slots, value);
+    if holds == lifetimes::COUNTED || holds == lifetimes::OWNED {
+        // The result takes the reference of its slot.
+        frames::store(code, frame, slots, &mut *words, arm64::ZERO, value);
+    } else if holds == lifetimes::LENT {
+        share(frame, &mut *words, &mut *fixes, &mut *ids, &mut *others, lifetimes::tissue_of(code, value));
+    }
+}
+
+// End a block. `condition` is for the flags of the last instruction, if that compares for
+// a branch.
+rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, condition: int, words: &mut Vec[int], fixes: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], jumps: &mut Vec[int]) {
     vessel kind = code[block + mir::END];
     vessel value = code[block + mir::VALUE];
-    if value != mir::NONE {
-        frames::load(code, frame, slots, &mut *words, 0, value);
-    }
+    vessel next = code[block + mir::NEXT];
+    vessel yes = code[block + mir::YES];
+    vessel no = code[block + mir::NO];
     if kind == mir::RETURN {
-        if value != mir::NONE && (code[value + mir::KIND] == mir::TEMP || code[value + mir::KIND] == mir::LOCAL) {
-            vessel holds = frames::holds(code, frame, slots, value);
-            // The result takes the reference of its slot.
-            if holds == frames::COUNTED || holds == frames::OWNED {
-                frames::store(code, frame, slots, &mut *words, arm64::ZERO, value);
-            }
+        if value != mir::NONE {
+            give_back(code, frame, slots, &mut *words, &mut *fixes, &mut *ids, &mut *others, value);
         }
         leave(frame, &mut *words, &mut *fixes, &mut *ids, &mut *others);
     } else if kind == mir::PANIC {
+        frames::load(code, frame, slots, &mut *words, 0, value);
         call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "panic");
         words.push(arm64::STOP);
+    } else if kind == mir::BRANCH {
+        vessel mut if_no = arm64::JUMP_IF + arm64::opposite(condition);
+        if condition == lifetimes::GONE {
+            if_no = arm64::JUMP_IF_ZERO + frames::find(code, frame, slots, &mut *words, 0, value);
+        }
+        if no == next {
+            jump_if(code, frame, &mut *words, &mut *jumps, arm64::opposite(if_no), yes);
+            return;
+        }
+        jump_if(code, frame, &mut *words, &mut *jumps, if_no, no);
+        if yes != next {
+            jump(code, &mut *words, &mut *jumps, yes);
+        }
     } else {
-        // A short jump goes around a long one, which can reach every block.
-        if kind == mir::BRANCH {
-            arm64::skip_if_zero(&mut *words, 0, 1);
-        } else if kind == mir::SWITCH {
+        if kind == mir::SWITCH {
+            vessel from = frames::find(code, frame, slots, &mut *words, 0, value);
             vessel cases = code[block + mir::CASES];
             for i in 0..code[cases] {
-                arm64::constant(&mut *words, 1, code[cases + 1 + i * 2]);
-                arm64::registers(&mut *words, arm64::SUBS, arm64::ZERO, 0, 1);
-                arm64::skip_if(&mut *words, arm64::IS_NE, 1);
-                jump(code, &mut *words, &mut *jumps, code[cases + 2 + i * 2]);
+                vessel key = code[cases + 1 + i * 2];
+                if key >= 0 && key <= LARGEST_AMOUNT {
+                    arm64::based(&mut *words, arm64::SUBS_AMOUNT, arm64::ZERO, from, key);
+                } else {
+                    arm64::constant(&mut *words, 1, key);
+                    arm64::registers(&mut *words, arm64::SUBS, arm64::ZERO, from, 1);
+                }
+                jump_if(code, frame, &mut *words, &mut *jumps, arm64::JUMP_IF + arm64::IS_EQ, code[cases + 2 + i * 2]);
             }
         }
-        jump(code, &mut *words, &mut *jumps, code[block + mir::YES]);
-        if kind == mir::BRANCH {
-            jump(code, &mut *words, &mut *jumps, code[block + mir::NO]);
+        if yes != next {
+            jump(code, &mut *words, &mut *jumps, yes);
         }
     }
 }
@@ -563,6 +740,9 @@ rite start(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], function: i
     if frame.size % STACK_PAGE != 0 {
         arm64::based(&mut *words, arm64::SUB_AMOUNT, arm64::SP, arm64::SP, frame.size % STACK_PAGE);
     }
+    for i in 0..(frame.saved + 1) / 2 {
+        arm64::save_pair(&mut *words, frames::KEPT + i * 2, i);
+    }
     for i in 0..frame.counted + frame.owned {
         frames::access(&mut *words, arm64::STORE, arm64::ZERO, arm64::SP, frame.held + i * 8);
     }
@@ -572,15 +752,14 @@ rite start(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], function: i
             frames::store(code, frame, slots, &mut *words, i, slot);
         } else {
             // The frame of the caller starts after the two registers that are saved.
-            vessel frame_pointer = 29;
-            frames::access(&mut *words, arm64::LOAD, REGISTER_ARGUMENTS, frame_pointer, 16 + (i - REGISTER_ARGUMENTS) * 8);
+            frames::access(&mut *words, arm64::LOAD, REGISTER_ARGUMENTS, arm64::FRAME, 16 + (i - REGISTER_ARGUMENTS) * 8);
             frames::store(code, frame, slots, &mut *words, REGISTER_ARGUMENTS, slot);
         }
         slot = code[slot + mir::NEXT];
     }
     slot = code[function + mir::FIRST_LOCAL];
     for _ in 0..code[function + mir::PARAMETERS] {
-        if frames::holds(code, frame, slots, slot) == frames::COUNTED {
+        if frames::holds(code, frame, slots, slot) == lifetimes::COUNTED {
             frames::load(code, frame, slots, &mut *words, 0, slot);
             call(&mut *words, &mut *fixes, &mut *ids, &mut *others, "retain");
         }
@@ -596,15 +775,24 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
     while block != mir::NONE {
         blocks.push(words.len());
         vessel mut row = code[block + mir::INSTRUCTIONS];
+        vessel mut condition = lifetimes::GONE;
         while row != mir::NONE {
+            if lifetimes::is_condition(code, frame.locals, &*slots, block, row) {
+                condition = compare(code, frame, &*slots, &mut *words, row);
+                break;
+            }
             instruction(texts, code, frame, &mut *slots, row, &mut *words, &mut *fixes, &mut *ids, &mut *others, &mut *data, &mut *literals);
             row = code[row + mir::NEXT];
         }
-        end(code, frame, &*slots, block, &mut *words, &mut *fixes, &mut *ids, &mut *others, &mut jumps);
+        end(code, frame, &*slots, block, condition, &mut *words, &mut *fixes, &mut *ids, &mut *others, &mut jumps);
         block = code[block + mir::NEXT];
     }
     for i in 0..jumps.len() / 2 {
-        arm64::aim(&mut *words, jumps[i * 2], blocks[jumps[i * 2 + 1]]);
+        if words[jumps[i * 2]] == arm64::JUMP {
+            arm64::aim(&mut *words, jumps[i * 2], blocks[jumps[i * 2 + 1]]);
+        } else {
+            arm64::aim_near(&mut *words, jumps[i * 2], blocks[jumps[i * 2 + 1]]);
+        }
     }
 }
 

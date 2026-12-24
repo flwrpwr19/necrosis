@@ -124,6 +124,54 @@ def written():
         "assert_eq(true, true); assert_eq('a', 'a'); io::println(1); assert_eq(1, 2); }"
     )
     cases["endless"] = "rite down(n: int) -> int { return down(n + 1) + 1; }\nrite main() { io::println(down(0)); }"
+    # The amounts that an instruction has in itself end at 4095.
+    amounts = [0, 1, 4095, 4096, -1, -4095, -4096, 65536]
+    cases["amounts"] = (
+        NUMBER + "rite tell(flag: bool) -> int { if flag { return 1; } return 0; }\nrite main() {\n"
+        + "".join(
+            f"io::println(n({left}) + {amount}); io::println({amount} + n({left})); io::println(n({left}) - {amount}); io::println({amount} - n({left}));\n"
+            + "".join(f"io::println(n({left}) {operator} {amount}); if n({left}) {operator} {amount} {{ io::println({amount}); }}\n" for operator in ("==", "!=", "<", "<=", ">", ">="))
+            for amount in amounts for left in (0, 4095, -4096, amount)
+        )
+        + "io::println(tell(!(n(1) == 1))); io::println(!(n(0) > 0)); }"
+    )
+    cases["divisions"] = NUMBER + "rite main() {\n" + "".join(
+        f"io::println(n({left}) {operator} n({right})); io::println(n({left}) {operator} {right});\n"
+        for left in (0, 1, -1, 7, -7, HIGHEST, LOWEST) for right in (1, -1, 2, -2, 3, 10, HIGHEST, LOWEST)
+        for operator in ("/", "%") if (left, right, operator) != (LOWEST, -1, "/")
+    ) + "}"
+    # More values than registers, in use at once and across calls.
+    for count in (7, 10, 18, 40):
+        names = [f"v{index}" for index in range(count)]
+        cases[f"busy-{count}"] = (
+            NUMBER + "rite main() {\n"
+            + "".join(f"vessel mut {name} = n({index});\n" for index, name in enumerate(names))
+            + "for i in 0..5 {\n"
+            + "".join(f"{name} = {name} * 3 + {names[index - 1]} - i;\n" for index, name in enumerate(names))
+            + f"if n(i) == 2 {{ continue; }}\nvessel kept = {names[0]}; {names[0]} = {names[-1]}; {names[-1]} = kept;\n"
+            + f"io::println({' + '.join(names)});\n}}\n" + "".join(f"io::println({name});\n" for name in names) + "}"
+        )
+    cases["swaps"] = (
+        "rite main() { vessel mut a = 1; vessel mut b = 2; vessel mut c = 3; vessel mut s = \"a\" ++ \"1\"; vessel mut t = \"b\" ++ \"2\";\n"
+        "for i in 0..7 { vessel x = a; a = b; b = c; c = x; vessel y = s; s = t; t = y ++ \"+\"; if i % 2 == 0 { a = a; s = s; vessel z = b; b = a; a = z; } }\n"
+        "io::println(a); io::println(b); io::println(c); io::println(s); io::println(t); }"
+    )
+    cases["lent"] = (
+        "tissue Pair { left: str, right: Option[str], }\nrite same(a: str) -> str { return a; }\n"
+        "rite inside(p: Pair) -> str { return p.left; }\nrite whole(p: Pair) -> Pair { return p; }\n"
+        "rite part(p: Pair, n: int) -> str { return match p.right { Some(text) => { if n > 0 { return text; } text ++ p.left }, None => p.left, }; }\n"
+        "rite keep(a: str, b: str, n: int) -> str { vessel mut kept = a; for i in 0..n { kept = b; if i == 1 { kept = a ++ kept; } } return kept; }\n"
+        "rite made() -> Pair { return Pair { left: \"le\" ++ \"ft\", right: Some(\"ri\" ++ \"ght\") }; }\n"
+        "rite main() { io::println(same(inside(made()))); io::println(part(made(), 1)); io::println(part(made(), 0));\n"
+        "vessel mut p = made(); vessel old = p.left; p = Pair { left: old ++ \"!\", right: None }; io::println(old); io::println(part(p, 1)); io::println(part(whole(made()), 1));\n"
+        "for i in 0..4 { io::println(keep(old, \"x\" ++ \"y\", i)); } }"
+    )
+    # A jump with a condition does not reach the end of this rite.
+    cases["far"] = (
+        NUMBER + "rite far(n: int) -> int {\nvessel mut found = 0;\nfor i in 0..n {\nif i == 1 { continue; }\n"
+        + "".join(f"if i * {index} > n {{ found = found + {index}; }} else {{ found = found - i; }}\n" for index in range(1500))
+        + "}\nreturn found;\n}\nrite main() { io::println(far(n(5))); }"
+    )
     cases["counted"] = COUNTED
     cases["owners"] = OWNERS
     for name, result in (("ok", "Ok(9)"), ("ok-made", "made(true)"), ("err", 'Err("no " ++ "luck")'), ("err-made", "made(false)")):
@@ -255,6 +303,9 @@ rite pick(flag: bool, text: str) -> Option[str] { if flag { return Some(text); }
 rite check(flag: bool, text: str) -> Result[str, str] { if flag { return Ok(text); } return Err("no " ++ text); }
 rite tried(a: bool, b: bool, text: str) -> Result[str, str] { vessel first = check(a, text)?; vessel second = check(b, first ++ "1")?; return Ok(second ++ first); }
 rite left(pair: Pair) -> str { return pair.left; }
+rite change(value: &mut int, by: int) { *value = (*value + by) % 1009; }
+rite near(a: int, b: int) -> int { if a < b { return b - a; } return a - b; }
+rite short(text: str) -> str { return match text.slice(0, 5) { Some(start) => start, None => text, }; }
 rite listed(a: str, b: str, n: int) -> str {
     vessel mut items: Vec[str] = Vec::new(); items.push(a); items.push(b); items.push(a ++ b); items[0] = items[1];
     if n > 0 { match items.pop() { Some(text) => { return text; }, None => {}, } }
@@ -330,8 +381,62 @@ class Writer:
             ])()
         return f"(if {value('bool')} {{ {value(ty)} }} else {{ {value(ty)} }})"
 
+    def statements(self, numbers, texts, depth):
+        """Changes of many values that are in use at once, in loops and branches."""
+        choose = self.random.choice
+        lines = []
+        for _ in range(self.random.randrange(2, 7)):
+            shape = self.random.random()
+            condition = f"{choose(numbers)} {choose(['==', '!=', '<', '<=', '>', '>='])} {choose([choose(numbers), str(self.random.randrange(-5, 300))])}"
+            number, text = choose(numbers), choose(texts)
+            if depth and shape < 0.15:
+                index = f"i{depth}"
+                lines += [f"for {index} in 0..{self.random.randrange(5)} {{", f"{number} = {number} + {index};"]
+                lines += self.statements(numbers, texts, depth - 1)
+                if self.random.random() < 0.4:
+                    lines.append(f"if {condition} {{ {choose(['continue', 'break'])}; }}")
+                lines += [f"{choose(texts)} = {choose(texts)};", "}"]
+            elif depth and shape < 0.35:
+                lines += [f"if {condition} {{", *self.statements(numbers, texts, depth - 1)]
+                if self.random.random() < 0.5:
+                    lines += ["} else {", *self.statements(numbers, texts, depth - 1)]
+                lines.append("}")
+            elif shape < 0.65:
+                operator = choose(["+", "-", "*", "/", "%"])
+                right = str(choose([1, 2, 3, 7, -1, 4096])) if operator in "/%" else choose(numbers)
+                lines.append(f"{number} = ({choose(numbers)} {operator} {right}) % 1009;")
+            elif shape < 0.7:
+                other = choose(numbers)
+                lines.append(f"if true {{ vessel kept = {number}; {number} = {other}; {other} = kept; }}")
+            elif shape < 0.75:
+                # A value cannot be read while the same call borrows it.
+                other = choose([other for other in numbers if other != number])
+                lines.append(f"change(&mut {number}, {other});")
+            elif shape < 0.8:
+                lines.append(f"{number} = {choose(texts)}.len() + near({choose(numbers)}, {choose(numbers)});")
+            elif shape < 0.87:
+                lines.append(f"{text} = {choose(texts + ['given'])};")
+            elif shape < 0.9:
+                other = choose(texts)
+                lines.append(f"if true {{ vessel kept = {text}; {text} = {other}; {other} = kept; }}")
+            elif shape < 0.96:
+                lines.append(f"{text} = short({choose(texts)} ++ {choose(texts + ['given'])});")
+            else:
+                lines.append(f"io::println({choose([number, text])});")
+        return lines
+
+    def busy(self, name):
+        numbers = [f"x{index}" for index in range(self.random.choice([3, 8, 14, 22, 35]))]
+        texts = [f"s{index}" for index in range(self.random.choice([1, 3, 6]))]
+        lines = [f"rite {name}(first: int, given: str, last: int) -> str {{"]
+        lines += [f"vessel mut {number} = {self.random.choice(['first', 'last', str(index)])};" for index, number in enumerate(numbers)]
+        lines += [f"vessel mut {text} = {self.random.choice(['given', chr(34) * 2, 'short(given)'])};" for text in texts]
+        lines += self.statements(numbers, texts, 3) + self.statements(numbers, texts, 2)
+        lines += [f"io::println({value});" for value in numbers + texts]
+        return "\n".join([*lines, f"return {self.random.choice([*texts, 'given'])};", "}"])
+
     def program(self):
-        lines = [HELPERS]
+        lines = [HELPERS, self.busy("busy0"), self.busy("busy1")]
         for index in range(5):
             parameters = [self.random.choice(self.TYPES) for _ in range(self.random.randrange(1, 12))]
             names = [(f"a{place}", kind) for place, kind in enumerate(parameters)]
@@ -351,6 +456,9 @@ class Writer:
             lines.append(f"    return {self.expression(result, names, 2)};\n}}")
             self.rites.append((f"r{index}", parameters, result))
         lines.append("rite main() {")
+        # An answer that does not fit ends the program, so the ones that cannot are first.
+        for name in ("busy0", "busy1"):
+            lines.append(f'    io::println({name}(5, "gi" ++ "ven", -300)); io::println({name}(0, "", 77));')
         for name, parameters, _ in self.rites:
             for _ in range(3):
                 lines.append(f"    io::println({name}({', '.join(self.literal(kind) for kind in parameters)}));")
@@ -455,6 +563,8 @@ def main():
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
     parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
+    parser.add_argument("--part", choices=("golden", "written", "random", "others"), help="compare only these programs")
+    parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
@@ -470,11 +580,13 @@ def main():
 
         goldens = directory / "golden"
         goldens.mkdir()
+        seeds = range(arguments.first_seed, arguments.first_seed + RANDOM_PROGRAMS)
         groups = {
-            "golden": golden_programs(goldens),
-            "written": save(directory / "written", written()),
-            "random": save(directory / "random", {f"random-{seed}": Writer(seed).program() for seed in range(RANDOM_PROGRAMS)}),
+            "golden": lambda: golden_programs(goldens),
+            "written": lambda: save(directory / "written", written()),
+            "random": lambda: save(directory / "random", {f"random-{seed}": Writer(seed).program() for seed in seeds}),
         }
+        groups = {group: make() for group, make in groups.items() if arguments.part in (None, group)}
         matched = True
         with ThreadPoolExecutor(arguments.jobs) as pool:
             for group, paths in groups.items():
@@ -488,6 +600,8 @@ def main():
                         matched = False
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode")
+        if arguments.part not in (None, "others"):
+            return not matched
         for path, (_, c_text, expected) in zip(save(directory / "with-c", {name: text for name, (text, *_) in WITH_C.items()}), WITH_C.values()):
             path.with_suffix(".c").write_text(c_text)
             program = directory / f"with-c-{path.stem}"

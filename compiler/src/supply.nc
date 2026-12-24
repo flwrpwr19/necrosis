@@ -80,6 +80,11 @@ expose rite is_lent(intrinsic: int) -> bool {
     return found == mir::RT_INDEX || found == mir::RT_RECORD_GET || found == mir::RT_OPTION_PAYLOAD || found >= mir::RT_RESULT_PAYLOAD && found <= mir::RT_RESULT_ERROR;
 }
 
+/// Whether the result is an element of a vector, which may lose it later.
+expose rite is_element(intrinsic: int) -> bool {
+    return plain(intrinsic) == mir::RT_INDEX;
+}
+
 /// The operation with the same form as one on an owned vector.
 expose rite owned_operation(operation: int) -> int {
     return match operation {

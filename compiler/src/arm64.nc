@@ -8,6 +8,7 @@ graft std::collections::Vec;
 /// The stack pointer in an address, and zero as an operand.
 expose fossil SP: int = 31;
 expose fossil ZERO: int = 31;
+expose fossil FRAME: int = 29;
 /// Calls do not keep this register, and no argument is in it.
 expose fossil SCRATCH: int = 16;
 
@@ -26,6 +27,7 @@ expose fossil ADDS: int = 2868903936; // ab000000
 expose fossil SUBS: int = 3942645760; // eb000000
 expose fossil MUL: int = 2600500224; // 9b007c00
 expose fossil MUL_HIGH: int = 2604694528; // 9b407c00
+expose fossil DIVIDE: int = 2596277248; // 9ac00c00
 /// Compare with the sign of the second operand, as a target that is dropped.
 expose fossil SUBS_SIGN: int = 3951098880; // eb80fc00
 
@@ -38,6 +40,9 @@ expose fossil LOAD_BYTE: int = 960495616; // 39400000
 // Instructions with a target, a base and an amount of twelve bits.
 expose fossil ADD_AMOUNT: int = 2432696320; // 91000000
 expose fossil SUB_AMOUNT: int = 3506438144; // d1000000
+/// The same with flags, where the target may be `ZERO`.
+expose fossil ADDS_AMOUNT: int = 2969567232; // b1000000
+expose fossil SUBS_AMOUNT: int = 4043309056; // f1000000
 /// Added to one of these, it counts in pages.
 expose fossil IN_PAGES: int = 4194304; // 00400000
 
@@ -45,8 +50,15 @@ expose fossil IN_PAGES: int = 4194304; // 00400000
 expose fossil PAGE: int = 2415919104; // 90000000
 expose fossil JUMP: int = 335544320; // 14000000
 expose fossil CALL: int = 2483027968; // 94000000
-fossil JUMP_IF: int = 1409286144; // 54000000
-fossil JUMP_IF_ZERO: int = 3019898880; // b4000000
+/// Added to a condition, or to a register, it is a jump without its distance.
+expose fossil JUMP_IF: int = 1409286144; // 54000000
+expose fossil JUMP_IF_ZERO: int = 3019898880; // b4000000
+fossil UNLESS_ZERO: int = 16777216; // 01000000
+fossil TAKE_PRODUCT: int = 2600501248; // 9b008000
+fossil STORE_PAIR: int = 2835349504; // a9000000
+fossil LOAD_PAIR: int = 2839543808; // a9400000
+/// If the flags say equal, compare a register with one, or else clear the flags.
+expose fossil COMPARE_ONE_IF_EQ: int = 4198565888; // fa410800
 fossil SET_UNLESS: int = 2594113504; // 9a9f07e0
 fossil MOVE_ZERO: int = 3531603968; // d2800000
 fossil MOVE_ONES: int = 2457862144; // 92800000
@@ -77,23 +89,48 @@ expose rite based(words: &mut Vec[int], instruction: int, target: int, base: int
 }
 
 expose rite move(words: &mut Vec[int], target: int, from: int) {
-    words.push(MOVE_REGISTER + from * 65536 + target);
+    if target != from {
+        words.push(MOVE_REGISTER + from * 65536 + target);
+    }
+}
+
+/// Subtract the product of two registers from a third.
+expose rite take_product(words: &mut Vec[int], target: int, from: int, first: int, second: int) {
+    words.push(TAKE_PRODUCT + second * 65536 + from * 1024 + first * 32 + target);
+}
+
+/// Save two registers, or load them again. The first two are right below the frame.
+expose rite save_pair(words: &mut Vec[int], first: int, index: int) {
+    words.push(STORE_PAIR + (126 - index * 2) * 32768 + (first + 1) * 1024 + FRAME * 32 + first);
+}
+
+expose rite restore_pair(words: &mut Vec[int], first: int, index: int) {
+    words.push(LOAD_PAIR + (126 - index * 2) * 32768 + (first + 1) * 1024 + FRAME * 32 + first);
 }
 
 /// Set a register to 1 if this holds, or else to 0.
 expose rite set_if(words: &mut Vec[int], target: int, condition: int) {
+    words.push(SET_UNLESS + opposite(condition) * 4096 + target);
+}
+
+/// The condition, or the jump with one, that holds when this does not.
+expose rite opposite(condition: int) -> int {
+    if condition >= JUMP_IF_ZERO + UNLESS_ZERO {
+        return condition - UNLESS_ZERO;
+    } else if condition >= JUMP_IF_ZERO {
+        return condition + UNLESS_ZERO;
+    }
     // The lowest bit inverts a condition.
-    vessel inverse = condition + 1 - condition % 2 * 2;
-    words.push(SET_UNLESS + inverse * 4096 + target);
+    return condition + 1 - condition % 2 * 2;
 }
 
-/// Skip this many instructions if this holds.
-expose rite skip_if(words: &mut Vec[int], condition: int, count: int) {
-    words.push(JUMP_IF + (count + 1) * 32 + condition);
-}
-
-expose rite skip_if_zero(words: &mut Vec[int], register: int, count: int) {
-    words.push(JUMP_IF_ZERO + (count + 1) * 32 + register);
+/// Point a jump with a condition at one place to another, which is not too far.
+expose rite aim_near(words: &mut Vec[int], at: int, to: int) {
+    vessel mut distance = to - at;
+    if distance < 0 {
+        distance = distance + 524288;
+    }
+    words[at] = words[at] + distance * 32;
 }
 
 /// Point the jump or call at one place to another.

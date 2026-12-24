@@ -65,14 +65,20 @@ python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/pos
 the compiler builds itself this way.
 
 The backend supports everything that MIR has. It still refuses a program for a rite in
-C whose name the runtime uses. Every value stays on the stack between two operations,
-so programs are slower than those of the Rust compiler: `fib(40)` takes 0.7 s, against
-0.32 s with Cranelift.
+C whose name the runtime uses.
+
+[`lifetimes.nc`](src/lifetimes.nc) finds from where to where each value of a rite is
+used, and [`frames.nc`](src/frames.nc) gives the values registers in that order. One
+that gets no register stays on the stack. `fib(40)` takes 0.30 s, against 0.32 s with
+Cranelift and 0.15 s with LLVM. The compiler compiles itself as fast as its build
+through LLVM does, in 0.16 s.
 
 Without `--build`, the script compares programs with the Rust compiler's builds in
 debug and release mode: their output, lesions, exit codes and leaks. It also lets the
 compiler rebuild itself and compares the two object files. `--sanitize` uses a runtime
-that finds uses of released memory. CI runs the script on macOS.
+that finds uses of released memory. `--part` compares only some of the programs, so
+parts can run at the same time, and `--first-seed` picks other random programs. CI runs
+the script on macOS.
 
 ## Comparing with Rust
 
