@@ -51,6 +51,9 @@ int main(void) {
 # What the runtime in Necrosis needs of the private part of the one in C.
 RUNTIME_ACCESS = """
 void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length); }
+int64_t necrosis_rt_region_take(int64_t region, int64_t size) {
+    return (int64_t)(uintptr_t)allocate_in_region((Region *)(uintptr_t)region, (size_t)size);
+}
 """
 # The tomes that take the place of the memory of the runtime in C, with what the other tomes
 # need of them when the memory stays in C. The checks of memory need the last text.
@@ -85,6 +88,7 @@ void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag
 COLLECTION_RITES = """
 vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
+map_new map_insert map_get map_len set_insert set_contains
 """.split()
 
 LOWEST = "(-9223372036854775807 - 1)"
@@ -275,6 +279,37 @@ rite main() {
         + "".join(f'vessel mut v{index} = fmt::format("{{}}-{index}", n);\nif n > {index} {{ v{index} = v{index} ++ "+"; }}\n' for index in range(600))
         + "if n > 0 { return deep(n - 1) ++ v599; }\nreturn v0 ++ v598;\n}\nrite main() { io::println(deep(3)); }"
     )
+    # An owner whose collections grow, with memory that its region gives.
+    cases["owned-maps"] = """
+graft std::fmt;
+graft std::collections::Map;
+graft std::collections::Set;
+rite main() {
+    vessel mut words = Map::new();
+    vessel mut names = Set::new();
+    for i in 0..3 {
+        words.insert(fmt::format("k{}", i), fmt::format("v{}", i));
+        names.insert(fmt::format("k{}", i));
+    }
+    vessel mut map: ~Map[str, str] = ~words;
+    vessel mut seen: ~Set[str] = ~names;
+    for i in 3..103 {
+        map.insert(fmt::format("k{}", i), fmt::format("v{}", i));
+        seen.insert(fmt::format("k{}", i));
+    }
+    map.insert("k1", "another");
+    seen.insert("k1");
+    for i in 0..104 {
+        match map.get(fmt::format("k{}", i)) {
+            Some(text) => io::println(*text),
+            None => io::println("none"),
+        }
+        io::println(seen.contains(fmt::format("k{}", i)));
+    }
+    io::println(map.len());
+    io::println(seen.len());
+}
+"""
     return cases
 
 

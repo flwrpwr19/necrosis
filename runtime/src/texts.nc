@@ -20,7 +20,7 @@ fossil TENTH: int = -922337203685477580;
 
 /* --------------------------------------------------------------- comparison */
 
-extern "C" rite necrosis_rt_str_equal(left: int, right: int) -> int {
+expose extern "C" rite necrosis_rt_str_equal(left: int, right: int) -> int {
     vessel length = memory::load(left, 0);
     if length != memory::load(right, 0) {
         return 0;

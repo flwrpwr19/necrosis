@@ -15,6 +15,9 @@
 void necrosis_rt_retain(const void *value);
 void necrosis_rt_release(const void *value);
 void necrosis_rt_check_live(void);
+int64_t necrosis_rt_block_take(int64_t size);
+void necrosis_rt_block_give(int64_t address, int64_t size);
+
 const void *necrosis_rt_display_int(int64_t value);
 const void *necrosis_rt_option_none(void);
 const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits);
@@ -677,8 +680,8 @@ static void set_before_first(void) { necrosis_rt_vec_set(vector_of_one(), -1, 1)
 static void set_after_last_value(void) { necrosis_rt_vec_set(vector_of_one(), 1, 1); }
 static void set_least(void) { necrosis_rt_vec_set(vector_of_one(), INT64_MIN, 1); }
 
-/* Collections that say they have this many places, which no memory has. */
-static const int64_t PLACES = INT64_C(1) << 61;
+/* Collections that say they have this many places, one more than what can still double. */
+static const int64_t VALUE_PLACES = SIZE_MAX / 8 / 2 + 1, ENTRY_PLACES = SIZE_MAX / 24 / 2 + 1;
 
 static void *written(int64_t kind, const int64_t *fields, size_t size) {
     void *value = (void *)(uintptr_t)necrosis_rt_object_new((int64_t)size, kind);
@@ -687,19 +690,53 @@ static void *written(int64_t kind, const int64_t *fields, size_t size) {
 }
 
 static void fill_vector(void) {
-    const int64_t fields[] = {PLACES, PLACES, 0, INT};
+    const int64_t fields[] = {VALUE_PLACES, VALUE_PLACES, 0, INT};
     necrosis_rt_vec_push_bits(written(VECTOR_KIND, fields, sizeof fields), 1);
 }
 
 static void fill_map(void) {
     static const int64_t empty[3];
-    const int64_t fields[] = {PLACES / 2, PLACES, address_of(empty), INT, INT, 0};
+    const int64_t fields[] = {ENTRY_PLACES / 2, ENTRY_PLACES, address_of(empty), INT, INT, 0};
     necrosis_rt_map_insert(written(MAP_KIND, fields, sizeof fields), 0, 1);
 }
 
 static void fill_queue(void) {
-    const int64_t fields[] = {0, PLACES, PLACES, 0, INT, 0};
+    const int64_t fields[] = {0, VALUE_PLACES, VALUE_PLACES, 0, INT, 0};
     necrosis_rt_queue_push(written(QUEUE_KIND, fields, sizeof fields), 1);
+}
+
+/* Whether memory that a collection had is what the next block of its size gets. */
+static int waits(int64_t address, int64_t size) {
+    int64_t next = necrosis_rt_block_take(size);
+    necrosis_rt_block_give(next, size);
+    return next == address;
+}
+
+static void check_growth(void) {
+#ifndef NECROSIS_DEBUG_ALLOC
+    void *vector = necrosis_rt_vec_new(INT);
+    void *map = necrosis_rt_map_new(INT, INT);
+    void *queue = necrosis_rt_queue_new(INT);
+    int64_t values = 0, entries = 0, places = 0;
+    for (uint64_t i = 0; i < 5; i++) {
+        values = ((int64_t *)vector)[2];
+        necrosis_rt_vec_push_bits(vector, i);
+    }
+    expect(waits(values, 32), "growth", "the first memory of a vector is not given back");
+    for (uint64_t i = 0; i < 5; i++) {
+        entries = ((int64_t *)map)[2];
+        necrosis_rt_map_insert(map, i, i);
+    }
+    expect(waits(entries, 192), "growth", "the first memory of a map is not given back");
+    for (uint64_t i = 0; i < 5; i++) {
+        places = ((int64_t *)queue)[3];
+        necrosis_rt_queue_push(queue, i);
+    }
+    expect(waits(places, 32), "growth", "the first memory of a queue is not given back");
+    necrosis_rt_release(vector);
+    necrosis_rt_release(map);
+    necrosis_rt_release(queue);
+#endif
 }
 
 static void check_collection_lesions(void) {
@@ -991,7 +1028,7 @@ static int check(void) {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_maps, check_queues,
-        check_collection_lesions, check_collection_model, check_high,
+        check_collection_lesions, check_collection_model, check_growth, check_high,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {
