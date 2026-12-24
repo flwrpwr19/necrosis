@@ -16,7 +16,7 @@ use crate::llvm_runtime::Copies;
 use crate::placement::Placement;
 use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
 
-mod pairs;
+mod slots;
 
 pub(crate) fn clang() -> Command {
     Command::new(std::env::var_os("NECROSIS_CLANG").unwrap_or_else(|| "clang".into()))
@@ -251,12 +251,14 @@ impl Emitter<'_> {
             self.line(format_args!("  %slot{slot} = alloca i64, align 8"));
         }
         for place in self.places() {
-            if !self.is_pair(place) {
+            let Some(parts) = self.parts(place) else {
                 continue;
-            }
+            };
             let slot = self.slot(place);
-            self.line(format_args!("  %bits{slot} = alloca i64, align 8"));
-            self.line(format_args!("  store i64 0, ptr %bits{slot}, align 8"));
+            for part in 0..parts {
+                self.line(format_args!("  %bits{slot}.{part} = alloca i64, align 8"));
+                self.write_part(place, part, Operand::Immediate(0));
+            }
             self.write_slot(place, Operand::Immediate(0));
         }
         if !cleanup.is_empty() {
@@ -557,7 +559,7 @@ impl Machine for Emitter<'_> {
     }
 
     fn special(&mut self, instruction: &InstructionKind) -> Result<bool, CodegenError> {
-        self.pair_instruction(instruction)
+        self.slot_instruction(instruction)
     }
 
     fn float_neg(&mut self, input: Operand) -> Result<Operand, CodegenError> {
@@ -667,6 +669,47 @@ end
         assert!(text.contains("call i64 @necrosis_rt_map_find("), "{text}");
         for name in [
             "necrosis_rt_map_get",
+            "necrosis_rt_option_",
+            "necrosis_rt_retain",
+            "necrosis_rt_release",
+            "cleanup_slots",
+        ] {
+            assert!(!text.contains(name), "{name}: {text}");
+        }
+    }
+    #[test]
+    fn a_record_of_numbers_needs_no_object() {
+        let text = text(
+            "rite 0 1 int 0:0:1
+name first
+locals int option
+temps int record option bool record int
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 call 1 record_new 2
+  at 0:0:1 call _ record_set %1 0 %0
+  at 0:0:1 call _ record_set %1 1 7
+  at 0:0:1 call 2 option_some %1
+  at 0:0:1 store 1 %2
+  at 0:0:1 call 3 option_is_some %2
+  branch %3 1 2
+block
+  at 0:0:1 call 4 option_payload %2
+  at 0:0:1 call 5 record_get %4 1
+  at 0:0:1 release 1
+  return %5
+block
+  at 0:0:1 release 1
+  return 0
+end
+",
+        );
+        assert!(
+            text.contains("call i64 @necrosis_rt_pair_payload("),
+            "{text}"
+        );
+        for name in [
+            "necrosis_rt_record_",
             "necrosis_rt_option_",
             "necrosis_rt_retain",
             "necrosis_rt_release",

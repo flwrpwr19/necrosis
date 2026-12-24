@@ -911,6 +911,35 @@ fn records_that_outlive_a_turn() {
 }
 
 #[test]
+fn records_of_each_tissue_through_an_option() {
+    for release in [false, true] {
+        released(
+            "tissue Part { x: int, y: float, b: bool, }
+            rite pick(n: int) -> Option[Part] {
+                if n % 3 == 0 { return None; }
+                return Some(Part { x: n, y: -0.0, b: n > 3 });
+            }
+            rite main() {
+                vessel mut last = Part { x: -1, y: 1.5, b: true };
+                for i in 0..6 {
+                    match pick(i) {
+                        Some(part) => {
+                            io::println(fmt::format(\"{} {} {}\", i, last.x, last.b));
+                            io::println(last.y);
+                            last = part;
+                        },
+                        None => { io::println(\"none\"); },
+                    }
+                }
+                io::println(last.x);
+            }",
+            "none\n1 -1 true\n1.5\n2 1 false\n-0\nnone\n4 2 false\n-0\n5 4 true\n-0\n5\n",
+            release,
+        );
+    }
+}
+
+#[test]
 fn inlined_rites_release_on_time() {
     // Doubling 16 characters 16 times gives a text of 1 MB.
     for release in [false, true] {

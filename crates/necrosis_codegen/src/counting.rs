@@ -31,14 +31,14 @@ pub(crate) enum Holding {
     Until(Position),
     /// Another value keeps it alive through its last use.
     Lent,
-    /// A string literal, which is never released, or an option without an object.
+    /// A string literal, which is never released, or an option or a record without an object.
     Uncounted,
 }
 
 pub(crate) struct Counting {
     temporaries: Vec<Holding>,
     lent_parameters: Vec<bool>,
-    pairs: Vec<bool>,
+    in_slots: Vec<bool>,
     empty_stores: BTreeSet<Position>,
 }
 
@@ -60,7 +60,7 @@ impl Counting {
                     continue;
                 }
                 if matches!(instruction.kind, InstructionKind::String { .. })
-                    || placement.temporary(out) == Place::Pair
+                    || placement.temporary(out) != Place::Object
                 {
                     temporaries[out.0] = Holding::Uncounted;
                     continue;
@@ -84,8 +84,8 @@ impl Counting {
         Self {
             temporaries,
             lent_parameters,
-            pairs: (0..function.locals.len())
-                .map(|id| placement.local(LocalId(id)) == Place::Pair)
+            in_slots: (0..function.locals.len())
+                .map(|id| placement.local(LocalId(id)) != Place::Object)
                 .collect(),
             empty_stores: empty_stores(function, &uses),
         }
@@ -104,7 +104,7 @@ impl Counting {
     pub(crate) fn fills_slot(&self, place: OwnerSlot) -> bool {
         match place {
             OwnerSlot::Local(id) => {
-                !self.pairs[id.0] && self.lent_parameters.get(id.0) != Some(&true)
+                !self.in_slots[id.0] && self.lent_parameters.get(id.0) != Some(&true)
             }
             OwnerSlot::Temp(id) => self.temporaries[id.0] == Holding::Slot,
             OwnerSlot::Through(_) => false,
