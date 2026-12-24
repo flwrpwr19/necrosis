@@ -121,3 +121,70 @@ than Clang. `numbers` counts in a map with keys in sequence. A simpler hash made
 it faster than C, but keys that are evenly far apart could crowd with it, and a
 map of them became quadratic. The hash now mixes all bits of the key, which costs
 two more multiplications and puts keys in sequence less neatly.
+
+## Speed of release programs
+
+Measured on 2026-12-24 at `f001a71`, on an Apple M5 Pro with macOS 27.3.1 on
+mains power, as the median of 11 runs. The number after each time is the ratio
+to C. `speed.json` has the same figures.
+
+```sh
+cargo build --release -p necrosis_driver
+target/release/necrosis build --release compiler
+python3 scripts/speed-benchmark.py --record COMMIT --limit
+```
+
+| Program | Necrosis | Necrosis, own backend | C | Rust |
+| --- | --: | --: | --: | --: |
+| `calls` | 366 ms (0.99) | 600 ms (1.63) | 369 ms (1.00) | 367 ms (0.99) |
+| `sieve` | 122 ms (1.03) | 163 ms (1.37) | 119 ms (1.00) | 121 ms (1.02) |
+| `matrix` | 18 ms (1.02) | 162 ms (9.28) | 18 ms (1.00) | 18 ms (1.02) |
+| `numbers` | 75 ms (1.37) | 170 ms (3.10) | 55 ms (1.00) | 108 ms (1.96) |
+| `words` | 25 ms (1.83) | 31 ms (2.24) | 14 ms (1.00) | 18 ms (1.28) |
+| `points` | 84 ms (1.00) | 572 ms (6.82) | 84 ms (1.00) | 84 ms (1.00) |
+| `maze` | 15 ms (1.45) | 45 ms (4.38) | 10 ms (1.00) | 16 ms (1.58) |
+| `pieces` | 119 ms (0.52) | 178 ms (0.78) | 229 ms (1.00) | 148 ms (0.64) |
+| `trees` | 132 ms (0.77) | 278 ms (1.63) | 170 ms (1.00) | 186 ms (1.09) |
+| **All** | **1.05** | **2.60** | **1.00** | **1.13** |
+
+`words` is the only program over the limit of 1.5 times as long as C.
+
+### Where `words` spends its time
+
+These are medians of 41 runs, with about 2 ms of each being the start of the
+process.
+
+| Program | Time |
+| --- | ---: |
+| `words` in Necrosis | 24.4 ms |
+| only `split`, no counting | 11.7 ms |
+| only counting, `split` once | 12.0 ms |
+| `words` in C | 13.5 ms |
+| only the cutting, in C | 7.1 ms |
+| `words` in C, with each word copied to a block of its own | 24.2 ms |
+
+`split` allocates and copies each word, and the C and Rust programs only point
+into the text. With the same copies, C takes as long as Necrosis. If `split`
+shared the memory of its text and cost what the cutting costs in C, `words`
+would take about 19.8 ms, 1.47 times as long as C. That is an estimate and only
+just under the limit. Counting also takes longer than in C, because `get` and
+`insert` each search the map, and C searches once.
+
+### Where our own backend spends its time
+
+These are its slowest three programs. The shares come from `sample` on longer
+versions of them, and leave out the start of the process.
+
+- `matrix` (9.28): 97% is in `main`, whose inner loop has 42 instructions for each
+  element. Each turn checks three bounds, reads the vectors' addresses from the
+  stack again, and moves each float between two kinds of registers. Clang checks
+  the bounds once before the loop and then uses vector instructions.
+- `points` (6.82): over 80% is in the runtime, which allocates, fills, reads and
+  releases an option and a record in each turn. The Rust compiler removes both.
+- `maze` (4.38): 37% is in the program itself. About 11% is copying memory when
+  the vector and the queue grow, and most of the rest is pushes, pops and the
+  options that `pop` allocates.
+
+Options and records without allocated memory would help two of the three, so
+they should be written in Necrosis first. Checks of bounds before loops come
+next, for `matrix`.

@@ -1,5 +1,5 @@
 {
-  "commit": "007e08c",
+  "commit": "f001a71",
   "machine": "Apple M5 Pro",
   "system": "macOS 27.3.1",
   "tools": [
@@ -9,76 +9,84 @@
   "trials": 11,
   "milliseconds": {
     "calls": {
-      "Necrosis": 578.3,
-      "Necrosis, own backend": 1248.4,
-      "C": 578.6,
-      "Rust": 576.6
+      "Necrosis": 365.6,
+      "Necrosis, own backend": 599.6,
+      "C": 368.7,
+      "Rust": 366.6
     },
     "sieve": {
-      "Necrosis": 308.1,
-      "Necrosis, own backend": 323.4,
-      "C": 196.3,
-      "Rust": 207.7
+      "Necrosis": 122.1,
+      "Necrosis, own backend": 162.6,
+      "C": 118.6,
+      "Rust": 120.6
     },
     "matrix": {
-      "Necrosis": 492.2,
-      "Necrosis, own backend": 581.5,
-      "C": 26.3,
-      "Rust": 26.1
+      "Necrosis": 17.8,
+      "Necrosis, own backend": 162.4,
+      "C": 17.5,
+      "Rust": 17.9
     },
     "numbers": {
-      "Necrosis": 184.6,
-      "Necrosis, own backend": 253.0,
-      "C": 83.4,
-      "Rust": 164.0
+      "Necrosis": 75.0,
+      "Necrosis, own backend": 170.0,
+      "C": 54.8,
+      "Rust": 107.6
     },
     "words": {
-      "Necrosis": 52.1,
-      "Necrosis, own backend": 48.7,
-      "C": 21.7,
-      "Rust": 27.1
+      "Necrosis": 25.4,
+      "Necrosis, own backend": 31.1,
+      "C": 13.9,
+      "Rust": 17.8
     },
     "points": {
-      "Necrosis": 767.5,
-      "Necrosis, own backend": 1000.7,
-      "C": 133.2,
-      "Rust": 133.1
+      "Necrosis": 83.5,
+      "Necrosis, own backend": 572.2,
+      "C": 83.9,
+      "Rust": 83.6
     },
     "maze": {
-      "Necrosis": 69.3,
-      "Necrosis, own backend": 76.7,
-      "C": 15.4,
-      "Rust": 25.3
+      "Necrosis": 14.9,
+      "Necrosis, own backend": 45.1,
+      "C": 10.3,
+      "Rust": 16.3
     },
     "pieces": {
-      "Necrosis": 527.7,
-      "Necrosis, own backend": 274.5,
-      "C": 343.2,
-      "Rust": 214.8
+      "Necrosis": 119.4,
+      "Necrosis, own backend": 178.2,
+      "C": 228.7,
+      "Rust": 147.5
+    },
+    "trees": {
+      "Necrosis": 131.9,
+      "Necrosis, own backend": 278.5,
+      "C": 170.5,
+      "Rust": 186.3
     }
   },
   "times_over_c": {
     "Necrosis": {
-      "calls": 1.0,
-      "sieve": 1.57,
-      "matrix": 18.71,
-      "numbers": 2.21,
-      "words": 2.4,
-      "points": 5.76,
-      "maze": 4.5,
-      "pieces": 1.54,
-      "all": 2.98
+      "calls": 0.99,
+      "sieve": 1.03,
+      "matrix": 1.02,
+      "numbers": 1.37,
+      "words": 1.83,
+      "points": 1.0,
+      "maze": 1.45,
+      "pieces": 0.52,
+      "trees": 0.77,
+      "all": 1.05
     },
     "Necrosis, own backend": {
-      "calls": 2.16,
-      "sieve": 1.65,
-      "matrix": 22.11,
-      "numbers": 3.03,
+      "calls": 1.63,
+      "sieve": 1.37,
+      "matrix": 9.28,
+      "numbers": 3.1,
       "words": 2.24,
-      "points": 7.51,
-      "maze": 4.98,
-      "pieces": 0.8,
-      "all": 3.35
+      "points": 6.82,
+      "maze": 4.38,
+      "pieces": 0.78,
+      "trees": 1.63,
+      "all": 2.6
     },
     "C": {
       "calls": 1.0,
@@ -89,17 +97,19 @@
       "points": 1.0,
       "maze": 1.0,
       "pieces": 1.0,
+      "trees": 1.0,
       "all": 1.0
     },
     "Rust": {
-      "calls": 1.0,
-      "sieve": 1.06,
-      "matrix": 0.99,
-      "numbers": 1.97,
-      "words": 1.25,
+      "calls": 0.99,
+      "sieve": 1.02,
+      "matrix": 1.02,
+      "numbers": 1.96,
+      "words": 1.28,
       "points": 1.0,
-      "maze": 1.64,
-      "pieces": 0.63,
+      "maze": 1.58,
+      "pieces": 0.64,
+      "trees": 1.09,
       "all": 1.13
     }
   }
