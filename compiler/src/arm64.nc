@@ -50,6 +50,10 @@ fossil SUBS_AMOUNT: int = 4043309056; // f1000000
 /// Added to one of these, it counts in pages.
 fossil IN_PAGES: int = 4194304; // 00400000
 
+/// Taken from an instruction that loads or stores, its place is a number of bytes, which
+/// can be negative.
+fossil IN_UNITS: int = 16777216; // 01000000
+
 /// The address of a page, which the linker fills.
 fossil PAGE: int = 2415919104; // 90000000
 fossil JUMP: int = 335544320; // 14000000
@@ -171,10 +175,19 @@ rite address(words: &mut Vec[int], register: int, base: int, amount: int) {
     based(&mut *words, ADD_AMOUNT, register, register, amount % STACK_PAGE);
 }
 
+// Load or store a register of so many bytes, close to a base.
+rite near(words: &mut Vec[int], instruction: int, register: int, base: int, at: int, unit: int) {
+    if at < 0 {
+        words.push(instruction - IN_UNITS + (at + 512) * 4096 + base * 32 + register);
+        return;
+    }
+    based(&mut *words, instruction, register, base, at / unit);
+}
+
 // Load or store a register at a distance from a base.
 rite access(words: &mut Vec[int], instruction: int, register: int, base: int, at: int) {
     if at / 8 < STACK_PAGE {
-        based(&mut *words, instruction, register, base, at / 8);
+        near(&mut *words, instruction, register, base, at, 8);
         return;
     }
     address(&mut *words, SCRATCH, base, at);
@@ -270,13 +283,13 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
         } else if what == machine::STORE {
             access(&mut *words, STORE, target, first, third);
         } else if what == machine::LOAD_BYTE {
-            based(&mut *words, LOAD_BYTE, target, first, third);
+            near(&mut *words, LOAD_BYTE, target, first, third, 1);
         } else if what == machine::STORE_BYTE {
-            based(&mut *words, STORE_BYTE, target, first, third);
+            near(&mut *words, STORE_BYTE, target, first, third, 1);
         } else if what == machine::LOAD_FOUR {
-            based(&mut *words, LOAD_FOUR, target, first, third / 4);
+            near(&mut *words, LOAD_FOUR, target, first, third, 4);
         } else if what == machine::STORE_FOUR {
-            based(&mut *words, STORE_FOUR, target, first, third / 4);
+            near(&mut *words, STORE_FOUR, target, first, third, 4);
         } else if what == machine::ADDRESS {
             address(&mut *words, target, first, third);
         } else if what == machine::TEXT {
@@ -340,6 +353,11 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
         } else if what == machine::JUMP_OTHER {
             machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
             words.push(JUMP);
+        } else if what == machine::JUMP_RITE {
+            machine::fix(&mut *fixes, words.len(), machine::TO_RITE, to);
+            words.push(JUMP);
+        } else if what == machine::RETURN {
+            words.push(RETURN);
         } else if what == machine::START {
             start(&mut *words, to, steps[row + 2]);
         } else if what == machine::LEAVE {

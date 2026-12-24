@@ -145,7 +145,7 @@ rite pair(words: &mut Vec[int], code: int, other: int, register: int) {
 rite access(words: &mut Vec[int], code: int, register: int, base: int, at: int) {
     start_code(&mut *words, code, register, base);
     vessel names = register % 8 * 8 + base % 8;
-    vessel is_near = at < 128;
+    vessel is_near = at >= -128 && at < 128;
     if at == 0 && base % 8 != RBP {
         words.push(names);
     } else if is_near {
@@ -160,7 +160,7 @@ rite access(words: &mut Vec[int], code: int, register: int, base: int, at: int) 
     if at == 0 && base % 8 != RBP {
         return;
     } else if is_near {
-        words.push(at);
+        words.push((at + 256) % 256);
     } else {
         number(&mut *words, at, 4);
     }
@@ -470,6 +470,12 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             words.push(JUMP);
             machine::fix(&mut *fixes, words.len(), machine::TO_OTHER, to);
             number(&mut *words, 0, 4);
+        } else if what == machine::JUMP_RITE {
+            words.push(JUMP);
+            machine::fix(&mut *fixes, words.len(), machine::TO_RITE, to);
+            number(&mut *words, 0, 4);
+        } else if what == machine::RETURN {
+            words.push(RETURN);
         } else if what == machine::START {
             area = area_of(to, second);
             // The arguments of the caller come after the place to return to.

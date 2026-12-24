@@ -95,6 +95,10 @@ expose fossil STORE_FOUR: int = 32;
 /// The address of the memory that the runtime has of its own.
 expose fossil STATE: int = 33;
 
+/// Jump to a rite, or return to the caller, in a rite without a frame.
+expose fossil JUMP_RITE: int = 34;
+expose fossil RETURN: int = 35;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

@@ -24,6 +24,7 @@ graft mir;
 graft names;
 graft supply;
 graft symbols;
+graft tidy;
 graft tissues;
 graft x64;
 
@@ -32,6 +33,8 @@ graft x64;
 fossil LARGEST_FRAME: int = 16776192;
 /// The largest amount that a comparison or an addition has in itself.
 fossil LARGEST_AMOUNT: int = 4095;
+/// The least distance that ARM64 has in an instruction that loads or stores.
+fossil LEAST_DISTANCE: int = -256;
 
 /* ---------------------------------------------------------------- what fits */
 
@@ -165,8 +168,8 @@ rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
     if !frames::is_slot(code, distance) {
         at = code[distance + mir::NUMBER];
     }
-    // ARM64 counts the distance in units of what it reads.
-    if at < 0 || at > LARGEST_AMOUNT || at % unit != 0 {
+    // ARM64 counts a distance above zero in units of what it reads.
+    if at < LEAST_DISTANCE || at > LARGEST_AMOUNT || at > 0 && at % unit != 0 {
         combine(code, frame, slots, &mut *steps, true, 2, base, distance);
         base = 2;
         at = 0;
@@ -1014,7 +1017,8 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
             }
             function_code(texts, code, function, &frame, &mut slots, &mut own_steps, &mut ids, &mut others, &mut data, &mut literals);
         }
-        encode(processor, &own_steps, &mut words, &mut fixes);
+        vessel short = tidy::shorten(&own_steps, purpose == machine::RUNTIME);
+        encode(processor, &short, &mut words, &mut fixes);
         function = code[function + mir::NEXT];
     }
     vessel mut labels = Vec::new();
