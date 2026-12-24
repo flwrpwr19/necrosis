@@ -86,32 +86,38 @@ in turns. The x64 column is one run under Rosetta.
 
 | Operation | C | Necrosis | Necrosis, x64 |
 | --- | ---: | ---: | ---: |
-| Read by index | 0.70–1.04 ns | 1.04 ns | 1.74 ns |
-| Set by index | 1.04–1.39 ns | 1.39 ns | 2.09 ns |
-| New vector, 1000 pushes, released | 2.96–2.97 µs | 1.43–1.44 µs | 2.50 µs |
-| Vector push and pop | 6.95 ns | 6.95 ns | 11.83 ns |
-| Map get, number | 10.32–11.02 ns | 8.38–9.08 ns | 14.74 ns |
-| Set contains, number | 3.55 ns | 2.47–2.82 ns | 5.07 ns |
-| Set contains, text | 13.12–13.17 ns | 6.11–6.45 ns | 9.42 ns |
-| New map, 1000 inserts, released | 8.12–8.22 µs | 12.74–12.81 µs | 18.62 µs |
-| Queue push and pop | 6.95–7.30 ns | 7.31–7.48 ns | 12.44 ns |
+| Read by index | 0.69–0.70 ns | 1.04 ns | 2.51 ns |
+| Set by index | 1.39 ns | 1.39 ns | 2.09 ns |
+| New vector, 1000 pushes, released | 2.97–2.98 µs | 1.43 µs | 2.52 µs |
+| Vector push and pop | 6.95–6.98 ns | 6.95 ns | 11.84 ns |
+| Map get, number | 10.42–10.84 ns | 12.92–12.96 ns | 19.36 ns |
+| Set contains, number | 3.42–3.89 ns | 3.79–4.10 ns | 6.18 ns |
+| Set contains, text | 13.19–13.52 ns | 6.22–6.23 ns | 9.34 ns |
+| New map, 1000 inserts, released | 8.12–8.21 µs | 14.92–15.39 µs | 20.70 µs |
+| Queue push and pop | 6.95–7.33 ns | 7.32–7.33 ns | 12.35 ns |
 
 Vectors that grow take half as long as in C, and looking up a text in a set
-takes half as long too. Filling a new map takes about 56% longer.
+takes half as long too. Reading a number from a map takes about 20% longer,
+and filling a new map about 85% longer.
 
 Whole programs from our own backend (`benchmarks/`), as the median of 11
-runs taken in turns:
+runs taken in turns. This is a run of its own, so its times differ a little from
+those in `speed.json`:
 
 | Program | C collections | Necrosis collections | Ratio |
 | --- | ---: | ---: | ---: |
-| `sieve` | 313 ms | 314 ms | 1.00 |
-| `matrix` | 491 ms | 621 ms | 1.26 |
-| `numbers` | 199 ms | 178 ms | 0.89 |
-| `words` | 55 ms | 49 ms | 0.89 |
-| `points` | 1047 ms | 997 ms | 0.95 |
-| `maze` | 69 ms | 72 ms | 1.04 |
+| `sieve` | 314 ms | 316 ms | 1.00 |
+| `matrix` | 494 ms | 580 ms | 1.17 |
+| `numbers` | 200 ms | 257 ms | 1.29 |
+| `words` | 55 ms | 48 ms | 0.88 |
+| `points` | 1077 ms | 1026 ms | 0.95 |
+| `maze` | 71 ms | 75 ms | 1.06 |
 | `pieces` | 288 ms | 273 ms | 0.95 |
-| The compiler builds itself | 285 ms | 292 ms | 1.02 |
+| The compiler builds itself | 289 ms | 296 ms | 1.02 |
 
-`matrix` is the one clear loss. It spends its time on reads by index, each of
-which is a call, and our backend needs more instructions for one than Clang.
+`matrix` and `numbers` are the clear losses. `matrix` spends its time on reads by
+index, each of which is a call, and our backend needs more instructions for one
+than Clang. `numbers` counts in a map with keys in sequence. A simpler hash made
+it faster than C, but keys that are evenly far apart could crowd with it, and a
+map of them became quadratic. The hash now mixes all bits of the key, which costs
+two more multiplications and puts keys in sequence less neatly.
