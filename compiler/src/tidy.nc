@@ -1,7 +1,7 @@
 // Fewer steps for a rite, before they become code.
 //
-// Jumps go to where they end, steps that nothing reaches are left out, and so are
-// moves of a result that change nothing before the end, and the frame of a rite that keeps nothing on the stack and calls nothing.
+// Jumps go to where they end. Steps that nothing reaches are left out, and so are moves of
+// a result that change nothing, and the frame of a rite that keeps nothing on the stack.
 
 graft machine;
 graft std::collections::Vec;
