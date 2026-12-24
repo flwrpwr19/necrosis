@@ -13,7 +13,10 @@ use necrosis_resolve::SymbolId;
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
 use crate::llvm_runtime::Copies;
+use crate::placement::Placement;
 use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
+
+mod pairs;
 
 pub(crate) fn clang() -> Command {
     Command::new(std::env::var_os("NECROSIS_CLANG").unwrap_or_else(|| "clang".into()))
@@ -161,10 +164,12 @@ fn module_text(
                 );
             }
         } else {
+            let placement = Placement::new(function);
             Emitter {
                 module: &mut module,
                 function,
-                counting: Counting::new(function),
+                counting: Counting::new(function, &placement),
+                placement,
                 options,
                 registers: 0,
             }
@@ -211,6 +216,7 @@ struct Emitter<'a> {
     module: &'a mut Module,
     function: &'a Function,
     counting: Counting,
+    placement: Placement,
     options: Options,
     registers: usize,
 }
@@ -243,6 +249,15 @@ impl Emitter<'_> {
         let in_array: BTreeSet<_> = cleanup.iter().map(|&place| self.slot(place)).collect();
         for slot in (0..slots).filter(|slot| !in_array.contains(slot)) {
             self.line(format_args!("  %slot{slot} = alloca i64, align 8"));
+        }
+        for place in self.places() {
+            if !self.is_pair(place) {
+                continue;
+            }
+            let slot = self.slot(place);
+            self.line(format_args!("  %bits{slot} = alloca i64, align 8"));
+            self.line(format_args!("  store i64 0, ptr %bits{slot}, align 8"));
+            self.write_slot(place, Operand::Immediate(0));
         }
         if !cleanup.is_empty() {
             let count = cleanup.len();
@@ -541,6 +556,10 @@ impl Machine for Emitter<'_> {
         })
     }
 
+    fn special(&mut self, instruction: &InstructionKind) -> Result<bool, CodegenError> {
+        self.pair_instruction(instruction)
+    }
+
     fn float_neg(&mut self, input: Operand) -> Result<Operand, CodegenError> {
         let input = self.double(input);
         let result = self.register(format_args!("fneg double {input}"));
@@ -622,5 +641,38 @@ end
             1,
             "{text}"
         );
+    }
+
+    #[test]
+    fn an_option_of_a_number_needs_no_object() {
+        let text = text(
+            "rite 0 2 int 0:0:1
+name find
+locals map:int:int int
+temps map:int:int int option bool int
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 load 1 1
+  at 0:0:1 call 2 map_get %0 %1
+  at 0:0:1 call 3 option_is_some %2
+  branch %3 1 2
+block
+  at 0:0:1 call 4 option_payload %2
+  return %4
+block
+  return 0
+end
+",
+        );
+        assert!(text.contains("call i64 @necrosis_rt_map_find("), "{text}");
+        for name in [
+            "necrosis_rt_map_get",
+            "necrosis_rt_option_",
+            "necrosis_rt_retain",
+            "necrosis_rt_release",
+            "cleanup_slots",
+        ] {
+            assert!(!text.contains(name), "{name}: {text}");
+        }
     }
 }

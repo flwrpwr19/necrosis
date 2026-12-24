@@ -88,6 +88,33 @@ const void *necrosis_rt_vec_pop(void *handle) {
     return necrosis_rt_vec_pop_tagged(handle, PAYLOAD_INT);
 }
 
+/* The functions that end in find, take or first give an option of a number
+   without an object: they return whether there is one and put it in `bits`. */
+int64_t necrosis_rt_vec_find(const void *handle, int64_t index, uint64_t *bits) {
+    const Vector *vector = handle;
+    if (!vector_has_index(vector, index)) {
+        return 0;
+    }
+    *bits = vector->values[index];
+    return 1;
+}
+
+int64_t necrosis_rt_vec_take(void *handle, uint64_t *bits) {
+    Vector *vector = handle;
+    if (!vector->length) {
+        return 0;
+    }
+    *bits = vector->values[--vector->length];
+    return 1;
+}
+
+uint64_t necrosis_rt_pair_payload(int64_t found, uint64_t bits) {
+    if (!found) {
+        necrosis_rt_lesion_exit("lesion: accessed an absent Option payload");
+    }
+    return bits;
+}
+
 void necrosis_rt_str_vec_push(void *handle, const void *value) {
     vector_push(handle, (uintptr_t)value);
 }
@@ -253,7 +280,7 @@ void necrosis_rt_map_insert(void *handle, uint64_t key, uint64_t value) {
     map_store(handle, key, value);
 }
 
-static const MapEntry *map_find(const Map *map, uint64_t key) {
+static const MapEntry *map_lookup(const Map *map, uint64_t key) {
     if (!map->capacity) {
         return NULL;
     }
@@ -262,8 +289,17 @@ static const MapEntry *map_find(const Map *map, uint64_t key) {
 }
 
 const void *necrosis_rt_map_get(const void *handle, uint64_t key, int64_t value_tag) {
-    const MapEntry *entry = map_find(handle, key);
+    const MapEntry *entry = map_lookup(handle, key);
     return entry ? option_copy(value_tag, entry->value) : none;
+}
+
+int64_t necrosis_rt_map_find(const void *handle, uint64_t key, uint64_t *bits) {
+    const MapEntry *entry = map_lookup(handle, key);
+    if (!entry) {
+        return 0;
+    }
+    *bits = entry->value;
+    return 1;
 }
 
 int64_t necrosis_rt_map_len(const void *handle) {
@@ -276,7 +312,7 @@ int64_t necrosis_rt_set_insert(void *handle, uint64_t key) {
 }
 
 int64_t necrosis_rt_set_contains(const void *handle, uint64_t key) {
-    return map_find(handle, key) != NULL;
+    return map_lookup(handle, key) != NULL;
 }
 
 typedef struct {
@@ -299,6 +335,8 @@ static size_t queue_place(const Queue *queue, size_t distance) {
     return (queue->head + distance) & (queue->capacity - 1);
 }
 
+/* Not inlined, so that the rest of a push is small enough to be. */
+__attribute__((cold, noinline))
 static void queue_grow(Queue *queue) {
     if (queue->capacity > SIZE_MAX / sizeof(uint64_t) / 2) {
         necrosis_rt_lesion_exit("lesion: queue is too large");
@@ -323,15 +361,28 @@ void necrosis_rt_queue_push(void *handle, uint64_t value) {
     queue->length++;
 }
 
-const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
-    Queue *queue = handle;
+int64_t necrosis_rt_queue_first(const void *handle, uint64_t *bits) {
+    const Queue *queue = handle;
     if (!queue->length) {
-        return none;
+        return 0;
     }
-    uint64_t value = queue->values[queue->head];
+    *bits = queue->values[queue->head];
+    return 1;
+}
+
+int64_t necrosis_rt_queue_take(void *handle, uint64_t *bits) {
+    Queue *queue = handle;
+    if (!necrosis_rt_queue_first(queue, bits)) {
+        return 0;
+    }
     queue->head = queue_place(queue, 1);
     queue->length--;
-    return necrosis_rt_option_wrap(tag, value);
+    return 1;
+}
+
+const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
+    uint64_t value;
+    return necrosis_rt_queue_take(handle, &value) ? necrosis_rt_option_wrap(tag, value) : none;
 }
 
 const void *necrosis_rt_queue_peek_tagged(const void *handle, int64_t tag) {

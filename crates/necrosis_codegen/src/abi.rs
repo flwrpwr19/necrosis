@@ -83,6 +83,26 @@ pub(crate) const HEADER_SIZE: u8 = 16;
 pub(crate) const IMMORTAL_COUNT: u32 = 0x8000_0000;
 pub(crate) const STRING_KIND: u16 = 1;
 
+pub(crate) fn slot_tissue(function: &Function, place: OwnerSlot) -> Scalar {
+    match place {
+        OwnerSlot::Local(id) => function.locals[id.0],
+        OwnerSlot::Temp(id) => function.temporaries[id.0],
+        OwnerSlot::Through(id) => function.temporaries[id.0]
+            .referent()
+            .expect("verified reference to an owner"),
+    }
+}
+
+pub(crate) fn scalar(function: &Function, value: MirValue) -> Scalar {
+    match value {
+        MirValue::Int(_) => Scalar::Int,
+        MirValue::Float(_) => Scalar::Float,
+        MirValue::Char(_) => Scalar::Char,
+        MirValue::Bool(_) => Scalar::Bool,
+        MirValue::Temp(id) => function.temporaries[id.0],
+    }
+}
+
 /// Emits one rite. Rites borrow their arguments and return a new reference.
 /// `Counting` says which slots hold a reference of their own; those start empty.
 pub(crate) trait Machine {
@@ -134,6 +154,12 @@ pub(crate) trait Machine {
             Binary::Ge => ("necrosis_rt_float_ge", Scalar::Bool),
         };
         Ok(self.runtime(runtime, &[left, right], Some(result))?[0])
+    }
+
+    /// Emit an instruction whose values this emitter keeps in places of its own,
+    /// or tell that it is an ordinary one.
+    fn special(&mut self, _: &InstructionKind) -> Result<bool, CodegenError> {
+        Ok(false)
     }
 
     fn float_neg(&mut self, input: Self::Value) -> Result<Self::Value, CodegenError> {
@@ -214,13 +240,7 @@ pub(crate) trait Machine {
     }
 
     fn slot_tissue(&self, place: OwnerSlot) -> Scalar {
-        match place {
-            OwnerSlot::Local(id) => self.function().locals[id.0],
-            OwnerSlot::Temp(id) => self.function().temporaries[id.0],
-            OwnerSlot::Through(id) => self.function().temporaries[id.0]
-                .referent()
-                .expect("verified reference to an owner"),
-        }
+        slot_tissue(self.function(), place)
     }
 
     /// Slots that start empty and are cleaned up when the rite returns. Each
@@ -231,12 +251,16 @@ pub(crate) trait Machine {
         slots
     }
 
-    fn counted_and_owned(&self) -> (Vec<OwnerSlot>, Vec<OwnerSlot>) {
+    /// The locals, then the temporaries.
+    fn places(&self) -> std::vec::IntoIter<OwnerSlot> {
         let locals = (0..self.function().locals.len()).map(|i| OwnerSlot::Local(LocalId(i)));
         let temporaries =
             (0..self.function().temporaries.len()).map(|i| OwnerSlot::Temp(TempId(i)));
-        locals
-            .chain(temporaries)
+        locals.chain(temporaries).collect::<Vec<_>>().into_iter()
+    }
+
+    fn counted_and_owned(&self) -> (Vec<OwnerSlot>, Vec<OwnerSlot>) {
+        self.places()
             .filter(|&place| {
                 let tissue = self.slot_tissue(place);
                 (tissue.is_counted() && self.counting().fills_slot(place))
@@ -289,7 +313,7 @@ pub(crate) trait Machine {
             let repeated = kept[index + 1..].contains(&id);
             let moved = match self.counting().holding(id) {
                 Holding::Until(last) => last == at && !repeated,
-                Holding::Literal => true,
+                Holding::Uncounted => true,
                 Holding::Slot | Holding::Lent => false,
             };
             if !moved {
@@ -352,7 +376,7 @@ pub(crate) trait Machine {
                 let place = OwnerSlot::Temp(id);
                 return match self.counting().holding(id) {
                     Holding::Slot => Ok(self.take_owner(place)),
-                    Holding::Until(_) | Holding::Literal => Ok(self.read_slot(place)),
+                    Holding::Until(_) | Holding::Uncounted => Ok(self.read_slot(place)),
                     Holding::Lent => {
                         let value = self.read_slot(place);
                         self.retain(tissue, value)?;
@@ -405,7 +429,9 @@ pub(crate) trait Machine {
         instruction: &InstructionKind,
     ) -> Result<(), CodegenError> {
         self.retain_kept(at, instruction)?;
-        self.operation(at, instruction)?;
+        if !self.special(instruction)? {
+            self.operation(at, instruction)?;
+        }
         self.release_finished(at, instruction)
     }
 
@@ -936,12 +962,6 @@ pub(crate) trait Machine {
     }
 
     fn scalar(&self, value: MirValue) -> Scalar {
-        match value {
-            MirValue::Int(_) => Scalar::Int,
-            MirValue::Float(_) => Scalar::Float,
-            MirValue::Char(_) => Scalar::Char,
-            MirValue::Bool(_) => Scalar::Bool,
-            MirValue::Temp(id) => self.function().temporaries[id.0],
-        }
+        scalar(self.function(), value)
     }
 }

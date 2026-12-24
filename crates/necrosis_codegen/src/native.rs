@@ -18,6 +18,7 @@ use necrosis_resolve::SymbolId;
 
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
+use crate::placement::Placement;
 use crate::{CBinding, CodegenError, Options};
 
 pub(crate) fn emit(
@@ -193,7 +194,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             builder,
             module,
             function,
-            counting: Counting::new(function),
+            counting: Counting::new(function, &Placement::objects(function)),
             functions,
             options,
             blocks,

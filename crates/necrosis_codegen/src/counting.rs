@@ -11,6 +11,8 @@ use necrosis_ir::{
     TempId, Terminator, Value, VectorOperation,
 };
 
+use crate::placement::{Place, Placement};
+
 /// A block and the index of an instruction in it. A block's terminator comes
 /// after its last instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,18 +31,19 @@ pub(crate) enum Holding {
     Until(Position),
     /// Another value keeps it alive through its last use.
     Lent,
-    /// A string literal, which is never released.
-    Literal,
+    /// A string literal, which is never released, or an option without an object.
+    Uncounted,
 }
 
 pub(crate) struct Counting {
     temporaries: Vec<Holding>,
     lent_parameters: Vec<bool>,
+    pairs: Vec<bool>,
     empty_stores: BTreeSet<Position>,
 }
 
 impl Counting {
-    pub(crate) fn new(function: &Function) -> Self {
+    pub(crate) fn new(function: &Function, placement: &Placement) -> Self {
         let uses = Uses::new(function);
         let lent_parameters: Vec<_> = (0..function.parameters)
             .map(|index| !uses.borrowed[index] && !uses.stores.contains_key(&index))
@@ -56,8 +59,10 @@ impl Counting {
                 if !function.temporaries[out.0].is_counted() {
                     continue;
                 }
-                if matches!(instruction.kind, InstructionKind::String { .. }) {
-                    temporaries[out.0] = Holding::Literal;
+                if matches!(instruction.kind, InstructionKind::String { .. })
+                    || placement.temporary(out) == Place::Pair
+                {
+                    temporaries[out.0] = Holding::Uncounted;
                     continue;
                 }
                 let at = Position { block, index };
@@ -79,6 +84,9 @@ impl Counting {
         Self {
             temporaries,
             lent_parameters,
+            pairs: (0..function.locals.len())
+                .map(|id| placement.local(LocalId(id)) == Place::Pair)
+                .collect(),
             empty_stores: empty_stores(function, &uses),
         }
     }
@@ -95,7 +103,9 @@ impl Counting {
     /// Whether the slot of a counted value holds a reference of its own.
     pub(crate) fn fills_slot(&self, place: OwnerSlot) -> bool {
         match place {
-            OwnerSlot::Local(id) => self.lent_parameters.get(id.0) != Some(&true),
+            OwnerSlot::Local(id) => {
+                !self.pairs[id.0] && self.lent_parameters.get(id.0) != Some(&true)
+            }
             OwnerSlot::Temp(id) => self.temporaries[id.0] == Holding::Slot,
             OwnerSlot::Through(_) => false,
         }
@@ -448,7 +458,10 @@ mod tests {
 
     fn counting(rite: &str) -> Counting {
         let program: Program = format!("mir 1\n{rite}end\n").parse().unwrap();
-        Counting::new(&program.functions[0])
+        Counting::new(
+            &program.functions[0],
+            &Placement::objects(&program.functions[0]),
+        )
     }
 
     fn holdings(rite: &str) -> Vec<Holding> {

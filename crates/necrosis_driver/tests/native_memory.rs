@@ -225,6 +225,63 @@ programs! {
             }
             io::println(total);
         }"#) => "3500000\n";
+    options_of_numbers(r#"
+        rite say(name: str, value: Option[int]) {
+            match value { Some(n) => { io::println(fmt::format("{} {}", name, n)); }, None => { io::println(fmt::format("{} none", name)); }, }
+        }
+        rite choose(step: int, given: Option[int]) -> int {
+            vessel mut kept: Option[int] = None;
+            vessel mut mixed: Option[int] = None;
+            if step % 2 == 0 { kept = Some(step); mixed = given; }
+            vessel a: int = match kept { Some(n) => n, None => -1, };
+            vessel b: int = match mixed { Some(n) => n, None => -2, };
+            return a * 100 + b;
+        }
+        rite last(values: &mut Vec[int], given: ~Queue[int]) -> int {
+            vessel mut queue: ~Queue[int] = given;
+            vessel mut found: Option[int] = None;
+            for turn in 0..3 {
+                vessel next = values.pop();
+                found = next;
+                match queue.pop() { Some(n) => { io::println(n + turn); }, None => { io::println("empty"); }, }
+            }
+            return match found { Some(n) => n, None => -3, };
+        }
+        rite main() {
+            for step in 0..3 { io::println(choose(step, Some(7))); }
+            vessel mut values: Vec[int] = Vec::new();
+            values.push(0);
+            values.push(5);
+            vessel mut queue: ~Queue[int] = ~Queue::new();
+            queue.push(0);
+            queue.push(9);
+            io::println(last(&mut values, queue));
+            vessel mut counts: Map[int, int] = Map::new();
+            counts.insert(0, 0);
+            match counts.get(0) { Some(n) => { io::println(*n); }, None => { io::println("none"); }, }
+            match counts.get(1) { Some(n) => { io::println(*n); }, None => { io::println("none"); }, }
+            vessel mut names: Map[str, bool] = Map::new();
+            names.insert(fmt::format("key {}", 1), false);
+            match names.get(fmt::format("key {}", 1)) { Some(n) => { io::println(*n); }, None => { io::println("none"); }, }
+            match names.get(fmt::format("key {}", 2)) { Some(n) => { io::println(*n); }, None => { io::println("none"); }, }
+            vessel mut floats: Vec[float] = Vec::new();
+            floats.push(-0.0);
+            for index in -1..2 {
+                match floats.get(index) { Some(n) => { io::println(1.0 / *n); }, None => { io::println("none"); }, }
+            }
+            vessel mut letters: Queue[char] = Queue::new();
+            letters.push('x');
+            match letters.peek() { Some(n) => { io::println(*n); }, None => { io::println("none"); }, }
+            vessel mut turn: Option[int] = Some(0);
+            vessel mut total: int = 0;
+            for step in 0..5 {
+                vessel now: int = match turn { Some(n) => n, None => 10, };
+                total = total + now;
+                if step == 2 { turn = None; } else { turn = Some(step); }
+            }
+            io::println(total);
+            say("turn", turn);
+        }"#) => "7\n-102\n207\n0\n10\nempty\n-3\n0\nnone\nfalse\nnone\nnone\n-inf\nnone\nx\n14\nturn 4\n";
     a_borrowed_vector_is_filled_and_edited_by_other_rites(r#"
         rite push(items: &mut Vec[str], n: int) { items.push(fmt::format("item {}", n)); }
         rite fill(items: &mut Vec[str], count: int) {
