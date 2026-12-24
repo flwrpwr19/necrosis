@@ -25,15 +25,22 @@ fossil VALUE_TAG: int = 32;
 fossil REGION: int = 40;
 fossil SIZE: int = 48;
 
-// The places in an entry. The last one has four bytes, which are zero without a key.
+// The places in an entry. The last one has four bytes for a mark, which is zero without a
+// key. The mark of a number is 1, and that of a text is odd and has 30 bits of its hash, so
+// that a search reads few other texts and a map can grow without reading any.
 fossil KEY: int = 0;
 fossil VALUE: int = 8;
-fossil USED: int = 16;
+fossil MARK: int = 16;
+fossil NUMBER_MARK: int = 1;
 fossil ENTRY: int = 24;
 
 fossil FIRST_CAPACITY: int = 8;
 // Twice as many entries are more bytes than a number without a sign can count.
 fossil MOST: int = 384307168202282325;
+
+// The products with these move the 30 bits of a hash to a mark, and back to the top.
+fossil TO_MARK: int = 1073741824;
+fossil FROM_MARK: int = 8589934592;
 
 // The fraction of the golden ratio in 64 bits, which spreads keys that are close.
 fossil SPREAD: int = -7046029254386353131;
@@ -60,7 +67,7 @@ rite find_number(entries: int, capacity: int, key: int) -> int {
     vessel spread = key * SPREAD;
     vessel hash = (spread + memory::high(spread, spread)) * SPREAD;
     vessel mut entry = entries + memory::high(hash, capacity) * ENTRY;
-    while memory::load_four(entry, USED) != 0 {
+    while memory::load_four(entry, MARK) != 0 {
         if memory::load(entry, KEY) == key {
             return entry;
         }
@@ -72,8 +79,10 @@ rite find_number(entries: int, capacity: int, key: int) -> int {
     return entry;
 }
 
+// The mark of a text is above zero, so that its four bytes have no sign.
+//
 // The last eight bytes of a text overlap those before them, or its length.
-rite hash_of_text(text: int) -> int {
+rite mark_of_text(text: int) -> int {
     vessel mut hash = memory::load(text, 0);
     vessel last = text + hash;
     vessel mut at = text + 8;
@@ -83,38 +92,62 @@ rite hash_of_text(text: int) -> int {
         at = at + 8;
     }
     vessel mixed = hash + memory::load(last, 0);
-    return mixed * SPREAD + memory::high(mixed, SPREAD);
+    return memory::high(mixed * SPREAD + memory::high(mixed, SPREAD), TO_MARK) * 2 + 1;
 }
 
-rite find_text(entries: int, capacity: int, key: int) -> int {
-    vessel mut entry = entries + memory::high(hash_of_text(key), capacity) * ENTRY;
-    while memory::load_four(entry, USED) != 0 {
-        vessel found = memory::load(entry, KEY);
-        if found == key || texts::necrosis_rt_str_equal(found, key) != 0 {
-            return entry;
+rite find_text(entries: int, capacity: int, key: int, mark: int) -> int {
+    vessel mut entry = entries + memory::high(mark * FROM_MARK, capacity) * ENTRY;
+    vessel mut found = memory::load_four(entry, MARK);
+    while found != 0 {
+        if found == mark {
+            vessel text = memory::load(entry, KEY);
+            if text == key || texts::necrosis_rt_str_equal(text, key) != 0 {
+                return entry;
+            }
         }
         entry = entry + ENTRY;
         if entry == entries + capacity * ENTRY {
             entry = entries;
         }
+        found = memory::load_four(entry, MARK);
     }
     return entry;
 }
 
-// The entry with a key, or the one where it can go. The map has entries.
-rite find(map: int, key: int) -> int {
+// The mark of a key in this map.
+rite mark_of(map: int, key: int) -> int {
     if memory::load(map, KEY_TAG) == values::TEXT {
-        return find_text(memory::load(map, ENTRIES), memory::load(map, CAPACITY), key);
+        return mark_of_text(key);
+    }
+    return NUMBER_MARK;
+}
+
+// The entry with a key, or the one where it can go. The map has entries.
+rite find(map: int, key: int, mark: int) -> int {
+    if memory::load(map, KEY_TAG) == values::TEXT {
+        return find_text(memory::load(map, ENTRIES), memory::load(map, CAPACITY), key, mark);
     }
     return find_number(memory::load(map, ENTRIES), memory::load(map, CAPACITY), key);
 }
 
 /* ------------------------------------------------------------------ insert */
 
-rite fill(entry: int, key: int, value: int) {
+rite fill(entry: int, key: int, value: int, mark: int) {
     memory::store(entry, KEY, key);
     memory::store(entry, VALUE, value);
-    memory::store_four(entry, USED, 1);
+    memory::store_four(entry, MARK, mark);
+}
+
+// The entry for a text that the map does not have, without reading any text.
+rite free_for_text(entries: int, capacity: int, mark: int) -> int {
+    vessel mut entry = entries + memory::high(mark * FROM_MARK, capacity) * ENTRY;
+    while memory::load_four(entry, MARK) != 0 {
+        entry = entry + ENTRY;
+        if entry == entries + capacity * ENTRY {
+            entry = entries;
+        }
+    }
+    return entry;
 }
 
 rite grow(map: int) {
@@ -131,16 +164,24 @@ rite grow(map: int) {
     vessel entries = buffers::take(region, next * ENTRY);
     vessel mut entry = entries;
     while entry < entries + next * ENTRY {
-        memory::store_four(entry, USED, 0);
+        memory::store_four(entry, MARK, 0);
         entry = entry + ENTRY;
     }
     memory::store(map, ENTRIES, entries);
     memory::store(map, CAPACITY, next);
+    vessel has_texts = memory::load(map, KEY_TAG) == values::TEXT;
     entry = previous;
     while entry < previous + capacity * ENTRY {
-        if memory::load_four(entry, USED) != 0 {
+        vessel mark = memory::load_four(entry, MARK);
+        if mark != 0 {
             vessel key = memory::load(entry, KEY);
-            fill(find(map, key), key, memory::load(entry, VALUE));
+            vessel mut free = 0;
+            if has_texts {
+                free = free_for_text(entries, next, mark);
+            } else {
+                free = find_number(entries, next, key);
+            }
+            fill(free, key, memory::load(entry, VALUE), mark);
         }
         entry = entry + ENTRY;
     }
@@ -153,8 +194,9 @@ rite put(map: int, key: int, value: int) -> int {
     if memory::load(map, CAPACITY) == 0 {
         grow(map);
     }
-    vessel mut entry = find(map, key);
-    if memory::load_four(entry, USED) != 0 {
+    vessel mark = mark_of(map, key);
+    vessel mut entry = find(map, key, mark);
+    if memory::load_four(entry, MARK) != 0 {
         vessel replaced = memory::load(entry, VALUE);
         memory::store(entry, VALUE, value);
         counts::necrosis_rt_release_tagged(memory::load(map, KEY_TAG), key);
@@ -164,9 +206,9 @@ rite put(map: int, key: int, value: int) -> int {
     vessel length = memory::load(map, LENGTH);
     if length * 2 == memory::load(map, CAPACITY) {
         grow(map);
-        entry = find(map, key);
+        entry = find(map, key, mark);
     }
-    fill(entry, key, value);
+    fill(entry, key, value, mark);
     memory::store(map, LENGTH, length + 1);
     return 1;
 }
@@ -184,8 +226,8 @@ expose extern "C" rite necrosis_rt_set_insert(map: int, key: int) -> int {
 /// An option with the value of a key, or none.
 expose extern "C" rite necrosis_rt_map_get(map: int, key: int, value_tag: int) -> int {
     if memory::load(map, CAPACITY) != 0 {
-        vessel entry = find(map, key);
-        if memory::load_four(entry, USED) != 0 {
+        vessel entry = find(map, key, mark_of(map, key));
+        if memory::load_four(entry, MARK) != 0 {
             return values::option_copy(value_tag, memory::load(entry, VALUE));
         }
     }
@@ -200,5 +242,8 @@ expose extern "C" rite necrosis_rt_set_contains(map: int, key: int) -> int {
     if memory::load(map, CAPACITY) == 0 {
         return 0;
     }
-    return memory::load_four(find(map, key), USED);
+    if memory::load_four(find(map, key, mark_of(map, key)), MARK) == 0 {
+        return 0;
+    }
+    return 1;
 }

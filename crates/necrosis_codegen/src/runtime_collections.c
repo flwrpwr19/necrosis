@@ -101,7 +101,7 @@ int64_t necrosis_rt_option_int(const void *handle) {
 typedef struct {
     uint64_t key;
     uint64_t value;
-    int occupied;
+    uint32_t mark; /* Zero without a key. */
 } MapEntry;
 
 typedef struct {
@@ -119,33 +119,53 @@ void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag) {
     return map;
 }
 
-static uint64_t map_hash(const Map *map, uint64_t key) {
-    if (map->key_tag != PAYLOAD_STR) {
-        key ^= key >> 32;
-        key *= UINT64_C(0xd6e8feb86659fd93);
-        return key ^ (key >> 32);
-    }
-    const String *string = (const String *)(uintptr_t)key;
-    uint64_t hash = UINT64_C(14695981039346656037);
-    for (size_t i = 0; i < string->length; i++) {
-        hash ^= string->bytes[i];
-        hash *= UINT64_C(1099511628211);
-    }
-    return hash;
+static uint64_t hash_mix(uint64_t hash, const unsigned char *bytes) {
+    uint64_t word;
+    memcpy(&word, bytes, sizeof(word));
+    unsigned __int128 product = (unsigned __int128)(hash + word) * UINT64_C(0x9e3779b97f4a7c15);
+    return (uint64_t)product + (uint64_t)(product >> 64);
 }
 
-static int map_key_equal(const Map *map, uint64_t left, uint64_t right) {
-    return left == right || (map->key_tag == PAYLOAD_STR &&
-        necrosis_rt_str_equal((const void *)(uintptr_t)left, (const void *)(uintptr_t)right));
+/* Eight bytes at a time. The last eight overlap those before them, or the length. */
+static uint64_t text_hash(const String *string) {
+    _Static_assert(offsetof(String, bytes) == sizeof(uint64_t), "short texts are read with their length");
+    const unsigned char *last = (const unsigned char *)string + string->length;
+    uint64_t hash = string->length;
+    for (const unsigned char *at = string->bytes; at < last; at += 8) {
+        hash = hash_mix(hash, at);
+    }
+    return hash_mix(hash, last);
+}
+
+/* The mark of a text is a part of its hash, so that a search reads few other texts and a
+ * map can grow without reading any. */
+static uint32_t map_mark(const Map *map, uint64_t key) {
+    return map->key_tag == PAYLOAD_STR
+        ? (uint32_t)(text_hash((const String *)(uintptr_t)key) >> 32) | 1 : 1;
+}
+
+/* Where the search for a key starts, before it is cut to the capacity. */
+static size_t map_start(const Map *map, uint64_t key, uint32_t mark) {
+    if (map->key_tag == PAYLOAD_STR) {
+        return mark >> 1;
+    }
+    key ^= key >> 32;
+    key *= UINT64_C(0xd6e8feb86659fd93);
+    return key ^ (key >> 32);
+}
+
+static int map_key_equal(const Map *map, const MapEntry *entry, uint64_t key, uint32_t mark) {
+    return entry->key == key || (map->key_tag == PAYLOAD_STR && entry->mark == mark &&
+        necrosis_rt_str_equal((const void *)(uintptr_t)entry->key, (const void *)(uintptr_t)key));
 }
 
 /* Capacity is a power of two and the table always has empty slots. */
-static MapEntry *map_entry(const Map *map, uint64_t key) {
+static MapEntry *map_entry(const Map *map, uint64_t key, uint32_t mark) {
     size_t mask = map->capacity - 1;
-    size_t index = map_hash(map, key) & mask;
+    size_t index = map_start(map, key, mark) & mask;
     for (;;) {
         MapEntry *entry = &map->entries[index];
-        if (!entry->occupied || map_key_equal(map, entry->key, key)) {
+        if (!entry->mark || map_key_equal(map, entry, key, mark)) {
             return entry;
         }
         index = (index + 1) & mask;
@@ -162,9 +182,15 @@ static void map_grow(Map *map) {
     map->entries = buffer_alloc(map->region, bytes);
     memset(map->entries, 0, bytes);
     for (size_t i = 0; i < previous.capacity; i++) {
-        MapEntry entry = previous.entries[i];
-        if (entry.occupied) {
-            *map_entry(map, entry.key) = entry;
+        const MapEntry *entry = &previous.entries[i];
+        if (entry->mark) {
+            /* All keys differ, so the first free entry is the right one. */
+            size_t mask = map->capacity - 1;
+            size_t index = map_start(map, entry->key, entry->mark) & mask;
+            while (map->entries[index].mark) {
+                index = (index + 1) & mask;
+            }
+            map->entries[index] = *entry;
         }
     }
     buffer_free(map->region, previous.entries, previous.capacity * sizeof(MapEntry));
@@ -174,8 +200,9 @@ static int64_t map_store(Map *map, uint64_t key, uint64_t value) {
     if (!map->capacity) {
         map_grow(map);
     }
-    MapEntry *entry = map_entry(map, key);
-    if (entry->occupied) {
+    uint32_t mark = map_mark(map, key);
+    MapEntry *entry = map_entry(map, key, mark);
+    if (entry->mark) {
         uint64_t replaced = entry->value;
         entry->value = value;
         release_payload(map->key_tag, key);
@@ -184,9 +211,9 @@ static int64_t map_store(Map *map, uint64_t key, uint64_t value) {
     }
     if (map->length == map->capacity / 2) {
         map_grow(map);
-        entry = map_entry(map, key);
+        entry = map_entry(map, key, mark);
     }
-    *entry = (MapEntry){.key = key, .value = value, .occupied = 1};
+    *entry = (MapEntry){.key = key, .value = value, .mark = mark};
     map->length++;
     return 1;
 }
@@ -199,8 +226,8 @@ static const MapEntry *map_find(const Map *map, uint64_t key) {
     if (!map->capacity) {
         return NULL;
     }
-    const MapEntry *entry = map_entry(map, key);
-    return entry->occupied ? entry : NULL;
+    const MapEntry *entry = map_entry(map, key, map_mark(map, key));
+    return entry->mark ? entry : NULL;
 }
 
 const void *necrosis_rt_map_get(const void *handle, uint64_t key, int64_t value_tag) {
@@ -236,6 +263,11 @@ void *necrosis_rt_queue_new(int64_t tag) {
     return queue;
 }
 
+/* The capacity is a power of two, and not zero. */
+static size_t queue_place(const Queue *queue, size_t distance) {
+    return (queue->head + distance) & (queue->capacity - 1);
+}
+
 static void queue_grow(Queue *queue) {
     if (queue->capacity > SIZE_MAX / sizeof(uint64_t) / 2) {
         necrosis_rt_lesion_exit("lesion: queue is too large");
@@ -243,7 +275,7 @@ static void queue_grow(Queue *queue) {
     size_t capacity = queue->capacity ? queue->capacity * 2 : 4;
     uint64_t *values = buffer_alloc(queue->region, capacity * sizeof(uint64_t));
     for (size_t i = 0; i < queue->length; i++) {
-        values[i] = queue->values[(queue->head + i) % queue->capacity];
+        values[i] = queue->values[queue_place(queue, i)];
     }
     buffer_free(queue->region, queue->values, queue->capacity * sizeof(uint64_t));
     queue->values = values;
@@ -256,8 +288,7 @@ void necrosis_rt_queue_push(void *handle, uint64_t value) {
     if (queue->length == queue->capacity) {
         queue_grow(queue);
     }
-    size_t tail = (queue->head + queue->length) % queue->capacity;
-    queue->values[tail] = value;
+    queue->values[queue_place(queue, queue->length)] = value;
     queue->length++;
 }
 
@@ -267,7 +298,7 @@ const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
         return none;
     }
     uint64_t value = queue->values[queue->head];
-    queue->head = (queue->head + 1) % queue->capacity;
+    queue->head = queue_place(queue, 1);
     queue->length--;
     return necrosis_rt_option_wrap(tag, value);
 }
@@ -333,7 +364,7 @@ static void copy_queue(Queue *copy, const Queue *source, Region *region) {
     if (source->capacity) {
         copy->values = buffer_alloc(region, source->capacity * sizeof(*source->values));
         for (size_t i = 0; i < source->length; i++) {
-            copy->values[i] = source->values[(source->head + i) % source->capacity];
+            copy->values[i] = source->values[queue_place(source, i)];
         }
         retain_children(copy, KIND_QUEUE);
     }

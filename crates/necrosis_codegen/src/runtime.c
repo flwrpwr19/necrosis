@@ -367,6 +367,26 @@ static void buffer_free(Region *region, void *buffer, size_t size) {
     }
 }
 
+/* A larger buffer with the bytes of the old one, which it replaces. */
+static void *buffer_grow(Region *region, void *buffer, size_t size, size_t larger) {
+#if !defined(NECROSIS_OWN_MEMORY) && !defined(NECROSIS_DEBUG_ALLOC)
+    /* The C library can often extend a large block where it is. */
+    if (!region && size && !block_class(size)) {
+        void *moved = realloc(buffer, larger);
+        if (!moved) {
+            necrosis_rt_lesion_exit("lesion: native allocation failed");
+        }
+        return moved;
+    }
+#endif
+    void *copy = buffer_alloc(region, larger);
+    if (size) {
+        memcpy(copy, buffer, size);
+    }
+    buffer_free(region, buffer, size);
+    return copy;
+}
+
 static void retain_children(void *value, ObjectKind kind);
 
 #ifndef NECROSIS_OWN_MEMORY
@@ -489,12 +509,8 @@ static void push_in_region(Region *region, Vector *vector, uint64_t value) {
             necrosis_rt_lesion_exit("lesion: vector is too large");
         }
         size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
-        uint64_t *values = buffer_alloc(region, capacity * sizeof(*values));
-        if (vector->length) {
-            memcpy(values, vector->values, vector->length * sizeof(*values));
-        }
-        buffer_free(region, vector->values, vector->capacity * sizeof(*values));
-        vector->values = values;
+        vector->values = buffer_grow(region, vector->values,
+            vector->capacity * sizeof(*vector->values), capacity * sizeof(*vector->values));
         vector->capacity = capacity;
     }
     vector->values[vector->length++] = value;

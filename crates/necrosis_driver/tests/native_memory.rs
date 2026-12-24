@@ -306,6 +306,88 @@ programs! {
             io::println(line.len());
             match line.pop() { Some(value) => io::println(value), None => io::println("empty"), }
         }"#) => "100\na50\n";
+    queue_that_wraps(r"
+        rite main() {
+            vessel mut line: Queue[int] = Queue::new();
+            for i in 1..4 { line.push(i); }
+            vessel mut sum = 0;
+            vessel mut next = 1;
+            for _i in 0..2 {
+                match line.pop() { Some(value) => { assert_eq(value, next); sum = sum + value; next = next + 1; }, None => {}, }
+            }
+            for i in 4..41 { line.push(i); }
+            while line.len() > 0 {
+                match line.pop() { Some(value) => { assert_eq(value, next); sum = sum + value; next = next + 1; }, None => {}, }
+            }
+            io::println(sum);
+        }") => "820\n";
+    vectors_that_grow(r"
+        rite main() {
+            vessel mut plain: Vec[int] = Vec::new();
+            vessel mut owned: ~Vec[int] = ~Vec::new();
+            for i in 0..100000 { plain.push(i); owned.push(i * 2); }
+            vessel mut sum = 0;
+            vessel mut twice = 0;
+            for i in 0..100000 { sum = sum + plain[i]; twice = twice + owned[i]; }
+            io::println(sum);
+            io::println(twice);
+            vessel mut a: Vec[int] = Vec::new();
+            vessel mut b: Vec[int] = Vec::new();
+            vessel mut c: Vec[int] = Vec::new();
+            for i in 0..100000 {
+                if i % 3 == 0 { a.push(i); } else if i % 3 == 1 { b.push(i); } else { c.push(i); }
+            }
+            vessel mut all = 0;
+            for i in 0..a.len() { all = all + a[i]; }
+            for i in 0..b.len() { all = all + b[i]; }
+            for i in 0..c.len() { all = all + c[i]; }
+            io::println(all);
+        }") => "4999950000\n9999900000\n4999950000\n";
+    texts_with_one_hash_mark(r#"
+        rite part(text: str, start: int, end: int) -> str {
+            return match text.slice(start, end) { Some(found) => found, None => "?", };
+        }
+        rite key(fill: str, letter: str, length: int, at: int) -> str {
+            return fmt::format("{}{}{}", part(fill, 0, at), letter, part(fill, at + 1, length));
+        }
+        rite main() {
+            vessel letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&()*+/:;<=>?@";
+            vessel mut found: Map[str, int] = Map::new();
+            found.insert(fmt::format("{}", ""), -1);
+            vessel mut count = 0;
+            for round in 0..2 {
+                vessel mut number = 0;
+                for length in 1..25 {
+                    for place in 0..3 {
+                        vessel at = place * (length - 1) / 2;
+                        if place == 0 || at != (place - 1) * (length - 1) / 2 {
+                            for l in 0..letters.len() {
+                                vessel letter = part(letters, l, l + 1);
+                                vessel text = key("........................", letter, length, at);
+                                if round == 0 {
+                                    found.insert(text, number);
+                                } else {
+                                    match found.get(text) { Some(value) => { assert_eq(*value, number); count = count + 1; }, None => {}, }
+                                    if length > 1 {
+                                        match found.get(key("------------------------", letter, length, at)) { Some(_value) => { count = -1000000; }, None => {}, }
+                                    }
+                                }
+                                number = number + 1;
+                            }
+                        }
+                    }
+                }
+                assert_eq(found.len(), number + 1);
+            }
+            io::println(count == found.len() - 1);
+            io::println(count > 5000);
+            match found.get("") { Some(value) => io::println(*value), None => {}, }
+        }"#) => "true\ntrue\n-1\n";
+    numbers_as_text(r#"
+        rite main() {
+            vessel least = -9223372036854775807 - 1;
+            io::println(fmt::format("{} {} {} {} {} {}", 0, -1, 9, 10, least, 9223372036854775807));
+        }"#) => "0 -1 9 10 -9223372036854775808 9223372036854775807\n";
     trim_may_return_its_input(r#"
         rite main() {
             vessel mut text = fmt::format("cell {}", 1);

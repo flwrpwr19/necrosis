@@ -254,10 +254,27 @@ int64_t necrosis_rt_str_len(const void *handle) {
     return (int64_t)string->length;
 }
 
+/* Writes a number so that it stops before `end`, and gives its number of bytes. */
+static size_t write_int(char *end, int64_t value) {
+    uint64_t rest = value < 0 ? -(uint64_t)value : (uint64_t)value;
+    char *at = end;
+    do {
+        *--at = (char)('0' + rest % 10);
+        rest /= 10;
+    } while (rest);
+    if (value < 0) {
+        *--at = '-';
+    }
+    return (size_t)(end - at);
+}
+
 const void *necrosis_rt_display_int(int64_t value) {
-    char bytes[32];
-    snprintf(bytes, sizeof(bytes), "%" PRId64, value);
-    return string_copy(bytes);
+    char bytes[20];
+    char *end = bytes + sizeof(bytes);
+    size_t length = write_int(end, value);
+    String *text = string_alloc(length);
+    memcpy(text->bytes, end - length, length);
+    return text;
 }
 
 const void *necrosis_rt_display_float(uint64_t bits) {

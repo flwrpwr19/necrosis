@@ -44,7 +44,7 @@ static void visit_children(void *value, ObjectKind kind, Visitor visit, ObjectHe
         }
         for (size_t i = 0; i < map->capacity; i++) {
             const MapEntry *entry = &map->entries[i];
-            if (entry->occupied) {
+            if (entry->mark) {
                 visit_payload(map->key_tag, entry->key, visit, pending);
                 visit_payload(map->value_tag, entry->value, visit, pending);
             }
@@ -54,7 +54,7 @@ static void visit_children(void *value, ObjectKind kind, Visitor visit, ObjectHe
     case KIND_QUEUE: {
         const Queue *queue = value;
         for (size_t i = 0; is_counted(queue->tag) && i < queue->length; i++) {
-            uint64_t bits = queue->values[(queue->head + i) % queue->capacity];
+            uint64_t bits = queue->values[queue_place(queue, i)];
             visit_payload(queue->tag, bits, visit, pending);
         }
         break;
@@ -120,7 +120,7 @@ EXPECT_OFFSET(Map, key_tag, 24);
 EXPECT_OFFSET(Map, value_tag, 32);
 EXPECT_OFFSET(MapEntry, key, 0);
 EXPECT_OFFSET(MapEntry, value, 8);
-EXPECT_OFFSET(MapEntry, occupied, 16);
+EXPECT_OFFSET(MapEntry, mark, 16);
 _Static_assert(sizeof(MapEntry) == 24, "runtime/src/counts.nc depends on this size");
 EXPECT_OFFSET(Queue, head, 0);
 EXPECT_OFFSET(Queue, length, 8);

@@ -575,6 +575,31 @@ static void check_text_keys(void) {
     necrosis_rt_release(set);
 }
 
+/* The last four bytes of an entry are zero without a key, and otherwise an odd number that
+ * tells most texts apart. */
+static void check_marks(void) {
+    enum { COUNT = 100, PLACES = 256 };
+    void *set = necrosis_rt_map_new(TEXT, INT);
+    for (int64_t i = 0; i < COUNT; i++) {
+        necrosis_rt_set_insert(set, text(i));
+    }
+    int64_t fields[3];
+    memcpy(fields, set, sizeof fields);
+    expect(fields[1] == PLACES, "marks", "the set has another number of entries");
+    const unsigned char *entries = (const unsigned char *)(uintptr_t)fields[2];
+    int full = 0, odd = 0, ones = 0;
+    for (int i = 0; i < PLACES; i++) {
+        uint32_t mark;
+        memcpy(&mark, entries + 24 * i + 16, sizeof mark);
+        full += mark != 0;
+        odd += mark & 1;
+        ones += mark == 1;
+    }
+    expect(full == COUNT && odd == COUNT, "marks", "not every key has a mark");
+    expect(ones == 0, "marks", "a text has the mark of a number");
+    necrosis_rt_release(set);
+}
+
 static void check_maps(void) {
     void *map = necrosis_rt_map_new(TEXT, TEXT);
     const void *key = (const void *)(uintptr_t)text_of(9, -1);
@@ -1075,7 +1100,7 @@ static int check(void) {
     static void (*const checks[])(void) = {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
-        check_lesions, check_vectors, check_number_keys, check_text_keys, check_maps, check_queues,
+        check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds,
         check_high,
     };
