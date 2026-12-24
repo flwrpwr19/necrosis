@@ -52,8 +52,14 @@ expose extern "C" rite necrosis_rt_map_new(key_tag: int, value_tag: int) -> int 
 /* ------------------------------------------------------------------ search */
 
 // The entry with this number, or the one where it can go.
+//
+// One product alone lets some keys crowd that are evenly far apart. The upper half of a
+// square depends on all bits, and not in proportion to the key. This is no rite of its
+// own, because a search without calls keeps nothing on the stack.
 rite find_number(entries: int, capacity: int, key: int) -> int {
-    vessel mut entry = entries + memory::high(key * SPREAD, capacity) * ENTRY;
+    vessel spread = key * SPREAD;
+    vessel hash = (spread + memory::high(spread, spread)) * SPREAD;
+    vessel mut entry = entries + memory::high(hash, capacity) * ENTRY;
     while memory::load_four(entry, USED) != 0 {
         if memory::load(entry, KEY) == key {
             return entry;

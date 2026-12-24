@@ -741,6 +741,43 @@ static void check_growth(void) {
 #endif
 }
 
+/* The entries with a key that stand together, in the mean over all keys. A search may have
+   to pass all of them, so keys that crowd make a map slow. */
+static double crowd(uint64_t stride, uint64_t count) {
+    void *set = necrosis_rt_map_new(INT, INT);
+    for (uint64_t i = 0; i < count; i++) {
+        necrosis_rt_set_insert(set, i * stride);
+    }
+    int64_t capacity = ((int64_t *)set)[1];
+    const char *entries = (const char *)((int64_t *)set)[2];
+    double together = 0, sum = 0;
+    for (int64_t i = 0; i <= capacity; i++) {
+        if (i < capacity && *(const int32_t *)(entries + i * 24 + 16)) {
+            together++;
+        } else {
+            sum += together * together;
+            together = 0;
+        }
+    }
+    necrosis_rt_release(set);
+    return sum / (double)count;
+}
+
+/* Keys that are evenly far apart, such as places in a grid, must not crowd. */
+static void check_crowds(void) {
+    static const uint64_t far[] = {100000, 102334155, 1000003, UINT64_C(1) << 32, UINT64_C(1) << 48, (uint64_t)-205};
+    double worst = 0;
+    for (uint64_t stride = 1; stride <= 2000; stride++) {
+        double found = crowd(stride, 1000);
+        worst = found > worst ? found : worst;
+    }
+    for (size_t i = 0; i < sizeof far / sizeof *far; i++) {
+        double found = crowd(far[i], 16384);
+        worst = found > worst ? found : worst;
+    }
+    expect(worst < 20, "crowds", "keys that are evenly far apart crowd");
+}
+
 static void check_collection_lesions(void) {
     static const struct {
         void (*work)(void);
@@ -1039,7 +1076,8 @@ static int check(void) {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_maps, check_queues,
-        check_collection_lesions, check_collection_model, check_growth, check_high,
+        check_collection_lesions, check_collection_model, check_growth, check_crowds,
+        check_high,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {
