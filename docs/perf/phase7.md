@@ -74,3 +74,44 @@ python3 scripts/native-backend.py --part memory --memory own
 A new record takes about 29% longer than in C, and a new option about 8%. The
 others are the same or faster. The compiler, built with our own backend,
 builds itself in 0.19 s with either memory.
+
+## Collections in Necrosis
+
+Vectors, maps, sets and queues of programs from our own backend are now written
+in Necrosis too. These figures compare them with the same rites in C. They were
+measured on 2026-12-24 on the same Apple M5 Pro, but on battery in low power
+mode, where everything takes about 1.6 times as long. So compare the columns
+with each other, not with the table above. Each is the range of two runs, taken
+in turns. The x64 column is one run under Rosetta.
+
+| Operation | C | Necrosis | Necrosis, x64 |
+| --- | ---: | ---: | ---: |
+| Read by index | 0.70–1.04 ns | 1.04 ns | 1.74 ns |
+| Set by index | 1.04–1.39 ns | 1.39 ns | 2.09 ns |
+| New vector, 1000 pushes, released | 2.96–2.97 µs | 1.43–1.44 µs | 2.50 µs |
+| Vector push and pop | 6.95 ns | 6.95 ns | 11.83 ns |
+| Map get, number | 10.32–11.02 ns | 8.38–9.08 ns | 14.74 ns |
+| Set contains, number | 3.55 ns | 2.47–2.82 ns | 5.07 ns |
+| Set contains, text | 13.12–13.17 ns | 6.11–6.45 ns | 9.42 ns |
+| New map, 1000 inserts, released | 8.12–8.22 µs | 12.74–12.81 µs | 18.62 µs |
+| Queue push and pop | 6.95–7.30 ns | 7.31–7.48 ns | 12.44 ns |
+
+Vectors that grow take half as long as in C, and looking up a text in a set
+takes half as long too. Filling a new map takes about 56% longer.
+
+Whole programs from our own backend (`benchmarks/`), as the median of 11
+runs taken in turns:
+
+| Program | C collections | Necrosis collections | Ratio |
+| --- | ---: | ---: | ---: |
+| `sieve` | 313 ms | 314 ms | 1.00 |
+| `matrix` | 491 ms | 621 ms | 1.26 |
+| `numbers` | 199 ms | 178 ms | 0.89 |
+| `words` | 55 ms | 49 ms | 0.89 |
+| `points` | 1047 ms | 997 ms | 0.95 |
+| `maze` | 69 ms | 72 ms | 1.04 |
+| `pieces` | 288 ms | 273 ms | 0.95 |
+| The compiler builds itself | 285 ms | 292 ms | 1.02 |
+
+`matrix` is the one clear loss. It spends its time on reads by index, each of
+which is a call, and our backend needs more instructions for one than Clang.
