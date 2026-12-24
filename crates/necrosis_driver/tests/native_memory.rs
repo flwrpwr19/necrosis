@@ -48,8 +48,8 @@ fn released(source: &str, expected: &str, release: bool) {
         None => run(dir.path(), &["run", "main.nc"], release),
     };
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{source}");
+    assert!(output.status.success(), "{}: {source}", output.status);
     assert_eq!(output.stdout, expected.as_bytes(), "{source}");
-    assert!(output.status.success(), "{source}");
 }
 
 macro_rules! programs {

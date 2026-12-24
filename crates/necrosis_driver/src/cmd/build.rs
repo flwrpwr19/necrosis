@@ -101,6 +101,12 @@ pub(crate) fn run(
         .args(args)
         .status()
         .map_err(|error| at_path(&executable, &error))?;
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        eprintln!("{} was stopped by a signal ({status})", path.display());
+        // Shells report a signal the same way.
+        return Ok(u8::try_from(128 + signal).map_or(ExitCode::FAILURE, ExitCode::from));
+    }
     Ok(status
         .code()
         .and_then(|code| u8::try_from(code).ok())
@@ -122,9 +128,11 @@ impl Artifact {
 
     fn publish(&self) -> io::Result<()> {
         if let Some(directory) = &self.run_directory {
-            let link = directory.path().join("publish");
-            fs::hard_link(self.private_path(), &link)
-                .and_then(|()| fs::rename(link, &self.destination))
+            // A second file, not a hard link: Gatekeeper sometimes kills a new
+            // program at launch when its file has two names.
+            let copy = directory.path().join("publish");
+            fs::copy(self.private_path(), &copy)
+                .and_then(|_| fs::rename(copy, &self.destination))
                 .map_err(|error| at_path(&self.destination, &error))?;
         }
         Ok(())

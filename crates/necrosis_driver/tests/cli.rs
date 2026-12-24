@@ -534,6 +534,60 @@ fn formatted_panic_renders_the_message_and_exits_one() {
     assert_eq!(stderr(&output), "lesion: literal {}\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn run_reports_a_program_stopped_by_a_signal() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("main.nc"),
+        "rite down(n: int) -> int { return if n == 0 { 0 } else { down(n - 1) + n }; }
+         rite main() { io::println(down(100000000)); }",
+    )
+    .unwrap();
+    let output = run(temp.path(), &["run", "main.nc"]);
+    assert!(
+        stderr(&output).starts_with("main.nc was stopped by a signal (signal: "),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), "");
+    assert!(output.status.code().unwrap() > 128, "{}", output.status);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_starts_a_file_that_has_one_name() {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("main.nc"),
+        "rite main() { match io::read_line() { Ok(_) => {}, Err(_) => {}, } }",
+    )
+    .unwrap();
+    // The program waits for input, so its private file stays in place.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(temp.path())
+        .args(["run", "main.nc"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = temp.path().join("target/debug");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !output.join("main").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let names = fs::read_dir(&output).map(|entries| {
+        entries
+            .filter_map(|entry| fs::metadata(entry.unwrap().path().join("cyst")).ok())
+            .map(|file| file.nlink())
+            .collect::<Vec<_>>()
+    });
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert_eq!(names.unwrap(), [1]);
+}
+
 #[test]
 fn check_reports_bad_format_templates_and_arguments() {
     let temp = tempfile::tempdir().unwrap();
