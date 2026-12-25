@@ -36,9 +36,16 @@ fossil LARGEST_AMOUNT: int = 4095;
 /// The least distance that ARM64 has in an instruction that loads or stores.
 fossil LEAST_DISTANCE: int = -256;
 fossil LARGEST: int = 9223372036854775807;
-// Where the runtime has the length of a vector, and the address of its elements.
+// Where the runtime has the length of a vector, how many elements it has room for, and the
+// address of these.
 fossil VECTOR_LENGTH: int = 0;
+fossil VECTOR_CAPACITY: int = 8;
 fossil VECTOR_VALUES: int = 16;
+// The same for a queue, which also has the place of its first item.
+fossil QUEUE_HEAD: int = 0;
+fossil QUEUE_LENGTH: int = 8;
+fossil QUEUE_CAPACITY: int = 16;
+fossil QUEUE_VALUES: int = 24;
 // What `argument` gives for a value that is in no register for arguments.
 fossil IS_CONSTANT: int = -1;
 fossil IS_OTHER: int = -2;
@@ -654,14 +661,104 @@ rite share(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int],
     }
 }
 
-// Do an operation on a vector without a call, and give the register with the result. The
-// runtime ends the program if the index has no element.
+// Add a value at the end of a vector or queue. Only a full one needs the runtime, which
+// gets more room for it.
+rite push_direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, number: int) -> int {
+    vessel is_queue = number == mir::RT_QUEUE_PUSH;
+    vessel mut length_at = VECTOR_LENGTH;
+    vessel mut capacity_at = VECTOR_CAPACITY;
+    vessel mut values_at = VECTOR_VALUES;
+    vessel mut name = "vec_push_bits";
+    if is_queue {
+        length_at = QUEUE_LENGTH;
+        capacity_at = QUEUE_CAPACITY;
+        values_at = QUEUE_VALUES;
+        name = "queue_push";
+    }
+    vessel holder = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    vessel value = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);
+    machine::step(&mut *steps, machine::LOAD, 2, holder, length_at);
+    machine::step(&mut *steps, machine::LOAD, 3, holder, capacity_at);
+    machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, 2, 3);
+    vessel has_room = machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_NE, 0);
+    machine::move(&mut *steps, 1, value);
+    machine::move(&mut *steps, 0, holder);
+    call(&mut *steps, &mut *ids, &mut *others, name);
+    vessel done = machine::jump(&mut *steps, machine::JUMP, 0, 0);
+    vessel store = machine::here(&*steps);
+    machine::aim(&mut *steps, has_room, store);
+    vessel mut place = 2;
+    if is_queue {
+        // The items go on at the start of the memory after its end.
+        place = 4;
+        machine::step(&mut *steps, machine::LOAD, place, holder, QUEUE_HEAD);
+        machine::step(&mut *steps, machine::ADD, place, place, 2);
+        machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, place, 3);
+        vessel is_inside = machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_LT, 0);
+        machine::step(&mut *steps, machine::SUBTRACT, place, place, 3);
+        vessel inside = machine::here(&*steps);
+        machine::aim(&mut *steps, is_inside, inside);
+    }
+    machine::step(&mut *steps, machine::LOAD, 3, holder, values_at);
+    machine::step(&mut *steps, machine::STORE_ITEM, value, 3, place);
+    machine::step(&mut *steps, machine::ADD_AMOUNT, 2, 2, 1);
+    machine::step(&mut *steps, machine::STORE, 2, holder, length_at);
+    vessel after = machine::here(&*steps);
+    machine::aim(&mut *steps, done, after);
+    return machine::RESULT;
+}
+
+// Take the first item of a queue out and put it in the spare place. The result is whether
+// there is one.
+rite take_direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
+    vessel queue = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    vessel mut target = frames::target(code, frame, slots, 1, code[row + mir::OUT]);
+    if target == queue {
+        // The result can have the register of a queue that nothing uses later, but the
+        // steps below still do.
+        target = 1;
+    }
+    machine::step(&mut *steps, machine::LOAD, 2, queue, QUEUE_LENGTH);
+    machine::step(&mut *steps, machine::CONSTANT, target, 0, 0);
+    vessel is_empty = machine::jump(&mut *steps, machine::JUMP_IF_ZERO, 2, 0);
+    machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, 2, 2, 1);
+    machine::step(&mut *steps, machine::STORE, 2, queue, QUEUE_LENGTH);
+    machine::step(&mut *steps, machine::LOAD, 3, queue, QUEUE_HEAD);
+    machine::step(&mut *steps, machine::LOAD, 4, queue, QUEUE_VALUES);
+    machine::step(&mut *steps, machine::LOAD_ITEM, 4, 4, 3);
+    machine::step(&mut *steps, machine::STORE, 4, machine::SP, frame.spare);
+    machine::step(&mut *steps, machine::LOAD, 4, queue, QUEUE_CAPACITY);
+    machine::step(&mut *steps, machine::ADD_AMOUNT, 3, 3, 1);
+    machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, 3, 4);
+    vessel is_inside = machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_NE, 0);
+    machine::step(&mut *steps, machine::CONSTANT, 3, 0, 0);
+    vessel inside = machine::here(&*steps);
+    machine::aim(&mut *steps, is_inside, inside);
+    machine::step(&mut *steps, machine::STORE, 3, queue, QUEUE_HEAD);
+    machine::step(&mut *steps, machine::CONSTANT, target, 1, 0);
+    vessel after = machine::here(&*steps);
+    machine::aim(&mut *steps, is_empty, after);
+    return target;
+}
+
+// Do an operation on a vector or queue in the code itself, and give the register with the
+// result. The runtime ends the program if the index has no element.
 rite direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, number: int) -> int {
+    if number == mir::RT_VEC_PUSH || number == mir::RT_QUEUE_PUSH {
+        return push_direct(code, frame, slots, &mut *steps, &mut *ids, &mut *others, row, number);
+    } else if number == mir::RT_QUEUE_TAKE {
+        return take_direct(code, frame, slots, &mut *steps, row);
+    }
     vessel out = code[row + mir::OUT];
     vessel vector = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
-    if number == mir::RT_LEN {
+    if number == mir::RT_LEN || number == mir::RT_QUEUE_LEN {
+        vessel length_at = if number == mir::RT_LEN {
+            VECTOR_LENGTH
+        } else {
+            QUEUE_LENGTH
+        };
         vessel target = frames::target(code, frame, slots, 0, out);
-        machine::step(&mut *steps, machine::LOAD, target, vector, VECTOR_LENGTH);
+        machine::step(&mut *steps, machine::LOAD, target, vector, length_at);
         return target;
     }
     vessel index = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);

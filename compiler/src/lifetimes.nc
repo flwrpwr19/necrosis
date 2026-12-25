@@ -139,20 +139,29 @@ expose rite is_called(operator: int, tissue_kind: int) -> bool {
     return tissue_kind == tissues::STR || tissue_kind == tissues::FLOAT && operator == mir::REM;
 }
 
-/// The operation on a vector that an instruction does itself, or `NONE`: the length, a
-/// read, or a write of what has no reference to give up.
+/// The operation on a vector or queue that an instruction does itself, or `NONE`: the
+/// length, a read, taking the first item of a queue, or a write or push of what has no
+/// reference to give up. A push still calls the runtime for more room.
 expose rite direct(code: &Vec[int], row: int) -> int {
     if code[row + mir::OPERATION] != mir::CALL || code[row + mir::COUNT] == 0 {
         return mir::NONE;
     }
     vessel receiver = tissue_of(code, code[row + mir::VALUES]);
+    vessel number = supply::plain(code[row + mir::FIRST]);
+    if tissues::is_queue(receiver) {
+        if (number == mir::RT_QUEUE_LEN || number == mir::RT_QUEUE_TAKE) && code[row + mir::OUT] != mir::NONE {
+            return number;
+        } else if number == mir::RT_QUEUE_PUSH && !tissues::is_counted(tissues::value(receiver)) {
+            return number;
+        }
+        return mir::NONE;
+    }
     if !tissues::is_vector(receiver) {
         return mir::NONE;
     }
-    vessel number = supply::plain(code[row + mir::FIRST]);
     if (number == mir::RT_LEN || number == mir::RT_INDEX) && code[row + mir::OUT] != mir::NONE {
         return number;
-    } else if number == mir::RT_VEC_SET && !tissues::is_counted(tissues::element(receiver)) {
+    } else if (number == mir::RT_VEC_SET || number == mir::RT_VEC_PUSH) && !tissues::is_counted(tissues::element(receiver)) {
         return number;
     }
     return mir::NONE;
@@ -377,7 +386,8 @@ rite is_quiet(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool 
         vessel holds = slots[own_index(code, locals, out) + HOLDS];
         return holds == NOTHING || holds == LENT;
     }
-    return number != mir::NONE;
+    // A push calls the runtime when there is no room.
+    return number != mir::NONE && number != mir::RT_VEC_PUSH && number != mir::RT_QUEUE_PUSH;
 }
 
 // Whether an instruction reads its operands before it calls anything.

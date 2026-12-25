@@ -118,11 +118,14 @@ OVERFLOWS = {
 IN_PLACE = {
     "float-pairs": [f"float_{name}" for name in ("add", "sub", "mul", "div", "neg", "eq", "ne", "lt", "le", "gt", "ge")],
     "items": ["vec_len", "float_add", "float_mul"],
+    "pushes": ["queue_len"],
 }
+# What a program must only call the runtime for when a collection is full.
+SKIPPED_CALLS = {"pushes": ["queue_push", "vec_push_bits"]}
 OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "record_new", "record_set", "record_get"]
 # What a release program must not call the runtime for, as its options and records are numbers.
 COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", "map_get", "queue_pop", "queue_pop_tagged", "queue_peek", "queue_peek_tagged"]
-WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS}
+WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS, "pushes": ["queue_take"]}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
 RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
@@ -388,6 +391,55 @@ rite main() {
 }
 """
 
+# Queues and vectors that take what is not counted, also when they are full, and queues that
+# go on at the start of their memory.
+PUSHES = """graft std::io;
+graft std::collections::Vec;
+graft std::collections::Queue;
+rite n(value: int) -> int { return value; }
+rite fill(queue: &mut Queue[int], items: &mut Vec[int], from: int, count: int) {
+    for i in 0..count { queue.push(from + i); items.push(from - i); }
+}
+rite many(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+    vessel mut items = Vec::new();
+    for i in 0..n(70) { items.push(a * i + b); items.push(c - d * i); items.push(e + f + g - h); }
+    vessel mut total = 0;
+    for i in 0..items.len() { total = total * 3 % 10007 + items[i]; }
+    return total + a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8;
+}
+rite drained(queue: &mut Queue[int]) -> int {
+    vessel mut total = 0;
+    while queue.len() > 0 { match queue.pop() { Some(value) => { total = total * 31 % 1000003 + value; }, None => { total = -1; }, } }
+    return total;
+}
+rite main() {
+    vessel mut queue = Queue::new();
+    vessel mut items = Vec::new();
+    // Every place of the first item, with every length, also when the queue grows.
+    for skip in 0..n(20) {
+        for count in 0..n(20) {
+            fill(&mut queue, &mut items, skip, skip);
+            for _ in 0..skip { match queue.pop() { Some(value) => { items.push(value); }, None => io::println("empty"), } }
+            fill(&mut queue, &mut items, 100 * skip, count);
+            io::println(drained(&mut queue));
+        }
+    }
+    match queue.pop() { Some(value) => io::println(value), None => io::println("none"), }
+    queue.push(-1); queue.push(-9223372036854775807 - 1);
+    match queue.pop() { Some(value) => io::println(value), None => io::println("none"), }
+    match queue.pop() { Some(value) => io::println(value), None => io::println("none"), }
+    match queue.pop() { Some(value) => io::println(value), None => io::println("none"), }
+    vessel mut total = 0;
+    for i in 0..items.len() { total = (total * 7 + items[i]) % 1000003; }
+    io::println(items.len()); io::println(total);
+    io::println(many(n(1), 2, 3, 4, 5, 6, 7, 8));
+    vessel mut halves = Vec::new();
+    vessel mut waiting = Queue::new();
+    for i in 0..n(9) { halves.push(0.5 * 3.0); waiting.push(-0.0); }
+    match waiting.pop() { Some(value) => io::println(value), None => io::println("none"), }
+    io::println(halves[8]); io::println(waiting.len());
+}
+"""
 
 # Vectors that are read and written where many registers are in use. A text that was read
 # must outlive its place in the vector.
@@ -868,6 +920,7 @@ rite main() {
     cases["placed"] = PLACED
     cases["placed-wide"] = PLACED_WIDE
     cases["found"] = FOUND
+    cases["pushes"] = PUSHES
     cases["kept"] = KEPT
     cases["inlined"] = INLINED
     cases["inlined-counted"] = INLINED_COUNTED
@@ -1721,6 +1774,15 @@ class Builds:
         lines = code.split(f"<_necrosis_rite_{rite}>:\n")[1].splitlines()
         return next(place for place, line in enumerate(lines, 1) if line.endswith("\tret"))
 
+    def always_calls(self, found, name):
+        """Whether a call of this rite of the runtime has no jump around it right before, or
+        there is none."""
+        code = subprocess.run(["objdump", "-dr", found], check=True, capture_output=True, text=True).stdout
+        texts = [line.split("\t", 1)[-1] for line in code.splitlines() if "\t" in line]
+        # The relocation of a call comes after it.
+        calls = [place - 1 for place, text in enumerate(texts) if text.endswith(f"_necrosis_rt_{name}")]
+        return not calls or any(not any(text.startswith("b.ne") for text in texts[call - 3 : call]) for call in calls)
+
     def frames(self, found):
         """How many bytes each rite takes of the stack."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
@@ -1776,6 +1838,9 @@ class Builds:
             for called in IN_PLACE.get(source.stem, []) + (WITHOUT_OBJECTS.get(source.stem, []) if mode else []):
                 if f"necrosis_rt_{called}\0".encode() in code:
                     differences.append(f"{source.stem} ({label}): it still calls {called}")
+            for called in SKIPPED_CALLS.get(source.stem, []) if self.target == MAC else []:
+                if self.always_calls(program.with_suffix(".o"), called):
+                    differences.append(f"{source.stem} ({label}): it calls {called} for every push")
             for rite, most in RETURNS_SOON.get(source.stem, []) if self.target == MAC else []:
                 count = self.before_return(program.with_suffix(".o"), rite)
                 if count > most:
