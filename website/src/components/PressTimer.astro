@@ -1,0 +1,54 @@
+---
+// Plots how long each press of the live counter takes to reach the screen.
+// LiveSurface measures it inside the frame and posts the result here.
+const ceiling = 40;
+const frame = 1000 / 60;
+---
+<div class="press-timer" data-press-timer data-ceiling={ceiling}>
+  <p class="press-reading"><strong data-press-latest>Not timed yet</strong><span data-press-note>Press the button to time it in your browser.</span></p>
+  <div class="press-plot" aria-hidden="true" style={`--frame: ${(frame / ceiling * 100).toFixed(2)}%`}>
+    <span class="press-line"><span>16.7 ms, one frame at 60 Hz</span></span>
+    <div class="press-bars" data-press-bars></div>
+  </div>
+</div>
+
+<script>
+  import { still } from '../lib/on-view';
+
+  const timer = document.querySelector<HTMLElement>('[data-press-timer]');
+  const section = timer?.closest('section');
+  const surface = section?.querySelector('iframe');
+  const latest = timer?.querySelector('[data-press-latest]');
+  const note = timer?.querySelector('[data-press-note]');
+  const bars = timer?.querySelector('[data-press-bars]');
+  if (timer && section && surface && latest && note && bars) {
+    const ceiling = Number(timer.dataset.ceiling);
+    const keep = 24;
+    const times: number[] = [];
+    window.addEventListener('message', ({ source, data }) => {
+      const time: unknown = data?.necrosisPress;
+      if (source !== surface.contentWindow || typeof time !== 'number' || !(time >= 0)) return;
+      times.push(time);
+      const sorted = [...times].sort((a, b) => a - b);
+      const middle = sorted.length >> 1;
+      const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+      latest.textContent = `${time.toFixed(1)} ms`;
+      note.textContent = times.length === 1
+        ? 'from press to the next frame'
+        : `from press to the next frame. Median of ${times.length}: ${median.toFixed(1)} ms`;
+
+      const bar = document.createElement('i');
+      bar.style.height = `${Math.min(100, time / ceiling * 100)}%`;
+      if (time > ceiling) bar.dataset.over = '';
+      bars.append(bar);
+      if (bars.children.length > keep) bars.firstElementChild?.remove();
+      if (still()) return;
+      bar.animate([{ transform: 'scaleY(0)' }, { transform: 'none' }], { duration: 200, easing: 'steps(5, end)' });
+      // The press runs the handler first, then updates the text that reads count.
+      const [text, handler] = section.querySelectorAll('.sample .marked');
+      for (const [line, delay] of [[handler, 0], [text, 180]] as const) {
+        line?.animate([{ backgroundColor: '#d5ef7280' }, { backgroundColor: '#d5ef721c' }], { duration: 600, delay, easing: 'steps(6, end)' });
+      }
+    });
+  }
+</script>

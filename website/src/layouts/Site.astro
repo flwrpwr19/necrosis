@@ -1,5 +1,6 @@
 ---
 import '../styles/site.css';
+import vault from '../../assets/containment-vault.webp';
 import logo from '../../assets/necrosis-specimen.png';
 import { sitePath } from '../lib/paths';
 
@@ -32,9 +33,15 @@ const { title, current = '' } = Astro.props;
     </header>
     <main id="main"><slot /></main>
     <footer class="footer">
+      <img class="footer-art" src={vault.src} width={vault.width} height={vault.height} loading="lazy" alt="" />
       <div class="wrap footer-inner">
-        <a class="brand" href={sitePath()}><img src={logo.src} width="26" height="26" alt="" /> Necrosis</a>
-        <a href={sitePath('docs/roadmap.html')}>Roadmap</a>
+        <a class="brand" href={sitePath()}><img src={logo.src} width="48" height="48" alt="" /> Necrosis</a>
+        <nav aria-label="Footer navigation">
+          <a href={sitePath('docs/specification.html')}>Docs</a>
+          <a href={sitePath('docs/roadmap.html')}>Roadmap</a>
+          <a href={sitePath('showcase/index.html')}>Showcase</a>
+          <a href="https://github.com/flwrpwr19/necrosis">GitHub</a>
+        </nav>
       </div>
     </footer>
   </body>

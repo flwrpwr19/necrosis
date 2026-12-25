@@ -1,0 +1,187 @@
+---
+import sprite from '../../../assets/necrosis-specimen.png';
+import chamber from '../../../assets/containment-vault.webp';
+import { clips, fps } from '../motion';
+import '../lab.css';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#100d16" />
+    <link rel="icon" href={sprite.src} />
+    <title>Specimen Lab · Necrosis</title>
+  </head>
+  <body>
+    <main class="lab" data-lab>
+      <header class="masthead">
+        <span class="wordmark"><img src={sprite.src} width="32" height="32" alt="" /> Necrosis</span>
+        <span class="local-tag"><span aria-hidden="true"></span> Local lab</span>
+      </header>
+
+      <div class="intro">
+        <h1>Specimen Lab</h1>
+        <p>Animation studies for the Necrosis sprite.</p>
+      </div>
+
+      <div class="workbench">
+        <section class="viewer" aria-labelledby="feed-heading">
+          <header class="feed-header">
+            <h2 id="feed-heading">Containment feed</h2>
+            <span class="readout"><span class="indicator" aria-hidden="true"></span><span data-status>Loading</span></span>
+          </header>
+          <figure class="chamber">
+            <img class="chamber-art" src={chamber.src} alt="" width={chamber.width} height={chamber.height} />
+            <div class="viewfinder" aria-hidden="true"></div>
+            <img class="fallback" data-sprite src={sprite.src} width={sprite.width} height={sprite.height} alt="A purple, single-eyed pixel creature with three tendrils" />
+            <canvas width="128" height="112" role="img" aria-label="Animated Necrosis specimen" hidden></canvas>
+            <figcaption><span>64 × 64 source</span><span>{fps} FPS</span></figcaption>
+          </figure>
+          <div class="transport">
+            <div class="transport-buttons">
+              <button type="button" class="play" data-play disabled>Play</button>
+              <button type="button" data-restart disabled>Restart</button>
+            </div>
+            <div class="timeline">
+              <label for="frame">Frame <output aria-live="off" data-frame for="frame">1 / {clips.idle.frames}</output></label>
+              <input id="frame" data-seek type="range" min="0" max={clips.idle.frames - 1} value="0" disabled />
+            </div>
+          </div>
+          <p data-error role="status" hidden></p>
+          <noscript><p>Enable JavaScript to play the animation studies.</p></noscript>
+        </section>
+
+        <section class="controls" aria-labelledby="studies-heading">
+          <h2 id="studies-heading">Motion studies</h2>
+          <div class="clips">
+            {Object.entries(clips).map(([id, clip]) => (
+              <button type="button" class="clip" data-clip={id} aria-pressed={id === 'idle'} disabled>
+                <span class="clip-text"><span>{clip.label}</span><small>{clip.description}</small></span>
+              </button>
+            ))}
+          </div>
+          <div class="settings">
+            <label for="speed">Playback speed <output for="speed" data-rate>1×</output></label>
+            <input id="speed" data-speed type="range" min="0.25" max="2" step="0.25" value="1" disabled />
+            <label class="grid"><input data-grid type="checkbox" disabled /> Show grid</label>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script>
+      import { clips, createRenderer, fps, type Clip } from '../motion';
+
+      const lab = document.querySelector<HTMLElement>('[data-lab]')!;
+      const canvas = lab.querySelector('canvas')!;
+      const chamber = lab.querySelector<HTMLElement>('.chamber')!;
+      const sprite = lab.querySelector<HTMLImageElement>('[data-sprite]')!;
+      const play = lab.querySelector<HTMLButtonElement>('[data-play]')!;
+      const restart = lab.querySelector<HTMLButtonElement>('[data-restart]')!;
+      const seek = lab.querySelector<HTMLInputElement>('[data-seek]')!;
+      const speed = lab.querySelector<HTMLInputElement>('[data-speed]')!;
+      const grid = lab.querySelector<HTMLInputElement>('[data-grid]')!;
+      const status = lab.querySelector<HTMLElement>('[data-status]')!;
+      const frameLabel = lab.querySelector<HTMLOutputElement>('[data-frame]')!;
+      const rate = lab.querySelector<HTMLOutputElement>('[data-rate]')!;
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+      const selections = [...lab.querySelectorAll<HTMLButtonElement>('[data-clip]')];
+
+      async function start() {
+        await sprite.decode();
+        const render = createRenderer(canvas, sprite);
+        let clip: Clip = 'idle';
+        let frame = 0;
+        let elapsed = 0;
+        let previous = 0;
+        let request = 0;
+        let playing = false;
+        let pointer: { x: number; y: number } | null = null;
+
+        function paint() {
+          render(clip, frame, pointer, grid.checked);
+          seek.valueAsNumber = frame;
+          seek.setAttribute('aria-valuetext', `Frame ${frame + 1} of ${clips[clip].frames}`);
+          frameLabel.value = `${frame + 1} / ${clips[clip].frames}`;
+        }
+
+        function tick(now: number) {
+          if (previous) elapsed += Math.min(now - previous, 100) * speed.valueAsNumber;
+          previous = now;
+          const next = Math.floor(elapsed * fps / 1000) % clips[clip].frames;
+          if (next !== frame) {
+            frame = next;
+            paint();
+          }
+          request = requestAnimationFrame(tick);
+        }
+
+        function playback(enabled: boolean) {
+          if (request) cancelAnimationFrame(request);
+          playing = enabled;
+          previous = 0;
+          play.textContent = playing ? 'Pause' : 'Play';
+          status.textContent = playing ? 'Playing' : 'Paused';
+          lab.classList.toggle('is-playing', playing);
+          request = playing ? requestAnimationFrame(tick) : 0;
+        }
+
+        function seekTo(next: number) {
+          elapsed = next * 1000 / fps;
+          previous = 0;
+          frame = next;
+          paint();
+        }
+
+        for (const button of selections) {
+          button.addEventListener('click', () => {
+            clip = button.dataset.clip as Clip;
+            pointer = null;
+            for (const item of selections) item.setAttribute('aria-pressed', String(item === button));
+            seek.max = String(clips[clip].frames - 1);
+            seekTo(0);
+          });
+        }
+
+        play.addEventListener('click', () => playback(!playing));
+        restart.addEventListener('click', () => seekTo(0));
+        seek.addEventListener('input', () => {
+          playback(false);
+          seekTo(seek.valueAsNumber);
+        });
+        speed.addEventListener('input', () => { rate.value = `${speed.value}×`; });
+        grid.addEventListener('change', paint);
+        chamber.addEventListener('pointermove', (event) => {
+          if (clip !== 'tracking') return;
+          const bounds = chamber.getBoundingClientRect();
+          pointer = {
+            x: 2 * (event.clientX - bounds.left) / bounds.width - 1,
+            y: 2 * (event.clientY - bounds.top) / bounds.height - 1,
+          };
+          paint();
+        });
+        chamber.addEventListener('pointerleave', () => {
+          pointer = null;
+          if (clip === 'tracking') paint();
+        });
+        reducedMotion.addEventListener('change', ({ matches }) => { if (matches) playback(false); });
+
+        sprite.hidden = true;
+        canvas.hidden = false;
+        for (const control of [play, restart, seek, speed, grid, ...selections]) control.disabled = false;
+        paint();
+        playback(!reducedMotion.matches);
+      }
+
+      start().catch((error) => {
+        status.textContent = 'Unavailable';
+        const message = lab.querySelector<HTMLElement>('[data-error]')!;
+        message.hidden = false;
+        message.textContent = 'The animation could not load. Reload the lab to try again.';
+        console.error(error);
+      });
+    </script>
+  </body>
+</html>

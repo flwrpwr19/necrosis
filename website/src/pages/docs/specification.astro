@@ -1,5 +1,6 @@
 ---
 import Site from '../../layouts/Site.astro';
+import PageHead from '../../components/PageHead.astro';
 import Sample from '../../components/Sample.astro';
 import { Content, getHeadings } from '../../../../necrosis-spec-v0.3.md';
 import hello from '../../examples/hello.nc?raw';
@@ -15,6 +16,9 @@ const contents = [
 ];
 ---
 <Site title="Documentation · Necrosis" current="docs">
+  <PageHead title="Documentation" level="tank">
+    <p>Necrosis is a statically typed programming language for native desktop apps and websites.</p>
+  </PageHead>
   <div class="wrap doc-shell">
     <aside class="toc">
       <nav aria-label="On this page">
@@ -27,8 +31,6 @@ const contents = [
       </details>
     </aside>
     <article class="prose">
-      <h1>Documentation</h1>
-      <p class="lead">Necrosis is a statically typed programming language for native desktop apps and websites.</p>
       <p><a href={sitePath('docs/book.html')}>Read the language and UI tour</a> or <a href={sitePath('book/std/index.html')}>browse the standard library</a>.</p>
       <h2 id="run-your-first-program">Quickstart</h2>
       <p>Save as <code>hello.nc</code> in the repository root.</p>
@@ -71,15 +73,10 @@ const contents = [
         active.setAttribute('aria-current', 'location');
       }
     };
-    let pending = false;
-    window.addEventListener('scroll', () => {
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(() => {
-        pending = false;
-        update();
-      });
-    }, { passive: true });
+    // Everything below the 160px reading line counts as intersecting, so the
+    // observer reports each heading as it crosses that line, even on a jump.
+    const observer = new IntersectionObserver(update, { rootMargin: '-160px 0px 1000000px 0px' });
+    for (const { target } of sections) observer.observe(target);
     update();
   }
 </script>

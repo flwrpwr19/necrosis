@@ -1,16 +1,28 @@
 ---
-const { name, source, output = '' } = Astro.props;
+interface Props {
+  name: string;
+  source: string;
+  output?: string;
+  /** One-based line numbers to highlight. */
+  mark?: number[];
+  class?: string;
+}
+const { name, source, output = '', mark = [], class: className } = Astro.props;
 const code = source.trimEnd();
-const tokens = code.split(/("(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:rite|tissue|vessel|return|graft|mut|for|in|if|else|surface|pulse|int|str|bool|true|false)\b|\b\d+\b)/);
+const token = /("(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:rite|tissue|vessel|return|graft|mut|for|in|if|else|surface|pulse|culture|style|int|str|bool|true|false)\b|\b\d+\b)/;
+const lines = code.split('\n').map((line) => line.split(token));
+const kind = (text: string) => text.startsWith('"') ? 'string'
+  : text.startsWith('//') ? 'comment'
+  : /^\d/.test(text) ? 'number' : 'keyword';
 ---
-<figure class="sample">
+<figure class:list={['sample', className]}>
   <figcaption>
     <span>{name}</span>
     <button class="copy" type="button" data-copy={code}>Copy</button>
   </figcaption>
-  <pre tabindex="0"><code>{tokens.map((token: string, index: number) => index % 2
-    ? <span class:list={[token.startsWith('"') ? 'string' : token.startsWith('//') ? 'comment' : /^\d/.test(token) ? 'number' : 'keyword']}>{token}</span>
-    : token)}</code></pre>
+  <pre tabindex="0"><code>{lines.map((parts, line) => <><span class:list={[mark.includes(line + 1) && 'marked']}>{parts.map((text, index) => index % 2
+    ? <span class={kind(text)}>{text}</span>
+    : text)}</span>{line < lines.length - 1 && '\n'}</>)}</code></pre>
   {output && <div class="sample-output"><span>Output</span><samp>{output}</samp></div>}
   <span class="sr-only" role="status"></span>
 </figure>

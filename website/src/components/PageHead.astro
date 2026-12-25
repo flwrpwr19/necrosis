@@ -1,0 +1,17 @@
+---
+import vault from '../../assets/containment-vault.webp';
+
+interface Props {
+  title: string;
+  /** Which level of the vault shows behind the title. */
+  level: 'ceiling' | 'tank' | 'floor';
+}
+const { title, level } = Astro.props;
+---
+<header class:list={['page-head', level]}>
+  <img src={vault.src} width={vault.width} height={vault.height} alt="" />
+  <div class="wrap">
+    <h1>{title}</h1>
+    <slot />
+  </div>
+</header>

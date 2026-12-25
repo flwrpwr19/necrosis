@@ -1,56 +1,69 @@
 ---
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import Site from '../layouts/Site.astro';
 import Sample from '../components/Sample.astro';
+import Ownership from '../components/Ownership.astro';
+import LiveSurface from '../components/LiveSurface.astro';
+import PressTimer from '../components/PressTimer.astro';
 import Performance from '../components/Performance.astro';
 import vault from '../../assets/containment-vault.webp';
 import specimen from '../../assets/necrosis-specimen.png';
 import hello from '../examples/hello.nc?raw';
+import counter from '../examples/book-counter.nc?raw';
 import { sitePath } from '../lib/paths';
 import { activePhaseLabel, activePhases, latestRelease } from '../lib/roadmap';
 
+const counterSize = (gzipSync(readFileSync('target/public/book/counter.html'), { level: 9 }).length / 1000).toFixed(1);
 const docs = sitePath('docs/specification.html');
 const roadmap = sitePath('docs/roadmap.html');
 ---
 <Site title="Necrosis">
-  <section class="hero wrap" aria-labelledby="hero-title">
-    <div class="hero-copy">
-      <h1 id="hero-title">Necrosis</h1>
-      <p class="hero-description">A systems language for native desktop apps and websites.</p>
-      <p class="hero-detail">Checked ownership and reactive UI in one language.</p>
-      <div class="hero-actions">
-        <a class="pixel-button" href={docs + '#run-your-first-program'}>Get started <span aria-hidden="true">↗</span></a>
-        <a class="hero-example" href="#example">See an example <span aria-hidden="true">↓</span></a>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <h1 id="hero-title" aria-label="Necrosis">{[...'Necrosis'].map((letter) => <span aria-hidden="true">{letter}</span>)}</h1>
+        <p>Write desktop apps and websites in the same language. The compiler catches ownership mistakes before anything runs.</p>
+        <div class="hero-actions">
+          <a class="pixel-button" href={docs + '#run-your-first-program'}>Get started</a>
+          <a class="hero-example" href="#example">See an example</a>
+        </div>
       </div>
-      {latestRelease && <a class="hero-release" href={roadmap}><i aria-hidden="true"></i><span>Latest release <code>{latestRelease}</code></span></a>}
     </div>
     <figure class="hero-stage" data-specimen-stage>
-      <img class="vault-art" src={vault.src} width={vault.width} height={vault.height} fetchpriority="high" alt="" />
-      <img class="specimen-sprite" src={specimen.src} width={specimen.width} height={specimen.height} alt="A single-eyed pixel creature floating in a containment chamber" />
-      <button class="sprite-control" type="button" data-sprite-control hidden>Pause animation</button>
+      <div class="vault-scene">
+        <img class="vault-art" src={vault.src} width={vault.width} height={vault.height} fetchpriority="high" alt="" />
+        <img class="specimen-sprite" src={specimen.src} width={specimen.width} height={specimen.height} alt="A single-eyed pixel creature floating in a containment chamber" />
+        <canvas class="vault-live" width={vault.width} height={vault.height} role="img" aria-label="A single-eyed pixel creature floating in a containment chamber" hidden></canvas>
+      </div>
     </figure>
   </section>
 
-  <section class="example wrap" id="example" aria-labelledby="language-title">
-    <div class="language-section">
-      <div class="language-overview">
-        <div class="example-title"><h2 id="language-title">Language</h2></div>
-        <dl class="language-summary">
-          <div><dt>Type system</dt><dd>Static types, ownership, and checked borrows.</dd></div>
-          <div><dt>Native compiler</dt><dd>Build, run, and test <code>.nc</code> on macOS ARM64 and Linux x64.</dd></div>
-          <div><dt>Built-in UI</dt><dd>Compile declarative surfaces to HTML and CSS, with WebAssembly for reactive controls.</dd></div>
-        </dl>
+  <section class="first-program wrap" id="example" aria-labelledby="program-title">
+    <h2 id="program-title">First program</h2>
+    <p>Save this as <code>hello.nc</code>, then run <code>necrosis run hello.nc</code>. It works on macOS (ARM64) and Linux (x64).</p>
+    <Sample class="sample-large" name="hello.nc" source={hello} output="Hello, Necrosis" />
+    <p class="release-links">
+      {latestRelease && <a href={roadmap}>Latest release <code>{latestRelease}</code></a>}
+      {activePhases.length > 0 && <a href={roadmap}>{activePhaseLabel} in progress</a>}
+    </p>
+  </section>
+
+  <Ownership />
+
+  <section class="reactive" aria-labelledby="reactive-title">
+    <div class="wrap">
+      <h2 id="reactive-title">Reactive UI</h2>
+      <p>A <code>surface</code> describes what is on screen. When <code>count</code> changes, the text changes with it. On the web, this compiles to HTML and CSS, plus WebAssembly for the button.</p>
+      <div class="reactive-pair">
+        <Sample name="book-counter.nc" source={counter} mark={[8, 10]} />
+        <figure class="live">
+          <figcaption>The same program, running here in {counterSize} kB gzipped</figcaption>
+          <LiveSurface program="counter" title="Interactive sample counter" timed />
+          <PressTimer />
+        </figure>
       </div>
-      <div class="language-code">
-        <div class="example-title">
-          <h2>First program</h2>
-          <a class="text-link" href={docs + '#run-your-first-program'}>Quickstart</a>
-        </div>
-        <Sample name="hello.nc" source={hello} output="Hello, Necrosis" />
-        <div class="example-meta">
-          {latestRelease && <a href={sitePath('docs/roadmap.html')}>Latest release <code>{latestRelease}</code></a>}
-          {activePhases.length > 0 && <> · <a href={sitePath('docs/roadmap.html')}>{activePhaseLabel} in progress</a></>}
-        </div>
-      </div>
+      <a class="text-link" href={sitePath('docs/book.html')}>Read the language and UI tour</a>
     </div>
   </section>
 
@@ -58,13 +71,185 @@ const roadmap = sitePath('docs/roadmap.html');
 </Site>
 
 <script>
-  const stage = document.querySelector<HTMLElement>('[data-specimen-stage]');
-  const control = stage?.querySelector<HTMLButtonElement>('[data-sprite-control]');
-  if (stage && control) {
-    control.hidden = false;
-    control.addEventListener('click', () => {
-      const paused = stage.toggleAttribute('data-paused');
-      control.textContent = paused ? 'Play animation' : 'Pause animation';
+  import { onView } from '../lib/on-view';
+
+  // Steps through the program in the order it runs, then prints its output.
+  const program = document.querySelector<HTMLElement>('.sample-large');
+  if (program) onView(program, () => {
+    const lines = [...program.querySelectorAll('pre code > span')].slice(1, 3);
+    lines.forEach((line, index) => line.animate(
+      [{ backgroundColor: '#d5ef7247' }, { backgroundColor: '#d5ef7247', offset: .7 }, { backgroundColor: 'transparent' }],
+      { duration: 650, delay: 250 + index * 550 },
+    ));
+    program.querySelector('samp')?.animate(
+      [{ clipPath: 'inset(-10% 100% -10% 0)' }, { clipPath: 'inset(-10% 0 -10% 0)' }],
+      { duration: 700, delay: 1450, easing: 'steps(15, end)', fill: 'backwards' },
+    );
+  }, .6);
+</script>
+
+<script>
+  import { blinkHeight, drawBlink, drawGaze, drawSpecimen, eye, gazeReach } from '../lib/specimen-motion';
+  import { art, createScene, spriteScale, tank } from '../lib/vault-scene';
+
+  const fps = 24;
+  const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+  // Seconds since the scene started, to lamp brightness. Each lamp catches once
+  // before it holds.
+  const ignite = (t: number, at: number) =>
+    t < at ? .2 : t < at + .08 ? .8 : t < at + .2 ? .3 : Math.min(1, .6 + (t - at - .2) * 1.5);
+  // A fault dips twice and recovers. Two dips stay under three flashes a second.
+  const fault = (t: number) =>
+    t < .12 ? .35 : t < .26 ? .85 : t < .4 ? .3 : t < 1.1 ? .5 + (t - .4) * .75 : 1;
+
+  async function animateVault() {
+    const hero = document.querySelector<HTMLElement>('.hero');
+    const stage = hero?.querySelector<HTMLElement>('[data-specimen-stage]');
+    const vault = stage?.querySelector<HTMLImageElement>('.vault-art');
+    const image = stage?.querySelector<HTMLImageElement>('.specimen-sprite');
+    const canvas = stage?.querySelector('canvas');
+    const sprite = document.createElement('canvas');
+    sprite.width = sprite.height = 64;
+    const ctx = sprite.getContext('2d');
+    if (!hero || !stage || !vault || !image || !canvas || !ctx) return;
+
+    await Promise.all([vault.decode(), image.decode()]);
+    ctx.imageSmoothingEnabled = false;
+    const render = createScene(canvas, vault, sprite);
+    if (!render) return;
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let time = 0;
+    let last = 0;
+    let request = 0;
+    let visible = true;
+    let lost = false;
+    let pointer: { x: number; y: number } | undefined;
+    let blinkAt = 2.5;
+    let faultAt = 6;
+    let tappedAt = -9;
+    const tap = { x: 0, y: 0 };
+    const gaze = { x: 0, y: 0 };
+    const home = { x: (tank.left + tank.right) / 2, y: 462 };
+    const body = { x: home.x, y: 560, vx: 0, vy: 0 };
+
+    const toArt = ({ x, y }: { x: number; y: number }) => {
+      const box = canvas.getBoundingClientRect();
+      return { x: (x - box.left) / box.width * art.width, y: (y - box.top) / box.height * art.height };
+    };
+    const inTank = ({ x, y }: { x: number; y: number }) =>
+      x > tank.left && x < tank.right && y > tank.top && y < tank.bottom;
+
+    const step = (dt: number) => {
+      time += dt;
+      const target = pointer && toArt(pointer);
+      if (time > faultAt + 1.5) faultAt = time + 8 + Math.random() * 6;
+      const surge = time >= faultAt ? time - faultAt : 9;
+      if (surge < dt) blinkAt = time + .3;
+      const supply = fault(surge) * (1 + Math.sin(time * 1.3) * .06);
+      const power: [number, number, number] = [
+        ignite(time, .2) * supply, ignite(time, .5) * supply, ignite(time, .85) * supply,
+      ];
+
+      // Swim a slow figure of eight, lean toward the visitor, shy from a tap.
+      let x = home.x + Math.sin(time * .55) * 13;
+      let y = home.y + Math.sin(time * 1.1) * 26;
+      if (target) {
+        x += clamp((target.x - home.x) / 40, -9, 9);
+        y += clamp((target.y - home.y) / 26, -16, 16);
+      }
+      body.vx = (body.vx + (x - body.x) * 5 * dt) * Math.exp(-3 * dt);
+      body.vy = (body.vy + (y - body.y) * 5 * dt) * Math.exp(-3 * dt);
+      body.x = clamp(body.x + body.vx * dt, home.x - 24, home.x + 24);
+      body.y = clamp(body.y + body.vy * dt, 434, 500);
+      const left = Math.round(body.x / 2) * 2 - 32 * spriteScale;
+      const top = Math.round(body.y / 2) * 2 - 32 * spriteScale;
+
+      let look = { x: 0, y: 0 };
+      if (target) {
+        const dx = target.x - (left + (eye.x + eye.w / 2) * spriteScale);
+        const dy = target.y - (top + (eye.y + eye.h / 2) * spriteScale);
+        const pull = Math.min(1, Math.hypot(dx, dy) / 220) * gazeReach;
+        const angle = Math.atan2(dy, dx);
+        look = { x: Math.round(Math.cos(angle) * pull), y: Math.round(Math.sin(angle) * pull) };
+      }
+      gaze.x += Math.sign(look.x - gaze.x);
+      gaze.y += Math.sign(look.y - gaze.y);
+
+      if (time > blinkAt + .7) blinkAt = time + 1.8 + Math.random() * 3.5;
+      const lid = time < blinkAt ? eye.h : blinkHeight(Math.floor((time - blinkAt) * 16), 0);
+      ctx.clearRect(0, 0, 64, 64);
+      drawSpecimen(ctx, image, 0, 0, time * 2.1, 7);
+      drawGaze(ctx, image, 0, 0, gaze.x, gaze.y);
+      drawBlink(ctx, image, 0, 0, lid);
+
+      hero.style.setProperty('--supply', surge < 1.1 ? fault(surge).toFixed(2) : '1');
+      render({
+        time, power, surge,
+        body: [left, top],
+        tap: [tap.x, tap.y, time - tappedAt],
+      });
+    };
+
+    const tick = (now: number) => {
+      request = requestAnimationFrame(tick);
+      const elapsed = now - last;
+      if (elapsed < 1000 / fps - 2) return;
+      last = now;
+      step(Math.min(elapsed / 1000, .1));
+    };
+
+    const synchronize = () => {
+      const still = reduced.matches || lost;
+      const playing = !still && visible && !document.hidden;
+      image.hidden = !still;
+      canvas.hidden = still;
+      if (still) hero.style.setProperty('--supply', '1');
+      if (playing && !request) {
+        last = performance.now();
+        request = requestAnimationFrame(tick);
+      } else if (!playing && request) {
+        cancelAnimationFrame(request);
+        request = 0;
+      }
+    };
+
+    step(0);
+    synchronize();
+    window.addEventListener('pointermove', ({ clientX, clientY }) => {
+      pointer = { x: clientX, y: clientY };
+      stage.style.cursor = !canvas.hidden && inTank(toArt(pointer)) ? 'pointer' : '';
+    }, { passive: true });
+    document.documentElement.addEventListener('pointerleave', () => { pointer = undefined; });
+    stage.addEventListener('pointerdown', ({ clientX, clientY }) => {
+      const at = toArt({ x: clientX, y: clientY });
+      if (canvas.hidden || !inTank(at)) return;
+      Object.assign(tap, at);
+      tappedAt = time;
+      blinkAt = time + .08;
+      const angle = Math.atan2(body.y - at.y, body.x - at.x);
+      body.vx += Math.cos(angle) * 130;
+      body.vy += Math.sin(angle) * 130;
     });
+    document.addEventListener('focusin', ({ target: focused }) => {
+      if (!(focused instanceof HTMLElement) || !focused.matches(':focus-visible')) return;
+      const box = focused.getBoundingClientRect();
+      pointer = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    canvas.addEventListener('webglcontextlost', () => {
+      lost = true;
+      synchronize();
+    });
+    reduced.addEventListener('change', synchronize);
+    document.addEventListener('visibilitychange', synchronize);
+    new IntersectionObserver((entries) => {
+      visible = entries.at(-1)?.isIntersecting ?? visible;
+      synchronize();
+    }).observe(stage);
   }
+
+  animateVault().catch(() => {
+    // The still artwork remains visible if an image cannot be decoded.
+  });
 </script>

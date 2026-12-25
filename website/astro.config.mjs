@@ -13,6 +13,22 @@ export default defineConfig({
     processor: unified({ remarkPlugins: [referenceSections] }),
     shikiConfig: { theme: 'dark-plus', langs: [necrosis] },
   },
-  vite: { server: { fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] } } },
+  vite: {
+    server: {
+      fs: {
+        allow: [fileURLToPath(new URL('..', import.meta.url))],
+        // Keep Vite's default deny rules when adding the separate lab root.
+        deny: [
+          '.env',
+          '.env.*',
+          '*.{crt,pem,key,p12,pfx,cer,der}',
+          '.npmrc',
+          '.yarnrc.yml',
+          '**/.git/**',
+          fileURLToPath(new URL('./lab/**', import.meta.url)).replaceAll('\\', '/'),
+        ],
+      },
+    },
+  },
   devToolbar: { enabled: false },
 });

@@ -15,24 +15,41 @@ The specification and roadmap use the Markdown sources at the repository root.
 
 The homepage and quickstart display a runnable Necrosis program from `src/examples/hello.nc`. From the repository root, `cargo run --locked -p necrosis_driver -- run website/src/examples/hello.nc` prints its output.
 
+The ownership section shows `moved.nc` and `borrowed.nc` with their recorded compiler output. `moved.nc` is meant to fail with `E301`. The reactive section embeds the compiled counter that `prebuild` writes to `target/public/book/`. If a compiler change alters either program's output, update `src/components/Ownership.astro`.
+
+## Local animation lab
+
+From `website/`, run `npm run dev:lab` and open
+`http://127.0.0.1:4322/` to preview the Necrosis specimen's motion studies.
+Choose a loop, scrub individual frames, or switch on the pixel grid.
+The lab has its own Astro root and is outside the public site's route tree
+and static build.
+
 ## Homepage benchmarks
 
-The published data comes from the `v0.1.0-first-pulse` compiler. Build that tag on a macOS ARM64 machine, then run this from the repository root.
+The published data comes from a release compiler built at the commit recorded in `src/lib/native-benchmark.json`. The script needs a macOS ARM64 machine with Clang, Rust, Go, Swift, Python 3, and Node.js. Run it from the repository root.
 
 ```sh
-python3 website/scripts/native-benchmark.py /path/to/necrosis --label 'Necrosis 0.1.0'
+python3 website/scripts/native-benchmark.py /path/to/necrosis --commit "$(git rev-parse --short HEAD)"
 ```
 
-The command prints JSON in the format used by `src/lib/native-benchmark.json`. It measures one console program on one host. UI figures on the homepage are targets from the language specification.
+The command prints JSON in the format used by `src/lib/native-benchmark.json`. It builds the same console program in each language with release settings, then reports file size and median launch time. Python and Node.js have no executable size. If the results change, check the comparisons written in `src/components/Performance.astro`.
+
+The press timer beside the live counter measures in the visitor's browser and stores nothing. UI targets on the homepage come from the language specification.
 
 ## Image sources
 
 The homepage, favicon, and repository banner use the Necrosis specimen mark. Its
 transparent sprite is in `assets/necrosis-specimen.png`, and the containment
-chamber is in `assets/containment-vault.webp`. The website uses stepped motion
-for the sprite and follows the system's reduced-motion preference.
+chamber is in `assets/containment-vault.webp`. `assets/tank.webp` is a crop of
+the same chamber, used by the ownership section. The homepage draws both in one
+WebGL 2 shader, `src/lib/vault-scene.ts`, which moves the light, liquid, cables,
+and steam. The specimen watches the pointer and reacts when its tank is clicked.
+The still artwork is shown when WebGL 2 is unavailable or the system asks for
+reduced motion.
 
-Pixelify Sans is the display face. Geist Mono is used for reading and code.
+Pixelify Sans is the display face. Geist is used for reading, and Geist Mono for
+code and measured values.
 Their licenses are in `assets/pixelify-license.txt` and
 `assets/geist-license.txt`.
 

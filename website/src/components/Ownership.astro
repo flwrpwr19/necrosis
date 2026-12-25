@@ -1,0 +1,57 @@
+---
+import Sample from './Sample.astro';
+import tank from '../../assets/tank.webp';
+import specimen from '../../assets/necrosis-specimen.png';
+import moved from '../examples/moved.nc?raw';
+import borrowed from '../examples/borrowed.nc?raw';
+
+// Recorded from `necrosis run moved.nc`.
+const diagnostic = `ERROR [lesion: moved.nc:12:5: E301]
+  vessel \`sample\` was moved
+
+    12 |     io::println(sample.label);
+       |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  reckoning:
+    moved.nc:11`;
+const [heading, ...detail] = diagnostic.split('\n');
+---
+<section class="ownership wrap" aria-labelledby="ownership-title">
+  <div class="ownership-copy">
+    <h2 id="ownership-title">Ownership</h2>
+    <p>Passing <code>sample</code> to <code>archive</code> gives it away, so <code>main</code> can't read it afterwards. Pass <code>&amp;sample</code> and <code>archive</code> only borrows it.</p>
+    <fieldset>
+      <legend class="sr-only">Choose how to pass the sample</legend>
+      <label><input type="radio" name="ownership" value="move" checked /><span>Move it</span></label>
+      <label><input type="radio" name="ownership" value="borrow" /><span>Borrow it</span></label>
+    </fieldset>
+  </div>
+  <figure class="tanks" data-tanks>
+    <div class="tanks-scene" aria-hidden="true">
+      <img class="tank tank-main" src={tank.src} width={tank.width} height={tank.height} loading="lazy" alt="" />
+      <img class="tank tank-archive" src={tank.src} width={tank.width} height={tank.height} loading="lazy" alt="" />
+      <span class="held"><img src={specimen.src} width="64" height="64" alt="" /></span>
+      <span class="lent"><img src={specimen.src} width="64" height="64" alt="" /></span>
+    </div>
+    <figcaption>
+      <p><code>main</code><span class="when-move">no longer has it</span><span class="when-borrow">still owns it</span></p>
+      <p><code>archive</code><span class="when-move">owns it now</span><span class="when-borrow">can read it</span></p>
+    </figcaption>
+  </figure>
+  <div class="ownership-cases">
+    <div class="case case-move">
+      <Sample name="moved.nc" source={moved} mark={[11, 12]} />
+      <pre class="verdict" tabindex="0" aria-label="Compiler output"><samp><strong>{heading}</strong>{'\n' + detail.join('\n')}</samp></pre>
+    </div>
+    <div class="case case-borrow">
+      <Sample name="borrowed.nc" source={borrowed} mark={[5, 11]} />
+      <pre class="verdict" tabindex="0" aria-label="Program output"><samp>{'Archived N-07\nN-07'}</samp></pre>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { onView } from '../lib/on-view';
+  const tanks = document.querySelector<HTMLElement>('[data-tanks]');
+  if (tanks) onView(tanks, () => {}, .6);
+</script>

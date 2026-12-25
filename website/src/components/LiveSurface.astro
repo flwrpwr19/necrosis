@@ -1,0 +1,57 @@
+---
+// Embeds a page compiled by scripts/build-book.mjs. The program is unchanged;
+// this component only appends the site's colors and type to its stylesheet.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import pixelify from '../../assets/pixelify-sans.woff2?inline';
+// Pixelify's 5 reads as an S, so numbers use a digits-only cut of Geist Mono.
+import digits from '../../assets/geist-mono-digits.woff2?inline';
+
+interface Props {
+  program: 'counter' | 'capacity';
+  title: string;
+  /** Post the time from each press to the next frame to the parent page. */
+  timed?: boolean;
+}
+const { program, title, timed = false } = Astro.props;
+const page = readFileSync(resolve(`target/public/book/${program}.html`), 'utf8');
+const shared = `
+  @font-face { font-family: "Pixelify Sans"; src: url("${pixelify}") format("woff2"); font-weight: 400 700; }
+  @font-face { font-family: "Geist Mono Digits"; src: url("${digits}") format("woff2"); font-weight: 100 900; }
+  :root { color-scheme: dark; }
+  body { background: #191520; color: #f0eaf4; font-family: "Pixelify Sans", ui-monospace, monospace; }
+  main, main > div { background: transparent !important; color: inherit; }
+  button { align-self: flex-start; min-height: 48px; padding: 0 20px; border: 0; background: #d5ef72; color: #1a2008; font: 600 19px/1 "Pixelify Sans", ui-monospace, monospace; cursor: pointer; box-shadow: inset 0 -4px 0 #a3bd4b; }
+  button:hover { background: #edfbbd; }
+  button:active { translate: 0 1px; box-shadow: inset 0 -2px 0 #a3bd4b; }
+  button:disabled { background: #231c2c; color: #a99bb4; box-shadow: none; cursor: not-allowed; translate: none; }
+  button:focus-visible { outline: 2px solid #f0eaf4; outline-offset: 3px; }
+`;
+const styles = {
+  counter: `
+    body { display: grid; min-height: 100vh; align-items: center; }
+    .nc-0 { gap: 28px; padding: 24px; }
+    .nc-1 { font-size: 24px; font-weight: 500; }
+    [data-nc-pulse] { display: block !important; margin-top: 8px; color: #d5ef72; font-size: clamp(112px, 38cqw, 208px); font-family: "Geist Mono Digits", ui-monospace, monospace; font-weight: 500; line-height: .9; letter-spacing: -.06em; margin-left: -.06em; font-variant-numeric: tabular-nums; }
+  `,
+  capacity: `
+    .nc-2, .nc-3, .nc-4 { font-family: ui-sans-serif, system-ui, sans-serif; }
+    .nc-3 { font-size: 20px; }
+    .nc-3 span, .nc-4 { color: #d5ef72; }
+  `,
+};
+// A message posted from an animation frame arrives after that frame is drawn.
+const timing = `<script>
+  addEventListener('click', (event) => {
+    if (!event.target.closest('button')) return;
+    requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => parent.postMessage({ necrosisPress: performance.now() - event.timeStamp }, '*');
+      channel.port2.postMessage(null);
+    });
+  }, true);
+<\/script>`;
+const themed = page.replace('</head>', () => `<style>${shared}${styles[program]}</style>${timed ? timing : ''}</head>`);
+if (themed === page) throw new Error(`Compiled page ${program}.html has no head element`);
+---
+<iframe class:list={['live-surface', program]} title={title} srcdoc={themed} loading="lazy" sandbox="allow-scripts"></iframe>

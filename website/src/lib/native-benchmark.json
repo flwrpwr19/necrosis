@@ -1,23 +1,50 @@
 {
-  "system": "macOS 27.2.1 ARM64",
+  "commit": "fea9333",
+  "system": "macOS 27.3 ARM64",
   "rust": "rustc 1.75.0 (82e1608df 2023-12-21)",
-  "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-  "trials": 31,
+  "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "others": [
+    "go version go1.26.3 darwin/arm64",
+    "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+    "Python 3.12.13",
+    "v26.15.0"
+  ],
+  "trials": 101,
   "results": [
     {
-      "name": "Necrosis 0.1.0",
-      "bytes": 90120,
-      "milliseconds": 2.15
+      "name": "Necrosis",
+      "bytes": 74856,
+      "milliseconds": 2.3
     },
     {
       "name": "C",
       "bytes": 33464,
-      "milliseconds": 2.23
+      "milliseconds": 1.93
     },
     {
       "name": "Rust",
       "bytes": 373096,
-      "milliseconds": 2.32
+      "milliseconds": 2.01
+    },
+    {
+      "name": "Go",
+      "bytes": 1657896,
+      "milliseconds": 2.42
+    },
+    {
+      "name": "Swift",
+      "bytes": 50408,
+      "milliseconds": 1.88
+    },
+    {
+      "name": "Python",
+      "bytes": null,
+      "milliseconds": 9.17
+    },
+    {
+      "name": "Node.js",
+      "bytes": null,
+      "milliseconds": 21.53
     }
   ]
 }

@@ -1,25 +1,24 @@
 ---
 import Site from '../../layouts/Site.astro';
+import PageHead from '../../components/PageHead.astro';
 import { activePhaseLabel, activePhases, phaseTasks, releases, retirement } from '../../lib/roadmap';
 import { sitePath } from '../../lib/paths';
 ---
 <Site title="Roadmap · Necrosis" current="roadmap">
+  <PageHead title="Roadmap" level="floor">
+    {activePhases.length > 0 && <p>{activePhaseLabel} in progress</p>}
+  </PageHead>
   <div class="wrap roadmap">
-    <header class="page-title">
-      <h1>Roadmap</h1>
-      {activePhases.length > 0 && <p>{activePhaseLabel} in progress</p>}
-
-    </header>
     <ol class="phase-list" start="0" aria-label="Release phases">
       {releases.map(([phase, status, release]) => {
         const [number, name] = phase.split(' · ');
         const tasks = phaseTasks(number);
         const complete = tasks.filter((task) => task.complete).length;
         return (
-          <li>
+          <li data-status={status.toLowerCase().replaceAll(' ', '-')}>
             <details class="phase">
               <summary class="phase-line">
-                <span class="phase-id">Phase {number}</span>
+                <span class="phase-id"><span class="sr-only">Phase </span>{number}</span>
                 <span class="phase-name">{name}</span>
                 <span class="phase-status">{status}</span>
               </summary>
