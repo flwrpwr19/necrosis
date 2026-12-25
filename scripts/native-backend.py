@@ -127,12 +127,21 @@ WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS +
 RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
-# How a program with the lesion of an index calls its last loop: start, end and base.
+# The last loop of each program with the lesion of an index, on a vector of 12 items. Those of
+# `step` and `late` leave it by one item, or only in the middle of the loop.
 LEAVES_VECTOR = {
-    "loops-past": "0, 14, 0",
-    "loops-before": "-1, 14, 0",
-    "loops-wraps": "1, 14, 9223372036854775807",
-    "loops-short": "10, 14, 0",
+    "loops-past": "fill(&mut cells, 0, 14, 0);",
+    "loops-before": "fill(&mut cells, -1, 14, 0);",
+    "loops-wraps": "fill(&mut cells, 1, 14, 9223372036854775807);",
+    "loops-short": "fill(&mut cells, 10, 14, 0);",
+    "loops-one-past": "set(&mut cells, 0, 13, 0);",
+    "loops-one-before": "set(&mut cells, -1, 12, 0);",
+    "loops-base-wraps": "set(&mut cells, 0, 12, 9223372036854775807);",
+    "loops-down-from-end": "step(&mut cells, 12, 12, -1);",
+    "loops-down-past-start": "step(&mut cells, 11, 13, -1);",
+    "loops-step-wraps": "step(&mut cells, 0, 9, 2305843009213693952);",
+    "loops-step-wraps-down": "step(&mut cells, 0, 9, -2305843009213693952);",
+    "loops-late": "late(&mut cells, 12);",
 }
 # The most instructions of the shortest loop that adds floats, in release mode.
 TIGHT_LOOPS = {"loops-tight": 11}
@@ -923,19 +932,28 @@ rite fill(cells: &mut Vec[int], start: int, end: int, base: int) {
 rite set(cells: &mut Vec[int], start: int, end: int, base: int) {
     for i in start..end { cells[base + i] = i + 10; }
 }
+rite step(cells: &mut Vec[int], base: int, turns: int, by: int) {
+    for i in 0..turns { cells[base + i * by] = i + 10; }
+}
+rite late(cells: &mut Vec[int], end: int) {
+    vessel mut i = 0;
+    while i < end { i = i + 1; cells[i] = i; }
+}
 rite main() {
     vessel mut cells: Vec[int] = Vec::new();
     for _ in 0..12 { cells.push(0); }
     set(&mut cells, 0, 12, 0);
     fill(&mut cells, 0, 12, 0);
     set(&mut cells, 0, 9, 3);
+    step(&mut cells, 11, 12, -1);
+    late(&mut cells, 11);
     io::println(cells[11]);
     LAST
     io::println(999);
 }
 """
     for name, last in LEAVES_VECTOR.items():
-        cases[name] = past.replace("LAST", f"fill(&mut cells, {last});")
+        cases[name] = past.replace("LAST", last)
     cases["loops-kept"] = """
 graft std::io;
 graft std::collections::Vec;
