@@ -127,6 +127,17 @@ WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS +
 RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
+# How a program with the lesion of an index calls its last loop: start, end and base.
+LEAVES_VECTOR = {
+    "loops-past": "0, 14, 0",
+    "loops-before": "-1, 14, 0",
+    "loops-wraps": "1, 14, 9223372036854775807",
+    "loops-short": "10, 14, 0",
+}
+# The most instructions of the shortest loop that adds floats, in release mode.
+TIGHT_LOOPS = {"loops-tight": 18}
+# Programs whose loops cannot check their bounds before they start, so none is there twice.
+SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
 
 
@@ -839,6 +850,132 @@ rite main() {
     vessel p{i} = make({i}, k + 1);
     total = total + add(add(k, {i}), sum(unwrap(p{i})));
 """ for i in range(40)) + "    return total;\n}\nrite main() { io::println(all(n(1))); io::println(all(n(2))); }\n"
+    cases["loops"] = """
+graft std::fmt;
+graft std::io;
+graft std::collections::Vec;
+rite show(cells: &Vec[int]) {
+    vessel mut line = "";
+    for i in 0..cells.len() { line = line ++ fmt::format("{} ", cells[i]); }
+    io::println(line);
+}
+rite add(cells: &mut Vec[int], start: int, end: int, base: int, step: int) {
+    for i in start..end { cells[base + i * step] = cells[base + i * step] * 2 + i; }
+    show(&*cells);
+}
+rite reverse(cells: &mut Vec[int], n: int) {
+    for i in 0..n / 2 {
+        vessel left = cells[i];
+        cells[i] = cells[n - 1 - i];
+        cells[n - 1 - i] = left;
+    }
+    show(&*cells);
+}
+rite carry(cells: &mut Vec[int], n: int) {
+    for i in 1..n { cells[i] = cells[i - 1] + cells[i] % 5; }
+    show(&*cells);
+}
+rite first_over(cells: &Vec[int], limit: int) -> int {
+    vessel mut i = 0;
+    while i < cells.len() {
+        if cells[i] > limit { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+rite main() {
+    vessel mut cells: Vec[int] = Vec::new();
+    for i in 0..30 { cells.push(i); }
+    add(&mut cells, 0, 0, 100, 1);
+    add(&mut cells, 3, -3, 0, 1);
+    add(&mut cells, 0, 30, 0, 1);
+    add(&mut cells, 0, 7, 0, 1);
+    add(&mut cells, 0, 8, 22, 1);
+    add(&mut cells, 0, 12, 3, 0);
+    add(&mut cells, 0, 30, 29, -1);
+    add(&mut cells, 0, 10, 0, 3);
+    add(&mut cells, -9, 1, 27, 3);
+    add(&mut cells, 1099511627776, 1099511627788, -1099511627776, 1);
+    reverse(&mut cells, 30);
+    carry(&mut cells, 30);
+    io::println(first_over(&cells, 100));
+    io::println(first_over(&cells, 9000000000000000000));
+    vessel mut halves: Vec[float] = Vec::new();
+    vessel mut marks: Vec[bool] = Vec::new();
+    for i in 0..20 { halves.push(0.5); marks.push(false); }
+    for i in 0..20 {
+        halves[19 - i] = halves[i] + 1.0;
+        marks[i] = halves[i] > 2.0;
+    }
+    for i in 0..20 { io::println(halves[i]); io::println(marks[i]); }
+}
+"""
+    past = """
+graft std::io;
+graft std::collections::Vec;
+rite fill(cells: &mut Vec[int], start: int, end: int, base: int) {
+    for i in start..end {
+        io::println(i);
+        cells[base + i] = i + 10;
+        io::println(cells[base + i]);
+    }
+}
+rite set(cells: &mut Vec[int], start: int, end: int, base: int) {
+    for i in start..end { cells[base + i] = i + 10; }
+}
+rite main() {
+    vessel mut cells: Vec[int] = Vec::new();
+    for _ in 0..12 { cells.push(0); }
+    set(&mut cells, 0, 12, 0);
+    fill(&mut cells, 0, 12, 0);
+    set(&mut cells, 0, 9, 3);
+    io::println(cells[11]);
+    LAST
+    io::println(999);
+}
+"""
+    for name, last in LEAVES_VECTOR.items():
+        cases[name] = past.replace("LAST", f"fill(&mut cells, {last});")
+    cases["loops-kept"] = """
+graft std::io;
+graft std::collections::Vec;
+rite main() {
+    vessel mut cells: Vec[int] = Vec::new();
+    cells.push(1);
+    for i in 0..20 { cells.push(cells[i] + 1); }
+    for i in 0..10 {
+        match cells.pop() { Some(value) => { cells[i] = value; }, None => {}, }
+    }
+    vessel mut total = 0;
+    for i in 0..10 {
+        total = total + cells[i];
+        if i == 4 { cells = Vec::new(); for _ in 0..12 { cells.push(7); } }
+    }
+    vessel mut at = 0;
+    while at < 10 { total = total + cells[at]; at = at + 2; }
+    vessel mut names: Vec[str] = Vec::new();
+    for _ in 0..10 { names.push("a" ++ "b"); }
+    for i in 0..10 { names[i] = names[i] ++ "c"; }
+    io::println(total);
+    io::println(names[9]);
+}
+"""
+    cases["loops-tight"] = """
+graft std::io;
+graft std::collections::Vec;
+rite main() {
+    vessel mut from: Vec[float] = Vec::new();
+    vessel mut to: Vec[float] = Vec::new();
+    vessel n = 40;
+    for i in 0..n * n { from.push(0.5); to.push(0.0); }
+    vessel mut scale = 1.25;
+    for i in 0..n {
+        for j in 0..n { to[i * n + j] = to[i * n + j] + scale * from[i * n + j]; }
+        scale = scale - 0.125;
+    }
+    io::println(to[0]); io::println(to[n * n - 1]);
+}
+"""
     return cases
 
 
@@ -1109,6 +1246,8 @@ class Writer:
                 if self.random.random() < 0.5:
                     lines += ["} else {", *self.statements(numbers, texts, depth - 1)]
                 lines.append("}")
+            elif shape < 0.4:
+                lines += self.counted(choose(["items", "parts"]), number, condition)
             elif shape < 0.53:
                 lines.append(choose([
                     f"items.push({number});",
@@ -1142,17 +1281,41 @@ class Writer:
                 lines.append(f"io::println({choose([number, text])});")
         return lines
 
+    def counted(self, vector, number, condition):
+        """A loop whose indexes all fit a vector of at least 12 items."""
+        turns = self.random.randrange(8, 13)
+        start = self.random.randrange(-5, 20)
+
+        def index():
+            lowest = self.random.randrange(13 - turns)
+            up = self.random.random() < 0.6
+            base = str(lowest - start if up else lowest + turns - 1 + start)
+            if self.random.random() < 0.5:
+                base = f"{number} - {number} + ({base})"
+            return f"{base} + at" if up else f"{base} - at"
+
+        item, changed = ("1", "% 1009") if vector == "items" else ("0.5", "* 0.5 + 1.25")
+        return [
+            f"while {vector}.len() < 12 {{ {vector}.push({item}); }}",
+            f"for at in {start}..{start + turns} {{",
+            f"{vector}[{index()}] = ({vector}[{index()}] - {vector}[{index()}]) {changed};",
+            *([f"if {condition} {{ {vector}[{index()}] = {item}; }}"] if self.random.random() < 0.5 else []),
+            "}",
+        ]
+
     def busy(self, name):
         numbers = [f"x{index}" for index in range(self.random.choice([3, 8, 14, 22, 35]))]
         texts = [f"s{index}" for index in range(self.random.choice([1, 3, 6]))]
         lines = [f"rite {name}(first: int, given: str, last: int) -> str {{"]
         lines += [f"vessel mut {number} = {self.random.choice(['first', 'last', str(index)])};" for index, number in enumerate(numbers)]
         lines += [f"vessel mut {text} = {self.random.choice(['given', chr(34) * 2, 'short(given)'])};" for text in texts]
-        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;", "vessel mut items = Vec::new();", "items.push(5);"]
+        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;", "vessel mut items = Vec::new();", "items.push(5);", "vessel mut parts = Vec::new();", "parts.push(0.25);"]
         lines += self.statements(numbers, texts, 3) + self.statements(numbers, texts, 2)
         lines += ["io::println(spot.x); io::println(spot.y); io::println(other.x); io::println(other.y);"]
         lines += ['match maybe { Some(value) => io::println(value), None => io::println("none"), }']
         lines += [f"io::println({value});" for value in numbers + texts]
+        lines += ["for at in 0..items.len() { io::println(items[at]); }"]
+        lines += ["vessel mut total = 0.0; for at in 0..parts.len() { total = total + parts[at]; } io::println(total);"]
         return "\n".join([*lines, f"return {self.random.choice([*texts, 'given'])};", "}"])
 
     def program(self):
@@ -1318,6 +1481,18 @@ class Builds:
                 sizes[rite] += int(taken[1] or taken[3], 0) << (12 if taken[2] else 0)
         return sizes
 
+    def loops(self, found):
+        """The instructions of each loop, from where a jump goes back to up to the jump."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        lines = re.findall(r"^\s*([0-9a-f]+):.*?\t(.*)$", code, re.M)
+        places = {int(at, 16): place for place, (at, _) in enumerate(lines)}
+        loops = []
+        for place, (_, text) in enumerate(lines):
+            jump = re.match(r"(?:b|b\.\w+|cbn?z|tbn?z)\t.*?0x([0-9a-f]+) <", text)
+            if jump and places.get(int(jump[1], 16), place + 1) <= place:
+                loops.append([text for _, text in lines[places[int(jump[1], 16)] : place + 1]])
+        return loops
+
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
         if built.returncode:
@@ -1346,6 +1521,14 @@ class Builds:
                 for rite, size in release.items():
                     if size > debug[rite]:
                         differences.append(f"{source.stem}: the frame of {rite} has {size} bytes, and {debug[rite]} in debug mode")
+            if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
+                tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
+                if tightest > TIGHT_LOOPS[source.stem]:
+                    differences.append(f"{source.stem} ({label}): its shortest loop with floats has {tightest} instructions, not at most {TIGHT_LOOPS[source.stem]}")
+            if self.target == MAC and mode and source.stem in SAME_LOOPS:
+                debug, release = (len(self.loops(self.directory / f"{source.stem}-{name}.o")) for name in ("debug", "release"))
+                if release != debug:
+                    differences.append(f"{source.stem}: it has {release} loops, and {debug} in debug mode")
             expected, *found = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})

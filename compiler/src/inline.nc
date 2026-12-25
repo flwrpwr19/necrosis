@@ -143,7 +143,7 @@ rite calls_small(code: &Vec[int], small: &Vec[int], function: int) -> bool {
 }
 
 /// Put a list and its count in the header, so that more can be added to it.
-rite open_list(code: &mut Vec[int], list: int, total: int, first: int) {
+expose rite open_list(code: &mut Vec[int], list: int, total: int, first: int) {
     vessel mut end = first;
     while end != mir::NONE && code[end + mir::NEXT] != mir::NONE {
         end = code[end + mir::NEXT];
@@ -433,15 +433,15 @@ rite copy_slots(code: &mut Vec[int], kind: int, list: int, total: int, first: in
     return copies;
 }
 
-/// What a value of the callee is in the caller.
-rite moved(code: &Vec[int], temporaries: &Vec[int], value: int) -> int {
+/// What a value is in the copy.
+expose rite moved(code: &Vec[int], temporaries: &Vec[int], value: int) -> int {
     if value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
         return temporaries[code[value + mir::NUMBER]];
     }
     return value;
 }
 
-rite copy_row(code: &mut Vec[int], locals: &Vec[int], temporaries: &Vec[int], row: int) {
+expose rite copy_row(code: &mut Vec[int], locals: &Vec[int], temporaries: &Vec[int], row: int) {
     vessel operation = code[row + mir::OPERATION];
     vessel span = code[row + mir::SPAN];
     vessel out = moved(&*code, temporaries, code[row + mir::OUT]);
@@ -449,6 +449,8 @@ rite copy_row(code: &mut Vec[int], locals: &Vec[int], temporaries: &Vec[int], ro
     vessel mut second = code[row + mir::SECOND];
     if operation == mir::LOAD || operation == mir::STORE || operation == mir::RELEASE {
         first = locals[code[first + mir::NUMBER]];
+    } else if operation == mir::LOAD_REF {
+        first = moved(&*code, temporaries, first);
     }
     if operation == mir::STORE || operation == mir::UNARY {
         second = moved(&*code, temporaries, second);
@@ -464,7 +466,7 @@ rite copy_row(code: &mut Vec[int], locals: &Vec[int], temporaries: &Vec[int], ro
     }
 }
 
-rite copy_end(code: &mut Vec[int], blocks: &Vec[int], temporaries: &Vec[int], block: int) {
+expose rite copy_end(code: &mut Vec[int], blocks: &Vec[int], temporaries: &Vec[int], block: int) {
     vessel kind = code[block + mir::END];
     vessel value = moved(&*code, temporaries, code[block + mir::VALUE]);
     vessel mut yes = code[block + mir::YES];
@@ -580,6 +582,17 @@ rite replace(code: &mut Vec[int], shared: &Vec[int], function: int, call: int) {
     }
 }
 
+/// Number the blocks again. The other passes take the number for the place in the list.
+expose rite number_blocks(code: &mut Vec[int], function: int) {
+    vessel mut number = 0;
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        code[block + mir::BLOCK_NUMBER] = number;
+        number = number + 1;
+        block = code[block + mir::NEXT];
+    }
+}
+
 rite inline_in(code: &mut Vec[int], small: &Vec[int], function: int) {
     vessel shared = find_shared(&*code, function);
     vessel calls = find_calls(&*code, small, &shared, function);
@@ -620,14 +633,7 @@ rite inline_in(code: &mut Vec[int], small: &Vec[int], function: int) {
     code[mir::CURRENT] = mir::NONE;
     code[function + mir::FIRST_LOCAL] = code[mir::LOCALS];
     code[function + mir::FIRST_TEMP] = code[mir::TEMPS];
-    // The other passes take the number of a block for its place in the list.
-    vessel mut number = 0;
-    block = code[function + mir::FIRST_BLOCK];
-    while block != mir::NONE {
-        code[block + mir::BLOCK_NUMBER] = number;
-        number = number + 1;
-        block = code[block + mir::NEXT];
-    }
+    number_blocks(&mut *code, function);
 }
 
 /// Copy small rites that call no rite themselves to where they are called.

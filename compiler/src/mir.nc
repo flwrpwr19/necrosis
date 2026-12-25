@@ -112,6 +112,9 @@ expose fossil WRITE_FOUR: int = 6;
 expose fossil STATE: int = 7;
 /// The upper half of the product of two numbers without signs.
 expose fossil HIGH: int = 8;
+/// An item, at an address plus eight times an index. Only `ranges` makes these.
+expose fossil READ_ITEM: int = 9;
+expose fossil WRITE_ITEM: int = 10;
 /// What the operation before this one put in the spare place of the frame.
 expose fossil SPARE: int = 18;
 

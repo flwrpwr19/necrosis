@@ -171,6 +171,18 @@ rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
         machine::step(&mut *steps, machine::HIGH, product, left, right);
         return product;
     }
+    if operation == mir::READ_ITEM || operation == mir::WRITE_ITEM {
+        vessel items = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+        vessel index = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);
+        if operation == mir::WRITE_ITEM {
+            vessel from = frames::find(code, frame, slots, &mut *steps, 3, code[row + mir::VALUES + 2]);
+            machine::step(&mut *steps, machine::STORE_ITEM, from, items, index);
+            return from;
+        }
+        vessel item = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+        machine::step(&mut *steps, machine::LOAD_ITEM, item, items, index);
+        return item;
+    }
     vessel distance = code[row + mir::VALUES + 1];
     vessel mut unit = 8;
     if operation == mir::READ_BYTE || operation == mir::WRITE_BYTE {
