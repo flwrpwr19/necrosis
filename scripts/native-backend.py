@@ -1467,17 +1467,22 @@ class Writer:
                 lines.append(f"io::println({choose([number, text])});")
         return lines
 
+    def base(self, number, value):
+        """A number that is known before a loop. One with a sign of its own is not."""
+        text = str(value) if value >= 0 else f"0 - {-value}"
+        return f"{number} - {number} + ({text})" if self.random.random() < 0.5 else text
+
     def counted(self, vector, number, condition):
         """A loop whose indexes all fit a vector of at least 12 items."""
+        if vector == "parts" and self.random.random() < 0.5:
+            return self.overlapping(number)
         turns = self.random.randrange(8, 13)
         start = self.random.randrange(-5, 20)
 
         def index():
             lowest = self.random.randrange(13 - turns)
             up = self.random.random() < 0.6
-            base = str(lowest - start if up else lowest + turns - 1 + start)
-            if self.random.random() < 0.5:
-                base = f"{number} - {number} + ({base})"
+            base = self.base(number, lowest - start if up else lowest + turns - 1 + start)
             return f"{base} + at" if up else f"{base} - at"
 
         item, changed = ("1", "% 1009") if vector == "items" else ("0.5", "* 0.5 + 1.25")
@@ -1486,6 +1491,22 @@ class Writer:
             f"for at in {start}..{start + turns} {{",
             f"{vector}[{index()}] = ({vector}[{index()}] - {vector}[{index()}]) {changed};",
             *([f"if {condition} {{ {vector}[{index()}] = {item}; }}"] if self.random.random() < 0.5 else []),
+            "}",
+        ]
+
+    def overlapping(self, number):
+        """A loop that can calculate two floats at a time, often with accesses one item apart."""
+        turns = self.random.randrange(16, 41)
+        start = self.random.randrange(-5, 20)
+
+        def item():
+            return f"parts[{self.base(number, self.random.randrange(4) - start)} + at]"
+
+        return [
+            # Items that differ show when a turn has the wrong one.
+            "while parts.len() < 48 { vessel next = parts[parts.len() - 1] * -0.75 + 1.0; parts.push(next); }",
+            f"for at in {start}..{start + turns} {{",
+            *(f"{item()} = ({item()} - {item()}) * 0.5 + 1.25;" for _ in range(self.random.choice([1, 1, 2]))),
             "}",
         ]
 
