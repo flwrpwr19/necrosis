@@ -198,15 +198,18 @@ from `matrix`, which went from 9.37 to 2.17, where 2.3 was expected. Its inner
 loop went from 42 instructions to 9. The other programs took the same time as
 before, within 2% when old and new builds ran in turns.
 
+Simple loops over float vectors now calculate two numbers at a time, and do eight
+turns at once. `matrix` went from 2.17 to 1.16 at `59563a9`, where at most 1.2 was
+the goal, and the whole set from 1.67 to 1.55. The code of the other programs is
+the same as before, byte for byte, so that their changes are noise: `maze` takes
+11 ms in C, and went from 2.82 to 3.08. Sums stay as they are, because splitting
+them up would change their last bits.
+
 The shares below come from `sample` on longer versions of the programs.
 
-- `matrix` (2.17) calculates one number at a time. Clang uses vector instructions
-  for two numbers at a time, and does several of those in each turn.
-- `maze` (2.82): 59% is in the program itself, and 36% in calls that push to the
+- `maze` (3.08): 59% is in the program itself, and 36% in calls that push to the
   vector and push to, take from and measure the queue.
-- `numbers` (2.32): 54% is the search for a number in the map. Most of the rest
+- `numbers` (2.21): 54% is the search for a number in the map. Most of the rest
   is also in the map's rites.
-- `words` (1.95): about a third is the search for a word in the map, with its
+- `words` (1.83): about a third is the search for a word in the map, with its
   hash and the comparison of texts.
-
-Instructions for two numbers at a time are what `matrix` still needs.
