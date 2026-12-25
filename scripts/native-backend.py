@@ -135,7 +135,7 @@ LEAVES_VECTOR = {
     "loops-short": "10, 14, 0",
 }
 # The most instructions of the shortest loop that adds floats, in release mode.
-TIGHT_LOOPS = {"loops-tight": 18}
+TIGHT_LOOPS = {"loops-tight": 11}
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -974,6 +974,43 @@ rite main() {
         scale = scale - 0.125;
     }
     io::println(to[0]); io::println(to[n * n - 1]);
+}
+"""
+    cases["floats-many"] = """
+graft std::io;
+graft std::collections::Vec;
+rite half(value: float) -> float {
+    if value > 1000.0 { io::println("large"); return half(value / 4.0); }
+    return value * 0.5;
+}
+rite mix(a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float, i: float, j: float) -> float {
+    vessel mut p = a; vessel mut q = b; vessel mut r = c; vessel mut s = d; vessel mut t = e;
+    vessel mut u = f; vessel mut v = g; vessel mut w = h; vessel mut x = i; vessel mut y = j;
+    vessel mut z = 0.0; vessel mut k = 1.0; vessel mut l = -0.0; vessel mut m = 3.0;
+    for turn in 0..9 {
+        p = p + q * r; q = q - s; r = r / t; s = u - s; t = t + 1.0; u = v * 0.5; v = w - x; w = x + y;
+        x = y - p; y = z + k; z = k - l; k = m * 0.25; l = -l; m = m + p;
+        if turn == 5 { z = half(z); }
+    }
+    io::println(p); io::println(q); io::println(r); io::println(s); io::println(t); io::println(u); io::println(v);
+    io::println(w); io::println(x); io::println(y); io::println(z); io::println(k); io::println(l);
+    return half(m) + p;
+}
+rite main() {
+    io::println(mix(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0));
+    vessel zero = 0.0;
+    io::println(mix(zero / zero, -0.0, 1.0 / zero, 4.0, -1.0, 6.0, 7.0, 8.0, 9.0, 10.0));
+    vessel mut cells: Vec[float] = Vec::new();
+    for _ in 0..10 { cells.push(-0.0); }
+    cells[3] = zero / zero;
+    vessel mut most = -1.0 / zero;
+    vessel mut other = 1.0;
+    for i in 0..10 {
+        if cells[i] >= most { most = cells[i]; }
+        if cells[i] != cells[i] { other = 2.0 - other; } else { vessel kept = most; most = other - 1.0; other = kept + 1.0; }
+        cells[i] = -cells[i];
+    }
+    io::println(1.0 / most); io::println(other); io::println(1.0 / cells[0]); io::println(cells[3] == cells[3]);
 }
 """
     return cases

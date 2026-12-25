@@ -39,7 +39,9 @@ fossil NEEDED: int = 14;
 fossil SET: int = 15;
 /// Whether a block that ends the rite uses it after a call there.
 expose fossil IS_LATE: int = 16;
-expose fossil SLOT: int = 17;
+/// What kind of value it is.
+expose fossil TISSUE: int = 17;
+expose fossil SLOT: int = 18;
 
 expose fossil GONE: int = -1;
 fossil MANY: int = -2;
@@ -183,6 +185,7 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
         slots[slot + USES] = 0;
         slots[slot + IS_BORROWED] = 0;
         slots[slot + IS_LATE] = 0;
+        slots[slot + TISSUE] = code[row + mir::TISSUE];
         row = code[row + mir::NEXT];
     }
 }

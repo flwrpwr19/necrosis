@@ -39,18 +39,23 @@ fossil SHIFT: int = 3544251392; // d340fc00
 /// Compare with the sign of the second operand, as a target that is dropped.
 fossil SUBS_SIGN: int = 3951098880; // eb80fc00
 
-// The same for the first registers for numbers with a fraction, and moves to and from them.
-fossil FLOAT_ADD: int = 509683712; // 1e612800
-fossil FLOAT_SUBTRACT: int = 509687808; // 1e613800
-fossil FLOAT_MULTIPLY: int = 509675520; // 1e610800
-fossil FLOAT_DIVIDE: int = 509679616; // 1e611800
-fossil FLOAT_COMPARE: int = 509681664; // 1e612000
+// The same for registers for numbers with a fraction, and moves between those, to them and
+// from them.
+fossil FLOAT_ADD: int = 509618176; // 1e602800
+fossil FLOAT_SUBTRACT: int = 509622272; // 1e603800
+fossil FLOAT_MULTIPLY: int = 509609984; // 1e600800
+fossil FLOAT_DIVIDE: int = 509614080; // 1e601800
+fossil FLOAT_COMPARE: int = 509616128; // 1e602000
+fossil MOVE_FLOAT: int = 509624320; // 1e604000
 fossil TO_FLOAT: int = 2657550336; // 9e670000
 fossil FROM_FLOAT: int = 2657484800; // 9e660000
 
 // Instructions with a target, a base, and an index in units of eight bytes.
 fossil LOAD_ITEM: int = 4167071744; // f8607800
 fossil STORE_ITEM: int = 4162877440; // f8207800
+/// Added to an instruction that loads or stores eight bytes, its target is a register for
+/// a fraction.
+fossil OF_FLOAT: int = 67108864; // 04000000
 
 // Instructions with a target, a base and a place in units of eight bytes.
 fossil LOAD: int = 4181721088; // f9400000
@@ -223,7 +228,13 @@ rite register_of(register: int) -> int {
     return match register {
         16 => 0,
         30 => SP,
-        other => other,
+        32 => 0,
+        33 => 1,
+        other => if other > 33 {
+            other - 18
+        } else {
+            other
+        },
     };
 }
 
@@ -234,12 +245,37 @@ rite condition_of(condition: int) -> int {
     return condition;
 }
 
-// Do an operation on two numbers with a fraction, whose bits are in other registers.
-rite float(words: &mut Vec[int], what: int, target: int, first: int, second: int) {
-    registers(&mut *words, TO_FLOAT, 0, first, 0);
-    registers(&mut *words, TO_FLOAT, 1, second, 0);
+// Copy a register to another. Each of them can be one for a fraction.
+rite move_any(words: &mut Vec[int], to: int, from: int) {
+    vessel target = register_of(to);
+    vessel source = register_of(from);
+    if machine::is_float_register(to) && machine::is_float_register(from) {
+        registers(&mut *words, MOVE_FLOAT, target, source, 0);
+    } else if machine::is_float_register(to) {
+        registers(&mut *words, TO_FLOAT, target, source, 0);
+    } else if machine::is_float_register(from) {
+        registers(&mut *words, FROM_FLOAT, target, source, 0);
+    } else {
+        move(&mut *words, target, source);
+    }
+}
+
+// The register for a fraction with this number, which is a copy if only its bits are in
+// another register.
+rite as_float(words: &mut Vec[int], register: int, copy: int) -> int {
+    if machine::is_float_register(register) {
+        return register_of(register);
+    }
+    move_any(&mut *words, copy, register);
+    return register_of(copy);
+}
+
+// Do an operation on two numbers with a fraction.
+rite float(words: &mut Vec[int], what: int, to: int, left: int, right: int) {
+    vessel first = as_float(&mut *words, left, machine::FLOATS);
+    vessel second = as_float(&mut *words, right, machine::FLOATS + 1);
     if what >= machine::FLOAT_EQ {
-        words.push(FLOAT_COMPARE);
+        registers(&mut *words, FLOAT_COMPARE, 0, first, second);
         vessel condition = match what {
             42 => machine::IS_EQ,
             43 => machine::IS_NE,
@@ -248,16 +284,21 @@ rite float(words: &mut Vec[int], what: int, target: int, first: int, second: int
             46 => machine::IS_GT,
             _ => machine::IS_GE,
         };
-        set_if(&mut *words, target, condition);
+        set_if(&mut *words, register_of(to), condition);
         return;
     }
-    words.push(match what {
+    vessel instruction = match what {
         38 => FLOAT_ADD,
         39 => FLOAT_SUBTRACT,
         40 => FLOAT_MULTIPLY,
         _ => FLOAT_DIVIDE,
-    });
-    registers(&mut *words, FROM_FLOAT, target, 0, 0);
+    };
+    if machine::is_float_register(to) {
+        registers(&mut *words, instruction, register_of(to), first, second);
+    } else {
+        registers(&mut *words, instruction, 0, first, second);
+        move_any(&mut *words, to, machine::FLOATS);
+    }
 }
 
 // Every page of the stack is touched in order, so that a program without any left stops
@@ -323,18 +364,22 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
         vessel target = register_of(to);
         vessel first = register_of(steps[row + 2]);
         vessel third = steps[row + 3];
+        vessel mut class = 0;
+        if machine::is_float_register(to) {
+            class = OF_FLOAT;
+        }
         vessel mut flags = 0;
         if what >= machine::ADD && what <= machine::SUBTRACT_AMOUNT && to != machine::ZERO && !tidy::needs_flags(steps, i) {
             flags = WITH_FLAGS;
         }
         if what == machine::MOVE {
-            move(&mut *words, target, first);
+            move_any(&mut *words, to, steps[row + 2]);
         } else if what == machine::CONSTANT {
             constant(&mut *words, target, steps[row + 2]);
         } else if what == machine::LOAD {
-            access(&mut *words, LOAD, target, first, third);
+            access(&mut *words, LOAD + class, target, first, third);
         } else if what == machine::STORE {
-            access(&mut *words, STORE, target, first, third);
+            access(&mut *words, STORE + class, target, first, third);
         } else if what == machine::LOAD_BYTE {
             near(&mut *words, LOAD_BYTE, target, first, third, 1);
         } else if what == machine::STORE_BYTE {
@@ -420,11 +465,11 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
         } else if what == machine::LEAVE {
             leave(&mut *words, steps[row + 2]);
         } else if what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE {
-            float(&mut *words, what, target, first, register_of(third));
+            float(&mut *words, what, to, steps[row + 2], third);
         } else if what == machine::LOAD_ITEM {
-            registers(&mut *words, LOAD_ITEM, target, first, register_of(third));
+            registers(&mut *words, LOAD_ITEM + class, target, first, register_of(third));
         } else if what == machine::STORE_ITEM {
-            registers(&mut *words, STORE_ITEM, target, first, register_of(third));
+            registers(&mut *words, STORE_ITEM + class, target, first, register_of(third));
         } else {
             words.push(STOP);
         }

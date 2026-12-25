@@ -426,8 +426,8 @@ rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
     }
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
     if lifetimes::tissue_of(code, left) == tissues::FLOAT {
-        vessel first = frames::find(code, frame, slots, &mut *steps, 0, left);
-        vessel second = frames::find(code, frame, slots, &mut *steps, 1, right);
+        vessel first = frames::find(code, frame, slots, &mut *steps, machine::FLOATS, left);
+        vessel second = frames::find(code, frame, slots, &mut *steps, machine::FLOATS + 1, right);
         machine::step(&mut *steps, float_step(operator), target, first, second);
     } else if operator >= mir::EQ {
         vessel condition = compare(code, frame, slots, &mut *steps, row);
@@ -448,9 +448,19 @@ rite unary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut
         return target;
     }
     if lifetimes::tissue_of(code, value) == tissues::FLOAT {
-        // The sign is the highest bit, which this inverts.
+        // The sign is the highest bit, which this inverts in a register for integers.
+        vessel mut bits = operand;
+        if machine::is_float_register(operand) {
+            machine::move(&mut *steps, 1, operand);
+            bits = 1;
+        }
         machine::step(&mut *steps, machine::CONSTANT, 2, -LARGEST - 1, 0);
-        machine::step(&mut *steps, machine::ADD, target, operand, 2);
+        if machine::is_float_register(target) {
+            machine::step(&mut *steps, machine::ADD, 2, bits, 2);
+            machine::move(&mut *steps, target, 2);
+        } else {
+            machine::step(&mut *steps, machine::ADD, target, bits, 2);
+        }
         return target;
     }
     machine::step(&mut *steps, machine::NEGATE, 2, operand, 0);
@@ -936,7 +946,10 @@ rite start(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], function: i
         if i < frame.arguments {
             frames::store(code, frame, slots, &mut *steps, i, slot);
         } else {
-            vessel to = frames::target(code, frame, slots, machine::EXTRA, slot);
+            vessel mut to = frames::target(code, frame, slots, machine::EXTRA, slot);
+            if machine::is_float_register(to) {
+                to = machine::EXTRA;
+            }
             machine::step(&mut *steps, machine::LOAD_PASSED, to, i - frame.arguments, 0);
             frames::store(code, frame, slots, &mut *steps, to, slot);
         }

@@ -154,6 +154,9 @@ rite needs_frame(steps: &Vec[int], kept: &Vec[bool], can_end_with_jump: bool) ->
 
 // Whether a register is one for values, which only the steps of a rite read.
 rite is_value(register: int) -> bool {
+    if machine::is_float_register(register) {
+        return register >= machine::FREE_FLOAT;
+    }
     return register >= machine::FREE && register < machine::RESULT || register >= machine::KEPT && register < machine::SP;
 }
 
@@ -167,6 +170,18 @@ rite same_register(register: int) -> int {
 
 rite is_float(what: int) -> bool {
     return what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE;
+}
+
+// Whether an operand of a step, from the first to the third, can be a register for a
+// fraction. The comparisons have no such target.
+rite takes_float(what: int, place: int) -> bool {
+    if what == machine::MOVE {
+        return place < 3;
+    }
+    if is_float(what) {
+        return place > 1 || what < machine::FLOAT_EQ;
+    }
+    return place == 1 && (what == machine::LOAD || what == machine::STORE || what == machine::LOAD_ITEM || what == machine::STORE_ITEM);
 }
 
 rite is_store(what: int) -> bool {
@@ -250,8 +265,8 @@ rite is_unread(steps: &Vec[int], kept: &Vec[bool], from: int, register: int) -> 
             if left == 0 || what == machine::START || reads(steps, row, register) {
                 return false;
             }
-            // Calls do not keep the registers before the first one of those.
-            if writes(steps, row, register) || is_call(what) && register < machine::KEPT {
+            // Calls do not keep the registers before the first one of those, or for a fraction.
+            if writes(steps, row, register) || is_call(what) && (register < machine::KEPT || machine::is_float_register(register)) {
                 break;
             }
             if is_jump(what) {
@@ -289,6 +304,9 @@ rite make_there(steps: &mut Vec[int], kept: &Vec[bool], is_aim: &Vec[bool], move
         }
         if writes(&*steps, row, from) {
             vessel at = row * machine::STEP;
+            if machine::is_float_register(target) && !takes_float(steps[at], 1) {
+                return false;
+            }
             if !is_sound(steps[at], target, steps[at + 2], steps[at + 3]) || !is_unread(&*steps, kept, move + 1, from) {
                 return false;
             }
@@ -316,6 +334,13 @@ rite read_there(steps: &mut Vec[int], kept: &Vec[bool], is_aim: &Vec[bool], move
     vessel is_test = what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
     if !is_plain(what) && !is_store(what) && !is_test || !reads(&*steps, row, copy) {
         return false;
+    }
+    if machine::is_float_register(from) {
+        for place in 1..machine::STEP {
+            if reads_operand(what, place) && steps[at + place] == copy && !takes_float(what, place) {
+                return false;
+            }
+        }
     }
     vessel mut second = steps[at + 3];
     if reads_operand(what, 3) && second == copy {

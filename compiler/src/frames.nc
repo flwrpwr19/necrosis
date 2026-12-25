@@ -9,6 +9,7 @@ graft std::collections::Vec;
 graft lifetimes;
 graft machine;
 graft mir;
+graft tissues;
 
 /// The places above the arguments that a rite passes on the stack.
 expose tissue Frame {
@@ -31,27 +32,24 @@ fossil SAVING: int = 2;
 
 /* ---------------------------------------------------------------- registers */
 
-// Find a register for a slot, or `GONE`. One that calls keep has to be saved first, so
-// that a new one must be worth it. `holders` has the last slot of each register.
-rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, is_kept: bool, used: int, processor: int) -> int {
+// Find a register for a slot from the first to the last of these, or `GONE`. One that
+// calls keep has to be saved first, so that a new one must be worth it. `holders` has the
+// last slot of each register.
+rite find_register(slots: &Vec[int], holders: &Vec[int], slot: int, first: int, last: int, used: int, processor: int) -> int {
     vessel start = slots[slot + lifetimes::START];
     vessel weight = slots[slot + lifetimes::WEIGHT];
     vessel mut lightest = lifetimes::GONE;
     vessel mut least = weight;
-    vessel last = machine::last_register(processor);
     vessel last_changed = machine::last_changed(processor);
     // ARM64 saves registers in pairs, so that the second one of a pair costs nothing.
     vessel mut saved = used;
     if processor == machine::ARM64_MACOS {
         saved = (used + 1) / 2 * 2;
     }
-    vessel mut register = machine::FREE;
-    if is_kept {
-        register = machine::KEPT;
-    }
+    vessel mut register = first;
     while register <= last {
         vessel holder = holders[register];
-        if register < machine::KEPT + saved || weight > SAVING {
+        if register < machine::KEPT + saved || weight > SAVING || machine::is_float_register(register) {
             if holder == lifetimes::GONE || slots[holder + lifetimes::STOP] < start {
                 return register;
             }
@@ -80,8 +78,9 @@ rite passed_calls(calls: &Vec[int], start: int, stop: int) -> int {
     return passed;
 }
 
-// Give registers to slots in the order in which they start. When there is none left, the
-// slot with the least use goes to the stack. The result is how many have to be saved.
+// Give registers to slots in the order in which they start. A number with a fraction gets
+// one for those if no call happens while it is in use. When there is none left, the slot
+// with the least use goes to the stack. The result is how many have to be saved.
 rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processor: int) -> int {
     vessel mut starts = Vec::new();
     vessel mut others = Vec::new();
@@ -90,7 +89,7 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processo
     for _ in 0..calls.len() {
         starts.push(lifetimes::GONE);
     }
-    for _ in 0..machine::last_register(processor) + 1 {
+    for _ in 0..machine::LAST_FLOAT + 1 {
         holders.push(lifetimes::GONE);
     }
     for i in 0..slots.len() / lifetimes::SLOT {
@@ -110,7 +109,15 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processo
             if slots[slot + lifetimes::IS_LATE] == 1 {
                 passed = passed_calls(calls, start, stop);
             }
-            vessel register = find_register(&*slots, &holders, slot, passed > 0, used, processor);
+            vessel mut first = machine::FREE;
+            vessel mut last = machine::last_register(processor);
+            if passed > 0 {
+                first = machine::KEPT;
+            } else if slots[slot + lifetimes::TISSUE] == tissues::FLOAT {
+                first = machine::FREE_FLOAT;
+                last = machine::LAST_FLOAT;
+            }
+            vessel register = find_register(&*slots, &holders, slot, first, last, used, processor);
             if register != lifetimes::GONE {
                 vessel holder = holders[register];
                 if holder != lifetimes::GONE && slots[holder + lifetimes::STOP] >= start {
@@ -119,7 +126,7 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processo
                 holders[register] = slot;
                 // The negative number is never `GONE`, as no value is in the first registers.
                 slots[slot + lifetimes::PLACE] = -register;
-                if register - machine::KEPT >= used {
+                if !machine::is_float_register(register) && register - machine::KEPT >= used {
                     used = register - machine::KEPT + 1;
                 }
             }
@@ -198,7 +205,8 @@ expose rite ends(code: &Vec[int], frame: &Frame, slots: &mut Vec[int], row: int,
 
 /* ------------------------------------------------------------------- values */
 
-/// Copy a value to a register.
+/// Copy a value to a register. A constant gets to one for a fraction through the first
+/// register.
 expose rite load(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut Vec[int], register: int, value: int) {
     if is_slot(code, value) {
         vessel place = place_of(code, frame, slots, value);
@@ -206,6 +214,13 @@ expose rite load(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut V
             machine::move(&mut *steps, register, -place);
         } else {
             machine::step(&mut *steps, machine::LOAD, register, machine::SP, place);
+        }
+    } else if machine::is_float_register(register) {
+        if code[value + mir::NUMBER] == 0 {
+            machine::move(&mut *steps, register, machine::ZERO);
+        } else {
+            load(code, frame, slots, &mut *steps, 0, value);
+            machine::move(&mut *steps, register, 0);
         }
     } else if code[value + mir::KIND] == mir::FLOAT && code[value + mir::NUMBER] < 0 {
         // MIR has one less than the negative of the magnitude. The sign is the highest bit.

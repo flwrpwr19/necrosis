@@ -30,6 +30,11 @@ expose fossil ZERO: int = 31;
 /// The first register for values, and the first of those that calls keep.
 expose fossil FREE: int = 9;
 expose fossil KEPT: int = 19;
+/// The first two registers for numbers with a fraction, which have what a step needs, and
+/// the first and last ones for values. Calls change all of them.
+expose fossil FLOATS: int = 32;
+expose fossil FREE_FLOAT: int = 34;
+expose fossil LAST_FLOAT: int = 47;
 
 expose fossil IS_EQ: int = 0;
 expose fossil IS_NE: int = 1;
@@ -43,7 +48,8 @@ expose fossil IS_LE: int = 13;
 /// After `MULTIPLY_CHECKED`, that the product fits.
 expose fossil PRODUCT_FITS: int = 14;
 
-// A target and a register, a number, or a base and a distance in bytes.
+// A target and a register, a number, or a base and a distance in bytes. The registers to
+// move, and those that `LOAD` and `STORE` name first, can be ones for a fraction.
 expose fossil MOVE: int = 1;
 expose fossil CONSTANT: int = 2;
 expose fossil LOAD: int = 3;
@@ -109,8 +115,9 @@ expose fossil HIGH: int = 36;
 /// sets no flags that anything reads.
 expose fossil SHIFT: int = 37;
 
-// A target and two registers with the bits of numbers with a fraction. The comparisons
-// give 1 or 0. These set no flags that anything reads.
+// A target and two registers with numbers with a fraction, or with their bits. The
+// comparisons give 1 or 0, never in a register for a fraction. These set no flags that
+// anything reads.
 expose fossil FLOAT_ADD: int = 38;
 expose fossil FLOAT_SUBTRACT: int = 39;
 expose fossil FLOAT_MULTIPLY: int = 40;
@@ -122,7 +129,8 @@ expose fossil FLOAT_LE: int = 45;
 expose fossil FLOAT_GT: int = 46;
 expose fossil FLOAT_GE: int = 47;
 
-/// Load or store a register, which is not `ZERO`, at a base and eight times an index.
+/// Load or store a register, which is not `ZERO` but can be one for a fraction, at a base
+/// and eight times an index.
 expose fossil LOAD_ITEM: int = 48;
 expose fossil STORE_ITEM: int = 49;
 
@@ -176,6 +184,10 @@ expose rite last_register(processor: int) -> int {
         return 24;
     }
     return 28;
+}
+
+expose rite is_float_register(register: int) -> bool {
+    return register >= FLOATS;
 }
 
 expose rite step(steps: &mut Vec[int], what: int, first: int, second: int, third: int) {
