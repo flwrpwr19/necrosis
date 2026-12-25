@@ -41,10 +41,16 @@ rite grow_and_push(vector: int, value: int) {
     if capacity != 0 {
         next = capacity * 2;
     }
-    vessel address = blocks::necrosis_rt_block_take(next * 8);
-    if capacity != 0 {
-        memory::memcpy(address, previous, capacity * 8);
-        blocks::necrosis_rt_block_give(previous, capacity * 8);
+    vessel mut address = 0;
+    if capacity * 8 > blocks::LARGEST {
+        address = blocks::necrosis_rt_block_resize(previous, capacity * 8, next * 8);
+    } else {
+        // A small block always moves, and these steps are fewer than those of a resize.
+        address = blocks::necrosis_rt_block_take(next * 8);
+        if capacity != 0 {
+            memory::memcpy(address, previous, capacity * 8);
+            blocks::necrosis_rt_block_give(previous, capacity * 8);
+        }
     }
     memory::store(vector, VALUES, address);
     memory::store(vector, CAPACITY, next);

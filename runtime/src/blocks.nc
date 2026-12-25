@@ -16,7 +16,8 @@ expose fossil LIVE: int = 152;
 fossil NO_CLASSES: int = 160;
 
 fossil UNIT: int = 16;
-fossil LARGEST: int = 256;
+/// The most bytes of a block that has a class.
+expose fossil LARGEST: int = 256;
 fossil CHUNK: int = 65536;
 
 /// The bytes of a header, which is before its value.
@@ -42,6 +43,7 @@ expose fossil QUEUE_TOO_LARGE: int = 12;
 
 extern "C" rite malloc(size: int) -> int;
 extern "C" rite free(address: int);
+extern "C" rite realloc(address: int, size: int) -> int;
 /// End the program with one of the lesions of memory.
 expose extern "C" rite necrosis_rt_memory_lesion(number: int);
 
@@ -106,6 +108,26 @@ expose extern "C" rite necrosis_rt_block_give(address: int, size: int) {
     if address != 0 {
         give(address, class_of(size));
     }
+}
+
+/// A block of `new` bytes that starts with the `old` bytes of another, which is given back.
+/// The address of that one can be zero, and it is never the larger one.
+expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int) -> int {
+    // The C library can often extend a large block where it is. For a new size of zero it
+    // may give no block, and a negative one is a lesion of its own.
+    if address != 0 && new > 0 && class_of(old) == 0 && class_of(new) == 0 {
+        vessel resized = realloc(address, new);
+        if resized == 0 {
+            necrosis_rt_memory_lesion(FAILED);
+        }
+        return resized;
+    }
+    vessel resized = necrosis_rt_block_take(new);
+    if address != 0 {
+        memory::memcpy(resized, address, old);
+        necrosis_rt_block_give(address, old);
+    }
+    return resized;
 }
 
 // A new value, when no block that waits is right for it.

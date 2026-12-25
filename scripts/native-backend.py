@@ -64,7 +64,9 @@ MEMORY_TOMES = {
 expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
 expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
 expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
+expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int) -> int;
 expose extern "C" rite necrosis_rt_memory_lesion(number: int);
+expose fossil LARGEST: int = 256;
 expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
 expose fossil VECTOR_TOO_LARGE: int = 10;
 expose fossil MAP_TOO_LARGE: int = 11;
@@ -82,6 +84,14 @@ int64_t necrosis_rt_object_new(int64_t size, int64_t kind) {
 }
 int64_t necrosis_rt_block_take(int64_t size) { return (int64_t)(uintptr_t)block_alloc((size_t)size); }
 void necrosis_rt_block_give(int64_t address, int64_t size) { block_free((void *)(uintptr_t)address, (size_t)size); }
+int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new) {
+    int64_t resized = necrosis_rt_block_take(new);
+    if (address) {
+        memcpy((void *)(uintptr_t)resized, (void *)(uintptr_t)address, (size_t)old);
+        necrosis_rt_block_give(address, old);
+    }
+    return resized;
+}
 void necrosis_rt_retain_tagged(int64_t tag, int64_t bits) { retain_payload(tag, (uint64_t)bits); }
 void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag, (uint64_t)bits); }
 """

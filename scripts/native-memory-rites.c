@@ -17,6 +17,7 @@ void necrosis_rt_release(const void *value);
 void necrosis_rt_check_live(void);
 int64_t necrosis_rt_block_take(int64_t size);
 void necrosis_rt_block_give(int64_t address, int64_t size);
+int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new);
 
 const void *necrosis_rt_display_int(int64_t value);
 const void *necrosis_rt_option_none(void);
@@ -66,6 +67,7 @@ int64_t necrosis_rt_queue_len(const void *queue);
 
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
 int64_t necrosis_rt_new_text(int64_t length);
+int64_t necrosis_rt_str_equal(const void *left, const void *right);
 
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
@@ -476,6 +478,37 @@ static int gives_none(const void *option) {
     return none;
 }
 
+/* Three vectors that grow in turns, so that none has the memory after it for long. */
+static void check_vectors_in_turns(int64_t tag, int64_t count) {
+    enum { VECTORS = 3 };
+    void *vectors[VECTORS];
+    for (int which = 0; which < VECTORS; which++) {
+        vectors[which] = necrosis_rt_vec_new(tag);
+    }
+    for (int64_t i = 0; i < count; i++) {
+        for (int which = 0; which < VECTORS; which++) {
+            int64_t number = i * VECTORS + which;
+            necrosis_rt_vec_push_bits(vectors[which], tag == TEXT ? text(number) : (uint64_t)number);
+        }
+    }
+    for (int which = 0; which < VECTORS; which++) {
+        expect(necrosis_rt_vec_len(vectors[which]) == count, "vectors", "one of three has another length");
+        for (int64_t i = 0; i < count; i++) {
+            int64_t number = i * VECTORS + which;
+            uint64_t found = necrosis_rt_vec_index_bits(vectors[which], i);
+            if (tag == TEXT) {
+                uint64_t wanted = text(number);
+                expect(necrosis_rt_str_equal((const void *)(uintptr_t)found, (const void *)(uintptr_t)wanted),
+                       "vectors", "one of three has another text");
+                necrosis_rt_release((const void *)(uintptr_t)wanted);
+            } else {
+                expect(found == (uint64_t)number, "vectors", "one of three has another number");
+            }
+        }
+        necrosis_rt_release(vectors[which]);
+    }
+}
+
 static void check_vectors(void) {
     enum { COUNT = 1000 };
     void *vector = necrosis_rt_vec_new(INT);
@@ -529,6 +562,13 @@ static void check_vectors(void) {
     necrosis_rt_release(texts);
     necrosis_rt_release(first);
     necrosis_rt_release(second);
+
+    /* Memory for 32 values is the largest that has a class. */
+    static const int64_t counts[] = {31, 32, 33, 63, 64, 65, 5000};
+    for (size_t i = 0; i < sizeof counts / sizeof *counts; i++) {
+        check_vectors_in_turns(INT, counts[i]);
+        check_vectors_in_turns(TEXT, counts[i]);
+    }
 }
 
 /* A text of these bytes, with one byte changed if `at` is not negative. */
@@ -793,6 +833,51 @@ static void check_growth(void) {
     necrosis_rt_release(map);
     necrosis_rt_release(queue);
 #endif
+}
+
+static void resize_to_less_than_none(void) {
+    necrosis_rt_block_resize(necrosis_rt_block_take(512), 512, -1);
+}
+
+static void resize_to_the_most(void) {
+    necrosis_rt_block_resize(necrosis_rt_block_take(512), 512, INT64_MAX);
+}
+
+static void check_resize(void) {
+    /* Blocks of up to 256 bytes have a class. */
+    static const int64_t sizes[][2] = {
+        {0, 64}, {64, 128}, {240, 256}, {256, 257}, {256, 512}, {257, 512}, {512, 1024}, {1024, 1048576},
+    };
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        int64_t old = sizes[i][0], new = sizes[i][1];
+        int64_t address = old ? necrosis_rt_block_take(old) : 0;
+        if (old) {
+            memset((void *)(uintptr_t)address, 0x5a, (size_t)old);
+        }
+        int64_t resized = necrosis_rt_block_resize(address, old, new);
+        unsigned char *bytes = (unsigned char *)(uintptr_t)resized;
+        int same = 1;
+        for (int64_t at = 0; at < old; at++) {
+            same &= bytes[at] == 0x5a;
+        }
+        expect(same, "resize", "the old bytes are not at the start");
+#ifndef NECROSIS_DEBUG_ALLOC
+        if (old && old <= 256) {
+            expect(waits(address, old), "resize", "the old block is not given back");
+        }
+#endif
+        memset(bytes, 0xa5, (size_t)new);
+        necrosis_rt_block_give(resized, new);
+    }
+    /* The C library may take a new size of zero as an order to free the block. */
+    necrosis_rt_block_give(necrosis_rt_block_resize(necrosis_rt_block_take(0), 0, 0), 0);
+#ifdef NECROSIS_OWN_MEMORY
+    const char *negative = "lesion: native allocation is too large";
+#else
+    const char *negative = "lesion: native allocation failed";
+#endif
+    expect(ends_with(resize_to_less_than_none, negative), "resize", "a negative size has another end");
+    expect(ends_with(resize_to_the_most, "lesion: native allocation failed"), "resize", "a refusal has another end");
 }
 
 /* The entries with a key that stand together, in the mean over all keys. A search may have
@@ -1162,7 +1247,7 @@ static int check(void) {
         check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
-        check_collection_lesions, check_collection_model, check_growth, check_crowds,
+        check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
         check_high, check_early,
     };
     size_t count = sizeof checks / sizeof *checks;
