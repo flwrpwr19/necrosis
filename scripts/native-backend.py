@@ -517,6 +517,20 @@ rite last(x: int) -> int {
 }
 rite main() { for i in 0..n(3) { io::println(last(i)); } }
 """
+# The slot for the value of the condition gets a new vector in each turn, which ends the
+# old one, and nothing else calls the runtime before the length is read.
+REPLACED = """graft std::io;
+graft std::collections::Vec;
+rite n(value: int) -> int { return value; }
+rite made(size: int) -> Vec[int] { vessel mut all = Vec::new(); for i in 0..size { all.push(i); } return all; }
+rite turns(most: int) -> int {
+    vessel mut i = 0;
+    vessel mut next = made(9);
+    while (if i < most { next } else { return -1; }).len() > 3 { i = i + 1; next = made(9 - i); }
+    return i;
+}
+rite main() { for i in 0..n(9) { io::println(turns(i)); } }
+"""
 
 # Vectors that are read and written where many registers are in use. A text that was read
 # must outlive its place in the vector.
@@ -1000,6 +1014,7 @@ rite main() {
     cases["pushes"] = PUSHES
     cases["homes"] = HOMES
     cases["last-take"] = LAST_TAKE
+    cases["replaced"] = REPLACED
     cases["kept"] = KEPT
     cases["inlined"] = INLINED
     cases["inlined-counted"] = INLINED_COUNTED
@@ -1504,6 +1519,7 @@ REFUSED = {
 # Rites that take texts through every kind of value, for random programs.
 HELPERS = """graft std::fmt;
 graft std::collections::Map;
+graft std::collections::Queue;
 graft std::collections::Vec;
 tissue Pair { left: str, right: str, }
 tissue Spot { x: int, y: float, }
@@ -1619,6 +1635,10 @@ class Writer:
                     "other = spot; spot = Spot { x: other.x + 1, y: other.y };",
                     choose([f"maybe = Some({number});", "maybe = None;"]),
                     f"match maybe {{ Some(value) => {{ {number} = value; }}, None => {{ {number} = 7; }}, }}",
+                    f"waiting.push({number});",
+                    f"match waiting.pop() {{ Some(value) => {{ {number} = value; }}, None => {{ {number} = 4; }}, }}",
+                    f"{number} = waiting.len();",
+                    f"if true {{ vessel kept = items; items = Vec::new(); items.push({number}); {number} = kept.len(); }}",
                 ]))
             elif shape < 0.65:
                 operator = choose(["+", "-", "*", "/", "%"])
@@ -1693,12 +1713,13 @@ class Writer:
         lines = [f"rite {name}(first: int, given: str, last: int) -> str {{"]
         lines += [f"vessel mut {number} = {self.random.choice(['first', 'last', str(index)])};" for index, number in enumerate(numbers)]
         lines += [f"vessel mut {text} = {self.random.choice(['given', chr(34) * 2, 'short(given)'])};" for text in texts]
-        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;", "vessel mut items = Vec::new();", "items.push(5);", "vessel mut parts = Vec::new();", "parts.push(0.25);"]
+        lines += ["vessel mut spot = Spot { x: 1, y: -0.0 };", "vessel mut other = Spot { x: 2, y: 1.5 };", "vessel mut maybe: Option[int] = None;", "vessel mut items = Vec::new();", "items.push(5);", "vessel mut parts = Vec::new();", "parts.push(0.25);", "vessel mut waiting = Queue::new();", "waiting.push(6);"]
         lines += self.statements(numbers, texts, 3) + self.statements(numbers, texts, 2)
         lines += ["io::println(spot.x); io::println(spot.y); io::println(other.x); io::println(other.y);"]
         lines += ['match maybe { Some(value) => io::println(value), None => io::println("none"), }']
         lines += [f"io::println({value});" for value in numbers + texts]
         lines += ["for at in 0..items.len() { io::println(items[at]); }"]
+        lines += ['while waiting.len() > 0 { match waiting.pop() { Some(value) => io::println(value), None => io::println("none"), } }']
         lines += ["vessel mut total = 0.0; for at in 0..parts.len() { total = total + parts[at]; } io::println(total);"]
         return "\n".join([*lines, f"return {self.random.choice([*texts, 'given'])};", "}"])
 
