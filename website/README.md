@@ -9,7 +9,10 @@ npm run build
 npm run preview
 ```
 
-Deploy the contents of `dist/` to a static host. Set `NECROSIS_SITE_BASE` before building if the host serves the site from a subpath.
+Pushes to `main` that change the site or its sources publish it to
+https://flwrpwr19.github.io/necrosis/ through `.github/workflows/pages.yml`.
+
+To host it elsewhere, deploy the contents of `dist/` to a static host. Set `NECROSIS_SITE_BASE` before building if the host serves the site from a subpath.
 
 The specification and roadmap use the Markdown sources at the repository root.
 
