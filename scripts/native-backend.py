@@ -24,7 +24,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 
 import compiler_projects
 import elf_for_rosetta
@@ -1746,24 +1745,17 @@ class Builds:
                 loops.append([text for _, text in lines[places[int(jump[1], 16)] : place + 1]])
         return loops
 
-    def waits(self):
-        """The time of a loop that writes three items ahead, compared to one item ahead."""
-        programs = []
-        for far in (1, 3):
-            source = self.directory / f"ahead-{far}.nc"
-            source.write_text(AHEAD.replace("FAR", str(far)))
-            programs.append(source.with_suffix(""))
-            refused = self.native([source], programs[-1], ["--release"])
-            if refused is not None:
-                raise RuntimeError(refused)
-        # They run in turns and the fastest counts, so that other programs matter little.
-        times = [[], []]
-        for _ in range(9):
-            for program, found in zip(programs, times):
-                start = time.perf_counter()
-                subprocess.run([program], check=True, stdout=subprocess.DEVNULL)
-                found.append(time.perf_counter() - start)
-        return min(times[1]) / min(times[0])
+    def tests_turns(self):
+        """Whether the release code of `AHEAD` compares a distance to the 64 bytes of eight
+        turns, as it must before it takes two items at a time."""
+        source = self.directory / "ahead.nc"
+        source.write_text(AHEAD.replace("FAR", "3"))
+        found = source.with_suffix(".o")
+        refused = self.object([source], found, ["--release"])
+        if refused is not None:
+            raise RuntimeError(refused)
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        return re.search(r"\bcmp\t.*#0x40$", code, re.M) is not None
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -1889,9 +1881,9 @@ def main():
                         matched = False
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode")
-        if target == MAC and arguments.part in (None, "written") and (waits := builds.waits()) > 0.45:
+        if target == MAC and arguments.part in (None, "written") and not builds.tests_turns():
             matched = False
-            print(f"a loop that writes three items ahead takes {waits:.2f} times as long as one that writes one ahead")
+            print("a loop that writes a few items ahead may take two at a time")
         if arguments.part not in (None, "others"):
             return not matched
         for path, (_, c_text, expected) in zip(save(directory / "with-c", {name: text for name, (text, *_) in WITH_C.items()}), WITH_C.values()):
