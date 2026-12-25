@@ -180,28 +180,33 @@ rites are part of their callers. The whole set went from 2.60 to 1.96 times as l
 as C. A rite that leaves a text or another object behind stays a call, because its
 caller would pay for that object on every call.
 
-| Program | Before (`f001a71`) | Now | Expected |
+| Program | Before (`f001a71`) | After (`d445569`) | Expected |
 | --- | --: | --: | --: |
 | `points` | 6.82 | 1.25 | 1.3 |
 | `maze` | 4.38 | 3.11 | 2.1 |
 | `numbers` | 3.10 | 2.21 | 2.1 |
 | `words` | 2.24 | 1.91 | 2.0 |
 
-`maze` missed what was expected. The trial behind that figure used a vector and
+That was at `d445569`. `maze` missed what was expected. The trial behind that figure used a vector and
 an index instead of the queue, so it had no calls to the queue. `numbers` is just
 above.
 
+Since then, an innermost loop that counts checks its bounds once before it
+starts, and floats are calculated in float registers. The whole set went from
+1.96 to 1.67 times as long as C at `fd4bf62`, where 1.7 was expected. That comes
+from `matrix`, which went from 9.37 to 2.17, where 2.3 was expected. Its inner
+loop went from 42 instructions to 9. The other programs took the same time as
+before, within 2% when old and new builds ran in turns.
+
 The shares below come from `sample` on longer versions of the programs.
 
-- `matrix` (9.37) has not changed. Its inner loop checks three bounds in each
-  turn, reads the vectors' addresses from the stack again, and moves each float
-  between two kinds of registers. Clang checks the bounds once before the loop
-  and then uses vector instructions.
-- `maze` (3.11): 59% is in the program itself, and 36% in calls that push to the
+- `matrix` (2.17) calculates one number at a time. Clang uses vector instructions
+  for two numbers at a time, and does several of those in each turn.
+- `maze` (2.82): 59% is in the program itself, and 36% in calls that push to the
   vector and push to, take from and measure the queue.
-- `numbers` (2.21): 54% is the search for a number in the map. Most of the rest
+- `numbers` (2.32): 54% is the search for a number in the map. Most of the rest
   is also in the map's rites.
-- `words` (1.91): about a third is the search for a word in the map, with its
+- `words` (1.95): about a third is the search for a word in the map, with its
   hash and the comparison of texts.
 
-Checks of bounds before loops come next, for `matrix`.
+Instructions for two numbers at a time are what `matrix` still needs.
