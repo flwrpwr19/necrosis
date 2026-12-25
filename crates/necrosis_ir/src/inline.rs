@@ -1,14 +1,15 @@
 //! Puts the blocks of small rites where they are called.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use necrosis_diags::Span;
 
 use crate::optimize::{output, visit_inputs, visit_targets, visit_terminator};
 use crate::verify::definition;
 use crate::{
-    Block, BlockId, Callee, Function, Instruction, InstructionKind, LocalId, Program, Scalar,
-    TempId, Terminator, Value,
+    Block, BlockId, Callee, Function, Instruction, InstructionKind, LocalId, Place, Placement,
+    Program, Scalar, TempId, Terminator, Value,
 };
 
 /// The largest rite that is inlined.
@@ -18,7 +19,7 @@ const INSTRUCTIONS: usize = 24;
 const CALLER_INSTRUCTIONS: usize = 2000;
 
 /// Inline calls of small rites that call no rite themselves. Nothing lives
-/// longer than it did with the call.
+/// longer than it did with the call, and no object is left in a caller.
 pub(crate) fn rites(program: &mut Program) {
     let small: BTreeMap<_, _> = program
         .functions
@@ -27,7 +28,44 @@ pub(crate) fn rites(program: &mut Program) {
         .map(|function| (function.symbol.0, function.clone()))
         .collect();
     for function in &mut program.functions {
-        Caller::new(function).inline(&small);
+        inline_in(function, &small);
+    }
+}
+
+/// A copy must not leave an object in the caller: every call of the caller clears and
+/// releases its slot, even if it never gets to the copy. Thus copy all calls, let each one
+/// stay that leaves an object, and look again, since what it gives or takes now crosses a call.
+fn inline_in(function: &mut Function, small: &BTreeMap<usize, Function>) {
+    let calls_small = |instruction: &Instruction| {
+        rite(&instruction.kind).is_some_and(|symbol| small.contains_key(&symbol))
+    };
+    let mut instructions = function.blocks.iter().flat_map(|block| &block.instructions);
+    if !instructions.any(calls_small) {
+        return;
+    }
+    let mut stays = BTreeSet::new();
+    loop {
+        let mut copied = function.clone();
+        let added = Caller::new(&mut copied).inline(small, &stays);
+        let placement = Placement::new(&copied);
+        let shared = shared(&mut copied);
+        let is_object = |tissue: Scalar, place| tissue.is_counted() && place == Place::Object;
+        let before = stays.len();
+        stays.extend(added.into_iter().filter_map(|added| {
+            let leaves_object = added
+                .locals
+                .clone()
+                .any(|id| is_object(copied.locals[id], placement.local(LocalId(id))))
+                || added.temporaries.clone().any(|id| {
+                    shared.contains(&id)
+                        && is_object(copied.temporaries[id], placement.temporary(TempId(id)))
+                });
+            leaves_object.then_some(added.call)
+        }));
+        if stays.len() == before {
+            *function = copied;
+            return;
+        }
     }
 }
 
@@ -72,57 +110,82 @@ fn rite(instruction: &InstructionKind) -> Option<usize> {
     }
 }
 
+/// Temporaries that a block uses which does not define them.
+fn shared(function: &mut Function) -> BTreeSet<usize> {
+    let mut shared = BTreeSet::new();
+    for block in &mut function.blocks {
+        let mut defined = BTreeSet::new();
+        let mut read = |value: &mut Value, defined: &BTreeSet<usize>| {
+            if let Value::Temp(id) = value {
+                if !defined.contains(&id.0) {
+                    shared.insert(id.0);
+                }
+            }
+        };
+        for instruction in &mut block.instructions {
+            visit_inputs(&mut instruction.kind, |value| read(value, &defined));
+            defined.extend(definition(&instruction.kind).map(|id| id.0));
+        }
+        visit_terminator(&mut block.terminator, |value| read(value, &defined));
+    }
+    shared
+}
+
+/// The blocks of a rite in place of a call, and what they added to the caller.
+struct Added {
+    /// The place of the call among all calls of rites in the caller.
+    call: usize,
+    locals: Range<usize>,
+    temporaries: Range<usize>,
+}
+
 struct Caller<'a> {
     function: &'a mut Function,
     size: usize,
-    /// Temporaries that a block uses which does not define them.
     shared: BTreeSet<usize>,
 }
 
 impl<'a> Caller<'a> {
     fn new(function: &'a mut Function) -> Self {
-        let mut shared = BTreeSet::new();
-        for block in &mut function.blocks {
-            let mut defined = BTreeSet::new();
-            let mut read = |value: &mut Value, defined: &BTreeSet<usize>| {
-                if let Value::Temp(id) = value {
-                    if !defined.contains(&id.0) {
-                        shared.insert(id.0);
-                    }
-                }
-            };
-            for instruction in &mut block.instructions {
-                visit_inputs(&mut instruction.kind, |value| read(value, &defined));
-                defined.extend(definition(&instruction.kind).map(|id| id.0));
-            }
-            visit_terminator(&mut block.terminator, |value| read(value, &defined));
-        }
         Self {
             size: size(function),
+            shared: shared(function),
             function,
-            shared,
         }
     }
 
-    fn inline(&mut self, small: &BTreeMap<usize, Function>) {
+    /// Copy the small rites to their calls, apart from those in `stays`.
+    fn inline(&mut self, small: &BTreeMap<usize, Function>, stays: &BTreeSet<usize>) -> Vec<Added> {
+        let mut added = Vec::new();
+        let mut calls = 0..;
         for index in 0..self.function.blocks.len() {
             let mut block = index;
             let mut start = 0;
-            while let Some(position) = self.function.blocks[block].instructions[start..]
+            while let Some((at, symbol)) = self.function.blocks[block]
+                .instructions
                 .iter()
-                .position(|instruction| rite(&instruction.kind).is_some())
+                .enumerate()
+                .skip(start)
+                .find_map(|(at, instruction)| Some((at, rite(&instruction.kind)?)))
             {
-                let at = start + position;
-                let call = &self.function.blocks[block].instructions[at].kind;
-                match rite(call).and_then(|symbol| small.get(&symbol)) {
-                    Some(callee) if self.size < CALLER_INSTRUCTIONS => {
+                let call = calls.next().expect("a number for each call");
+                match small.get(&symbol) {
+                    Some(callee) if self.size < CALLER_INSTRUCTIONS && !stays.contains(&call) => {
+                        let locals = self.function.locals.len();
+                        let temporaries = self.function.temporaries.len();
                         block = self.replace(block, at, callee);
                         start = 0;
+                        added.push(Added {
+                            call,
+                            locals: locals..self.function.locals.len(),
+                            temporaries: temporaries..self.function.temporaries.len(),
+                        });
                     }
                     _ => start = at + 1,
                 }
             }
         }
+        added
     }
 
     fn local(&mut self, tissue: Scalar) -> LocalId {

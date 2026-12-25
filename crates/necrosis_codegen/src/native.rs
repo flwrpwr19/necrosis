@@ -12,13 +12,13 @@ use cranelift_module::{default_libcall_names, DataDescription, FuncId, Linkage, 
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use necrosis_diags::FileId;
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Program, Scalar, Terminator,
+    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Placement, Program, Scalar,
+    Terminator,
 };
 use necrosis_resolve::SymbolId;
 
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
-use crate::placement::Placement;
 use crate::{CBinding, CodegenError, Options};
 
 pub(crate) fn emit(

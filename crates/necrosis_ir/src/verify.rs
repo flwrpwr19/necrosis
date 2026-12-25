@@ -1082,6 +1082,65 @@ pub fn definition(kind: &InstructionKind) -> Option<TempId> {
     }
 }
 
+/// Temporaries an instruction reads, apart from an owner it works on in place.
+#[must_use]
+pub fn inputs(instruction: &InstructionKind) -> Vec<TempId> {
+    let values = match instruction {
+        InstructionKind::String { .. }
+        | InstructionKind::Load { .. }
+        | InstructionKind::BorrowLocal { .. }
+        | InstructionKind::TakeOwned { .. }
+        | InstructionKind::ReadOwned { .. }
+        | InstructionKind::DropOwned { .. }
+        | InstructionKind::Release { .. } => Vec::new(),
+        InstructionKind::Store { value, .. }
+        | InstructionKind::LoadRef {
+            reference: value, ..
+        }
+        | InstructionKind::Unary { input: value, .. } => vec![*value],
+        InstructionKind::StoreRef { reference, value } => vec![*reference, *value],
+        InstructionKind::Binary { left, right, .. } => vec![*left, *right],
+        InstructionKind::OwnedVector { args, .. }
+        | InstructionKind::OwnedCollection { args, .. }
+        | InstructionKind::Call { args, .. } => args.clone(),
+    };
+    values
+        .into_iter()
+        .filter_map(|value| match value {
+            Value::Temp(id) => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tissue of what a slot holds.
+///
+/// # Panics
+///
+/// Panics if the slot is reached through something other than a reference. A verified rite has none.
+#[must_use]
+pub fn slot_tissue(function: &Function, place: OwnerSlot) -> Scalar {
+    match place {
+        OwnerSlot::Local(id) => function.locals[id.0],
+        OwnerSlot::Temp(id) => function.temporaries[id.0],
+        OwnerSlot::Through(id) => function.temporaries[id.0]
+            .referent()
+            .expect("verified reference to an owner"),
+    }
+}
+
+/// The tissue of a value in a rite.
+#[must_use]
+pub fn scalar(function: &Function, value: Value) -> Scalar {
+    match value {
+        Value::Int(_) => Scalar::Int,
+        Value::Float(_) => Scalar::Float,
+        Value::Char(_) => Scalar::Char,
+        Value::Bool(_) => Scalar::Bool,
+        Value::Temp(id) => function.temporaries[id.0],
+    }
+}
+
 /// The blocks a terminator may continue to.
 pub fn successors(terminator: &Terminator) -> impl Iterator<Item = BlockId> + '_ {
     let (direct, cases) = match *terminator {

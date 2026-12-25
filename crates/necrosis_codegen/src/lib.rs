@@ -8,7 +8,6 @@ mod counting;
 mod llvm;
 mod llvm_runtime;
 mod native;
-mod placement;
 mod wasm;
 
 pub use wasm::{emit as emit_wasm, Error as WasmError};

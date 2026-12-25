@@ -2,13 +2,12 @@
 //! number or of each field.
 
 use necrosis_ir::{
-    definition, Callee, InstructionKind, Intrinsic, LocalId, OwnerSlot, Scalar, TempId, Value,
-    VectorOperation,
+    definition, Callee, InstructionKind, Intrinsic, LocalId, OwnerSlot, Place, Scalar, TempId,
+    Value, VectorOperation,
 };
 
 use super::{Emitter, Operand};
 use crate::abi::Machine;
-use crate::placement::Place;
 use crate::CodegenError;
 
 /// The function that puts the number in a slot and tells whether there is one.

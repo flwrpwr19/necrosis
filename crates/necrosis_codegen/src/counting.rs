@@ -7,11 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use necrosis_ir::{
-    definition, successors, Callee, Function, InstructionKind, Intrinsic, LocalId, OwnerSlot,
-    TempId, Terminator, Value, VectorOperation,
+    definition, inputs, successors, Callee, Function, InstructionKind, Intrinsic, LocalId,
+    OwnerSlot, Place, Placement, TempId, Terminator, Value, VectorOperation,
 };
-
-use crate::placement::{Place, Placement};
 
 /// A block and the index of an instruction in it. A block's terminator comes
 /// after its last instruction.
@@ -295,30 +293,6 @@ impl Uses {
             stores.get(next).is_some_and(|&store| store < end)
         })
     }
-}
-
-/// Temporaries an instruction reads, apart from an owner it works on in place.
-pub(crate) fn inputs(instruction: &InstructionKind) -> Vec<TempId> {
-    let values = match instruction {
-        InstructionKind::String { .. }
-        | InstructionKind::Load { .. }
-        | InstructionKind::BorrowLocal { .. }
-        | InstructionKind::TakeOwned { .. }
-        | InstructionKind::ReadOwned { .. }
-        | InstructionKind::DropOwned { .. }
-        | InstructionKind::Release { .. } => Vec::new(),
-        InstructionKind::Store { value, .. }
-        | InstructionKind::LoadRef {
-            reference: value, ..
-        }
-        | InstructionKind::Unary { input: value, .. } => vec![*value],
-        InstructionKind::StoreRef { reference, value } => vec![*reference, *value],
-        InstructionKind::Binary { left, right, .. } => vec![*left, *right],
-        InstructionKind::OwnedVector { args, .. }
-        | InstructionKind::OwnedCollection { args, .. }
-        | InstructionKind::Call { args, .. } => args.clone(),
-    };
-    values.into_iter().filter_map(temporary).collect()
 }
 
 /// Operands whose references an instruction takes over.

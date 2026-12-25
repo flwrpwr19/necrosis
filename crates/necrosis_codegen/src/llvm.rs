@@ -6,14 +6,14 @@ use std::{fs, process::Command};
 
 use necrosis_diags::FileId;
 use necrosis_ir::{
-    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Program, Scalar, Terminator,
+    Binary, Callee, Function, InstructionKind, LocalId, OwnerSlot, Placement, Program, Scalar,
+    Terminator,
 };
 use necrosis_resolve::SymbolId;
 
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
 use crate::llvm_runtime::Copies;
-use crate::placement::Placement;
 use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
 
 mod slots;

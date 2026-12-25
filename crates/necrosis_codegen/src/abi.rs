@@ -1,12 +1,12 @@
 //! Shared MIR lowering and native runtime calls for both object emitters.
 
 use necrosis_ir::{
-    definition, Binary, Callee, Function, InstructionKind, Intrinsic, LocalId, OwnerSlot, Scalar,
-    TempId, Terminator, Unary, Value as MirValue, VectorOperation,
+    definition, inputs, scalar, slot_tissue, Binary, Callee, Function, InstructionKind, Intrinsic,
+    LocalId, OwnerSlot, Scalar, TempId, Terminator, Unary, Value as MirValue, VectorOperation,
 };
 use necrosis_resolve::SymbolId;
 
-use crate::counting::{inputs, kept, references, Counting, Holding, Position, References};
+use crate::counting::{kept, references, Counting, Holding, Position, References};
 use crate::{CBinding, CLinkage, CodegenError};
 use necrosis_diags::FileId;
 
@@ -91,26 +91,6 @@ fn text_runtime(intrinsic: Intrinsic, tissue: Scalar) -> &'static str {
 pub(crate) const HEADER_SIZE: u8 = 16;
 pub(crate) const IMMORTAL_COUNT: u32 = 0x8000_0000;
 pub(crate) const STRING_KIND: u16 = 1;
-
-pub(crate) fn slot_tissue(function: &Function, place: OwnerSlot) -> Scalar {
-    match place {
-        OwnerSlot::Local(id) => function.locals[id.0],
-        OwnerSlot::Temp(id) => function.temporaries[id.0],
-        OwnerSlot::Through(id) => function.temporaries[id.0]
-            .referent()
-            .expect("verified reference to an owner"),
-    }
-}
-
-pub(crate) fn scalar(function: &Function, value: MirValue) -> Scalar {
-    match value {
-        MirValue::Int(_) => Scalar::Int,
-        MirValue::Float(_) => Scalar::Float,
-        MirValue::Char(_) => Scalar::Char,
-        MirValue::Bool(_) => Scalar::Bool,
-        MirValue::Temp(id) => function.temporaries[id.0],
-    }
-}
 
 /// Emits one rite. Rites borrow their arguments and return a new reference.
 /// `Counting` says which slots hold a reference of their own; those start empty.

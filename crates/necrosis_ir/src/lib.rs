@@ -4,6 +4,7 @@ mod dot;
 mod inline;
 mod lower;
 mod optimize;
+mod placement;
 mod ranges;
 mod text;
 mod verify;
@@ -13,7 +14,8 @@ use necrosis_resolve::SymbolId;
 
 pub use lower::lower;
 pub use optimize::wrapping as optimize_wrapping;
-pub use verify::{definition, successors};
+pub use placement::{Place, Placement};
+pub use verify::{definition, inputs, scalar, slot_tissue, successors};
 
 /// A source construct the MIR lowering cannot represent yet.
 #[derive(Debug, PartialEq, Eq)]

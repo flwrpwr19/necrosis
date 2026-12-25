@@ -2,20 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use necrosis_ir::{
+use crate::{
     definition, Callee, Function, InstructionKind, Intrinsic, LocalId, Scalar, TempId, Terminator,
     Value, VectorOperation,
 };
 
-use crate::abi::{scalar, slot_tissue};
-use crate::counting::inputs;
+use crate::verify::{inputs, scalar, slot_tissue};
 
 /// The most fields of a record that is kept in slots.
 const FIELDS: i64 = 8;
 
 /// Where an option or a record is while the rite works on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     /// A handle to a counted object.
     Object,
     /// Whether there is a value, and the bits of the value.
@@ -26,7 +25,8 @@ pub(crate) enum Place {
 
 impl Place {
     /// The slots next to the one that tells whether there is a value.
-    pub(crate) fn parts(self) -> Option<usize> {
+    #[must_use]
+    pub fn parts(self) -> Option<usize> {
         match self {
             Self::Object => None,
             Self::Pair => Some(1),
@@ -35,13 +35,16 @@ impl Place {
     }
 }
 
-pub(crate) struct Placement {
+/// The place of each option and record of a rite.
+pub struct Placement {
     temporaries: Vec<Place>,
     locals: Vec<Place>,
 }
 
 impl Placement {
-    pub(crate) fn objects(function: &Function) -> Self {
+    /// Every option and record in an object.
+    #[must_use]
+    pub fn objects(function: &Function) -> Self {
         Self {
             temporaries: vec![Place::Object; function.temporaries.len()],
             locals: vec![Place::Object; function.locals.len()],
@@ -53,7 +56,8 @@ impl Placement {
     /// from this rite, and the rite only looks into them. The same goes for
     /// records of numbers, which are never changed once they are built, so
     /// that a copy of the fields is as good as the record.
-    pub(crate) fn new(function: &Function) -> Self {
+    #[must_use]
+    pub fn new(function: &Function) -> Self {
         let mut groups = Groups::new(function);
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -72,11 +76,13 @@ impl Placement {
         }
     }
 
-    pub(crate) fn temporary(&self, id: TempId) -> Place {
+    #[must_use]
+    pub fn temporary(&self, id: TempId) -> Place {
         self.temporaries[id.0]
     }
 
-    pub(crate) fn local(&self, id: LocalId) -> Place {
+    #[must_use]
+    pub fn local(&self, id: LocalId) -> Place {
         self.locals[id.0]
     }
 }
@@ -400,7 +406,7 @@ fn reads(function: &Function, instruction: &InstructionKind) -> Option<Read> {
 mod tests {
     use super::Place::{Fields, Object, Pair};
     use super::*;
-    use necrosis_ir::Program;
+    use crate::Program;
 
     /// The places of the options and records among the locals, then among the temporaries.
     fn places(rite: &str) -> Vec<Place> {
