@@ -32,7 +32,7 @@ rite has_base(what: int) -> bool {
     if what == machine::MOVE || what == machine::LOAD || what == machine::STORE || what == machine::ADDRESS {
         return true;
     }
-    return what == machine::LOAD_BYTE || what == machine::STORE_BYTE || what == machine::LOAD_FOUR || what == machine::STORE_FOUR;
+    return what == machine::LOAD_BYTE || what == machine::STORE_BYTE || what == machine::LOAD_FOUR || what == machine::STORE_FOUR || what == machine::LOAD_PAIR || what == machine::STORE_PAIR;
 }
 
 // The row that a jump to this one ends at.
@@ -168,6 +168,12 @@ rite same_register(register: int) -> int {
     return register;
 }
 
+// Whether a step works on two numbers in one register. A move copies only one of them on
+// ARM64, so that no such step is plain: none gets another register here.
+rite is_pair(what: int) -> bool {
+    return what >= machine::LOAD_PAIR && what <= machine::PAIR_DIVIDE;
+}
+
 rite is_float(what: int) -> bool {
     return what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE;
 }
@@ -192,12 +198,15 @@ rite is_store(what: int) -> bool {
 rite reads_operand(what: int, place: int) -> bool {
     vessel is_item = what == machine::LOAD_ITEM || what == machine::STORE_ITEM;
     if place == 1 {
-        return is_store(what);
+        return is_store(what) || what == machine::STORE_PAIR;
     }
     if what == machine::ADD || what == machine::SUBTRACT || is_float(what) || is_item || what == machine::HIGH || what == machine::JUMP_IF_FITS {
         return true;
     }
     if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED || what == machine::DIVIDE || what == machine::REMAINDER {
+        return true;
+    }
+    if what >= machine::PAIR_ADD && what <= machine::PAIR_DIVIDE {
         return true;
     }
     if place == 3 {
@@ -206,7 +215,7 @@ rite reads_operand(what: int, place: int) -> bool {
     if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT {
         return true;
     }
-    return has_base(what) || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
+    return has_base(what) || what == machine::BOTH || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
 }
 
 rite reads(steps: &Vec[int], row: int, register: int) -> bool {
@@ -235,7 +244,7 @@ rite has_target(what: int) -> bool {
     if is_plain(what) || what == machine::LOAD_PASSED || what == machine::HIGH || what == machine::MULTIPLY_CHECKED {
         return true;
     }
-    return what == machine::DIVIDE || what == machine::REMAINDER;
+    return what == machine::DIVIDE || what == machine::REMAINDER || is_pair(what) && what != machine::STORE_PAIR;
 }
 
 rite writes(steps: &Vec[int], row: int, register: int) -> bool {

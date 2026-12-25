@@ -44,6 +44,8 @@ fossil FOUR: int = 512;
 // come after a prefix.
 fossil ONE_FLOAT: int = 242; // f2
 fossil MOVE_FLOAT: int = 102; // 66
+/// The same byte before an operation on two numbers in one register.
+fossil TWO_FLOATS: int = 102; // 66
 fossil TO_FLOAT: int = 366; // 0f 6e
 fossil FROM_FLOAT: int = 382; // 0f 7e
 fossil LOAD_FLOAT: int = 272; // 0f 10
@@ -55,6 +57,8 @@ fossil FLOAT_ADD: int = 344; // 0f 58
 fossil FLOAT_MULTIPLY: int = 345; // 0f 59
 fossil FLOAT_SUBTRACT: int = 348; // 0f 5c
 fossil FLOAT_DIVIDE: int = 350; // 0f 5e
+/// Put the lower half of another register in the upper half.
+fossil JOIN_FLOATS: int = 276; // 0f 14
 /// A comparison, which sets all bits of its first operand or none.
 fossil FLOAT_COMPARE: int = 450; // 0f c2
 
@@ -380,6 +384,23 @@ rite float(words: &mut Vec[int], what: int, target: int, left: int, right: int) 
     move_any(&mut *words, target, result);
 }
 
+// Do an operation on the two numbers in each of two registers, in the order of `float`.
+rite float_pair(words: &mut Vec[int], what: int, target: int, left: int, right: int) {
+    vessel mut result = target;
+    if target == right && target != left {
+        result = machine::FLOATS;
+    }
+    move_any(&mut *words, result, left);
+    words.push(TWO_FLOATS);
+    pair(&mut *words, match what {
+        53 => FLOAT_ADD,
+        54 => FLOAT_SUBTRACT,
+        55 => FLOAT_MULTIPLY,
+        _ => FLOAT_DIVIDE,
+    }, right - machine::FLOATS, result - machine::FLOATS);
+    move_any(&mut *words, target, result);
+}
+
 rite compare_floats(words: &mut Vec[int], what: int, target: int, left: int, right: int) {
     vessel mut first = left;
     vessel mut second = right;
@@ -652,6 +673,16 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             item(&mut *words, STORE_FLOAT, target - machine::FLOATS, first, register_of(third));
         } else if what == machine::STORE_ITEM {
             item(&mut *words, MOVE, target, first, register_of(third));
+        } else if what == machine::LOAD_PAIR {
+            access(&mut *words, LOAD_FLOAT, target - machine::FLOATS, first, third);
+        } else if what == machine::STORE_PAIR {
+            access(&mut *words, STORE_FLOAT, target - machine::FLOATS, first, third);
+        } else if what == machine::BOTH {
+            move_any(&mut *words, target, first);
+            words.push(TWO_FLOATS);
+            pair(&mut *words, JOIN_FLOATS, target - machine::FLOATS, target - machine::FLOATS);
+        } else if what >= machine::PAIR_ADD && what <= machine::PAIR_DIVIDE {
+            float_pair(&mut *words, what, target, first, register_of(third));
         } else {
             words.push(SECOND_TABLE);
             words.push(STOP);

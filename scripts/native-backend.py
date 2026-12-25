@@ -145,6 +145,8 @@ LEAVES_VECTOR = {
 }
 # The most instructions of the shortest loop that adds floats, in release mode.
 TIGHT_LOOPS = {"loops-tight": 11}
+# How many loops of a program calculate two floats at a time, in release mode.
+PAIR_LOOPS = {"loops-pairs": 6, "loops-single": 0}
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -1031,6 +1033,135 @@ rite main() {
     io::println(1.0 / most); io::println(other); io::println(1.0 / cells[0]); io::println(cells[3] == cells[3]);
 }
 """
+    cases["loops-pairs"] = """
+graft std::io;
+graft std::collections::Vec;
+rite made(n: int, start: float) -> Vec[float] {
+    vessel mut cells = Vec::new();
+    vessel mut value = start;
+    for _ in 0..n {
+        cells.push(value);
+        value = value * 1.5 - 0.75;
+        if value > 50.0 { value = value - 49.0; }
+    }
+    return cells;
+}
+rite show(cells: &Vec[float]) {
+    vessel mut total = 0.0;
+    for i in 0..cells.len() { total = total * 0.5 + cells[i]; }
+    io::println(total);
+    io::println(cells[0]);
+    io::println(cells[cells.len() - 1]);
+}
+rite add(to: &mut Vec[float], from: &Vec[float], start: int, end: int, scale: float) {
+    for i in start..end { to[i] = to[i] + scale * from[i]; }
+}
+rite mix(to: &mut Vec[float], one: &Vec[float], other: &Vec[float], n: int) {
+    for i in 0..n { to[i] = (one[i] - other[i]) / (one[i] + 2.5) - to[i] * 0.125; }
+}
+rite move_by(cells: &mut Vec[float], from: int, to: int, start: int, end: int) {
+    for i in start..end { cells[to + i] = cells[from + i] * 0.5 + 1.0; }
+}
+rite fill(cells: &mut Vec[float], value: float, n: int) {
+    for i in 0..n { cells[i] = value; }
+}
+rite last(to: &mut Vec[float], from: &Vec[float], n: int) -> float {
+    vessel mut kept = -1.0;
+    for i in 0..n {
+        kept = from[i] * 3.0;
+        to[i] = kept + kept / 7.0;
+    }
+    return kept;
+}
+rite both(one: &mut Vec[float], other: &mut Vec[float], n: int) {
+    for i in 0..n {
+        vessel old = one[i];
+        one[i] = other[i] - old;
+        other[i] = old * other[i];
+    }
+}
+rite main() {
+    for n in 7..27 {
+        vessel mut to = made(n, 0.5);
+        vessel from = made(n, 2.25);
+        add(&mut to, &from, 0, n, 1.25);
+        add(&mut to, &from, n % 5, n, -0.5);
+        show(&to);
+        vessel other = made(n, -1.0);
+        mix(&mut to, &from, &other, n);
+        show(&to);
+        io::println(last(&mut to, &from, n));
+        show(&to);
+        vessel mut second = made(n, 3.5);
+        both(&mut to, &mut second, n);
+        show(&to);
+        show(&second);
+        fill(&mut to, -0.0, n - 1);
+        show(&to);
+    }
+    for far in 0..5 {
+        vessel mut cells = made(40, 0.25);
+        move_by(&mut cells, 0, far, 0, 36);
+        show(&cells);
+        move_by(&mut cells, far, 0, 0, 36);
+        show(&cells);
+        move_by(&mut cells, 2, 2 + far, -2, 33);
+        show(&cells);
+    }
+    vessel zero = 0.0;
+    vessel mut odd = made(20, 1.0);
+    odd[3] = zero / zero; odd[4] = 1.0 / zero; odd[9] = -1.0 / zero; odd[10] = -0.0; odd[17] = -zero;
+    vessel mut result = made(20, -0.0);
+    add(&mut result, &odd, 0, 20, -0.0);
+    for i in 0..20 { io::println(result[i]); io::println(1.0 / result[i]); }
+    mix(&mut result, &odd, &odd, 20);
+    for i in 0..20 { io::println(result[i]); }
+}
+"""
+    cases["loops-single"] = """
+graft std::io;
+graft std::collections::Vec;
+rite show(cells: &Vec[float]) { for i in 0..cells.len() { io::println(cells[i]); } }
+rite carry(cells: &mut Vec[float], n: int) -> float {
+    vessel mut sum = 0.0;
+    for i in 0..n { sum = sum + cells[i]; cells[i] = sum; }
+    return sum;
+}
+rite old(cells: &mut Vec[float], n: int) -> float {
+    vessel mut before = 0.5;
+    for i in 0..n { cells[i] = cells[i] - before; before = cells[i] * 0.5; }
+    return before;
+}
+rite remains(cells: &mut Vec[float], n: int) { for i in 0..n { cells[i] = cells[i] % 1.5; } }
+rite back(cells: &mut Vec[float], n: int) { for i in 0..n { cells[n - 1 - i] = cells[i] * 0.5; } }
+rite one(cells: &mut Vec[float], n: int) { for i in 0..n { cells[i] = cells[0] + 1.0; } }
+rite some(cells: &mut Vec[float], n: int) { for i in 0..n { if cells[i] > 1.0 { cells[i] = cells[i] - 1.0; } } }
+rite numbers(cells: &mut Vec[int], n: int) { for i in 0..n { cells[i] = cells[i] * 3 + i; } }
+rite many(c: &mut Vec[float], n: int) {
+    for i in 0..n {
+        c[i] = (c[i] + 1.0) * ((c[i] + 2.0) * ((c[i] + 3.0) * ((c[i] + 4.0) * ((c[i] + 5.0) * ((c[i] + 6.0) * ((c[i] + 7.0) * ((c[i] + 8.0) * (c[i] + 9.0))))))));
+    }
+}
+rite count(cells: &mut Vec[float], n: int) -> int {
+    vessel mut steps = 1;
+    for i in 0..n { cells[i] = cells[i] * 0.5; steps = steps + 3; }
+    return steps;
+}
+rite main() {
+    vessel mut cells = Vec::new();
+    vessel mut whole = Vec::new();
+    for i in 0..19 { cells.push(0.75); whole.push(i); }
+    io::println(carry(&mut cells, 19));
+    io::println(old(&mut cells, 19));
+    remains(&mut cells, 18); show(&cells);
+    back(&mut cells, 19); show(&cells);
+    one(&mut cells, 17); show(&cells);
+    some(&mut cells, 19); show(&cells);
+    many(&mut cells, 19); show(&cells);
+    numbers(&mut whole, 19); io::println(whole[18]);
+    io::println(count(&mut cells, 19)); show(&cells);
+}
+"""
     return cases
 
 
@@ -1580,6 +1711,10 @@ class Builds:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:
                     differences.append(f"{source.stem} ({label}): its shortest loop with floats has {tightest} instructions, not at most {TIGHT_LOOPS[source.stem]}")
+            if self.target == MAC and mode and source.stem in PAIR_LOOPS:
+                count = sum(any(re.search(r"\bq\d+\b", text) for text in loop) for loop in self.loops(program.with_suffix(".o")))
+                if count != PAIR_LOOPS[source.stem]:
+                    differences.append(f"{source.stem} ({label}): {count} of its loops calculate two floats at a time, not {PAIR_LOOPS[source.stem]}")
             if self.target == MAC and mode and source.stem in SAME_LOOPS:
                 debug, release = (len(self.loops(self.directory / f"{source.stem}-{name}.o")) for name in ("debug", "release"))
                 if release != debug:

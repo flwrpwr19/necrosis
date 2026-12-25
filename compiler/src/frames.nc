@@ -113,7 +113,7 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processo
             vessel mut last = machine::last_register(processor);
             if passed > 0 {
                 first = machine::KEPT;
-            } else if slots[slot + lifetimes::TISSUE] == tissues::FLOAT {
+            } else if slots[slot + lifetimes::TISSUE] == tissues::FLOAT || slots[slot + lifetimes::TISSUE] == tissues::PAIR {
                 first = machine::FREE_FLOAT;
                 last = machine::LAST_FLOAT;
             }

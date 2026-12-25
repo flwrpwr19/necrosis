@@ -134,6 +134,17 @@ expose fossil FLOAT_GE: int = 47;
 expose fossil LOAD_ITEM: int = 48;
 expose fossil STORE_ITEM: int = 49;
 
+// Two numbers with a fraction in one register. Loading and storing them takes a base and a
+// distance that is a multiple of sixteen. `BOTH` puts one number in both halves, and the
+// others work on each half. No other step reads or makes such a register.
+expose fossil LOAD_PAIR: int = 50;
+expose fossil STORE_PAIR: int = 51;
+expose fossil BOTH: int = 52;
+expose fossil PAIR_ADD: int = 53;
+expose fossil PAIR_SUBTRACT: int = 54;
+expose fossil PAIR_MULTIPLY: int = 55;
+expose fossil PAIR_DIVIDE: int = 56;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

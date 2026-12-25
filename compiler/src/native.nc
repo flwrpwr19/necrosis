@@ -155,6 +155,42 @@ rite find_in_block(operations: &Map[int, int], code: &mut Vec[int], block: int) 
     }
 }
 
+// The register that has two floats. Without one the program stops here, as a wrong number
+// would be worse: `lanes` never makes more of them than there are registers.
+rite pair_register(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], value: int) -> int {
+    vessel register = frames::target(code, frame, slots, machine::RESULT, value);
+    if !machine::is_float_register(register) {
+        machine::step(&mut *steps, machine::STOP, 0, 0, 0);
+        return machine::FLOATS;
+    }
+    return register;
+}
+
+// Read, write or make two floats in one register, which is the result.
+rite pairs(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
+    vessel operation = code[row + mir::FIRST];
+    if operation == mir::BOTH {
+        vessel mut from = frames::find(code, frame, slots, &mut *steps, machine::FLOATS, code[row + mir::VALUES]);
+        if !machine::is_float_register(from) {
+            machine::move(&mut *steps, machine::FLOATS, from);
+            from = machine::FLOATS;
+        }
+        vessel twice = pair_register(code, frame, slots, &mut *steps, code[row + mir::OUT]);
+        machine::step(&mut *steps, machine::BOTH, twice, from, 0);
+        return twice;
+    }
+    vessel base = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    vessel at = code[code[row + mir::VALUES + 1] + mir::NUMBER];
+    if operation == mir::WRITE_PAIR {
+        vessel from = pair_register(code, frame, slots, &mut *steps, code[row + mir::VALUES + 2]);
+        machine::step(&mut *steps, machine::STORE_PAIR, from, base, at);
+        return from;
+    }
+    vessel read = pair_register(code, frame, slots, &mut *steps, code[row + mir::OUT]);
+    machine::step(&mut *steps, machine::LOAD_PAIR, read, base, at);
+    return read;
+}
+
 // Read or write memory, find that of the runtime, or multiply for the upper half. The
 // result is the register with what was read or made.
 rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
@@ -182,6 +218,9 @@ rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
         vessel item = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
         machine::step(&mut *steps, machine::LOAD_ITEM, item, items, index);
         return item;
+    }
+    if operation == mir::READ_PAIR || operation == mir::WRITE_PAIR || operation == mir::BOTH {
+        return pairs(code, frame, slots, &mut *steps, row);
     }
     vessel distance = code[row + mir::VALUES + 1];
     vessel mut unit = 8;
@@ -398,6 +437,15 @@ rite make_supplied(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut V
     }
 }
 
+rite pair_step(operator: int) -> int {
+    return match operator {
+        1 => machine::PAIR_ADD,
+        2 => machine::PAIR_SUBTRACT,
+        3 => machine::PAIR_MULTIPLY,
+        _ => machine::PAIR_DIVIDE,
+    };
+}
+
 rite float_step(operator: int) -> int {
     return match operator {
         1 => machine::FLOAT_ADD,
@@ -423,6 +471,13 @@ rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
         frames::load(code, frame, slots, &mut *steps, 1, right);
         make_supplied(&mut *steps, &mut *ids, &mut *others, operator, lifetimes::tissue_of(code, left));
         return machine::RESULT;
+    }
+    if lifetimes::tissue_of(code, left) == tissues::PAIR {
+        vessel first = pair_register(code, frame, slots, &mut *steps, left);
+        vessel second = pair_register(code, frame, slots, &mut *steps, right);
+        vessel made = pair_register(code, frame, slots, &mut *steps, code[row + mir::OUT]);
+        machine::step(&mut *steps, pair_step(operator), made, first, second);
+        return made;
     }
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
     if lifetimes::tissue_of(code, left) == tissues::FLOAT {

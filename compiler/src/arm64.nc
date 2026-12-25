@@ -53,6 +53,14 @@ fossil FROM_FLOAT: int = 2657484800; // 9e660000
 // Instructions with a target, a base, and an index in units of eight bytes.
 fossil LOAD_ITEM: int = 4167071744; // f8607800
 fossil STORE_ITEM: int = 4162877440; // f8207800
+// Two numbers in one register. The distance is in units of both.
+fossil LOAD_TWO: int = 1035993088; // 3dc00000
+fossil STORE_TWO: int = 1031798784; // 3d800000
+fossil TWICE: int = 1309148160; // 4e080400
+fossil ADD_TWO: int = 1314968576; // 4e60d400
+fossil SUBTRACT_TWO: int = 1323357184; // 4ee0d400
+fossil MULTIPLY_TWO: int = 1851841536; // 6e60dc00
+fossil DIVIDE_TWO: int = 1851849728; // 6e60fc00
 /// Added to an instruction that loads or stores eight bytes, its target is a register for
 /// a fraction.
 fossil OF_FLOAT: int = 67108864; // 04000000
@@ -470,6 +478,19 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             registers(&mut *words, LOAD_ITEM + class, target, first, register_of(third));
         } else if what == machine::STORE_ITEM {
             registers(&mut *words, STORE_ITEM + class, target, first, register_of(third));
+        } else if what == machine::LOAD_PAIR {
+            based(&mut *words, LOAD_TWO, target, first, third / 16);
+        } else if what == machine::STORE_PAIR {
+            based(&mut *words, STORE_TWO, target, first, third / 16);
+        } else if what == machine::BOTH {
+            registers(&mut *words, TWICE, target, first, 0);
+        } else if what >= machine::PAIR_ADD && what <= machine::PAIR_DIVIDE {
+            registers(&mut *words, match what {
+                53 => ADD_TWO,
+                54 => SUBTRACT_TWO,
+                55 => MULTIPLY_TWO,
+                _ => DIVIDE_TWO,
+            }, target, first, register_of(third));
         } else {
             words.push(STOP);
         }

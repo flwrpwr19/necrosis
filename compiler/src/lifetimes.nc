@@ -23,6 +23,8 @@ expose fossil START: int = 4;
 expose fossil STOP: int = 5;
 /// How much the uses cost on the stack.
 expose fossil WEIGHT: int = 6;
+/// More than any uses cost. Two floats in one register have no place on the stack.
+fossil MOST_WEIGHT: int = 4611686018427387904;
 // The block and row that make a temporary, and the row that uses it last. The block of
 // one that others use too is `MANY`.
 fossil BLOCK: int = 7;
@@ -182,6 +184,9 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
         }
         slots[slot + HOLDS] = holds;
         slots[slot + WEIGHT] = 0;
+        if code[row + mir::TISSUE] == tissues::PAIR {
+            slots[slot + WEIGHT] = MOST_WEIGHT;
+        }
         slots[slot + USES] = 0;
         slots[slot + IS_BORROWED] = 0;
         slots[slot + IS_LATE] = 0;

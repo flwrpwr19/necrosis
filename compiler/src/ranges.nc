@@ -9,6 +9,7 @@
 
 graft std::collections::Vec;
 graft inline;
+graft lanes;
 graft lifetimes;
 graft loops;
 graft mir;
@@ -185,25 +186,24 @@ rite is_access(code: &Vec[int], row: int) -> bool {
 
 /// Write the blocks before the copy, and give the accesses that lose their check. The last
 /// block is the current one then, and has no end.
-rite test(code: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
+rite test(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
     vessel mut trusted = Vec::new();
-    vessel mut known = Vec::new();
     vessel header = counted[loops::HEADER];
     code[mir::CURRENT] = mir::add_block(&mut *code);
-    vessel end = loops::fixed(&mut *code, &mut known, counted, counted[loops::END]);
+    vessel end = loops::fixed(&mut *code, &mut *known, counted, counted[loops::END]);
     vessel limit = loops::number(&mut *code, loops::LIMIT);
-    if end == mir::NONE || !require(&mut *code, &mut known, header, mir::LE, end, limit) {
+    if end == mir::NONE || !require(&mut *code, &mut *known, header, mir::LE, end, limit) {
         return trusted;
     }
-    vessel first = loops::compute(&mut *code, &mut known, mir::LOAD, counted[loops::COUNTER], mir::NONE, mir::NONE, tissues::INT);
+    vessel first = loops::compute(&mut *code, &mut *known, mir::LOAD, counted[loops::COUNTER], mir::NONE, mir::NONE, tissues::INT);
     vessel least = loops::number(&mut *code, -loops::LIMIT);
     vessel shortest = loops::number(&mut *code, SHORTEST);
-    require(&mut *code, &mut known, header, mir::GE, first, least);
-    require(&mut *code, &mut known, header, mir::LT, first, end);
-    vessel turns = loops::binary(&mut *code, &mut known, mir::SUB, end, first);
-    require(&mut *code, &mut known, header, mir::GE, turns, shortest);
+    require(&mut *code, &mut *known, header, mir::GE, first, least);
+    require(&mut *code, &mut *known, header, mir::LT, first, end);
+    vessel turns = loops::binary(&mut *code, &mut *known, mir::SUB, end, first);
+    require(&mut *code, &mut *known, header, mir::GE, turns, shortest);
     vessel one = loops::number(&mut *code, 1);
-    vessel last = loops::binary(&mut *code, &mut known, mir::SUB, end, one);
+    vessel last = loops::binary(&mut *code, &mut *known, mir::SUB, end, one);
 
     vessel mut rows = Vec::new();
     vessel mut origins = Vec::new();
@@ -218,10 +218,10 @@ rite test(code: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int]) -> Vec[int
             if is_access(&*code, row) {
                 vessel vector = code[row + mir::VALUES];
                 vessel item = code[row + mir::VALUES + 1];
-                match origin(&mut *code, &mut known, counted, vector) {
-                    Some(from) => match index(&mut *code, &mut known, counted, item) {
+                match origin(&mut *code, &mut *known, counted, vector) {
+                    Some(from) => match index(&mut *code, &mut *known, counted, item) {
                         Some(place) => {
-                            if check(&mut *code, &mut known, header, vector, &from, &place, first, last) {
+                            if check(&mut *code, &mut *known, header, vector, &from, &place, first, last) {
                                 rows.push(row);
                                 origins.push(from);
                                 indexes.push(place);
@@ -239,10 +239,10 @@ rite test(code: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int]) -> Vec[int
     vessel size = loops::number(&mut *code, ITEM);
     for i in 0..rows.len() {
         vessel vector = code[rows[i] + mir::VALUES];
-        vessel items = part(&mut *code, &mut known, vector, &origins[i], VECTOR_VALUES);
-        vessel distance = loops::binary(&mut *code, &mut known, mir::MUL, indexes[i].base, size);
+        vessel items = part(&mut *code, &mut *known, vector, &origins[i], VECTOR_VALUES);
+        vessel distance = loops::binary(&mut *code, &mut *known, mir::MUL, indexes[i].base, size);
         trusted.push(rows[i]);
-        trusted.push(loops::binary(&mut *code, &mut known, mir::ADD, items, distance));
+        trusted.push(loops::binary(&mut *code, &mut *known, mir::ADD, items, distance));
         trusted.push(indexes[i].step);
         trusted.push(indexes[i].counter);
     }
@@ -429,10 +429,12 @@ rite check_loop(code: &mut Vec[int], function: int, previous: int, header: int) 
     vessel last_temp = code[mir::TEMPS + 1];
     code[mir::BLOCKS] = mir::NONE;
     code[mir::BLOCKS + 1] = mir::NONE;
-    vessel trusted = test(&mut *code, &counted, &blocks);
+    vessel mut known = Vec::new();
+    vessel trusted = test(&mut *code, &mut known, &counted, &blocks);
     if trusted.len() == 0 {
         code[last_temp + mir::NEXT] = mir::NONE;
     } else {
+        lanes::add_pairs(&mut *code, &mut known, &counted, &trusted);
         copy(&mut *code, function, &counted, &blocks, &trusted);
         drop_unused(&mut *code);
         vessel first = code[mir::BLOCKS];

@@ -17,6 +17,8 @@ expose fossil OPTION: int = 7;
 expose fossil RESULT: int = 8;
 /// A record that holds mutable references, so it cannot leave its rite.
 expose fossil LOCAL_RECORD: int = 9;
+/// Two floats that one register has. Only `lanes` makes these.
+expose fossil PAIR: int = 10;
 
 expose fossil VECTOR: int = 16;
 expose fossil SET: int = 32;
@@ -129,7 +131,7 @@ expose rite reference_to(tissue_kind: int) -> int {
 
 /// Whether a value is a handle whose uses are counted.
 expose rite is_counted(tissue_kind: int) -> bool {
-    return tissue_kind >= STR && tissue_kind < OWNER;
+    return tissue_kind >= STR && tissue_kind < OWNER && tissue_kind != PAIR;
 }
 
 rite payload_name(tissue_kind: int) -> str {

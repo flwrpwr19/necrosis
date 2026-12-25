@@ -115,6 +115,10 @@ expose fossil HIGH: int = 8;
 /// An item, at an address plus eight times an index. Only `ranges` makes these.
 expose fossil READ_ITEM: int = 9;
 expose fossil WRITE_ITEM: int = 10;
+/// Two floats at an address plus a distance, or one float twice. Only `lanes` makes these.
+expose fossil READ_PAIR: int = 11;
+expose fossil WRITE_PAIR: int = 12;
+expose fossil BOTH: int = 13;
 /// What the operation before this one put in the spare place of the frame.
 expose fossil SPARE: int = 18;
 
