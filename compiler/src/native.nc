@@ -583,7 +583,8 @@ rite put(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut V
         frames::store(code, frame, slots, &mut *steps, from, slot);
         return;
     }
-    frames::load(code, frame, slots, &mut *steps, 1, slot);
+    // Its register may not have the old value yet, or no longer.
+    machine::step(&mut *steps, machine::LOAD, 1, machine::SP, frames::home_of(code, frame, slots, slot));
     frames::store(code, frame, slots, &mut *steps, from, slot);
     machine::move(&mut *steps, 0, 1);
     give_up(&mut *steps, &mut *ids, &mut *others, code[slot + mir::TISSUE]);

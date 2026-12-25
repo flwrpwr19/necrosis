@@ -3,7 +3,7 @@
 // A value that needs no address and no clearing is in a register for as long as it is in
 // use, if there is one. The others have places on the stack. The ones that hold a
 // reference or an owner until the rite returns are next to each other, as the runtime
-// clears them.
+// clears them. One with a reference can be in a register too, which is only for reading.
 
 graft std::collections::Vec;
 graft lifetimes;
@@ -138,7 +138,8 @@ rite assign(slots: &mut Vec[int], calls: &Vec[int], lasting: &Vec[int], processo
 
 /* ------------------------------------------------------------------- layout */
 
-// Give the next places to the slots that hold this. The result is how many do.
+// Give the next places to the slots that hold this. One with a reference to give up needs
+// a place beside its register. The result is how many get one.
 rite place_all(holds: int, first: int, slots: &mut Vec[int]) -> int {
     vessel mut found = 0;
     for i in 0..slots.len() / lifetimes::SLOT {
@@ -147,9 +148,14 @@ rite place_all(holds: int, first: int, slots: &mut Vec[int]) -> int {
         if kept == lifetimes::BRIEF || kept == lifetimes::LENT {
             kept = lifetimes::NOTHING;
         }
-        vessel is_used = slots[slot + lifetimes::START] != lifetimes::GONE || !lifetimes::is_free(&*slots, slot);
-        if kept == holds && is_used && slots[slot + lifetimes::SAME] == lifetimes::GONE && slots[slot + lifetimes::PLACE] == lifetimes::GONE {
-            slots[slot + lifetimes::PLACE] = (first + found) * 8;
+        vessel is_counted = kept == lifetimes::COUNTED;
+        vessel is_used = is_counted || slots[slot + lifetimes::START] != lifetimes::GONE || !lifetimes::is_free(&*slots, slot);
+        vessel has_register = slots[slot + lifetimes::PLACE] != lifetimes::GONE;
+        if kept == holds && is_used && slots[slot + lifetimes::SAME] == lifetimes::GONE && (is_counted || !has_register) {
+            slots[slot + lifetimes::HOME] = (first + found) * 8;
+            if !has_register {
+                slots[slot + lifetimes::PLACE] = slots[slot + lifetimes::HOME];
+            }
             found = found + 1;
         }
     }
@@ -178,6 +184,11 @@ expose rite layout(code: &Vec[int], function: int, checked: bool, processor: int
 
 expose rite place_of(code: &Vec[int], frame: &Frame, slots: &Vec[int], slot: int) -> int {
     return slots[lifetimes::index_of(code, frame.locals, slots, slot) + lifetimes::PLACE];
+}
+
+/// The place of a slot on the stack, or `GONE` if it is only in a register.
+expose rite home_of(code: &Vec[int], frame: &Frame, slots: &Vec[int], slot: int) -> int {
+    return slots[lifetimes::index_of(code, frame.locals, slots, slot) + lifetimes::HOME];
 }
 
 expose rite holds(code: &Vec[int], frame: &Frame, slots: &Vec[int], slot: int) -> int {
@@ -248,11 +259,14 @@ expose rite target(code: &Vec[int], frame: &Frame, slots: &Vec[int], register: i
     return register;
 }
 
+/// Put a register in a slot, which means in its register and in its place on the stack.
 expose rite store(code: &Vec[int], frame: &Frame, slots: &Vec[int], steps: &mut Vec[int], register: int, slot: int) {
     vessel place = place_of(code, frame, slots, slot);
     if place < 0 {
         machine::move(&mut *steps, -place, register);
-    } else {
-        machine::step(&mut *steps, machine::STORE, register, machine::SP, place);
+    }
+    vessel home = home_of(code, frame, slots, slot);
+    if home != lifetimes::GONE {
+        machine::step(&mut *steps, machine::STORE, register, machine::SP, home);
     }
 }

@@ -128,6 +128,9 @@ COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", 
 WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS, "pushes": ["queue_take"]}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
 RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
+# The rites, by the order of a program, whose loops load nothing from the stack in release mode
+# on ARM64, as their collections are in registers.
+HELD_IN_REGISTERS = {"homes": [1]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
 # The last loop of each program with the lesion of an index, on a vector of 12 items. Those of
@@ -439,6 +442,70 @@ rite main() {
     match waiting.pop() { Some(value) => io::println(value), None => io::println("none"), }
     io::println(halves[8]); io::println(waiting.len());
 }
+"""
+
+# Vectors and texts in registers, whose places on the stack the releases use. A vessel gets a
+# new one while the old one is in use, and rites end early.
+HOMES = """graft std::io;
+graft std::collections::Vec;
+rite n(value: int) -> int { return value; }
+rite made(size: int, first: int) -> Vec[int] { vessel mut all = Vec::new(); for i in 0..size { all.push(first + i); } return all; }
+rite add(all: &mut Vec[int], value: int) { all.push(value); }
+rite sum(all: Vec[int]) -> int { vessel mut total = 0; for i in 0..all.len() { total = total * 3 % 10007 + all[i]; } return total; }
+rite again(turns: int) -> int {
+    vessel mut kept = made(3, 1);
+    vessel mut total = 0;
+    for i in 0..turns {
+        if i % 3 == 0 { kept = made(i + 1, i); }
+        if i % 5 == 4 { continue; }
+        kept.push(i);
+        vessel before = kept;
+        kept = made(2, total % 7);
+        total = total + before.len() * 10 + before[0] + kept[1];
+        if total > 5000 { return total + sum(kept); }
+    }
+    return total + sum(kept);
+}
+rite borrowed(turns: int) -> int {
+    vessel mut all = made(2, 5);
+    for i in 0..turns { add(&mut all, i); all.push(all[i] + 1); }
+    return sum(all);
+}
+rite early(way: int) -> str {
+    vessel mut text = "a" ++ "b";
+    if way == 0 { return text; }
+    vessel old = text;
+    text = old ++ "c";
+    if way == 1 { return old ++ text; }
+    text = text;
+    return text ++ old;
+}
+rite main() {
+    for i in 0..n(60) { io::println(again(i)); }
+    io::println(borrowed(n(40)));
+    for i in 0..n(3) { io::println(early(i)); }
+    vessel mut words = Vec::new();
+    for i in 0..n(9) { words.push("w" ++ "x"); }
+    io::println(words[8]);
+    vessel last = made(n(4), 0);
+    io::println(last[n(4)]);
+}
+"""
+
+# The last use of a queue is a `pop` where so many values are in use that its answer gets the
+# register of the queue.
+LAST_TAKE = """graft std::io;
+graft std::collections::Queue;
+rite n(value: int) -> int { return value; }
+rite last(x: int) -> int {
+    vessel mut queue = Queue::new();
+    queue.push(x + 7); queue.push(x); queue.push(x);
+    vessel a = x * 3; vessel b = x * 5; vessel c = x * 7; vessel d = x * 9;
+    vessel e = x * 11; vessel f = x * 13; vessel g = x * 15; vessel h = x * 17;
+    vessel found = match queue.pop() { Some(value) => value, None => -1, };
+    return found + a * 2 + b * 3 + c * 4 + d * 5 + e * 6 + f * 7 + g * 8 + h * 9 + x;
+}
+rite main() { for i in 0..n(3) { io::println(last(i)); } }
 """
 
 # Vectors that are read and written where many registers are in use. A text that was read
@@ -921,6 +988,8 @@ rite main() {
     cases["placed-wide"] = PLACED_WIDE
     cases["found"] = FOUND
     cases["pushes"] = PUSHES
+    cases["homes"] = HOMES
+    cases["last-take"] = LAST_TAKE
     cases["kept"] = KEPT
     cases["inlined"] = INLINED
     cases["inlined-counted"] = INLINED_COUNTED
@@ -1795,9 +1864,12 @@ class Builds:
                 sizes[rite] += int(taken[1] or taken[3], 0) << (12 if taken[2] else 0)
         return sizes
 
-    def loops(self, found):
-        """The instructions of each loop, from where a jump goes back to up to the jump."""
+    def loops(self, found, rite=None):
+        """The instructions of each loop, from where a jump goes back to up to the jump. With a
+        number, only those of this rite."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        if rite is not None:
+            code = code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
         lines = re.findall(r"^\s*([0-9a-f]+):.*?\t(.*)$", code, re.M)
         places = {int(at, 16): place for place, (at, _) in enumerate(lines)}
         loops = []
@@ -1850,6 +1922,10 @@ class Builds:
                 for rite, size in release.items():
                     if size > debug[rite]:
                         differences.append(f"{source.stem}: the frame of {rite} has {size} bytes, and {debug[rite]} in debug mode")
+            for rite in HELD_IN_REGISTERS.get(source.stem, []) if self.target == MAC and mode else []:
+                loops = self.loops(program.with_suffix(".o"), rite)
+                if not loops or any(text.startswith("ldr") and "[sp" in text for loop in loops for text in loop):
+                    differences.append(f"{source.stem} ({label}): rite {rite} has no loop, or one that loads from the stack")
             if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:

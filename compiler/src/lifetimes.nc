@@ -11,7 +11,7 @@ graft tissues;
 
 // What is known of each slot. A slot is numbered by its local, and a temporary after all
 // of those.
-/// Its place on the stack, or the negative number of its register.
+/// Where to read it: its place on the stack, or the negative number of its register.
 expose fossil PLACE: int = 0;
 expose fossil HOLDS: int = 1;
 /// The slot that has its place, or `GONE`.
@@ -21,7 +21,7 @@ expose fossil LAST: int = 3;
 /// The first and the last position in use, in units of half a row.
 expose fossil START: int = 4;
 expose fossil STOP: int = 5;
-/// How much the uses cost on the stack.
+/// How much the uses cost on the stack. Writes of a counted slot go there in any case.
 expose fossil WEIGHT: int = 6;
 /// More than any uses cost. Two floats in one register have no place on the stack.
 fossil MOST_WEIGHT: int = 4611686018427387904;
@@ -43,7 +43,10 @@ fossil SET: int = 15;
 expose fossil IS_LATE: int = 16;
 /// What kind of value it is.
 expose fossil TISSUE: int = 17;
-expose fossil SLOT: int = 18;
+/// Its place on the stack, or `GONE`. A counted slot has one beside its register, as the
+/// runtime gives up what is there.
+expose fossil HOME: int = 18;
+expose fossil SLOT: int = 19;
 
 expose fossil GONE: int = -1;
 fossil MANY: int = -2;
@@ -487,7 +490,7 @@ rite extend(slots: &mut Vec[int], slot: int, position: int) {
 /// Whether a slot may be in a register, as nothing needs its address.
 expose rite is_free(slots: &Vec[int], slot: int) -> bool {
     vessel holds = slots[slot + HOLDS];
-    return slots[slot + IS_BORROWED] == 0 && holds != COUNTED && holds != OWNED;
+    return slots[slot + IS_BORROWED] == 0 && holds != OWNED;
 }
 
 rite add_block(lists: &mut Vec[int], slots: &mut Vec[int], list: int, number: int) {
@@ -520,7 +523,13 @@ rite write(slots: &mut Vec[int], lists: &mut Vec[int], slot: int, number: int, p
         return;
     }
     extend(&mut *slots, slot, position);
-    slots[slot + WEIGHT] = slots[slot + WEIGHT] + cost;
+    if slots[slot + HOLDS] == COUNTED {
+        // The old value is released after the new one is there, so that the register has to
+        // keep it over that call.
+        extend(&mut *slots, slot, position - 1);
+    } else {
+        slots[slot + WEIGHT] = slots[slot + WEIGHT] + cost;
+    }
     add_block(&mut *lists, &mut *slots, slot + SET, number);
 }
 
