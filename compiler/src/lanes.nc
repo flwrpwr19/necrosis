@@ -8,6 +8,9 @@
 // before, so that each result has the same bits. Only reads and writes change their order:
 // those of two turns happen together. That matters if one turn uses an item that the turn
 // before it writes, or the other way around, which is tested before the loop.
+//
+// The header of the loop runs only once for eight turns, so that it must do nothing else than
+// calculate its condition.
 
 graft std::collections::Vec;
 graft loops;
@@ -22,6 +25,12 @@ fossil BOTH: int = 16;
 fossil ONE: int = 8;
 /// The most pairs in use at once. This is how many registers they can have.
 fossil MOST_PAIRS: int = 14;
+// A test before a loop: two addresses, and how far the second one must not be from the first.
+fossil TEST: int = 3;
+/// One item ahead.
+fossil NEXT_ITEM: int = 0;
+/// Any item ahead that the same turn of the loop gets to.
+fossil SAME_TURN: int = 1;
 /// The most tests before a loop, and the most steps of its body.
 fossil MOST_TESTS: int = 16;
 fossil MOST_STEPS: int = 64;
@@ -39,6 +48,22 @@ fossil RIGHT: int = 3;
 fossil OUT: int = 4;
 
 /* ---------------------------------------------------------------- the body */
+
+/// Whether the header of a loop does nothing that somebody notices.
+rite has_plain_header(code: &Vec[int], counted: &Vec[int]) -> bool {
+    vessel mut row = code[counted[loops::HEADER] + mir::INSTRUCTIONS];
+    while row != mir::NONE {
+        vessel operation = code[row + mir::OPERATION];
+        vessel operator = code[row + mir::FIRST];
+        // An integer that is divided by zero ends the program.
+        vessel is_safe = operation == mir::BINARY && operator != mir::DIV && operator != mir::REM;
+        if !is_safe && operation != mir::LOAD && operation != mir::LOAD_REF {
+            return false;
+        }
+        row = code[row + mir::NEXT];
+    }
+    return true;
+}
 
 /// The instructions of a loop after its header, in their order. There are none if the way
 /// through the loop is not always the same.
@@ -241,8 +266,22 @@ rite most_in_use(steps: &Vec[int]) -> int {
     return most;
 }
 
-/// The accesses that must not be one item apart, as the addresses of the first and of the
-/// second one.
+rite add_test(tests: &mut Vec[int], first: int, second: int, what: int) {
+    for i in 0..tests.len() / TEST {
+        if tests[i * TEST] == first && tests[i * TEST + 1] == second && tests[i * TEST + 2] == what {
+            return;
+        }
+    }
+    tests.push(first);
+    tests.push(second);
+    tests.push(what);
+}
+
+/// The tests of the addresses that the steps use.
+///
+/// A result is only wrong if the later access of a turn is one item ahead of the earlier one.
+/// But if a write is a few items ahead of a read, the read has to wait for two writes that
+/// are not done, which takes longer than one item at a time.
 rite list_tests(steps: &Vec[int]) -> Vec[int] {
     vessel mut tests = Vec::new();
     vessel count = steps.len() / STEP;
@@ -252,17 +291,13 @@ rite list_tests(steps: &Vec[int]) -> Vec[int] {
             vessel other = steps[later * STEP + WHAT];
             vessel first = steps[earlier * STEP + DETAIL];
             vessel second = steps[later * STEP + DETAIL];
-            vessel are_accesses = one != mir::BINARY && other != mir::BINARY;
-            if are_accesses && (one == mir::WRITE_PAIR || other == mir::WRITE_PAIR) && first != second {
-                vessel mut is_new = true;
-                for i in 0..tests.len() / 2 {
-                    if tests[i * 2] == first && tests[i * 2 + 1] == second {
-                        is_new = false;
-                    }
-                }
-                if is_new {
-                    tests.push(first);
-                    tests.push(second);
+            vessel are_accesses = one != mir::BINARY && other != mir::BINARY && first != second;
+            if are_accesses && one == mir::READ_PAIR && other == mir::WRITE_PAIR {
+                add_test(&mut tests, first, second, SAME_TURN);
+            } else if are_accesses && one == mir::WRITE_PAIR {
+                add_test(&mut tests, first, second, NEXT_ITEM);
+                if other == mir::READ_PAIR {
+                    add_test(&mut tests, second, first, SAME_TURN);
                 }
             }
         }
@@ -318,10 +353,32 @@ rite go_on_if(code: &mut Vec[int], ends: &mut Vec[int], operator: int, left: int
     code[mir::CURRENT] = next;
 }
 
+/// End the current block with a test, and go on in a new one if the addresses pass it.
+rite go_on_if_apart(code: &mut Vec[int], ends: &mut Vec[int], apart: int, what: int) {
+    vessel one = loops::number(&mut *code, ONE);
+    if what == NEXT_ITEM {
+        go_on_if(&mut *code, &mut *ends, mir::NE, apart, one);
+        return;
+    }
+    vessel is_behind = loops::emit(&mut *code, mir::BINARY, mir::LT, apart, one, tissues::BOOL);
+    vessel before = code[mir::CURRENT];
+    vessel ahead = mir::add_block(&mut *code);
+    code[mir::CURRENT] = ahead;
+    vessel turn = loops::number(&mut *code, BYTES);
+    go_on_if(&mut *code, &mut *ends, mir::GE, apart, turn);
+    vessel next = code[mir::CURRENT];
+    code[mir::CURRENT] = before;
+    mir::finish(&mut *code, mir::BRANCH, is_behind, next, ahead);
+    code[mir::CURRENT] = next;
+}
+
 /// Put a loop that does eight turns at once behind the current block, if the loop allows it.
 /// The block after it is the current one then. `known` has what the blocks before know, and
 /// `trusted` the accesses that need no check.
 expose rite add_pairs(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], trusted: &Vec[int]) {
+    if !has_plain_header(&*code, counted) {
+        return;
+    }
     vessel mut set = Vec::new();
     vessel mut steps = list_steps(&*code, counted, trusted, &mut set);
     if steps.len() == 0 {
@@ -329,15 +386,15 @@ expose rite add_pairs(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[i
     }
     vessel fixed = list_fixed(&*code, counted, &mut steps);
     vessel tests = list_tests(&steps);
-    if fixed.len() + most_in_use(&steps) > MOST_PAIRS || tests.len() > MOST_TESTS * 2 {
+    if fixed.len() + most_in_use(&steps) > MOST_PAIRS || tests.len() > MOST_TESTS * TEST {
         return;
     }
 
     vessel mut ends = Vec::new();
     vessel one = loops::number(&mut *code, ONE);
-    for i in 0..tests.len() / 2 {
-        vessel apart = loops::binary(&mut *code, &mut *known, mir::SUB, tests[i * 2 + 1], tests[i * 2]);
-        go_on_if(&mut *code, &mut ends, mir::NE, apart, one);
+    for i in 0..tests.len() / TEST {
+        vessel apart = loops::binary(&mut *code, &mut *known, mir::SUB, tests[i * TEST + 1], tests[i * TEST]);
+        go_on_if_apart(&mut *code, &mut ends, apart, tests[i * TEST + 2]);
     }
     vessel mut names = Vec::new();
     for i in 0..fixed.len() {

@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 import compiler_projects
 import elf_for_rosetta
@@ -146,7 +147,23 @@ LEAVES_VECTOR = {
 # The most instructions of the shortest loop that adds floats, in release mode.
 TIGHT_LOOPS = {"loops-tight": 11}
 # How many loops of a program calculate two floats at a time, in release mode.
-PAIR_LOOPS = {"loops-pairs": 6, "loops-single": 0}
+PAIR_LOOPS = {"loops-pairs": 7, "loops-single": 0}
+# A loop that reads what it wrote a few turns before. With two items at a time, the processor
+# would wait for most reads. One item ahead, each turn waits for the last one in any case, and
+# three ahead takes about 0.2 times as long as that. With two at a time it takes 0.8 times.
+AHEAD = """
+graft std::io;
+graft std::collections::Vec;
+rite move_by(cells: &mut Vec[float], from: int, to: int, n: int) {
+    for i in 0..n { cells[to + i] = cells[from + i] * 0.5 + 1.0; }
+}
+rite main() {
+    vessel mut cells = Vec::new();
+    for i in 0..520 { cells.push(1.0); }
+    for _ in 0..100000 { move_by(&mut cells, 0, FAR, 500); }
+    io::println(cells[7]);
+}
+"""
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -1080,6 +1097,12 @@ rite both(one: &mut Vec[float], other: &mut Vec[float], n: int) {
         other[i] = old * other[i];
     }
 }
+rite after(to: &mut Vec[float], from: &mut Vec[float], far: int, n: int) {
+    for i in 0..n {
+        to[i] = from[i] * 0.5;
+        from[i] = to[far + i] + 1.0;
+    }
+}
 rite main() {
     for n in 7..27 {
         vessel mut to = made(n, 0.5);
@@ -1096,6 +1119,11 @@ rite main() {
         both(&mut to, &mut second, n);
         show(&to);
         show(&second);
+        for far in 0..3 {
+            after(&mut to, &mut second, far, n - 2);
+            show(&to);
+            show(&second);
+        }
         fill(&mut to, -0.0, n - 1);
         show(&to);
     }
@@ -1106,6 +1134,8 @@ rite main() {
         move_by(&mut cells, far, 0, 0, 36);
         show(&cells);
         move_by(&mut cells, 2, 2 + far, -2, 33);
+        show(&cells);
+        move_by(&mut cells, 0, far + 6, 0, 30);
         show(&cells);
     }
     vessel zero = 0.0;
@@ -1142,6 +1172,20 @@ rite many(c: &mut Vec[float], n: int) {
         c[i] = (c[i] + 1.0) * ((c[i] + 2.0) * ((c[i] + 3.0) * ((c[i] + 4.0) * ((c[i] + 5.0) * ((c[i] + 6.0) * ((c[i] + 7.0) * ((c[i] + 8.0) * (c[i] + 9.0))))))));
     }
 }
+rite noted(cells: &mut Vec[float], n: int) {
+    vessel mut i = 0;
+    while i < { io::println(i); n } { cells[i] = cells[i] * 0.5; i = i + 1; }
+}
+rite asked(cells: &mut Vec[float], n: int) -> int {
+    vessel mut i = 0;
+    vessel mut times = 0;
+    while i < { times = times + 1; n } { cells[i] = cells[i] * 0.5; i = i + 1; }
+    return times;
+}
+rite raised(cells: &mut Vec[float], n: int) {
+    vessel mut i = 0;
+    while i < { cells[0] = cells[0] + 1.0; n } { cells[i] = cells[i] * 0.5; i = i + 1; }
+}
 rite count(cells: &mut Vec[float], n: int) -> int {
     vessel mut steps = 1;
     for i in 0..n { cells[i] = cells[i] * 0.5; steps = steps + 3; }
@@ -1160,6 +1204,8 @@ rite main() {
     many(&mut cells, 19); show(&cells);
     numbers(&mut whole, 19); io::println(whole[18]);
     io::println(count(&mut cells, 19)); show(&cells);
+    noted(&mut cells, 19); io::println(asked(&mut cells, 19));
+    raised(&mut cells, 19); show(&cells);
 }
 """
     return cases
@@ -1500,11 +1546,11 @@ class Writer:
         start = self.random.randrange(-5, 20)
 
         def item():
-            return f"parts[{self.base(number, self.random.randrange(4) - start)} + at]"
+            return f"parts[{self.base(number, self.random.choice([0, 1, 2, 3, 9, 10, 11, 12]) - start)} + at]"
 
         return [
             # Items that differ show when a turn has the wrong one.
-            "while parts.len() < 48 { vessel next = parts[parts.len() - 1] * -0.75 + 1.0; parts.push(next); }",
+            "while parts.len() < 56 { vessel next = parts[parts.len() - 1] * -0.75 + 1.0; parts.push(next); }",
             f"for at in {start}..{start + turns} {{",
             *(f"{item()} = ({item()} - {item()}) * 0.5 + 1.25;" for _ in range(self.random.choice([1, 1, 2]))),
             "}",
@@ -1700,6 +1746,25 @@ class Builds:
                 loops.append([text for _, text in lines[places[int(jump[1], 16)] : place + 1]])
         return loops
 
+    def waits(self):
+        """The time of a loop that writes three items ahead, compared to one item ahead."""
+        programs = []
+        for far in (1, 3):
+            source = self.directory / f"ahead-{far}.nc"
+            source.write_text(AHEAD.replace("FAR", str(far)))
+            programs.append(source.with_suffix(""))
+            refused = self.native([source], programs[-1], ["--release"])
+            if refused is not None:
+                raise RuntimeError(refused)
+        # They run in turns and the fastest counts, so that other programs matter little.
+        times = [[], []]
+        for _ in range(9):
+            for program, found in zip(programs, times):
+                start = time.perf_counter()
+                subprocess.run([program], check=True, stdout=subprocess.DEVNULL)
+                found.append(time.perf_counter() - start)
+        return min(times[1]) / min(times[0])
+
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
         if built.returncode:
@@ -1824,6 +1889,9 @@ def main():
                         matched = False
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode")
+        if target == MAC and arguments.part in (None, "written") and (waits := builds.waits()) > 0.45:
+            matched = False
+            print(f"a loop that writes three items ahead takes {waits:.2f} times as long as one that writes one ahead")
         if arguments.part not in (None, "others"):
             return not matched
         for path, (_, c_text, expected) in zip(save(directory / "with-c", {name: text for name, (text, *_) in WITH_C.items()}), WITH_C.values()):

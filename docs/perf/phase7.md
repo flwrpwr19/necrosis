@@ -205,6 +205,11 @@ the same as before, byte for byte, so that their changes are noise: `maze` takes
 11 ms in C, and went from 2.82 to 3.08. Sums stay as they are, because splitting
 them up would change their last bits.
 
+A loop that writes one to seven items ahead of what it reads still takes one
+number at a time, because the processor would wait for most reads. Further ahead,
+most loops gain, down to 0.38 of the time before. Two of the short loops measured
+do not: nine items ahead takes 1.24 times as long as before, and eleven 1.06.
+
 The shares below come from `sample` on longer versions of the programs.
 
 - `maze` (3.08): 59% is in the program itself, and 36% in calls that push to the
