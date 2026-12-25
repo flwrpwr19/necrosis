@@ -210,10 +210,14 @@ number at a time, because the processor would wait for most reads. Further ahead
 most loops gain, down to 0.38 of the time before. Two of the short loops measured
 do not: nine items ahead takes 1.24 times as long as before, and eleven 1.06.
 
-Pushes to vectors and queues, and taking from and measuring a queue, now need no
-call in the common case. Collections and texts are also kept in registers, and
-large vectors grow with `realloc`, which often need not copy. These are the times
-at `65a97b4`, on mains power:
+A push to a vector or a queue now needs no call while there is room, if the item is
+a number, a `char` or a `bool`. Release programs also take such an item from a queue
+without a call, if the option around it stays inside one rite. Measuring a queue
+needs no call for any item. A push or a take of a text or another counted value
+still calls the runtime, and so does every operation on a collection with an owner
+(`~T`). Collections and texts are also kept in registers, and large vectors grow
+with `realloc`, which often need not copy. These are the times at `65a97b4`, on mains
+power, with a browser and a music player open:
 
 | Program | Before (`59563a9`) | After (`65a97b4`) | Goal |
 | --- | --: | --: | --: |
@@ -228,9 +232,11 @@ worse against C, but `trees` went from 1.69 to 1.81, which is 7%, and `pieces` f
 
 The old and new programs of `trees` and `pieces` also ran in turns with C, twice, 31
 times each. The old `trees` took 1.72 and 1.80 times as long as C there, and the new
-one 1.75 and 1.80. `pieces` took 0.80 and 0.77 before, and 0.79 and 0.77 after. So
-these changes do not come from the new code. In processor cycles, as the median of
-16 runs in turns, `maze` took 24% fewer than before, `sieve` 12% and `numbers` 5%.
+one 1.75 and 1.80. `pieces` took 0.80 and 0.77 before, and 0.79 and 0.77 after. In
+processor cycles, as the median of 16 runs in turns, the new `trees` took 1% more than
+the old one, and `pieces` 1% fewer. So the new code explains at most a small part of
+the 7% and the 5%, and what explains the rest is not known. `maze` took 24% fewer
+cycles than before, `sieve` 12% and `numbers` 5%.
 
 The shares below come from `sample` on longer versions of the programs. Those of
 `maze` are from `65a97b4`, the others are older.
