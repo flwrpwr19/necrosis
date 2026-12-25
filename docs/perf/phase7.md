@@ -210,11 +210,35 @@ number at a time, because the processor would wait for most reads. Further ahead
 most loops gain, down to 0.38 of the time before. Two of the short loops measured
 do not: nine items ahead takes 1.24 times as long as before, and eleven 1.06.
 
-The shares below come from `sample` on longer versions of the programs.
+Pushes to vectors and queues, and taking from and measuring a queue, now need no
+call in the common case. Collections and texts are also kept in registers, and
+large vectors grow with `realloc`, which often need not copy. These are the times
+at `65a97b4`, on mains power:
 
-- `maze` (3.08): 59% is in the program itself, and 36% in calls that push to the
-  vector and push to, take from and measure the queue.
-- `numbers` (2.21): 54% is the search for a number in the map. Most of the rest
+| Program | Before (`59563a9`) | After (`65a97b4`) | Goal |
+| --- | --: | --: | --: |
+| `maze` | 3.08 | 2.13 | 2.4 |
+| `sieve` | 1.33 | 1.14 | 1.25 |
+| **All** | **1.55** | **1.48** | **1.50** |
+
+All three goals were reached. **Missed:** no other program was to get more than 5%
+worse against C, but `trees` went from 1.69 to 1.81, which is 7%, and `pieces` from
+0.79 to 0.83, which is just over 5%. A second measurement gave 1.85 and 0.77, with
+2.06 for `maze`, 1.18 for `sieve` and 1.45 for the whole set.
+
+The old and new programs of `trees` and `pieces` also ran in turns with C, twice, 31
+times each. The old `trees` took 1.72 and 1.80 times as long as C there, and the new
+one 1.75 and 1.80. `pieces` took 0.80 and 0.77 before, and 0.79 and 0.77 after. So
+these changes do not come from the new code. In processor cycles, as the median of
+16 runs in turns, `maze` took 24% fewer than before, `sieve` 12% and `numbers` 5%.
+
+The shares below come from `sample` on longer versions of the programs. Those of
+`maze` are from `65a97b4`, the others are older.
+
+- `maze` (2.13): 98% is in the program itself, where 59% was before. The other 2%
+  is almost all in growing and freeing the collections. The program still loads the
+  length and the address of a collection for each access.
+- `numbers` (2.22): 54% is the search for a number in the map. Most of the rest
   is also in the map's rites.
-- `words` (1.83): about a third is the search for a word in the map, with its
+- `words` (1.74): about a third is the search for a word in the map, with its
   hash and the comparison of texts.
