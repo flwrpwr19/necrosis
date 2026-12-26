@@ -981,6 +981,81 @@ rite main() {
     io::println(seen.len());
 }
 """
+    # Owned maps and sets with number keys, also some that change their hash. The keys that
+    # crowd are multiples of 0xf1de83e19937733d, made without an overflow.
+    cases["owned-number-maps"] = f"""
+graft std::collections::Map;
+graft std::collections::Set;
+rite following(key: int) -> int {{
+    vessel less = {(1 << 64) - 0xf1de83e19937733d};
+    if key < {LOWEST} + less {{ return (({HIGHEST} - less) + key) + {HIGHEST} + 2; }}
+    return key - less;
+}}
+// Adds the keys that crowd, and reads them back where the owner has them.
+rite filled(map: &mut ~Map[int, int], set: &mut ~Set[int]) {{
+    vessel mut key = 0;
+    for i in 0..1000 {{
+        map.insert(key, i);
+        set.insert(key);
+        key = following(key);
+    }}
+    key = 0;
+    vessel mut found = 0;
+    vessel mut sum = 0;
+    for i in 0..1000 {{
+        match map.get(key) {{ Some(value) => {{ found = found + 1; sum = sum + *value; }}, None => {{}}, }}
+        if set.contains(key) {{ found = found + 1; }}
+        key = following(key);
+    }}
+    io::println(found);
+    io::println(sum);
+    io::println(map.len());
+    io::println(set.len());
+}}
+// How many of the crowding keys and of the small ones are there, and their values.
+rite show(map: &Map[int, int], set: &Set[int]) {{
+    vessel mut key = 0;
+    vessel mut found = 0;
+    vessel mut sum = 0;
+    for i in 0..1000 {{
+        match map.get(key) {{ Some(value) => {{ found = found + 1; sum = sum + *value; }}, None => {{}}, }}
+        match map.get(i) {{ Some(value) => {{ found = found + 1; sum = sum + *value; }}, None => {{}}, }}
+        if set.contains(key) {{ found = found + 1; }}
+        if set.contains(i) {{ found = found + 1; }}
+        key = following(key);
+    }}
+    io::println(found);
+    io::println(sum);
+    io::println(map.len());
+    io::println(set.len());
+}}
+rite main() {{
+    vessel mut grown: ~Map[int, int] = ~Map::new();
+    vessel mut grown_set: ~Set[int] = ~Set::new();
+    for i in 0..1000 {{
+        grown.insert(i, i * 2);
+        grown_set.insert(i);
+        if i % 100 == 0 {{ show(&*grown, &*grown_set); }}
+    }}
+    filled(&mut grown, &mut grown_set);
+    show(&*grown, &*grown_set);
+
+    vessel mut crowded: ~Map[int, int] = ~Map::new();
+    vessel mut crowded_set: ~Set[int] = ~Set::new();
+    filled(&mut crowded, &mut crowded_set);
+    show(&*crowded, &*crowded_set);
+
+    // Copies out of the owners, which grow and then go into new owners.
+    vessel mut map: Map[int, int] = *crowded;
+    vessel mut set: Set[int] = *crowded_set;
+    for i in 0..1000 {{ map.insert(i, i); set.insert(i); }}
+    show(&map, &set);
+    vessel mut moved: ~Map[int, int] = ~map;
+    vessel mut moved_set: ~Set[int] = ~set;
+    for i in 1000..3000 {{ moved.insert(i, i); moved_set.insert(i); }}
+    show(&*moved, &*moved_set);
+}}
+"""
     cases["owned-queues"] = """
 graft std::fmt;
 graft std::collections::Queue;

@@ -169,6 +169,7 @@ typedef struct {
     int64_t key_tag;
     int64_t value_tag;
     Region *region;
+    int64_t is_crowded; /* For runtime/src/maps.nc, which changes its hash once. */
 } Map;
 
 void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag) {

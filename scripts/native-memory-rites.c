@@ -792,7 +792,7 @@ static void fill_vector(void) {
 
 static void fill_map(void) {
     static const int64_t empty[3];
-    const int64_t fields[] = {ENTRY_PLACES / 2, ENTRY_PLACES, address_of(empty), INT, INT, 0};
+    const int64_t fields[] = {ENTRY_PLACES / 2, ENTRY_PLACES, address_of(empty), INT, INT, 0, 0};
     necrosis_rt_map_insert(written(MAP_KIND, fields, sizeof fields), 0, 1);
 }
 
@@ -880,10 +880,21 @@ static void check_resize(void) {
     expect(ends_with(resize_to_the_most, "lesion: native allocation failed"), "resize", "a refusal has another end");
 }
 
+/* The next of the pseudo-random keys that a state gives. */
+static uint64_t random_key(uint64_t *state) {
+    *state = *state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    return *state;
+}
+
 /* The entries with a key that stand together, in the mean over all keys. A search may have
-   to pass all of them, so keys that crowd make a map slow. */
-static double crowd(uint64_t stride, uint64_t count) {
+   to pass all of them, so keys that crowd make a map slow. Pseudo-random keys come first,
+   as keys that crowd may arrive late. */
+static double crowd(uint64_t stride, uint64_t count, uint64_t good) {
     void *set = necrosis_rt_map_new(INT, INT);
+    uint64_t state = 1;
+    for (uint64_t i = 0; i < good; i++) {
+        necrosis_rt_set_insert(set, random_key(&state));
+    }
     for (uint64_t i = 0; i < count; i++) {
         necrosis_rt_set_insert(set, i * stride);
     }
@@ -899,22 +910,102 @@ static double crowd(uint64_t stride, uint64_t count) {
         }
     }
     necrosis_rt_release(set);
-    return sum / (double)count;
+    return sum / (double)(good + count);
 }
+
+/* Multiples of this crowd when one product is their hash. */
+#define CROWDING UINT64_C(0xf1de83e19937733d)
 
 /* Keys that are evenly far apart, such as places in a grid, must not crowd. */
 static void check_crowds(void) {
-    static const uint64_t far[] = {100000, 102334155, 1000003, UINT64_C(1) << 32, UINT64_C(1) << 48, (uint64_t)-205};
+    static const uint64_t far[] = {100000, 102334155, 1000003, UINT64_C(1) << 32, UINT64_C(1) << 48, (uint64_t)-205,
+                                   CROWDING};
     double worst = 0;
     for (uint64_t stride = 1; stride <= 2000; stride++) {
-        double found = crowd(stride, 1000);
+        double found = crowd(stride, 1000, 0);
         worst = found > worst ? found : worst;
     }
     for (size_t i = 0; i < sizeof far / sizeof *far; i++) {
-        double found = crowd(far[i], 16384);
+        double found = crowd(far[i], 16384, 0);
         worst = found > worst ? found : worst;
     }
+    double late = crowd(CROWDING, 20000, 40000);
+    worst = late > worst ? late : worst;
     expect(worst < 20, "crowds", "keys that are evenly far apart crowd");
+}
+
+/* The last field of a map is 1 once its keys have crowded. */
+static int64_t crowded_field(const void *map) {
+    return ((const int64_t *)map)[6];
+}
+
+/* A map or a set that changes its hash, with good keys before those that crowd. */
+static void check_changed_map(uint64_t good, int is_set) {
+    enum { HALF = 500, MOST_KEYS = 1000 + 2 * HALF + 2 };
+    static uint64_t keys[MOST_KEYS];
+    uint64_t state = 1;
+    int count = 0;
+    for (uint64_t i = 0; i < good; i++) {
+        keys[count++] = random_key(&state);
+    }
+    for (int64_t i = -HALF; i < HALF; i++) {
+        keys[count++] = (uint64_t)i * CROWDING;
+    }
+    keys[count++] = (uint64_t)INT64_MIN;
+    keys[count++] = INT64_MAX;
+    void *map = necrosis_rt_map_new(INT, INT);
+    int new = 1;
+    for (int i = 0; i < count; i++) {
+        if (is_set) {
+            new &= necrosis_rt_set_insert(map, keys[i]) == 1;
+        } else {
+            necrosis_rt_map_insert(map, keys[i], (uint64_t)i);
+        }
+    }
+    expect(new, "changed-maps", "a new key is not new");
+    expect(crowded_field(map) == 1, "changed-maps", "keys that crowd do not change the hash");
+    expect(necrosis_rt_map_len(map) == count, "changed-maps", "the length is not the number of keys");
+    int found = 1;
+    for (int i = 0; i < count; i++) {
+        found &= gives(necrosis_rt_map_get(map, keys[i], INT), INT, is_set ? 0 : (uint64_t)i);
+    }
+    expect(found, "changed-maps", "a key has another value");
+    int absent = 1;
+    for (uint64_t i = HALF; i < 3 * HALF; i++) {
+        absent &= !necrosis_rt_set_contains(map, i * CROWDING);
+    }
+    expect(absent, "changed-maps", "a key that is not there is found");
+    int kept = 1;
+    for (int i = 0; i < count; i++) {
+        if (is_set) {
+            kept &= necrosis_rt_set_insert(map, keys[i]) == 0;
+        } else {
+            necrosis_rt_map_insert(map, keys[i], (uint64_t)-i);
+            kept &= gives(necrosis_rt_map_get(map, keys[i], INT), INT, (uint64_t)-i);
+        }
+    }
+    expect(kept && necrosis_rt_map_len(map) == count, "changed-maps", "a key that is there again is not replaced");
+    necrosis_rt_release(map);
+}
+
+/* Good keys leave the hash as it is. */
+static void check_unchanged_map(uint64_t count, int is_random) {
+    void *map = necrosis_rt_map_new(INT, INT);
+    uint64_t state = 1;
+    for (uint64_t i = 0; i < count; i++) {
+        necrosis_rt_map_insert(map, is_random ? random_key(&state) : i, i);
+    }
+    expect(crowded_field(map) == 0, "changed-maps", "good keys change the hash");
+    necrosis_rt_release(map);
+}
+
+static void check_changed_maps(void) {
+    for (int is_set = 0; is_set < 2; is_set++) {
+        check_changed_map(0, is_set);
+        check_changed_map(1000, is_set);
+    }
+    check_unchanged_map(10000, 0);
+    check_unchanged_map(100000, 1);
 }
 
 static void check_collection_lesions(void) {
@@ -1248,7 +1339,7 @@ static int check(void) {
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_high, check_early,
+        check_changed_maps, check_high, check_early,
     };
     size_t count = sizeof checks / sizeof *checks;
     for (size_t i = 0; i < count; i++) {
