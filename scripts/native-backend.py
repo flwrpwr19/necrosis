@@ -811,6 +811,7 @@ rite main() {
         if length > 0 {
             io::println(part == "#" ++ cut(grown, 1, length));
             io::println(part == cut(grown, 0, length - 1) ++ "#");
+            io::println(part == cut(grown, 0, length / 2) ++ "#" ++ cut(grown, length / 2 + 1, length));
         }
         grown = grown ++ cut(base, length, length + 1);
     }
@@ -827,6 +828,8 @@ rite main() {
     split("ab", "abc");
     split("aabaab", "ab");
     split("0123456,89abcdef,0123456789abcdef,", ",");
+    split("abcédefghijklméèmnopqrstuvwxyzABCDEFéGHIJKLMNOPQR", "é");
+    split("ab,-cdefghij,-", ",");
 }
 """
 

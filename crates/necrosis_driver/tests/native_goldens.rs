@@ -562,6 +562,7 @@ rite main() {
         if length > 0 {
             io::println(part == "#" ++ cut(grown, 1, length));
             io::println(part == cut(grown, 0, length - 1) ++ "#");
+            io::println(part == cut(grown, 0, length / 2) ++ "#" ++ cut(grown, length / 2 + 1, length));
         }
         grown = grown ++ cut(base, length, length + 1);
     }
@@ -578,14 +579,17 @@ rite main() {
     split("ab", "abc");
     split("aabaab", "ab");
     split("0123456,89abcdef,0123456789abcdef,", ",");
+    split("abcédefghijklméèmnopqrstuvwxyzABCDEFéGHIJKLMNOPQR", "é");
+    split("ab,-cdefghij,-", ",");
 }
 "##;
 
-// Each text is equal to itself and to no other. Then the second part of three, and the edges of split.
+// Each text is equal to a copy of itself, and not to one that differs in its first, middle or last
+// byte. Then the second part of three, and the edges of split.
 fn short_texts_output() -> String {
     let base = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!$%&()*+-./:;<=>?";
     let mut expected = String::from("true\n");
-    expected += &"true\nfalse\nfalse\n".repeat(70);
+    expected += &"true\nfalse\nfalse\nfalse\n".repeat(70);
     for length in 0..71 {
         expected += &format!("<{}>\n", &base[3..3 + length]);
     }
@@ -598,6 +602,8 @@ fn short_texts_output() -> String {
 ["ab"]
 ["a", "a", ""]
 ["0123456", "89abcdef", "0123456789abcdef", ""]
+["abc", "defghijklm", "èmnopqrstuvwxyzABCDEF", "GHIJKLMNOPQR"]
+["ab", "-cdefghij", "-"]
 "#
 }
 
