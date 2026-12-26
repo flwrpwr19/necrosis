@@ -232,6 +232,7 @@ rite grow(map: int) {
 }
 
 // Give the key of this entry another value. The map keeps the key that it has.
+// `put` has this written out, and must change with it.
 rite replace(map: int, entry: int, key: int, value: int) {
     vessel replaced = memory::load(entry, VALUE);
     memory::store(entry, VALUE, value);
@@ -240,6 +241,7 @@ rite replace(map: int, entry: int, key: int, value: int) {
 }
 
 // Add a key that the map does not have, at the entry where its search ended.
+// `put` has this written out, and must change with it.
 rite put_new(map: int, key: int, value: int, mark: int, place: int) {
     vessel length = memory::load(map, LENGTH);
     vessel mut entry = place;
@@ -269,7 +271,7 @@ rite put_new(map: int, key: int, value: int, mark: int, place: int) {
 // Give a key this value, in any map. The result is 1 if the key is new, and otherwise 0.
 //
 // `replace` and `put_new` are written out here, because a call costs text keys their saved
-// registers (`words` took 1.78 times as long as in C with the calls, about 1.69 without).
+// registers (`words` took 1.78 times as long as in C with the calls, about 1.7 without).
 // `put_new` must change with this one. Its check for crowded keys is not needed here: only
 // texts and a map without entries come here.
 rite put(map: int, key: int, value: int) -> int {
