@@ -518,7 +518,8 @@ rite last(x: int) -> int {
 rite main() { for i in 0..n(3) { io::println(last(i)); } }
 """
 # The slot for the value of the condition gets a new vector in each turn, which ends the
-# old one, and nothing else calls the runtime before the length is read.
+# old one, and nothing else calls the runtime before the length is read. The value that is
+# stored has to be a vessel, since otherwise the old vector ends elsewhere.
 REPLACED = """graft std::io;
 graft std::collections::Vec;
 rite n(value: int) -> int { return value; }
@@ -531,6 +532,16 @@ rite turns(most: int) -> int {
 }
 rite main() { for i in 0..n(9) { io::println(turns(i)); } }
 """
+
+# What the release code for ARM64 of a program must have, or it no longer shows its fault.
+SHOWS_FAULT = {
+    # A take stores the head of the queue, and its answer, made in x1, then gets the
+    # register of the queue.
+    "last-take": r"\tstr\tx3, \[(x\d+)\]\n.*\tmov\tx1, #0x1\b.*\n.*\tmov\t\1, x1$",
+    # The value of a vessel gets a reference of its own and is stored, which releases the old
+    # one. Right after that release, the length is loaded from the start of the new one.
+    "replaced": r"_necrosis_rt_retain\n(?:.*\t(?:ldr|str|mov)\t.*\n){1,6}.*\tbl\t.*\n.*_necrosis_rt_release\n.*\tldr\tx\d+, \[x\d+\]$",
+}
 
 # Vectors that are read and written where many registers are in use. A text that was read
 # must outlive its place in the vector.
@@ -1758,7 +1769,7 @@ class Writer:
                     f"waiting.push({number});",
                     f"match waiting.pop() {{ Some(value) => {{ {number} = value; }}, None => {{ {number} = 4; }}, }}",
                     f"{number} = waiting.len();",
-                    f"if true {{ vessel kept = items; items = Vec::new(); items.push({number}); {number} = kept.len(); }}",
+                    f"if true {{ vessel kept = items; items = Vec::new(); items.push({number}); {number} = (kept.len() * 7 + (if kept.len() > 0 {{ kept[kept.len() - 1] }} else {{ 0 }})) % 1009; }}",
                 ]))
             elif shape < 0.65:
                 operator = choose(["+", "-", "*", "/", "%"])
@@ -2094,6 +2105,10 @@ class Builds:
                 count = sum(any(re.search(r"\bq\d+\b", text) for text in loop) for loop in self.loops(program.with_suffix(".o")))
                 if count != PAIR_LOOPS[source.stem]:
                     differences.append(f"{source.stem} ({label}): {count} of its loops calculate two floats at a time, not {PAIR_LOOPS[source.stem]}")
+            if self.target == MAC and mode and source.stem in SHOWS_FAULT:
+                listed = subprocess.run(["objdump", "-dr", program.with_suffix(".o")], check=True, capture_output=True, text=True).stdout
+                if not re.search(SHOWS_FAULT[source.stem], listed, re.M):
+                    differences.append(f"{source.stem} no longer shows its fault")
             if self.target == MAC and mode and source.stem in SAME_LOOPS:
                 debug, release = (len(self.loops(self.directory / f"{source.stem}-{name}.o")) for name in ("debug", "release"))
                 if release != debug:
