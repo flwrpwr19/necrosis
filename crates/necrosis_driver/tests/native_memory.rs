@@ -910,29 +910,32 @@ fn a_tokenizer_fills_borrowed_tables_in_flat_memory() {
         }
     }
     let scanner = include_str!("fixtures/tokenizer.nc");
+    // A sanitizer holds freed memory back and needs many scans to settle: after
+    // only one, 40 more took up to 1072 KiB without a leak. After 40 they take
+    // at most about 700, and at least 1200 if each scan loses one text.
     for release in [false, true] {
         let output = peak_program(
             &format!(
                 "{scanner}
                 rite main() {{
-                    scan_file({path:?});
-                    vessel once = peak_kib();
                     for _i in 0..40 {{ scan_file({path:?}); }}
-                    io::println(peak_kib() - once);
+                    vessel settled = peak_kib();
+                    for _i in 0..40 {{ scan_file({path:?}); }}
+                    io::println(peak_kib() - settled);
                 }}"
             ),
             release,
         );
         let lines: Vec<_> = output.lines().collect();
-        assert_eq!(lines.len(), 42);
+        assert_eq!(lines.len(), 81);
         let [words, numbers, texts] = expected;
-        for line in &lines[..41] {
+        for line in &lines[..80] {
             assert_eq!(*line, format!("{words} {numbers} {texts}"));
         }
         assert!(
-            lines[41].parse::<i64>().unwrap() < 1024,
+            lines[80].parse::<i64>().unwrap() < 1024,
             "{} KiB",
-            lines[41]
+            lines[80]
         );
     }
 }
