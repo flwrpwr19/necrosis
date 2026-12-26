@@ -1941,6 +1941,15 @@ class Builds:
                 print(f"the checks of memory ({memory}) ended with {ended}", flush=True)
             elif not self.sanitize:
                 subprocess.run([program, "speed"], check=True)
+        # The whole runtime in C, without a tome, has collections of its own.
+        source = self.directory / "runtime-whole-c.c"
+        source.write_text(self.c_runtime + C_MEMORY_ACCESS + "_Alignas(8) char necrosis_state[208];\n")
+        program = self.directory / "memory-rites-whole-c"
+        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, source, "-lm", "-o", program], check=True)
+        ended = subprocess.run([program, "collections"], env=environment, timeout=600).returncode
+        if ended:
+            matched = False
+            print(f"the checks of the collections in C ended with {ended}", flush=True)
         return matched
 
     def before_return(self, found, rite):

@@ -1,8 +1,9 @@
 // Maps and sets.
 //
 // A map has the number of its keys, the number of its entries, the address of the first
-// one, the tags of keys and values, and the region of its owner, or zero. A set is a map
-// whose values are zero. What goes into a map gives its reference away.
+// one, the tags of keys and values, the region of its owner, or zero, and whether its keys
+// have crowded. A set is a map whose values are zero. What goes into a map gives its
+// reference away.
 //
 // The hash of a key gives the entry where the search starts, and the search goes on from
 // there one by one. At most half of the entries have a key, so that it always ends.
@@ -74,8 +75,9 @@ expose extern "C" rite necrosis_rt_map_new(key_tag: int, value_tag: int) -> int 
 // One product is fast, and spreads most keys well, but lets some crowd that are evenly far
 // apart. The upper half of a square depends on all bits, and not in proportion to the key.
 //
-// A call costs much of the time of a search, so those that need speed most have this
-// written out: the inserts, `necrosis_rt_map_find` and the growth of a map.
+// A call costs much of the time of a search, so those that need speed most have the hash
+// written out: `necrosis_rt_map_insert`, `necrosis_rt_set_insert`, `necrosis_rt_map_find`,
+// `rebuild` and, for the first product, `put_new`. Each of them must change with this one.
 rite start_of_number(capacity: int, key: int, is_crowded: int) -> int {
     vessel mut hash = key * SPREAD;
     if is_crowded != 0 {

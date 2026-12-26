@@ -118,6 +118,8 @@ EXPECT_OFFSET(Map, capacity, 8);
 EXPECT_OFFSET(Map, entries, 16);
 EXPECT_OFFSET(Map, key_tag, 24);
 EXPECT_OFFSET(Map, value_tag, 32);
+EXPECT_OFFSET(Map, is_crowded, 48);
+_Static_assert(sizeof(Map) == 56, "runtime/src/maps.nc depends on this size");
 EXPECT_OFFSET(MapEntry, key, 0);
 EXPECT_OFFSET(MapEntry, value, 8);
 EXPECT_OFFSET(MapEntry, mark, 16);

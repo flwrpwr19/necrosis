@@ -1,7 +1,8 @@
 /* Checks and times the runtime's memory from C, whichever language it is written in.
  * `native-backend.py --part memory` builds this with a runtime.
  *
- * `check` prints a line for each failure, and `speed` one for each kind of work. */
+ * `check` prints a line for each failure, and `speed` one for each kind of work.
+ * `collections` is the part of `check` that the whole runtime in C passes too. */
 
 #include <inttypes.h>
 #include <stdint.h>
@@ -999,6 +1000,26 @@ static void check_unchanged_map(uint64_t count, int is_random) {
     necrosis_rt_release(map);
 }
 
+/* Keys whose searches all start at the last entry, however many there are, and so go around
+   the end. The hash of a multiple of `CROWDING` with one product is the factor. */
+static void check_end_keys(uint64_t good, uint64_t count) {
+    void *set = necrosis_rt_map_new(INT, INT);
+    uint64_t state = 1;
+    for (uint64_t i = 0; i < good; i++) {
+        necrosis_rt_set_insert(set, random_key(&state));
+    }
+    for (uint64_t i = 1; i <= count; i++) {
+        necrosis_rt_set_insert(set, (0 - i) * CROWDING);
+    }
+    expect(crowded_field(set) == 1, "changed-maps", "keys that go around the end do not change the hash");
+    int found = 1;
+    for (uint64_t i = 1; i <= count; i++) {
+        found &= necrosis_rt_set_contains(set, (0 - i) * CROWDING) == 1;
+    }
+    expect(found, "changed-maps", "a key that went around the end is not found");
+    necrosis_rt_release(set);
+}
+
 static void check_changed_maps(void) {
     for (int is_set = 0; is_set < 2; is_set++) {
         check_changed_map(0, is_set);
@@ -1006,6 +1027,8 @@ static void check_changed_maps(void) {
     }
     check_unchanged_map(10000, 0);
     check_unchanged_map(100000, 1);
+    check_end_keys(0, 40);   /* Too near for one new key, so only a growth sees them. */
+    check_end_keys(300, 80); /* No growth follows, so only a new key sees them. */
 }
 
 static void check_collection_lesions(void) {
@@ -1333,15 +1356,7 @@ static void check_early(void) {
     expect(test_early_constant(0, 9) == 9 + 10 + 11 - 7, "early", "another constant");
 }
 
-static int check(void) {
-    static void (*const checks[])(void) = {
-        check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
-        check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
-        check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
-        check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_changed_maps, check_high, check_early,
-    };
-    size_t count = sizeof checks / sizeof *checks;
+static int run(void (*const *checks)(void), size_t count) {
     for (size_t i = 0; i < count; i++) {
         checks[i]();
     }
@@ -1352,6 +1367,25 @@ static int check(void) {
     necrosis_rt_check_live();
     printf("memory: %zu checks\n", count);
     return 0;
+}
+
+static int check(void) {
+    static void (*const checks[])(void) = {
+        check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
+        check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
+        check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
+        check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
+        check_changed_maps, check_high, check_early,
+    };
+    return run(checks, sizeof checks / sizeof *checks);
+}
+
+static int check_whole_c(void) {
+    static void (*const checks[])(void) = {
+        check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
+        check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
+    };
+    return run(checks, sizeof checks / sizeof *checks);
 }
 
 static double now(void) {
@@ -1507,6 +1541,9 @@ int main(int count, char **values) {
     if (count == 2 && !strcmp(values[1], "speed")) {
         return speed();
     }
-    fputs("usage: native-memory-rites check|speed\n", stderr);
+    if (count == 2 && !strcmp(values[1], "collections")) {
+        return check_whole_c();
+    }
+    fputs("usage: native-memory-rites check|speed|collections\n", stderr);
     return 2;
 }
