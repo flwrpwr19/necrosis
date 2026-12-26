@@ -45,7 +45,7 @@ rite main() {
 
 ## Benchmarks
 
-<img src="docs/assets/benchmarks.svg" alt="Bar chart of Necrosis beside C, Rust, Swift and Go. Fibonacci of 40: Necrosis 140 ms, with its own backend 303 ms, C 141, Rust 141, Swift 228, Go 218. Hello World, start and exit: 2.2 and 1.9 ms, C 1.9, Rust 2.0, Swift 1.9, Go 2.4. Hello World size: 75 and 94 kB, C 33, Rust 373, Swift 50, Go 1,658." width="100%">
+<img src="docs/assets/benchmarks.svg" alt="Bar chart of Necrosis beside C, Rust, Swift and Go. Fibonacci of 40: Necrosis 141 ms, with its own backend 229 ms, C 141, Rust 141, Swift 229, Go 216. Hello World, start and exit: 2.5 and 2.2 ms, C 2.1, Rust 2.2, Swift 2.1, Go 2.6. Hello World size: 76 and 97 kB, C 33, Rust 373, Swift 50, Go 1,658." width="100%">
 
 <p align="center"><sub>Shorter is better. Start and size are for Hello World. Medians on an Apple M5 Pro. Necrosis uses LLVM; its own backend is written in Necrosis.<br>
 <a href="docs/perf/readme-benchmark.json">Figures</a> · <a href="scripts/readme-benchmark.py">Script</a></sub></p>

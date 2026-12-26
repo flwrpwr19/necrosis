@@ -1,7 +1,7 @@
 {
-  "commit": "76a2c02",
+  "commit": "2481f99",
   "machine": "Apple M5 Pro",
-  "system": "macOS 27.3.1",
+  "system": "macOS 27.4",
   "tools": [
     "Apple clang version 21.0.0 (clang-2100.5.3.3)",
     "rustc 1.75.0 (82e1608df 2023-12-21)",
@@ -11,28 +11,28 @@
     "Python 3.12.13"
   ],
   "fib_milliseconds": {
-    "Necrosis": 140.3,
-    "Necrosis, own backend": 303.35,
-    "C": 140.9,
-    "Rust": 140.93,
-    "Go": 218.33,
-    "Swift": 227.95,
-    "Node.js": 529.3,
-    "Python": 5630.91
+    "Necrosis": 140.95,
+    "Necrosis, own backend": 228.66,
+    "C": 141.12,
+    "Rust": 141.41,
+    "Go": 215.62,
+    "Swift": 229.05,
+    "Node.js": 531.59,
+    "Python": 5602.49
   },
   "hello_milliseconds": {
-    "Necrosis": 2.19,
-    "Necrosis, own backend": 1.94,
-    "C": 1.86,
-    "Rust": 2.0,
-    "Go": 2.4,
-    "Swift": 1.9,
-    "Node.js": 21.27,
-    "Python": 9.7
+    "Necrosis": 2.45,
+    "Necrosis, own backend": 2.18,
+    "C": 2.08,
+    "Rust": 2.2,
+    "Go": 2.63,
+    "Swift": 2.09,
+    "Node.js": 22.12,
+    "Python": 10.34
   },
   "hello_bytes": {
-    "Necrosis": 75352,
-    "Necrosis, own backend": 94040,
+    "Necrosis": 75752,
+    "Necrosis, own backend": 96792,
     "C": 33464,
     "Rust": 373096,
     "Go": 1657896,
