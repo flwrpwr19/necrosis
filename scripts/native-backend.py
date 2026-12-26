@@ -533,15 +533,42 @@ rite turns(most: int) -> int {
 rite main() { for i in 0..n(9) { io::println(turns(i)); } }
 """
 
-# What the release code for ARM64 of a program must have, or it no longer shows its fault.
-SHOWS_FAULT = {
-    # A take stores the head of the queue, and its answer, made in x1, then gets the
-    # register of the queue.
-    "last-take": r"\tstr\tx3, \[(x\d+)\]\n.*\tmov\tx1, #0x1\b.*\n.*\tmov\t\1, x1$",
-    # The value of a vessel gets a reference of its own and is stored, which releases the old
-    # one. Right after that release, the length is loaded from the start of the new one.
-    "replaced": r"_necrosis_rt_retain\n(?:.*\t(?:ldr|str|mov)\t.*\n){1,6}.*\tbl\t.*\n.*_necrosis_rt_release\n.*\tldr\tx\d+, \[x\d+\]$",
-}
+# Where an instruction starts in a listing of objdump. A relocation and a name of a rite do
+# not match this and a mnemonic.
+AT = r"^[^\t\n]*\t"
+
+
+def between(*kept):
+    """An instruction that neither jumps nor calls. Unless it is a store, its first operand
+    is none of the registers whose numbers these groups of the pattern hold."""
+    others = "".join(rf"(?!(?!st)[a-z]+\t[xw]\{group}\b)" for group in kept)
+    return AT + r"(?!(?:b|bl|br|blr|ret|cbn?z|tbn?z)\b)" + others + r"[a-z].*\n"
+
+
+def takes_into_queue(listed):
+    """Whether the register through which a take reaches its queue soon gets a 1 that was
+    made in another one, which is the answer of the take."""
+    access = AT + r"(?:ldr|str)\t.*\[x(\d+)[\],].*\n"
+    one = AT + r"mov\t[xw](\d+), #0x1\b.*\n"
+    pattern = f"{access}(?:{between(1)}){{0,4}}?{one}(?:{between(1, 2)}){{0,3}}?{AT}" + r"mov\t[xw]\1, [xw]\2$"
+    return re.search(pattern, listed, re.M) is not None
+
+
+def reads_stored(listed):
+    """Whether a value gets a reference of its own, as that of a vessel does, is stored on the
+    stack and, right after a release, is read at its start, where a vector has its length."""
+    pattern = (rf"_necrosis_rt_retain\n((?:{between()}){{0,8}}?){AT}bl\t.*\n.*_necrosis_rt_release\n"
+               rf"{AT}ldr\tx\d+, \[(x\d+)\]$")
+    for found in re.finditer(pattern, listed, re.M):
+        stored = re.findall(r"\tstr\t(x\d+), \[sp", found[1])
+        copies = re.findall(r"\tmov\t(x\d+), (x\d+)$", found[1], re.M)
+        if found[2] in stored or any(to == found[2] and value in stored for to, value in copies):
+            return True
+    return False
+
+
+# What the release code for ARM64 of a program must do, or it no longer shows its fault.
+SHOWS_FAULT = {"last-take": takes_into_queue, "replaced": reads_stored}
 
 # Vectors that are read and written where many registers are in use. A text that was read
 # must outlive its place in the vector.
@@ -2110,7 +2137,7 @@ class Builds:
                     differences.append(f"{source.stem} ({label}): {count} of its loops calculate two floats at a time, not {PAIR_LOOPS[source.stem]}")
             if self.target == MAC and mode and source.stem in SHOWS_FAULT:
                 listed = subprocess.run(["objdump", "-dr", program.with_suffix(".o")], check=True, capture_output=True, text=True).stdout
-                if not re.search(SHOWS_FAULT[source.stem], listed, re.M):
+                if not SHOWS_FAULT[source.stem](listed):
                     differences.append(f"{source.stem} no longer shows its fault")
             if self.target == MAC and mode and source.stem in SAME_LOOPS:
                 debug, release = (len(self.loops(self.directory / f"{source.stem}-{name}.o")) for name in ("debug", "release"))
