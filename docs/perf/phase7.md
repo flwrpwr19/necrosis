@@ -101,7 +101,7 @@ takes half as long too. Reading a number from a map takes about 20% longer,
 and filling a new map about 85% longer.
 
 Whole programs from our own backend (`benchmarks/`), as the median of 11
-runs taken in turns. This is a run of its own, so its times differ a little from
+runs taken in turns. This is an earlier run of its own, so its times differ from
 those in `speed.json`:
 
 | Program | C collections | Necrosis collections | Ratio |
@@ -266,14 +266,15 @@ The shares below come from `sample` on longer versions of the programs. Those of
 
 ### Faster maps and texts
 
-Maps with number keys now have the two hashes described above. In both runtimes,
-short parts of texts are now copied, and short texts tested for equality, without
-calls to the C library. The C runtime also looks through the first 16 bytes for a
-separator itself; ours still calls `memchr`. Joining texts still uses the C library
-in both. Ordering them does in the C runtime, while ours orders them itself, as
+Maps with number keys now have the two hashes described above. Neither runtime
+calls the C library any more to copy a short part of a text or to test short
+texts for equality; ours already tested them itself. To find a separator, the C
+runtime looks at up to 16 bytes itself, 8 at a time, and leaves the rest to
+`memchr`. Ours always calls `memchr`. Joining texts still uses the C library in
+both. Ordering them does in the C runtime, while ours orders them itself, as
 before. The changes to the C runtime reach LLVM. These are the times over C at
-`b670c1c`, on mains power, with a browser open. Each figure comes from medians of
-11 runs, and macOS went from 27.3.1 to 27.4 between Before and After:
+`b670c1c`, on mains power, with a browser open. Each figure comes from medians
+of 11 runs, and macOS went from 27.3.1 to 27.4 between Before and After:
 
 | Program | Before (`65a97b4`) | After (`b670c1c`) | Goal |
 | --- | --: | --: | --: |
