@@ -119,23 +119,30 @@ those in `speed.json`:
 index, each of which is a call, and our backend needs more instructions for one
 than Clang. `numbers` counts in a map with keys in sequence. A simpler hash made
 it faster than C, but keys that are evenly far apart could crowd with it, and a
-map of them became quadratic. The hash now mixes all bits of the key, which costs
+map of them became quadratic. The hash then mixed all bits of the key, which costs
 two more multiplications and puts keys in sequence less neatly.
 
-Since `b670c1c` a map with number keys starts with a hash of one multiplication
-again, and has the mixing one as a second. It changes to the second once, if its
-keys crowd, and then keeps it. While a map grows, it adds up how far the entries
-are from their starts. Between two growths, one new key that is far from its start
-is enough. Both looks are needed: without the second one, keys that arrive late
-could crowd until the next growth. So keys that are evenly far apart cost one
-change of hash, and not quadratic time.
+Now a map with number keys starts with a hash of one multiplication again, and
+has the mixing one as a second. It changes to the second once, if its keys crowd,
+and then keeps it. While a map grows, it adds up how far the entries are from
+their starts. Between two growths, one new key that is far from its start is
+enough. Both looks are needed. Growing places every key again, and keys can then
+crowd although no new key was far from its start: without the sum, the check of
+keys that are evenly far apart fails. Without the look at each new key, keys that
+arrive late could crowd until the next growth. So keys that are evenly far apart
+cost one change of hash, and not quadratic time.
+
+A lookup never changes the hash, and both hashes are fixed, so neither protects
+against keys that an attacker chooses: 131,072 such keys took seconds in the C
+runtime. This was so before too.
 
 ## Speed of release programs
 
 Measured on 2026-12-25 at `d445569`, on an Apple M5 Pro with macOS 27.3.1 on
 battery, as the median of 11 runs. The number after each time is the ratio to C.
-`speed.json` has the same figures. On battery everything takes about 1.6 times as
-long as on mains power, so compare ratios with earlier figures, and not times.
+`speed.json` now has those of `b670c1c`. On battery everything takes about 1.6
+times as long as on mains power, so compare ratios with earlier figures, and not
+times.
 
 ```sh
 cargo build --release -p necrosis_driver
@@ -259,10 +266,14 @@ The shares below come from `sample` on longer versions of the programs. Those of
 
 ### Faster maps and texts
 
-Maps with number keys now have the two hashes described above. Short texts are
-copied, compared and searched without calls to the C library. Both runtimes have
-the same rules, so these changes reach LLVM too. These are the times over C at
-`b670c1c`, on mains power, with a browser open:
+Maps with number keys now have the two hashes described above. In both runtimes,
+short parts of texts are now copied, and short texts tested for equality, without
+calls to the C library. The C runtime also looks through the first 16 bytes for a
+separator itself; ours still calls `memchr`. Joining texts still uses the C library
+in both. Ordering them does in the C runtime, while ours orders them itself, as
+before. The changes to the C runtime reach LLVM. These are the times over C at
+`b670c1c`, on mains power, with a browser open. Each figure comes from medians of
+11 runs, and macOS went from 27.3.1 to 27.4 between Before and After:
 
 | Program | Before (`65a97b4`) | After (`b670c1c`) | Goal |
 | --- | --: | --: | --: |
