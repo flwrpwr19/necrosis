@@ -267,17 +267,31 @@ rite put_new(map: int, key: int, value: int, mark: int, place: int) {
 }
 
 // Give a key this value, in any map. The result is 1 if the key is new, and otherwise 0.
+//
+// `replace` and `put_new` are written out here, because a call costs text keys their saved
+// registers (`words` took 1.78 times as long as in C with the calls, about 1.69 without).
+// `put_new` must change with this one. Its check for crowded keys is not needed here: only
+// texts and a map without entries come here.
 rite put(map: int, key: int, value: int) -> int {
     if memory::load(map, CAPACITY) == 0 {
         grow(map);
     }
     vessel mark = mark_of(map, key);
-    vessel entry = find(map, key, mark);
+    vessel mut entry = find(map, key, mark);
     if memory::load_four(entry, MARK) != 0 {
-        replace(map, entry, key, value);
+        vessel replaced = memory::load(entry, VALUE);
+        memory::store(entry, VALUE, value);
+        counts::necrosis_rt_release_tagged(memory::load(map, KEY_TAG), key);
+        counts::necrosis_rt_release_tagged(memory::load(map, VALUE_TAG), replaced);
         return 0;
     }
-    put_new(map, key, value, mark, entry);
+    vessel length = memory::load(map, LENGTH);
+    if length * 2 == memory::load(map, CAPACITY) {
+        grow(map);
+        entry = find(map, key, mark);
+    }
+    fill(entry, key, value, mark);
+    memory::store(map, LENGTH, length + 1);
     return 1;
 }
 

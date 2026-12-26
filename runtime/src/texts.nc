@@ -211,7 +211,7 @@ extern "C" rite necrosis_rt_str_split(text: int, separator: int) -> int {
             break;
         }
         at = found - bytes;
-        if is_same(found, separator + BYTES, size) {
+        if size == 1 || is_same(found, separator + BYTES, size) {
             vectors::necrosis_rt_str_vec_push(parts, copy(text, start, at));
             at = at + size;
             start = at;
