@@ -1002,7 +1002,7 @@ static void check_unchanged_map(uint64_t count, int is_random) {
 
 /* Keys whose searches all start at the last entry, however many there are, and so go around
    the end. The hash of a multiple of `CROWDING` with one product is the factor. */
-static void check_end_keys(uint64_t good, uint64_t count) {
+static void check_end_keys(uint64_t good, uint64_t count, int crowds) {
     void *set = necrosis_rt_map_new(INT, INT);
     uint64_t state = 1;
     for (uint64_t i = 0; i < good; i++) {
@@ -1011,7 +1011,8 @@ static void check_end_keys(uint64_t good, uint64_t count) {
     for (uint64_t i = 1; i <= count; i++) {
         necrosis_rt_set_insert(set, (0 - i) * CROWDING);
     }
-    expect(crowded_field(set) == 1, "changed-maps", "keys that go around the end do not change the hash");
+    expect(crowded_field(set) == crowds, "changed-maps",
+           crowds ? "keys that go around the end do not change the hash" : "a few keys that go around the end change the hash");
     int found = 1;
     for (uint64_t i = 1; i <= count; i++) {
         found &= necrosis_rt_set_contains(set, (0 - i) * CROWDING) == 1;
@@ -1027,8 +1028,11 @@ static void check_changed_maps(void) {
     }
     check_unchanged_map(10000, 0);
     check_unchanged_map(100000, 1);
-    check_end_keys(0, 40);   /* Too near for one new key, so only a growth sees them. */
-    check_end_keys(300, 80); /* No growth follows, so only a new key sees them. */
+    check_end_keys(0, 40, 1);   /* Too near for one new key, so only a growth sees them. */
+    check_end_keys(300, 80, 1); /* No growth follows, so only a new key sees them. */
+    /* Near their start, so only a distance that is not counted around the end changes the
+       hash: at the second key, or when the fifth grows the set. */
+    check_end_keys(0, 5, 0);
 }
 
 static void check_collection_lesions(void) {
