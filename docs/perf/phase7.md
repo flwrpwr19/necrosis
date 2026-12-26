@@ -122,6 +122,14 @@ it faster than C, but keys that are evenly far apart could crowd with it, and a
 map of them became quadratic. The hash now mixes all bits of the key, which costs
 two more multiplications and puts keys in sequence less neatly.
 
+Since `b670c1c` a map with number keys starts with a hash of one multiplication
+again, and has the mixing one as a second. It changes to the second once, if its
+keys crowd, and then keeps it. While a map grows, it adds up how far the entries
+are from their starts. Between two growths, one new key that is far from its start
+is enough. Both looks are needed: without the second one, keys that arrive late
+could crowd until the next growth. So keys that are evenly far apart cost one
+change of hash, and not quadratic time.
+
 ## Speed of release programs
 
 Measured on 2026-12-25 at `d445569`, on an Apple M5 Pro with macOS 27.3.1 on
@@ -248,3 +256,31 @@ The shares below come from `sample` on longer versions of the programs. Those of
   is also in the map's rites.
 - `words` (1.74): about a third is the search for a word in the map, with its
   hash and the comparison of texts.
+
+### Faster maps and texts
+
+Maps with number keys now have the two hashes described above. Short texts are
+copied, compared and searched without calls to the C library. Both runtimes have
+the same rules, so these changes reach LLVM too. These are the times over C at
+`b670c1c`, on mains power, with a browser open:
+
+| Program | Before (`65a97b4`) | After (`b670c1c`) | Goal |
+| --- | --: | --: | --: |
+| `words`, LLVM | 1.68 | 1.15 | 1.25 |
+| `numbers`, LLVM | 1.36 | 0.76 | 0.85 |
+| **All**, LLVM | **1.06** | **0.93** | **1.00** |
+| `numbers`, own backend | 2.22 | 0.91 | 1.10 |
+| `words`, own backend | 1.74 | 1.74 | 1.70 |
+| **All**, own backend | **1.48** | **1.31** | **1.40** |
+
+**Missed:** `words` in our own backend. Earlier runs gave 1.69 to 1.75, and three
+later ones 1.73, 1.73 and 1.67, so the goal is not reliably met. No other program
+got more than 5% worse against C.
+
+**Lost:** keys that are Fibonacci steps apart, which the old hash happened to
+suit. In a trial before the change, a map of them took 15% longer with LLVM.
+
+With LLVM, no program now takes more than 1.5 times as long as C, and `words` no
+longer needs texts that share memory to get there. `maze` is close to the limit:
+1.49, and 1.50, 1.49 and 1.47 in three runs with `--limit`. So CI does not use
+`--limit` yet.
