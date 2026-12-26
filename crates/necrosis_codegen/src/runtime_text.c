@@ -19,9 +19,39 @@ static const String *copy_range(const String *input, size_t start, size_t end) {
         necrosis_rt_retain(input);
         return input;
     }
-    String *output = string_alloc(end - start);
-    memcpy(output->bytes, input->bytes + start, end - start);
+    size_t length = end - start;
+    String *output = string_alloc(length);
+    if (length <= 32) {
+        /* Eight bytes at a time, counted from the object. The last eight can overlap
+         * the length, which is stored again. */
+        const unsigned char *from = (const unsigned char *)input + start;
+        unsigned char *to = (unsigned char *)output;
+        for (size_t at = sizeof(String); at < length; at += 8) {
+            memcpy(to + at, from + at, 8);
+        }
+        memcpy(to + length, from + length, 8);
+        output->length = length;
+    } else {
+        memcpy(output->bytes, input->bytes + start, length);
+    }
     return output;
+}
+
+/* The first place of a byte, or null. A place in the first 16 bytes needs no call. */
+static const unsigned char *find_byte(const unsigned char *bytes, unsigned char byte, size_t length) {
+    const uint64_t ones = UINT64_C(0x0101010101010101);
+    size_t at = 0;
+    for (; at < 16 && length - at >= 8; at += 8) {
+        uint64_t word;
+        memcpy(&word, bytes + at, 8);
+        word ^= byte * ones;
+        /* The lowest bit set is in the first byte that is now zero. */
+        uint64_t found = (word - ones) & ~word & (ones << 7);
+        if (found) {
+            return bytes + at + __builtin_ctzll(found) / 8;
+        }
+    }
+    return memchr(bytes + at, byte, length - at);
 }
 
 static int is_space(uint32_t code) {
@@ -89,12 +119,13 @@ void *necrosis_rt_str_split(const void *handle, const void *separator) {
     size_t start = 0;
     for (size_t offset = 0; delimiter->length <= input->length - offset;) {
         size_t candidates = input->length - offset - delimiter->length + 1;
-        const unsigned char *next = memchr(input->bytes + offset, delimiter->bytes[0], candidates);
+        const unsigned char *next = find_byte(input->bytes + offset, delimiter->bytes[0], candidates);
         if (!next) {
             break;
         }
         offset = (size_t)(next - input->bytes);
-        if (memcmp(next, delimiter->bytes, delimiter->length) == 0) {
+        if (delimiter->length == 1
+                || memcmp(next, delimiter->bytes, delimiter->length) == 0) {
             necrosis_rt_str_vec_push(parts, copy_range(input, start, offset));
             offset += delimiter->length;
             start = offset;

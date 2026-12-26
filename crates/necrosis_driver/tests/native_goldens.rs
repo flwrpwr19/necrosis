@@ -537,6 +537,82 @@ programs! {
         }"#) => "6\n4\n3\n14\n13\n";
 }
 
+// Texts around the steps of eight bytes in which they are copied, compared and searched.
+const SHORT_TEXTS: &str = r##"
+graft std::collections::Vec;
+rite cut(text: str, start: int, end: int) -> str {
+    return match text.slice(start, end) { Some(part) => part, None => "none", };
+}
+rite split(text: str, by: str) {
+    vessel mut line = "[";
+    vessel mut between = "";
+    for part in text.split(by) {
+        line = line ++ between ++ "\"" ++ part ++ "\"";
+        between = ", ";
+    }
+    io::println(line ++ "]");
+}
+rite main() {
+    vessel base = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!$%&()*+-./:;<=>?";
+    vessel long = "__" ++ base;
+    vessel mut grown = "";
+    for length in 0..71 {
+        vessel part = cut(long, 2, 2 + length);
+        io::println(part == grown);
+        if length > 0 {
+            io::println(part == "#" ++ cut(grown, 1, length));
+            io::println(part == cut(grown, 0, length - 1) ++ "#");
+        }
+        grown = grown ++ cut(base, length, length + 1);
+    }
+    for length in 0..71 {
+        vessel text = cut(base, 0, length) ++ "," ++ cut(base, 3, 3 + length) ++ "," ++ cut(base, 6, 6 + length);
+        vessel parts = text.split(",");
+        io::println("<" ++ parts[1] ++ ">");
+    }
+    split("", ",");
+    split(",", ",");
+    split(",a", ",");
+    split("a,", ",");
+    split("a,,b", ",");
+    split("ab", "abc");
+    split("aabaab", "ab");
+    split("0123456,89abcdef,0123456789abcdef,", ",");
+}
+"##;
+
+// Each text is equal to itself and to no other. Then the second part of three, and the edges of split.
+fn short_texts_output() -> String {
+    let base = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!$%&()*+-./:;<=>?";
+    let mut expected = String::from("true\n");
+    expected += &"true\nfalse\nfalse\n".repeat(70);
+    for length in 0..71 {
+        expected += &format!("<{}>\n", &base[3..3 + length]);
+    }
+    expected
+        + r#"[""]
+["", ""]
+["", "a"]
+["a", ""]
+["a", "", "b"]
+["ab"]
+["a", "a", ""]
+["0123456", "89abcdef", "0123456789abcdef", ""]
+"#
+}
+
+#[test]
+fn short_texts() {
+    golden(SHORT_TEXTS, &short_texts_output(), false);
+}
+
+mod short_texts {
+    #[test]
+    fn release() {
+        super::golden(super::SHORT_TEXTS, &super::short_texts_output(), true);
+    }
+}
+
 #[test]
 fn void_cannot_be_printed() {
     for call in [

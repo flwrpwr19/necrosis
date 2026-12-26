@@ -635,8 +635,28 @@ typedef struct {
 int64_t necrosis_rt_str_equal(const void *left_handle, const void *right_handle) {
     const String *left = left_handle;
     const String *right = right_handle;
-    return left->length == right->length
-        && memcmp(left->bytes, right->bytes, left->length) == 0;
+    size_t length = left->length;
+    if (length != right->length) {
+        return 0;
+    }
+    if (length > 64) {
+        return memcmp(left->bytes, right->bytes, length) == 0;
+    }
+    /* Eight bytes at a time, counted from the object. The last eight end where the text
+     * does, and can overlap those before them, or the length, which is the same. */
+    const unsigned char *first = left_handle;
+    const unsigned char *second = right_handle;
+    uint64_t word, other;
+    for (size_t at = sizeof(String); at < length; at += 8) {
+        memcpy(&word, first + at, 8);
+        memcpy(&other, second + at, 8);
+        if (word != other) {
+            return 0;
+        }
+    }
+    memcpy(&word, first + length, 8);
+    memcpy(&other, second + length, 8);
+    return word == other;
 }
 
 /* UTF-8 bytes sort in the same order as the characters they encode. */

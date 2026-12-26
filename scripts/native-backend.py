@@ -776,6 +776,50 @@ rite main() {
 }"""
 
 
+# Texts around the steps of eight bytes in which they are copied, compared and searched.
+SHORT_TEXTS = r"""graft std::collections::Vec;
+rite cut(text: str, start: int, end: int) -> str {
+    return match text.slice(start, end) { Some(part) => part, None => "none", };
+}
+rite split(text: str, by: str) {
+    vessel mut line = "[";
+    vessel mut between = "";
+    for part in text.split(by) {
+        line = line ++ between ++ "\"" ++ part ++ "\"";
+        between = ", ";
+    }
+    io::println(line ++ "]");
+}
+rite main() {
+    vessel base = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!$%&()*+-./:;<=>?";
+    vessel long = "__" ++ base;
+    vessel mut grown = "";
+    for length in 0..71 {
+        vessel part = cut(long, 2, 2 + length);
+        io::println(part == grown);
+        if length > 0 {
+            io::println(part == "#" ++ cut(grown, 1, length));
+            io::println(part == cut(grown, 0, length - 1) ++ "#");
+        }
+        grown = grown ++ cut(base, length, length + 1);
+    }
+    for length in 0..71 {
+        vessel text = cut(base, 0, length) ++ "," ++ cut(base, 3, 3 + length) ++ "," ++ cut(base, 6, 6 + length);
+        vessel parts = text.split(",");
+        io::println("<" ++ parts[1] ++ ">");
+    }
+    split("", ",");
+    split(",", ",");
+    split(",a", ",");
+    split("a,", ",");
+    split("a,,b", ",");
+    split("ab", "abc");
+    split("aabaab", "ab");
+    split("0123456,89abcdef,0123456789abcdef,", ",");
+}
+"""
+
+
 def written():
     cases = {
         f"overflow-{name}": f"{NUMBER}rite main() {{ io::println(1); io::println({text}); }}"
@@ -853,6 +897,7 @@ rite main() {
         'same("quote \\" slash \\\\", "x"); same("{}", "}{"); same("ab", "abc"); io::print("a"); io::print("b\\n");\n'
         'io::eprintln("problem 🦠"); }'
     )
+    cases["short-texts"] = SHORT_TEXTS
     cases["floats"] = "rite f(value: float) -> float { return value; }\nrite main() {\n" + "".join(
         f"io::println(f({left}) {operator} f({right}));\n"
         for left, right in [("1.5", "0.1"), ("-0.0", "0.0"), (LARGE, LARGE), (SMALL, "2.0"), ("0.0", "0.0")]

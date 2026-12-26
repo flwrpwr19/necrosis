@@ -100,8 +100,22 @@ rite copy(text: int, start: int, end: int) -> int {
         counts::necrosis_rt_retain(text);
         return text;
     }
-    vessel part = objects::necrosis_rt_new_text(end - start);
-    memory::memcpy(part + BYTES, text + BYTES + start, end - start);
+    vessel length = end - start;
+    vessel part = objects::necrosis_rt_new_text(length);
+    if length <= 32 {
+        // Eight bytes at a time, counted from the object. The last eight can overlap the
+        // length, which is stored again.
+        vessel from = text + start;
+        vessel mut at = BYTES;
+        while at < length {
+            memory::store(part, at, memory::load(from, at));
+            at = at + 8;
+        }
+        memory::store(part, length, memory::load(from, length));
+        memory::store(part, 0, length);
+    } else {
+        memory::memcpy(part + BYTES, text + BYTES + start, length);
+    }
     return part;
 }
 
