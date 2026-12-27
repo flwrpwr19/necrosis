@@ -160,7 +160,8 @@ rite calls_itself(code: &Vec[int], function: int) -> bool {
 
 /// Whether the locals of a rite are only numbers whose address nothing has. The next turn
 /// can then use them again. It stores each one before it reads it, like the first turn,
-/// which finds anything in them.
+/// which finds anything in them. Each turn must also make every temporary again that it
+/// uses, so it can only leave out a block whose temporaries no other block uses.
 rite are_reusable(code: &Vec[int], function: int) -> bool {
     vessel mut local = code[function + mir::FIRST_LOCAL];
     while local != mir::NONE {
@@ -404,6 +405,20 @@ rite add_leaves(code: &mut Vec[int], function: int, early_block: int, operator: 
     return copy;
 }
 
+/// Whether another block uses a temporary of the first one.
+rite is_first_used(code: &Vec[int], function: int) -> bool {
+    vessel shared = inline::find_shared(code, function);
+    vessel mut row = code[code[function + mir::FIRST_BLOCK] + mir::INSTRUCTIONS];
+    while row != mir::NONE {
+        vessel out = code[row + mir::OUT];
+        if out != mir::NONE && shared[code[out + mir::NUMBER]] == 1 {
+            return true;
+        }
+        row = code[row + mir::NEXT];
+    }
+    return false;
+}
+
 rite repeat_in(code: &mut Vec[int], function: int) {
     vessel blocks = loops::list_blocks(&*code, function);
     vessel operator = shared_operator(&*code, function, &blocks);
@@ -420,7 +435,8 @@ rite repeat_in(code: &mut Vec[int], function: int) {
     // The early block returns before the frame of the rite exists, and stays as it is for
     // that. So nothing can come to it, or to the first block, with what other turns made.
     vessel mut early_block = early(&*code, function, code[function + mir::PARAMETERS]);
-    if operator != mir::NONE && repeats_first(&*code, function) {
+    // Without an early block, later turns start with the first block itself.
+    if is_first_used(&*code, function) || operator != mir::NONE && repeats_first(&*code, function) {
         early_block = mir::NONE;
     }
     vessel first_local = code[function + mir::FIRST_LOCAL];

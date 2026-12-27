@@ -152,6 +152,7 @@ CALLS_ITSELF = {
     "last-calls-more": [
         (1, 0), (2, 2), (3, 1), (4, 1), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 1), (11, 2), (12, 1),
         (14, 0), (15, 0), (16, 0), (17, 1), (18, 0),
+        (19, 0), (20, 0), (22, 0), (23, 0),
     ],
     "last-wraps": [(0, 0), (1, 2)],
     "early": [(0, 1)],
@@ -986,7 +987,7 @@ rite main() {
 
 # The rites that need more care: several ways to return, calls in arguments, numbers that only
 # some turns set, and values with references around a call. No caller gets a copy of `tell`, as it
-# has a call itself.
+# has a call itself. In `keep` and the next ones, a later block uses what the first one has loaded.
 LAST_CALLS_MORE = """graft std::fmt;
 rite say(n: int) -> int {
     io::println(n);
@@ -1086,6 +1087,24 @@ rite told_before(n: int) -> int {
     if n == 0 { return 0; }
     return tell(n) + told_before(tell(-n) / 2 - 1);
 }
+rite keep(a: int, n: int) -> int {
+    return keep(a + if n == 0 { return a; } else { 1 }, n - 1);
+}
+rite keep_sum(a: int, n: int) -> int {
+    return a * if n == 0 { return a; } else { n } + keep_sum(a + 1, n - 1);
+}
+rite add(a: int, b: int) -> int { return a * 10 + b; }
+rite early_arg(a: int, n: int) -> int {
+    return early_arg(add(a, if n == 0 { return a; } else { n % 3 }), n - 1);
+}
+rite turned(a: int, b: int, n: int) -> int {
+    if n == 0 { return a * 10 + b; }
+    return turned(b, a, if n % 2 == 0 { n - 1 } else { n / 2 * 2 });
+}
+rite changed(n: int) -> int {
+    vessel mut x = n;
+    return x * 100 + fib(x - 3) + if n % 2 == 0 { x = 7; fib(x) } else { x = 1; x } + fib(x) * x;
+}
 rite main() {
     for n in 0..14 {
         io::println(several(n * 3, n));
@@ -1104,6 +1123,11 @@ rite main() {
         io::println(in_loop(n));
         io::println(told_after(n));
         io::println(told_before(n));
+        io::println(keep(10, n));
+        io::println(keep_sum(3, n));
+        io::println(early_arg(2, n));
+        io::println(turned(1, 2, n));
+        io::println(changed(n));
         io::println(while_more(n * 3, n));
     }
     io::println(several(5000, 1));
