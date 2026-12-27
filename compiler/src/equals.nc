@@ -28,6 +28,12 @@ fossil BEFORE: int = 5;
 fossil FACT: int = 6;
 fossil NOTHING: int = -1;
 
+/// How many facts to look through for one, so that a large rite does not take too long. What
+/// was calculated further back is calculated again.
+fossil STEPS: int = 200;
+/// How often to look at a rite again after tests are gone from it.
+fossil ROUNDS: int = 10;
+
 // What a fact can be, besides an operation with its result. Operations are above zero.
 /// The value that a local has, or `mir::NONE` if that is not known.
 fossil HOLDS: int = -1;
@@ -301,14 +307,16 @@ rite learn(facts: &mut Vec[int], before: int, what: int, operator: int, left: in
     return facts.len() - FACT;
 }
 
-/// The value of the last fact of this kind, or `mir::NONE`.
+/// The value of the last fact of this kind, or `mir::NONE` if there is none near.
 rite recall(code: &Vec[int], facts: &Vec[int], last: int, what: int, operator: int, left: int, right: int) -> int {
     vessel mut fact = last;
-    while fact != NOTHING {
+    vessel mut steps = 0;
+    while fact != NOTHING && steps < STEPS {
         if facts[fact + WHAT] == what && facts[fact + OPERATOR] == operator && is_same(code, facts[fact + LEFT], left) && is_same(code, facts[fact + RIGHT], right) {
             return facts[fact + VALUE];
         }
         fact = facts[fact + BEFORE];
+        steps = steps + 1;
     }
     return mir::NONE;
 }
@@ -417,45 +425,35 @@ rite visit(code: &Vec[int], row: int, borrowed: &Vec[int], makers: &Vec[int], fa
 
 /* ------------------------------------------------------------------ blocks */
 
-/// For each block, 1 if what is known at the end of the only block before it holds there too.
-/// A way out of a loop takes nothing along: a loop that counts can only lose its checks if
-/// nothing behind it uses what it makes.
-rite find_followers(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
-    vessel mut ways = nothing_for(blocks.len());
-    vessel mut from = nothing_for(blocks.len());
-    vessel mut is_header = nothing_for(blocks.len());
-    ways[0] = 1;
+/// For each block, 1 if it starts with nothing, no matter how many ways to it are left. That
+/// is the first block, and one with a way from a block that comes later in the list. A way out
+/// of a loop takes nothing along: a loop that counts can only lose its checks if nothing
+/// behind it uses what it makes.
+rite find_starts(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
+    vessel mut starts = nothing_for(blocks.len());
     for number in 0..blocks.len() {
         for i in 0..lifetimes::successor_count(code, blocks[number]) {
             vessel to = lifetimes::successor(code, blocks[number], i);
-            if to != mir::NONE {
-                vessel target = code[to + mir::BLOCK_NUMBER];
-                ways[target] = ways[target] + 1;
-                from[target] = number;
-                if target <= number {
-                    is_header[target] = 1;
-                }
+            if to != mir::NONE && code[to + mir::BLOCK_NUMBER] <= number {
+                starts[code[to + mir::BLOCK_NUMBER]] = 1;
             }
         }
     }
     for header in 0..blocks.len() {
         vessel mut inside = Vec::new();
-        if is_header[header] == 1 && loops::find_loop(code, blocks, header, &mut inside) >= 0 {
+        if starts[header] == 1 && loops::find_loop(code, blocks, header, &mut inside) >= 0 {
             for number in 0..blocks.len() {
-                if ways[number] == 1 && inside[number] == 0 && inside[from[number]] == 1 {
-                    ways[number] = 2;
+                for i in 0..inside[number] * lifetimes::successor_count(code, blocks[number]) {
+                    vessel to = lifetimes::successor(code, blocks[number], i);
+                    if to != mir::NONE && inside[code[to + mir::BLOCK_NUMBER]] == 0 {
+                        starts[code[to + mir::BLOCK_NUMBER]] = 1;
+                    }
                 }
             }
         }
     }
-    for number in 0..blocks.len() {
-        if ways[number] != 1 {
-            ways[number] = 0;
-        }
-    }
-    // Only the start of the rite leads to the first block, which has nothing to follow.
-    ways[0] = 0;
-    return ways;
+    starts[0] = 1;
+    return starts;
 }
 
 /// Remove the blocks that nothing leads to any more.
@@ -476,7 +474,7 @@ rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
 /// result is whether there was such a test, as the blocks that are left may then know more.
 rite calculate_once(code: &mut Vec[int], function: int) -> bool {
     vessel blocks = loops::list_blocks(&*code, function);
-    vessel follows = find_followers(&*code, &blocks);
+    vessel starts = find_starts(&*code, &blocks);
     vessel borrowed = find_borrowed(&*code, function);
     vessel makers = count_makers(&*code, function);
     vessel mut equal = nothing_for(makers.len());
@@ -484,20 +482,22 @@ rite calculate_once(code: &mut Vec[int], function: int) -> bool {
     vessel yes = mir::constant(&mut *code, mir::BOOL, 1);
     vessel no = mir::constant(&mut *code, mir::BOOL, 0);
     vessel mut facts = Vec::new();
-    // A block, and the last fact before it.
-    vessel mut pending = Vec::new();
-    for number in 0..blocks.len() {
-        if follows[number] == 0 {
-            pending.push(blocks[number]);
-            pending.push(NOTHING);
-        }
-    }
+    // How many ways to each block are left, and the last fact on one of them. All of them are
+    // known when it is the turn of the block, unless it starts with nothing.
+    vessel mut ways = nothing_for(blocks.len());
+    vessel mut known = nothing_for(blocks.len());
     vessel mut is_shorter = false;
-    vessel mut next = 0;
-    while next < pending.len() {
-        vessel block = pending[next];
-        vessel mut last = pending[next + 1];
-        next = next + 2;
+    vessel mut is_cut_off = false;
+    for number in 0..blocks.len() {
+        if ways[number] == 0 && starts[number] == 0 {
+            is_cut_off = true;
+            continue;
+        }
+        vessel block = blocks[number];
+        vessel mut last = NOTHING;
+        if ways[number] == 1 && starts[number] == 0 {
+            last = known[number];
+        }
         vessel mut previous = mir::NONE;
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
@@ -525,22 +525,22 @@ rite calculate_once(code: &mut Vec[int], function: int) -> bool {
         }
         for i in 0..lifetimes::successor_count(&*code, block) {
             vessel to = lifetimes::successor(&*code, block, i);
-            if to != mir::NONE && follows[code[to + mir::BLOCK_NUMBER]] == 1 {
-                vessel mut known = last;
+            if to != mir::NONE {
+                vessel target = code[to + mir::BLOCK_NUMBER];
+                ways[target] = ways[target] + 1;
+                known[target] = last;
                 if code[block + mir::END] == mir::BRANCH && is_fixed(&*code, &makers, tested) {
                     vessel mut constant = yes;
                     if i == 1 {
                         constant = no;
                     }
-                    known = learn(&mut facts, last, ANSWER, 0, tested, mir::NONE, constant);
+                    known[target] = learn(&mut facts, last, ANSWER, 0, tested, mir::NONE, constant);
                 }
-                pending.push(to);
-                pending.push(known);
             }
         }
     }
     use_others(&mut *code, function, &others);
-    if is_shorter {
+    if is_shorter || is_cut_off {
         drop_unreached(&mut *code, function, &blocks);
     }
     return is_shorter;
@@ -553,7 +553,10 @@ expose rite simplify(code: &mut Vec[int]) {
         if code[code[function + mir::FIRST_BLOCK] + mir::END] != mir::EXTERN {
             spread_constants(&mut *code, function);
             take_rests_apart(&mut *code, function);
-            while calculate_once(&mut *code, function) {}
+            vessel mut rounds = 1;
+            while calculate_once(&mut *code, function) && rounds < ROUNDS {
+                rounds = rounds + 1;
+            }
         }
         function = code[function + mir::NEXT];
     }

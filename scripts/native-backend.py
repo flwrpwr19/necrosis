@@ -227,6 +227,14 @@ rite main() {
     io::println(cells[7]);
 }
 """
+# Lines of rites that are far larger than others, and how many seconds a release build of each
+# may take. It takes well below one, and took over 20 when each test with a known answer had
+# the whole rite looked at again, or each calculation was compared to all before it.
+LARGE_RITES = {
+    "tests": "if a > b {\n" + "if a > b { h = h + 1; }\n" * 2000 + "}",
+    "statements": "\n".join(f"h = h * 3 + a - {number};" for number in range(30000)),
+}
+LARGE_LIMIT = 10
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -2770,13 +2778,16 @@ class Builds:
     def memory_flags(self, memory):
         return ["-DNECROSIS_OWN_MEMORY"] if memory == "own" else []
 
-    def object(self, sources, output, mode, compiler=None):
-        """Why there is no object file, or None."""
+    def object(self, sources, output, mode, compiler=None, limit=None):
+        """Why there is no object file, or None. The limit is in seconds."""
         folder = self.directory / f"{output.stem}-tomes"
         folder.mkdir()
         tomes = [("tome", source.stem if len(sources) > 1 else "main", source) for source in sources]
         manifest = compiler_projects.manifest(folder, {"program": [*tomes, *compiler_projects.standard_library()]})
-        built = subprocess.run([compiler or self.compiler, "native", manifest, output, "--target", self.target, *mode], capture_output=True, text=True)
+        try:
+            built = subprocess.run([compiler or self.compiler, "native", manifest, output, "--target", self.target, *mode], capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return f"the compiler takes more than {limit} seconds"
         if built.returncode:
             return (built.stdout + built.stderr) or f"the compiler ended with {built.returncode}"
         return None
@@ -2916,6 +2927,14 @@ class Builds:
             raise RuntimeError(refused)
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
         return re.search(r"\bcmp\t.*#0x40$", code, re.M) is not None
+
+    def refused_large(self):
+        """Which of `LARGE_RITES` have no release build in time, with the reasons."""
+        rites = {f"large-{name}": f"rite large(a: int, b: int) -> int {{\nvessel mut h = 0;\n{lines}\nreturn h;\n}}\nrite main() {{ io::println(large(7, 3)); }}"
+                 for name, lines in LARGE_RITES.items()}
+        reasons = [(path.stem, self.object([path], path.with_suffix(".o"), ["--release"], limit=LARGE_LIMIT))
+                   for path in save(self.directory / "large", rites)]
+        return [f"{name} is refused: {reason.strip()}" for name, reason in reasons if reason is not None]
 
     def reference(self, source, mode):
         built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
@@ -3076,6 +3095,10 @@ def main():
         if target == MAC and arguments.part in (None, "written") and not builds.tests_turns():
             matched = False
             print("a loop that writes a few items ahead may take two at a time")
+        if arguments.part in (None, "written"):
+            for problem in builds.refused_large():
+                matched = False
+                print(problem)
         if arguments.part not in (None, "others"):
             return not matched
         for path, (_, c_text, expected) in zip(save(directory / "with-c", {name: text for name, (text, *_) in WITH_C.items()}), WITH_C.values()):
