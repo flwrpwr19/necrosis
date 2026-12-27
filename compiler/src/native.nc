@@ -38,6 +38,8 @@ fossil LARGEST_AMOUNT: int = 4095;
 /// The least distance that ARM64 has in an instruction that loads or stores.
 fossil LEAST_DISTANCE: int = -256;
 fossil LARGEST: int = 9223372036854775807;
+/// The largest constant to divide by with a multiplication, which is 2^62.
+fossil MOST_DIVISOR: int = 4611686018427387904;
 // Where the runtime has the length of a vector, how many elements it has room for, and the
 // address of these.
 fossil VECTOR_LENGTH: int = 0;
@@ -327,7 +329,12 @@ rite shift_of(code: &Vec[int], value: int) -> int {
     if frames::is_slot(code, value) {
         return 0;
     }
-    vessel mut rest = code[value + mir::NUMBER];
+    return places_of(code[value + mir::NUMBER]);
+}
+
+// Which power of two a number is, or zero if it is none.
+rite places_of(number: int) -> int {
+    vessel mut rest = number;
     vessel mut places = 0;
     while rest > 1 && rest % 2 == 0 {
         rest = rest / 2;
@@ -374,9 +381,100 @@ rite arithmetic(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps:
     machine::move(&mut *steps, target, answer);
 }
 
+// Whether `divide_by` can divide by a value: a constant of 2 to 2^62, or its negative.
+rite is_simple_divisor(code: &Vec[int], value: int) -> bool {
+    vessel number = code[value + mir::NUMBER];
+    return !frames::is_slot(code, value) && (number >= 2 && number <= MOST_DIVISOR || number <= -2 && number >= -MOST_DIVISOR);
+}
+
+// Divide by a power of two. Moving bits down rounds to the next lower
+// number, so that a number below zero first gets the most that the bits below can be. What
+// this adds is `sign - sign * size`, where `sign` is -1 for such a number and otherwise 0.
+rite divide_by_power(steps: &mut Vec[int], first: int, places: int, target: int) {
+    machine::step(&mut *steps, machine::SHIFT_DOWN, 3, first, 63);
+    machine::step(&mut *steps, machine::SHIFT, 1, 3, places);
+    machine::step(&mut *steps, machine::ADD, 3, 3, first);
+    machine::step(&mut *steps, machine::SUBTRACT, 3, 3, 1);
+    machine::step(&mut *steps, machine::SHIFT_DOWN, target, 3, places);
+}
+
+// Divide by another size. The quotient is the upper half of the
+// product with a factor, which stands for 2^(64 + down) / size, moved down. That rounds to the
+// next lower number, so that a number below zero needs one more. None of this can overflow.
+rite divide_by_product(steps: &mut Vec[int], first: int, size: int, target: int) {
+    // The factor is found bit by bit, with the rest of that division. It is large enough when
+    // what it lacks can no longer change a quotient.
+    vessel mut factor = 0;
+    vessel mut rest = 1;
+    vessel mut down = -64;
+    vessel mut limit = 0;
+    while down < 0 || size - rest > limit {
+        // A factor of 2^63 or more is below zero here.
+        if factor < 4611686018427387904 {
+            factor = factor * 2;
+        } else {
+            factor = (factor - 9223372036854775807 - 1) * 2;
+        }
+        rest = rest * 2;
+        if rest >= size {
+            factor = factor + 1;
+            rest = rest - size;
+        }
+        down = down + 1;
+        if down == 0 {
+            limit = 2;
+        } else if down > 0 {
+            limit = limit * 2;
+        }
+    }
+    factor = factor + 1;
+    machine::step(&mut *steps, machine::CONSTANT, 1, factor, 0);
+    machine::step(&mut *steps, machine::HIGH_SIGNED, 1, first, 1);
+    if factor < 0 {
+        // The processor took 2^64 less than the factor.
+        machine::step(&mut *steps, machine::ADD, 1, 1, first);
+    }
+    if down > 0 {
+        machine::step(&mut *steps, machine::SHIFT_DOWN, 1, 1, down);
+    }
+    machine::step(&mut *steps, machine::SHIFT_DOWN, 3, first, 63);
+    machine::step(&mut *steps, machine::SUBTRACT, target, 1, 3);
+}
+
+// Divide by a constant without a division.
+rite divide_by(steps: &mut Vec[int], operator: int, first: int, divisor: int, target: int) {
+    vessel size = if divisor < 0 {
+        -divisor
+    } else {
+        divisor
+    };
+    vessel quotient = if operator == mir::REM {
+        3
+    } else {
+        target
+    };
+    if places_of(size) > 0 {
+        divide_by_power(&mut *steps, first, places_of(size), quotient);
+    } else {
+        divide_by_product(&mut *steps, first, size, quotient);
+    }
+    // The rest is the same for a divisor and its negative.
+    if operator == mir::REM {
+        machine::step(&mut *steps, machine::CONSTANT, 1, size, 0);
+        machine::step(&mut *steps, machine::MULTIPLY, 1, 3, 1);
+        machine::step(&mut *steps, machine::SUBTRACT, target, first, 1);
+    } else if divisor < 0 {
+        machine::step(&mut *steps, machine::NEGATE, target, target, 0);
+    }
+}
+
 // The runtime ends a program that divides by zero. The least number divided by minus one
 // is itself, with a rest of zero, which is right only without checks or for the rest.
 rite divide(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, first: int, right: int, target: int) {
+    if is_simple_divisor(code, right) {
+        divide_by(&mut *steps, operator, first, code[right + mir::NUMBER], target);
+        return;
+    }
     vessel second = frames::find(code, frame, slots, &mut *steps, 1, right);
     vessel is_constant = !frames::is_slot(code, right);
     vessel may_be_zero = !is_constant || code[right + mir::NUMBER] == 0;

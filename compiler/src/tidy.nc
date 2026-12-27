@@ -200,7 +200,7 @@ rite reads_operand(what: int, place: int) -> bool {
     if place == 1 {
         return is_store(what) || what == machine::STORE_PAIR;
     }
-    if what == machine::ADD || what == machine::SUBTRACT || is_float(what) || is_item || what == machine::HIGH || what == machine::JUMP_IF_FITS {
+    if what == machine::ADD || what == machine::SUBTRACT || is_float(what) || is_item || what == machine::HIGH || what == machine::HIGH_SIGNED || what == machine::JUMP_IF_FITS {
         return true;
     }
     if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED || what == machine::DIVIDE || what == machine::REMAINDER {
@@ -212,7 +212,7 @@ rite reads_operand(what: int, place: int) -> bool {
     if place == 3 {
         return false;
     }
-    if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT {
+    if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT || what == machine::SHIFT_DOWN {
         return true;
     }
     return has_base(what) || what == machine::BOTH || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
@@ -237,11 +237,11 @@ rite is_plain(what: int) -> bool {
     if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::LOAD_ITEM || what == machine::SET {
         return true;
     }
-    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || is_float(what);
+    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_float(what);
 }
 
 rite has_target(what: int) -> bool {
-    if is_plain(what) || what == machine::LOAD_PASSED || what == machine::HIGH || what == machine::MULTIPLY_CHECKED {
+    if is_plain(what) || what == machine::LOAD_PASSED || what == machine::HIGH || what == machine::HIGH_SIGNED || what == machine::MULTIPLY_CHECKED {
         return true;
     }
     return what == machine::DIVIDE || what == machine::REMAINDER || is_pair(what) && what != machine::STORE_PAIR;

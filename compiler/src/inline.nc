@@ -22,7 +22,8 @@ expose fossil CALLER_INSTRUCTIONS: int = 2000;
 
 /* ------------------------------------------------------------- small rites */
 
-rite count(code: &Vec[int], list: int) -> int {
+/// The length of a list.
+expose rite count(code: &Vec[int], list: int) -> int {
     vessel mut found = 0;
     vessel mut row = list;
     while row != mir::NONE {
@@ -348,7 +349,7 @@ rite find_calls(code: &Vec[int], small: &Vec[int], shared: &Vec[int], function: 
 /* ------------------------------------------------- values around the call */
 
 /// Let an instruction use another temporary.
-rite rename(code: &mut Vec[int], row: int, old: int, new: int) {
+expose rite rename(code: &mut Vec[int], row: int, old: int, new: int) {
     vessel operation = code[row + mir::OPERATION];
     if operation == mir::STRING {
         return;

@@ -1,0 +1,560 @@
+// What is known before a program runs, and what it would calculate twice.
+//
+// A local that only ever has one constant is that constant. The rest of a division by a
+// constant comes from its quotient, which the program often needs too. A calculation that
+// was already done with the same values is not done again, and a test with a known answer
+// goes straight on.
+//
+// All that is known of a block comes from the blocks that every way to it goes through, one
+// after another. A block with two ways to it starts with nothing, and so does the first
+// block of a loop: no value of one turn is taken for one of the next.
+
+graft std::collections::Vec;
+graft inline;
+graft lifetimes;
+graft loops;
+graft mir;
+graft supply;
+graft tissues;
+
+// A fact is a row of these numbers. The first four are what a value is known by, and the
+// last one is the fact before it.
+fossil WHAT: int = 0;
+fossil OPERATOR: int = 1;
+fossil LEFT: int = 2;
+fossil RIGHT: int = 3;
+fossil VALUE: int = 4;
+fossil BEFORE: int = 5;
+fossil FACT: int = 6;
+fossil NOTHING: int = -1;
+
+// What a fact can be, besides an operation with its result. Operations are above zero.
+/// The value that a local has, or `mir::NONE` if that is not known.
+fossil HOLDS: int = -1;
+/// Which constant the tested value is.
+fossil ANSWER: int = -2;
+
+/* ------------------------------------------------------------------ values */
+
+rite is_plain(tissue_kind: int) -> bool {
+    return tissue_kind == tissues::INT || tissue_kind == tissues::FLOAT || tissue_kind == tissues::BOOL || tissue_kind == tissues::CHAR;
+}
+
+rite is_constant(code: &Vec[int], value: int) -> bool {
+    return value != mir::NONE && code[value + mir::KIND] != mir::TEMP && code[value + mir::KIND] != mir::LOCAL;
+}
+
+/// Whether two values are the same constant, with the same bits, or the same temporary.
+rite is_same(code: &Vec[int], first: int, second: int) -> bool {
+    if first == second {
+        return true;
+    }
+    return is_constant(code, first) && is_constant(code, second) && code[first + mir::KIND] == code[second + mir::KIND] && code[first + mir::NUMBER] == code[second + mir::NUMBER];
+}
+
+rite nothing_for(total: int) -> Vec[int] {
+    vessel mut list = Vec::new();
+    for _ in 0..total {
+        list.push(mir::NONE);
+    }
+    return list;
+}
+
+/// What stands for a value: the one that `others` has for a temporary, or itself.
+rite of(code: &Vec[int], others: &Vec[int], value: int) -> int {
+    if value != mir::NONE && code[value + mir::KIND] == mir::TEMP && others[code[value + mir::NUMBER]] != mir::NONE {
+        return others[code[value + mir::NUMBER]];
+    }
+    return value;
+}
+
+/// Let all of a rite use the values that `others` has for its temporaries.
+rite use_others(code: &mut Vec[int], function: int, others: &Vec[int]) {
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            for i in 0..lifetimes::operand_count(&*code, row) {
+                vessel old = lifetimes::operand(&*code, row, i);
+                vessel new = of(&*code, others, old);
+                if new != old {
+                    inline::rename(&mut *code, row, old, new);
+                }
+            }
+            row = code[row + mir::NEXT];
+        }
+        vessel value = of(&*code, others, code[block + mir::VALUE]);
+        code[block + mir::VALUE] = value;
+        block = code[block + mir::NEXT];
+    }
+}
+
+/// Take an instruction out of a block. `previous` is the one before it there, or `mir::NONE`.
+rite cut(code: &mut Vec[int], block: int, previous: int, row: int) {
+    vessel next = code[row + mir::NEXT];
+    if previous == mir::NONE {
+        code[block + mir::INSTRUCTIONS] = next;
+    } else {
+        code[previous + mir::NEXT] = next;
+    }
+    if next == mir::NONE {
+        code[block + mir::INSTRUCTIONS + 1] = previous;
+    }
+}
+
+/* --------------------------------------------------------------- constants */
+
+/// For each block, 1 if the rite can get there without going through the block `around`,
+/// which is itself out of reach then.
+rite reach(code: &Vec[int], blocks: &Vec[int], around: int) -> Vec[int] {
+    vessel mut found = Vec::new();
+    for _ in 0..blocks.len() {
+        found.push(0);
+    }
+    vessel mut pending = Vec::new();
+    pending.push(blocks[0]);
+    while pending.len() > 0 {
+        vessel block = match pending.pop() {
+            Some(next) => next,
+            None => blocks[0],
+        };
+        vessel number = code[block + mir::BLOCK_NUMBER];
+        if found[number] == 0 && block != around {
+            found[number] = 1;
+            for i in 0..lifetimes::successor_count(code, block) {
+                vessel to = lifetimes::successor(code, block, i);
+                if to != mir::NONE {
+                    pending.push(to);
+                }
+            }
+        }
+    }
+    return found;
+}
+
+/// Whether a block reads a local before the instruction `until`.
+rite loads(code: &Vec[int], block: int, local: int, until: int) -> bool {
+    vessel mut row = code[block + mir::INSTRUCTIONS];
+    while row != mir::NONE && row != until {
+        if code[row + mir::OPERATION] == mir::LOAD && code[row + mir::FIRST] == local {
+            return true;
+        }
+        row = code[row + mir::NEXT];
+    }
+    return false;
+}
+
+/// Whether every way to a use of a local goes through the instruction that stores it.
+rite is_stored_first(code: &Vec[int], blocks: &Vec[int], local: int, home: int, store: int) -> bool {
+    if loads(code, home, local, store) {
+        return false;
+    }
+    vessel early = reach(code, blocks, home);
+    for number in 0..blocks.len() {
+        if early[number] == 1 && loads(code, blocks[number], local, mir::NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// For each local, 1 if something takes a reference to it.
+rite find_borrowed(code: &Vec[int], function: int) -> Vec[int] {
+    vessel mut borrowed = nothing_for(inline::count(code, code[function + mir::FIRST_LOCAL]));
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if code[row + mir::OPERATION] == mir::BORROW_LOCAL {
+                borrowed[code[code[row + mir::FIRST] + mir::NUMBER]] = 1;
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    return borrowed;
+}
+
+/// For each local, the constant that it always has where the rite uses it, or `mir::NONE`.
+rite find_constants(code: &Vec[int], function: int, blocks: &Vec[int]) -> Vec[int] {
+    vessel borrowed = find_borrowed(code, function);
+    vessel mut stores = nothing_for(borrowed.len());
+    vessel mut homes = nothing_for(borrowed.len());
+    vessel mut constants = nothing_for(borrowed.len());
+    for number in 0..blocks.len() {
+        vessel mut row = code[blocks[number] + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if code[row + mir::OPERATION] == mir::STORE {
+                vessel local = code[code[row + mir::FIRST] + mir::NUMBER];
+                if stores[local] == mir::NONE && is_constant(code, code[row + mir::SECOND]) {
+                    constants[local] = code[row + mir::SECOND];
+                } else {
+                    constants[local] = mir::NONE;
+                }
+                stores[local] = row;
+                homes[local] = blocks[number];
+            }
+            row = code[row + mir::NEXT];
+        }
+    }
+    vessel mut local = code[function + mir::FIRST_LOCAL];
+    for i in 0..borrowed.len() {
+        // A parameter has a value before the first store.
+        vessel may_be = i >= code[function + mir::PARAMETERS] && borrowed[i] != 1 && is_plain(code[local + mir::TISSUE]);
+        if constants[i] != mir::NONE && (!may_be || !is_stored_first(code, blocks, local, homes[i], stores[i])) {
+            constants[i] = mir::NONE;
+        }
+        local = code[local + mir::NEXT];
+    }
+    return constants;
+}
+
+/// Use the constant of a local instead of the local.
+rite spread_constants(code: &mut Vec[int], function: int) {
+    vessel blocks = loops::list_blocks(&*code, function);
+    vessel constants = find_constants(&*code, function, &blocks);
+    vessel mut others = nothing_for(inline::count(&*code, code[function + mir::FIRST_TEMP]));
+    for number in 0..blocks.len() {
+        vessel mut previous = mir::NONE;
+        vessel mut row = code[blocks[number] + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel operation = code[row + mir::OPERATION];
+            vessel mut constant = mir::NONE;
+            if operation == mir::LOAD || operation == mir::STORE {
+                constant = constants[code[code[row + mir::FIRST] + mir::NUMBER]];
+            }
+            if constant == mir::NONE {
+                previous = row;
+            } else {
+                if operation == mir::LOAD {
+                    others[code[code[row + mir::OUT] + mir::NUMBER]] = constant;
+                }
+                cut(&mut *code, blocks[number], previous, row);
+            }
+            row = code[row + mir::NEXT];
+        }
+    }
+    use_others(&mut *code, function, &others);
+}
+
+/* ------------------------------------------------------------------- rests */
+
+/// Whether an instruction gives the rest of a division by a constant that cannot fail. The
+/// rest by minus one is always zero, but the quotient may not fit.
+rite is_rest(code: &Vec[int], row: int) -> bool {
+    if code[row + mir::OPERATION] != mir::BINARY || code[row + mir::FIRST] != mir::REM {
+        return false;
+    }
+    vessel divisor = code[row + mir::VALUES + 1];
+    return code[divisor + mir::KIND] == mir::INT && code[divisor + mir::NUMBER] != 0 && code[divisor + mir::NUMBER] != -1;
+}
+
+/// Calculate `x % d` as `x - x / d * d`. Here `x` is one value, so that nothing happens twice.
+rite take_rests_apart(code: &mut Vec[int], function: int) {
+    vessel first_temp = code[function + mir::FIRST_TEMP];
+    inline::open_list(&mut *code, mir::TEMPS, mir::TEMP_COUNT, first_temp);
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        code[block + mir::INSTRUCTIONS] = mir::NONE;
+        code[block + mir::INSTRUCTIONS + 1] = mir::NONE;
+        code[mir::CURRENT] = block;
+        while row != mir::NONE {
+            vessel next = code[row + mir::NEXT];
+            if is_rest(&*code, row) {
+                vessel span = code[row + mir::SPAN];
+                vessel left = code[row + mir::VALUES];
+                vessel divisor = code[row + mir::VALUES + 1];
+                vessel quotient = combine(&mut *code, span, mir::DIV, left, divisor);
+                vessel product = combine(&mut *code, span, mir::MUL, quotient, divisor);
+                code[row + mir::FIRST] = mir::SUB;
+                code[row + mir::VALUES + 1] = product;
+            }
+            code[row + mir::NEXT] = mir::NONE;
+            mir::append(&mut *code, block + mir::INSTRUCTIONS, row);
+            row = next;
+        }
+        block = code[block + mir::NEXT];
+    }
+    code[mir::CURRENT] = mir::NONE;
+    code[function + mir::FIRST_TEMP] = code[mir::TEMPS];
+}
+
+rite combine(code: &mut Vec[int], span: int, operator: int, left: int, right: int) -> int {
+    vessel out = mir::add_place(&mut *code, mir::TEMP, mir::TEMPS, mir::TEMP_COUNT, tissues::INT);
+    vessel row = mir::emit(&mut *code, span, mir::BINARY, out, operator, mir::NONE);
+    mir::add_value(&mut *code, row, left);
+    mir::add_value(&mut *code, row, right);
+    return out;
+}
+
+/* ------------------------------------------------------------------- facts */
+
+/// Add a fact to those before it, and give its place.
+rite learn(facts: &mut Vec[int], before: int, what: int, operator: int, left: int, right: int, value: int) -> int {
+    facts.push(what);
+    facts.push(operator);
+    facts.push(left);
+    facts.push(right);
+    facts.push(value);
+    facts.push(before);
+    return facts.len() - FACT;
+}
+
+/// The value of the last fact of this kind, or `mir::NONE`.
+rite recall(code: &Vec[int], facts: &Vec[int], last: int, what: int, operator: int, left: int, right: int) -> int {
+    vessel mut fact = last;
+    while fact != NOTHING {
+        if facts[fact + WHAT] == what && facts[fact + OPERATOR] == operator && is_same(code, facts[fact + LEFT], left) && is_same(code, facts[fact + RIGHT], right) {
+            return facts[fact + VALUE];
+        }
+        fact = facts[fact + BEFORE];
+    }
+    return mir::NONE;
+}
+
+/// The constant that a value is known to be, or `mir::NONE`.
+rite answer(code: &Vec[int], facts: &Vec[int], last: int, value: int) -> int {
+    if is_constant(code, value) {
+        return value;
+    }
+    return recall(code, facts, last, ANSWER, 0, value, mir::NONE);
+}
+
+/// Whether an instruction always gives the same for the same operands, and does nothing else.
+/// A second division by zero never comes to be, as the first one ends the program. What has
+/// a reference is only ever an operand here, so that nothing changes who gives it up.
+rite is_calculation(code: &Vec[int], row: int) -> bool {
+    vessel operation = code[row + mir::OPERATION];
+    if operation == mir::UNARY {
+        return is_plain(lifetimes::tissue_of(code, code[row + mir::SECOND]));
+    } else if operation == mir::BINARY {
+        return is_plain(lifetimes::tissue_of(code, code[row + mir::VALUES]));
+    }
+    return operation == mir::CALL && supply::plain(code[row + mir::FIRST]) == mir::RT_OPTION_IS_SOME && code[row + mir::OUT] != mir::NONE;
+}
+
+/// How many instructions make each temporary.
+rite count_makers(code: &Vec[int], function: int) -> Vec[int] {
+    vessel mut makers = nothing_for(inline::count(code, code[function + mir::FIRST_TEMP]));
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel out = code[row + mir::OUT];
+            if out != mir::NONE {
+                makers[code[out + mir::NUMBER]] = makers[code[out + mir::NUMBER]] + 1;
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    return makers;
+}
+
+/// Whether a value never changes: a constant, or what one instruction makes.
+rite is_fixed(code: &Vec[int], makers: &Vec[int], value: int) -> bool {
+    return is_constant(code, value) || value != mir::NONE && makers[code[value + mir::NUMBER]] == 1;
+}
+
+/// Learn what one instruction makes or changes, and give the last fact. `equal` gets an equal
+/// value that was there before for a temporary. If the instruction calculates what is known,
+/// it is no longer needed, and `others` gets that value.
+rite visit(code: &Vec[int], row: int, borrowed: &Vec[int], makers: &Vec[int], facts: &mut Vec[int], before: int, equal: &mut Vec[int], others: &mut Vec[int]) -> int {
+    vessel operation = code[row + mir::OPERATION];
+    vessel first = code[row + mir::FIRST];
+    vessel out = code[row + mir::OUT];
+    if operation == mir::STORE || operation == mir::RELEASE {
+        vessel mut value = mir::NONE;
+        if operation == mir::STORE && is_fixed(code, makers, code[row + mir::SECOND]) {
+            value = of(code, &*equal, code[row + mir::SECOND]);
+        }
+        return learn(&mut *facts, before, HOLDS, 0, first, mir::NONE, value);
+    }
+    if out == mir::NONE || !is_fixed(code, makers, out) {
+        return before;
+    }
+    vessel place = code[out + mir::NUMBER];
+    if operation == mir::LOAD {
+        if borrowed[code[first + mir::NUMBER]] == 1 {
+            return before;
+        }
+        vessel held = recall(code, &*facts, before, HOLDS, 0, first, mir::NONE);
+        if held == mir::NONE {
+            return learn(&mut *facts, before, HOLDS, 0, first, mir::NONE, out);
+        }
+        equal[place] = held;
+        return before;
+    } else if !is_calculation(code, row) {
+        return before;
+    }
+    vessel mut left = code[row + mir::SECOND];
+    vessel mut right = mir::NONE;
+    if operation != mir::UNARY {
+        left = code[row + mir::VALUES];
+    }
+    if operation == mir::BINARY {
+        right = code[row + mir::VALUES + 1];
+    }
+    if !is_fixed(code, makers, left) || right != mir::NONE && !is_fixed(code, makers, right) {
+        return before;
+    }
+    left = of(code, &*equal, left);
+    right = of(code, &*equal, right);
+    vessel known = recall(code, &*facts, before, operation, first, left, right);
+    if known == mir::NONE {
+        return learn(&mut *facts, before, operation, first, left, right, out);
+    }
+    vessel constant = answer(code, &*facts, before, known);
+    if constant != mir::NONE {
+        equal[place] = constant;
+    } else {
+        equal[place] = known;
+    }
+    others[place] = equal[place];
+    return before;
+}
+
+/* ------------------------------------------------------------------ blocks */
+
+/// For each block, 1 if what is known at the end of the only block before it holds there too.
+/// A way out of a loop takes nothing along: a loop that counts can only lose its checks if
+/// nothing behind it uses what it makes.
+rite find_followers(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
+    vessel mut ways = nothing_for(blocks.len());
+    vessel mut from = nothing_for(blocks.len());
+    vessel mut is_header = nothing_for(blocks.len());
+    ways[0] = 1;
+    for number in 0..blocks.len() {
+        for i in 0..lifetimes::successor_count(code, blocks[number]) {
+            vessel to = lifetimes::successor(code, blocks[number], i);
+            if to != mir::NONE {
+                vessel target = code[to + mir::BLOCK_NUMBER];
+                ways[target] = ways[target] + 1;
+                from[target] = number;
+                if target <= number {
+                    is_header[target] = 1;
+                }
+            }
+        }
+    }
+    for header in 0..blocks.len() {
+        vessel mut inside = Vec::new();
+        if is_header[header] == 1 && loops::find_loop(code, blocks, header, &mut inside) >= 0 {
+            for number in 0..blocks.len() {
+                if ways[number] == 1 && inside[number] == 0 && inside[from[number]] == 1 {
+                    ways[number] = 2;
+                }
+            }
+        }
+    }
+    for number in 0..blocks.len() {
+        if ways[number] != 1 {
+            ways[number] = 0;
+        }
+    }
+    // Only the start of the rite leads to the first block, which has nothing to follow.
+    ways[0] = 0;
+    return ways;
+}
+
+/// Remove the blocks that nothing leads to any more.
+rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
+    vessel reached = reach(&*code, blocks, mir::NONE);
+    vessel mut last = blocks[0];
+    for number in 1..blocks.len() {
+        if reached[number] == 1 {
+            code[last + mir::NEXT] = blocks[number];
+            last = blocks[number];
+        }
+    }
+    code[last + mir::NEXT] = mir::NONE;
+    inline::number_blocks(&mut *code, function);
+}
+
+/// Calculate once what is equal, and go straight on from a test with a known answer. The
+/// result is whether there was such a test, as the blocks that are left may then know more.
+rite calculate_once(code: &mut Vec[int], function: int) -> bool {
+    vessel blocks = loops::list_blocks(&*code, function);
+    vessel follows = find_followers(&*code, &blocks);
+    vessel borrowed = find_borrowed(&*code, function);
+    vessel makers = count_makers(&*code, function);
+    vessel mut equal = nothing_for(makers.len());
+    vessel mut others = nothing_for(makers.len());
+    vessel yes = mir::constant(&mut *code, mir::BOOL, 1);
+    vessel no = mir::constant(&mut *code, mir::BOOL, 0);
+    vessel mut facts = Vec::new();
+    // A block, and the last fact before it.
+    vessel mut pending = Vec::new();
+    for number in 0..blocks.len() {
+        if follows[number] == 0 {
+            pending.push(blocks[number]);
+            pending.push(NOTHING);
+        }
+    }
+    vessel mut is_shorter = false;
+    vessel mut next = 0;
+    while next < pending.len() {
+        vessel block = pending[next];
+        vessel mut last = pending[next + 1];
+        next = next + 2;
+        vessel mut previous = mir::NONE;
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            last = visit(&*code, row, &borrowed, &makers, &mut facts, last, &mut equal, &mut others);
+            vessel out = code[row + mir::OUT];
+            if out != mir::NONE && others[code[out + mir::NUMBER]] != mir::NONE {
+                cut(&mut *code, block, previous, row);
+            } else {
+                previous = row;
+            }
+            row = code[row + mir::NEXT];
+        }
+        vessel tested = of(&*code, &equal, code[block + mir::VALUE]);
+        vessel is_test = code[block + mir::END] == mir::BRANCH;
+        if is_test {
+            vessel constant = answer(&*code, &facts, last, tested);
+            if constant != mir::NONE {
+                vessel mut to = code[block + mir::YES];
+                if code[constant + mir::NUMBER] == 0 {
+                    to = code[block + mir::NO];
+                }
+                mir::end_block(&mut *code, block, mir::JUMP, mir::NONE, to, mir::NONE);
+                is_shorter = true;
+            }
+        }
+        for i in 0..lifetimes::successor_count(&*code, block) {
+            vessel to = lifetimes::successor(&*code, block, i);
+            if to != mir::NONE && follows[code[to + mir::BLOCK_NUMBER]] == 1 {
+                vessel mut known = last;
+                if code[block + mir::END] == mir::BRANCH && is_fixed(&*code, &makers, tested) {
+                    vessel mut constant = yes;
+                    if i == 1 {
+                        constant = no;
+                    }
+                    known = learn(&mut facts, last, ANSWER, 0, tested, mir::NONE, constant);
+                }
+                pending.push(to);
+                pending.push(known);
+            }
+        }
+    }
+    use_others(&mut *code, function, &others);
+    if is_shorter {
+        drop_unreached(&mut *code, function, &blocks);
+    }
+    return is_shorter;
+}
+
+/// Spread constants, and calculate and test everything once. This may run more than once.
+expose rite simplify(code: &mut Vec[int]) {
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        if code[code[function + mir::FIRST_BLOCK] + mir::END] != mir::EXTERN {
+            spread_constants(&mut *code, function);
+            take_rests_apart(&mut *code, function);
+            while calculate_once(&mut *code, function) {}
+        }
+        function = code[function + mir::NEXT];
+    }
+}

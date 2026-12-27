@@ -8,6 +8,7 @@ graft std::io;
 graft arena;
 graft borrows;
 graft checker;
+graft equals;
 graft facts;
 graft faults;
 graft imports;
@@ -234,6 +235,9 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
         placement::replace(&mut code);
         recursion::repeat_last_calls(&mut code);
         recursion::test_before_calls(&mut code);
+        // The loops that take the place of calls are simplified as well, and all of them can
+        // still lose their checks.
+        equals::simplify(&mut code);
         ranges::check_before_loops(&mut code);
     }
     vessel mut bytes = Vec::new();

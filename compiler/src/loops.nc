@@ -104,7 +104,7 @@ rite reaching(into: &Vec[int], ways: &Vec[int], from: int, header: int) -> Vec[i
 
 /// The blocks of the loop with this header, by their numbers, if one block goes back to it.
 /// The number of that block comes last.
-rite find_loop(code: &Vec[int], blocks: &Vec[int], header: int, inside: &mut Vec[int]) -> int {
+expose rite find_loop(code: &Vec[int], blocks: &Vec[int], header: int, inside: &mut Vec[int]) -> int {
     vessel mut into = Vec::new();
     vessel mut ways = Vec::new();
     for _ in 0..blocks.len() {

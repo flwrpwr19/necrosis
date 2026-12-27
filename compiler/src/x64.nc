@@ -72,10 +72,12 @@ fossil DO_COMPARE: int = 7;
 // The same for moving bits by a number of one byte.
 fossil SHIFT: int = 193; // c1
 fossil DO_SHIFT_UP: int = 4;
+fossil DO_SHIFT_DOWN: int = 7;
 // Another code of that sort, with one operand.
 fossil ON_ONE: int = 247; // f7
 fossil DO_NEGATE: int = 3;
 fossil DO_MULTIPLY: int = 4;
+fossil DO_MULTIPLY_SIGNED: int = 5;
 fossil DO_DIVIDE: int = 7;
 
 fossil PUSH: int = 80; // 50
@@ -319,14 +321,14 @@ rite divide(words: &mut Vec[int], result: int, target: int, first: int, second: 
 }
 
 // The processor multiplies by RAX, and gives the upper half in RDX.
-rite multiply_high(words: &mut Vec[int], target: int, first: int, second: int) {
+rite multiply_high(words: &mut Vec[int], how: int, target: int, first: int, second: int) {
     vessel mut other = second;
     if second == RAX {
         other = first;
     } else {
         move(&mut *words, RAX, first);
     }
-    pair(&mut *words, ON_ONE, other, DO_MULTIPLY);
+    pair(&mut *words, ON_ONE, other, how);
     move(&mut *words, target, RDX);
 }
 
@@ -609,10 +611,16 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
         } else if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED {
             combine(&mut *words, MULTIPLY, target, first, register_of(third));
         } else if what == machine::HIGH {
-            multiply_high(&mut *words, target, first, register_of(third));
+            multiply_high(&mut *words, DO_MULTIPLY, target, first, register_of(third));
+        } else if what == machine::HIGH_SIGNED {
+            multiply_high(&mut *words, DO_MULTIPLY_SIGNED, target, first, register_of(third));
         } else if what == machine::SHIFT {
             move(&mut *words, target, first);
             pair(&mut *words, SHIFT, target, DO_SHIFT_UP);
+            words.push(third);
+        } else if what == machine::SHIFT_DOWN {
+            move(&mut *words, target, first);
+            pair(&mut *words, SHIFT, target, DO_SHIFT_DOWN);
             words.push(third);
         } else if what == machine::DIVIDE {
             divide(&mut *words, RAX, target, first, register_of(third));

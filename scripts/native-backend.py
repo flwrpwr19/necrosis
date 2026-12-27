@@ -137,7 +137,8 @@ OBJECTS = ["option_wrap", "option_none", "option_is_some", "option_payload", "re
 COLLECTION_OPTIONS = ["vec_get", "vec_get_tagged", "vec_pop", "vec_pop_tagged", "map_get", "queue_pop", "queue_pop_tagged", "queue_peek", "queue_peek_tagged"]
 WITHOUT_OBJECTS = {"placed": OBJECTS, "placed-wide": OBJECTS, "found": OBJECTS + COLLECTION_OPTIONS, "inlined": OBJECTS, "pushes": ["queue_take"]}
 # The rites, by the order of a program, that return early within so many instructions on ARM64.
-RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
+# The ones of `seldom` need eleven of them for the rest by 7.
+RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 23), (6, 22), (7, 23)]}
 # The rites, by the order of a program, whose loops load nothing from the stack in release mode
 # on ARM64, as their collections are in registers.
 HELD_IN_REGISTERS = {"homes": [1]}
@@ -157,6 +158,35 @@ CALLS_ITSELF = {
     "last-wraps": [(0, 0), (1, 2)],
     "early": [(0, 1)],
 }
+# The sizes of the divisors of `divided`, which has one rite for each of them, then one for each
+# of their negatives, and at last one for `LOWEST`.
+DIVISORS = [
+    1, 2, 3, 5, 7, 10, 64, 641, 1000003, 4294967296,
+    4611686018427387904, 4611686018427387905, 9223372036854775807,
+]
+# How often rites, by the order of a program, divide in release mode on ARM64. The ones of
+# `divided` have a loop with checks of the bounds and one without. Each divides not at all by a
+# constant of 2 to 2^62, once for the quotient and the remainder by a larger one, and twice by
+# -1 and by what is no constant. Rite 10 of `repeated` has two such loops as well, and leaves
+# them for a division of its own in two places, as nothing uses what a loop has made behind it.
+DIVISIONS = {
+    "divided": [
+        *((rite, 0 if 2 <= size <= 2**62 else 2) for rite, size in enumerate(DIVISORS)),
+        *((rite, 0 if 2 <= size <= 2**62 else 2) for rite, size in enumerate(DIVISORS[1:], len(DIVISORS) + 1)),
+        (len(DIVISORS), 4),
+        (2 * len(DIVISORS), 4),
+    ],
+    "repeated": [
+        (0, 0), (1, 1), (2, 2), (3, 2), (4, 1), (6, 3), (7, 0), (8, 2), (9, 2), (10, 4), (11, 3), (12, 2), (13, 1),
+        (14, 2), (15, 2),
+    ],
+}
+# How often rites, by the order of a program, take the upper half of a product in release mode
+# on ARM64: once for each quotient by a constant.
+QUOTIENTS = {"repeated": [(0, 1), (3, 1)]}
+# How often rites, by the order of a program, load the kind of an object in release mode on
+# ARM64: once for each `match`.
+TESTS_ONCE = {"objects": [(1, 2)]}
 # Programs that are only the same in release mode, as their numbers wrap.
 ONLY_RELEASE = ["last-wraps"]
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
@@ -228,6 +258,163 @@ rite main() {
         match spot { Some(found) => { io::println(found.x); io::println(found.y); }, None => io::println("no spot"), }
         if i == 2 { spot = None; continue; }
         spot = Some(Spot { x: i, y: 0.5, mark: 'z', seen: true });
+    }
+}
+"""
+
+# Calculations that are there twice. Some are equal, and between others a value changes, or not
+# every way gets to the first one. Each rite takes a vector, so that none becomes a part of
+# another. `DIVISIONS` counts what is left of the divisions, which are by a parameter in most.
+REPEATED = """
+graft std::io;
+graft std::collections::Vec;
+rite constant(all: &Vec[int]) -> int {
+    vessel a = all[0];
+    vessel twice = a / 7 + a / 7 + a % 7;
+    if a > 10 { return twice + a / 7; } else { return twice - a % 7; }
+}
+rite variable(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel twice = a / n + a / n;
+    if a > 10 { return twice + a / n; } else { return twice - a / n * 3; }
+}
+rite stored(all: &Vec[int], n: int) -> int {
+    vessel mut a = all[0];
+    vessel before = a / n + a / n;
+    a = all[1];
+    return before * 1000 + a / n + a / n;
+}
+rite branch_only(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel mut sum = a / 9 * 0;
+    if a > 10 { sum = a / n; }
+    return sum + a / n;
+}
+rite known(all: &Vec[int], n: int) -> int {
+    vessel five = 5;
+    vessel mut four = 4;
+    if all[0] > 10 { four = 6; }
+    vessel mut sum = all[0] / five + all[0] % five;
+    sum = sum * 100 + all[0] * four;
+    return sum + all[1] / four;
+}
+rite change(value: &mut int, turns: int) { if turns > 0 { change(&mut *value, turns - 1); } *value = *value + 1; }
+rite borrowed(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel mut by = 3;
+    vessel first = a / by;
+    change(&mut by, n);
+    vessel second = a / by;
+    change(&mut by, n);
+    return first * 10000 + second * 100 + a / by;
+}
+rite tested(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel mut sum = 0;
+    if a > n {
+        sum = sum + 1;
+        if a > n { sum = sum + 10; } else { sum = sum + 100 / n; }
+    } else {
+        if a > n { sum = sum + 1000; } else { sum = sum + 10000; }
+        if !(a > n) { sum = sum + 5; }
+    }
+    return sum;
+}
+rite tested_after(all: &Vec[int], n: int) -> int {
+    vessel mut a = all[0];
+    vessel mut sum = 0;
+    if a > n {
+        a = all[1];
+        if a > n { sum = sum + 10 / n; } else { sum = sum + 100 / n; }
+    }
+    if a > n { sum = sum + 1000; }
+    return sum;
+}
+rite turns(all: &Vec[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut a = all[0];
+    vessel mut last = 0;
+    while a > 0 {
+        sum = sum + a / n + last;
+        last = a / n;
+        a = a - 5;
+        sum = sum * 3 + a / n;
+    }
+    return sum + last;
+}
+rite late(all: &Vec[int], n: int) -> int {
+    vessel mut sum = 0;
+    for i in 0..all.len() {
+        vessel a = all[i];
+        if a == 4 { continue; }
+        if a == 77 { sum = sum + a / n; break; }
+        sum = sum + a % n;
+        if a > 50 { return sum + a % n; }
+    }
+    return sum;
+}
+rite nested(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel mut sum = 0;
+    for i in 0..3 {
+        for j in 0..2 {
+            if i == j { sum = sum + a / n; } else if a > j { sum = sum + (a + i) / n; }
+            sum = sum * 2 + (a + i) / n;
+        }
+    }
+    return sum;
+}
+rite quit(all: &Vec[int], n: int) -> int {
+    if n == 0 { return -1; }
+    vessel a = all[0];
+    vessel first = a / n;
+    if first == 0 { return a / n - 2; }
+    if first > 3 { if a / n > 5 { return a / n; } }
+    return first + a / n;
+}
+rite reals(all: &Vec[int], n: int) -> int {
+    vessel zero = 0.0;
+    vessel low = -0.0;
+    vessel none = zero / zero;
+    vessel mut sum = all[0] / n;
+    if none == none { sum = sum + 1000; }
+    if none != none { sum = sum + 2000; if none != none { sum = sum + 1; } }
+    if zero == low { sum = sum + 4000; }
+    if 1.0 / zero == 1.0 / low { sum = sum + 8000; }
+    return sum;
+}
+rite order(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel b = all[1];
+    return a / (b + n) - (b + n) / (a + n) + (a - b) * 3 - (b - a) * 5;
+}
+rite chosen(all: &Vec[int], n: int) -> int {
+    vessel a = all[0];
+    vessel is_low = a / n < 5 && a > 0;
+    vessel is_high = a / n > 2 || a == 0;
+    if is_low && is_high { return 3; }
+    if is_low { if is_high { return 4; } return 5; }
+    if is_high { return 6; }
+    return 7;
+}
+rite main() {
+    vessel mut all = Vec::new();
+    all.push(0); all.push(0); all.push(8); all.push(4); all.push(33);
+    vessel mut starts = Vec::new();
+    for i in 0..13 { starts.push(i * i); }
+    starts.push(77); starts.push(-1); starts.push(-7); starts.push(-8); starts.push(-100);
+    for i in 0..starts.len() {
+        all[0] = starts[i];
+        all[1] = starts[(i + 5) % starts.len()];
+        io::println(constant(&all));
+        io::println(known(&all, 0));
+        for n in 2..6 {
+            io::println(variable(&all, n)); io::println(stored(&all, n)); io::println(branch_only(&all, n));
+            io::println(borrowed(&all, n)); io::println(tested(&all, n)); io::println(tested_after(&all, n));
+            io::println(turns(&all, n)); io::println(late(&all, n)); io::println(nested(&all, n));
+            io::println(quit(&all, n - 2)); io::println(reals(&all, n));
+            io::println(order(&all, n * 1000)); io::println(chosen(&all, n));
+        }
     }
 }
 """
@@ -1139,11 +1326,44 @@ rite main() {
 }"""
 
 
+def divided():
+    """A rite for each divisor, which is a constant if a fossil can have it. The fossils have
+    numbers too, so that they come after the rites."""
+    rites, calls, fossils = [], [], []
+    for divisor in [*DIVISORS, *(-size for size in DIVISORS), -(2**63)]:
+        name = f"by_{len(rites)}"
+        text = LOWEST
+        if divisor > -(2**63):
+            text = f"BY_{len(rites)}"
+            fossils.append(f"fossil {text}: int = {divisor};")
+        rites.append(f"rite {name}(all: &Vec[int]) {{ for i in 0..all.len() {{ vessel x = all[i]; io::println(x / {text}); io::println(x % {text}); }} }}")
+        near = [0, 1, divisor - 1, divisor, divisor + 1]
+        values = {*near, *(-value for value in near), -(2**63), -(2**63) + 1, 2**63 - 1, 2**63 - 2}
+        # The least number has no negative.
+        values = [value for value in sorted(values) if -(2**63) <= value < 2**63 and (value, divisor) != (-(2**63), -1)]
+        pushes = " ".join(f"all.push({value if value > -(2**63) else LOWEST});" for value in values)
+        calls.append(f"    all = Vec::new(); {pushes} {name}(&all);")
+    lines = ["graft std::io;", "graft std::collections::Vec;", *rites, "rite main() {", "    vessel mut all: Vec[int] = Vec::new();", *calls, "}", *fossils]
+    return "\n".join(lines) + "\n"
+
+
 def written():
     cases = {
         f"overflow-{name}": f"{NUMBER}rite main() {{ io::println(1); io::println({text}); }}"
         for name, text in OVERFLOWS.items()
     }
+    cases["divided"] = divided()
+    cases["repeated"] = REPEATED
+    # The first of two equal divisions ends the program. The second comes too late for that, or
+    # is no longer equal, or only one way gets to the first.
+    for name, text in {
+        "first": "vessel a = x / by;\n    io::println(2);\n    vessel b = x / by;\n    io::println(a + b);",
+        "stored": "io::println(x / (by + 1));\n    by = by - 1;\n    io::println(x / (by + 1));",
+        "branch": "if x > 9 { io::println(x / by); }\n    io::println(2);\n    io::println(x / by);",
+        "remainder": "io::println(x % (by + 1));\n    vessel a = x % by;\n    io::println(3);\n    io::println(x % by + a);",
+        "unread": "vessel a = x / by;\n    vessel b = x / by;\n    if x > 9 { io::println(a + b); }",
+    }.items():
+        cases[f"repeated-lesion-{name}"] = f"{NUMBER}rite main() {{\n    vessel x = n(7);\n    vessel mut by = n(0);\n    {text}\n}}"
     cases["early"] = "graft std::collections::Vec;\n" + EARLY
     cases["last-calls"] = LAST_CALLS
     cases["last-calls-more"] = LAST_CALLS_MORE
@@ -2646,6 +2866,11 @@ class Builds:
         calls = [place - 1 for place, text in enumerate(texts) if text.endswith(f"_necrosis_rt_{name}")]
         return not calls or any(not any(text.startswith("b.ne") for text in texts[call - 3 : call]) for call in calls)
 
+    def code_of(self, found, rite):
+        """The instructions of the rite with this number."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        return code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
+
     def called(self, found, rite):
         """What the rite with this number calls. A rite of the runtime is without its prefix."""
         code = subprocess.run(["objdump", "-dr", found], check=True, capture_output=True, text=True).stdout
@@ -2735,6 +2960,15 @@ class Builds:
                 count = self.called(program.with_suffix(".o"), rite).count(f"_necrosis_rite_{rite}")
                 if count != expected_calls:
                     differences.append(f"{source.stem} ({label}): rite {rite} calls itself {count} times, not {expected_calls}")
+            for pins, step, what in (
+                (DIVISIONS, r"\tsdiv\t", "divides"),
+                (QUOTIENTS, r"\tsmulh\t", "takes the upper half of a product"),
+                (TESTS_ONCE, r"\tldu?rb\t.*#-0xc\]", "loads the kind of an object"),
+            ):
+                for rite, expected_steps in pins.get(source.stem, []) if self.target == MAC and mode else []:
+                    count = len(re.findall(step, self.code_of(program.with_suffix(".o"), rite)))
+                    if count != expected_steps:
+                        differences.append(f"{source.stem} ({label}): rite {rite} {what} {count} times, not {expected_steps}")
             if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:
