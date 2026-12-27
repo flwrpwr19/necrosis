@@ -31,8 +31,7 @@ fossil BLOCK: int = 7;
 fossil MADE: int = 8;
 fossil USED: int = 9;
 fossil USES: int = 10;
-/// The local that keeps a temporary alive, or for a local its next change.
-fossil LENDER: int = 11;
+/// The next change of a local.
 fossil CHANGE: int = 11;
 fossil LAST_CHANGE: int = 12;
 fossil IS_BORROWED: int = 13;
@@ -46,7 +45,20 @@ expose fossil TISSUE: int = 17;
 /// Its place on the stack, or `GONE`. A counted slot has one beside its register, as the
 /// runtime gives up what is there.
 expose fossil HOME: int = 18;
-expose fossil SLOT: int = 19;
+/// The local that keeps a lent value alive.
+fossil LENDER: int = 19;
+fossil FIRST_CHANGE: int = 20;
+/// The last of the rows that read a counted slot.
+fossil READS: int = 21;
+/// How many rows set it.
+fossil TIMES_SET: int = 22;
+expose fossil SLOT: int = 23;
+
+// What is known of each change of a local and each read of a slot: its row, its block, and
+// the next one of the same slot.
+fossil AT: int = 0;
+fossil IN: int = 1;
+fossil NEXT: int = 2;
 
 expose fossil GONE: int = -1;
 fossil MANY: int = -2;
@@ -200,6 +212,7 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
             slots[slot + WEIGHT] = MOST_WEIGHT;
         }
         slots[slot + USES] = 0;
+        slots[slot + TIMES_SET] = 0;
         slots[slot + IS_BORROWED] = 0;
         slots[slot + IS_LATE] = 0;
         slots[slot + TISSUE] = code[row + mir::TISSUE];
@@ -207,7 +220,17 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
     }
 }
 
-rite use(code: &Vec[int], locals: int, value: int, number: int, at: int, row: int, slots: &mut Vec[int]) {
+rite add_read(slots: &mut Vec[int], reads: &mut Vec[int], slot: int, number: int, at: int) {
+    if tissues::is_counted(slots[slot + TISSUE]) {
+        vessel read = reads.len();
+        reads.push(at);
+        reads.push(number);
+        reads.push(slots[slot + READS]);
+        slots[slot + READS] = read;
+    }
+}
+
+rite use(code: &Vec[int], locals: int, value: int, number: int, at: int, row: int, slots: &mut Vec[int], reads: &mut Vec[int]) {
     if !is_temporary(code, value) {
         return;
     }
@@ -218,13 +241,14 @@ rite use(code: &Vec[int], locals: int, value: int, number: int, at: int, row: in
     slots[slot + LAST] = row;
     slots[slot + USED] = at;
     slots[slot + USES] = slots[slot + USES] + 1;
+    add_read(&mut *slots, &mut *reads, slot, number, at);
 }
 
-// Find what makes and uses every temporary, and what changes every local. `changes` has
-// a row and the next change of the same local. The rows are numbered from one, with the
-// end of each block after its instructions, and `spans` gets the first and the last row
-// of each block. The result is how many arguments of a call are on the stack at most.
-rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int], spans: &mut Vec[int], changes: &mut Vec[int]) -> int {
+// Find what makes and uses every temporary, and what changes and reads every local. The
+// rows are numbered from one, with the end of each block after its instructions, and
+// `spans` gets the first and the last row of each block. The result is how many arguments
+// of a call are on the stack at most.
+rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int], spans: &mut Vec[int], changes: &mut Vec[int], reads: &mut Vec[int]) -> int {
     vessel mut passed = 0;
     vessel mut at = 0;
     vessel mut number = 0;
@@ -235,7 +259,7 @@ rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int]
         while row != mir::NONE {
             at = at + 1;
             for i in 0..operand_count(code, row) {
-                use(code, locals, operand(code, row, i), number, at, row, &mut *slots);
+                use(code, locals, operand(code, row, i), number, at, row, &mut *slots, &mut *reads);
             }
             vessel operation = code[row + mir::OPERATION];
             vessel out = code[row + mir::OUT];
@@ -250,18 +274,26 @@ rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int]
                 slots[slot + LAST] = row;
                 slots[slot + MADE] = at;
                 slots[slot + USED] = at;
+                slots[slot + TIMES_SET] = slots[slot + TIMES_SET] + 1;
             }
             if operation == mir::STORE || operation == mir::RELEASE {
                 vessel slot = own_index(code, locals, code[row + mir::FIRST]);
                 vessel change = changes.len();
                 changes.push(at);
+                changes.push(number);
                 changes.push(GONE);
                 if slots[slot + CHANGE] == GONE {
                     slots[slot + CHANGE] = change;
+                    slots[slot + FIRST_CHANGE] = change;
                 } else {
-                    changes[slots[slot + LAST_CHANGE] + 1] = change;
+                    changes[slots[slot + LAST_CHANGE] + NEXT] = change;
                 }
                 slots[slot + LAST_CHANGE] = change;
+                if operation == mir::STORE {
+                    slots[slot + TIMES_SET] = slots[slot + TIMES_SET] + 1;
+                }
+            } else if operation == mir::LOAD {
+                add_read(&mut *slots, &mut *reads, own_index(code, locals, code[row + mir::FIRST]), number, at);
             } else if operation == mir::BORROW_LOCAL {
                 slots[own_index(code, locals, code[row + mir::FIRST]) + IS_BORROWED] = 1;
             } else if operation == mir::CALL_RITE && code[row + mir::COUNT] > passed {
@@ -270,7 +302,7 @@ rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int]
             row = code[row + mir::NEXT];
         }
         at = at + 1;
-        use(code, locals, code[block + mir::VALUE], number, at, block, &mut *slots);
+        use(code, locals, code[block + mir::VALUE], number, at, block, &mut *slots, &mut *reads);
         spans.push(at);
         number = number + 1;
         block = code[block + mir::NEXT];
@@ -280,13 +312,88 @@ rite find_uses(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int]
 
 /* ------------------------------------------------------------------ lending */
 
-// Whether a local keeps its value from here to the last use of a temporary.
-rite outlasts(slots: &Vec[int], changes: &Vec[int], local: int, slot: int) -> bool {
+// Whether a slot has a change between two rows.
+rite is_changed(slots: &Vec[int], changes: &Vec[int], slot: int, after: int, until: int) -> bool {
+    vessel mut change = slots[slot + FIRST_CHANGE];
+    while change != GONE && changes[change + AT] < until {
+        if changes[change + AT] > after {
+            return true;
+        }
+        change = changes[change + NEXT];
+    }
+    return false;
+}
+
+// Whether a local does not change on any way from the row that sets a slot, in this block,
+// to a row that reads the slot. This goes back from each read. A way from the start of the
+// rite that does not set the slot is refused too. `marks` has two places for each block,
+// for the ones with a change and the ones seen, and then the number of the last search.
+rite is_steady(slots: &Vec[int], changes: &Vec[int], reads: &Vec[int], spans: &Vec[int], before: &Vec[int], lists: &Vec[int], marks: &mut Vec[int], local: int, slot: int, at: int, number: int) -> bool {
+    vessel count = before.len();
+    vessel search = marks[count * 2] + 1;
+    marks[count * 2] = search;
+    vessel mut change = slots[local + FIRST_CHANGE];
+    while change != GONE {
+        marks[changes[change + IN]] = search;
+        change = changes[change + NEXT];
+    }
+    vessel mut pending = Vec::new();
+    vessel mut read = slots[slot + READS];
+    while read != GONE {
+        vessel block = reads[read + IN];
+        if block == number && reads[read + AT] > at {
+            if is_changed(slots, changes, local, at, reads[read + AT]) {
+                return false;
+            }
+        } else {
+            if block == 0 || is_changed(slots, changes, local, spans[block * 2] - 1, reads[read + AT]) {
+                return false;
+            }
+            pending.push(block);
+        }
+        read = reads[read + NEXT];
+    }
+    while pending.len() > 0 {
+        vessel block = match pending.pop() {
+            Some(found) => found,
+            None => 0,
+        };
+        vessel mut way = before[block];
+        while way != GONE {
+            vessel from = lists[way];
+            if from == number {
+                if is_changed(slots, changes, local, at, spans[from * 2 + 1]) {
+                    return false;
+                }
+            } else if from == 0 || marks[from] == search {
+                return false;
+            } else if marks[count + from] != search {
+                marks[count + from] = search;
+                pending.push(from);
+            }
+            way = lists[way + 1];
+        }
+    }
+    return true;
+}
+
+// Whether a local keeps its value from here, in this block, to every use of a temporary.
+rite outlasts(slots: &Vec[int], changes: &Vec[int], reads: &Vec[int], spans: &Vec[int], before: &Vec[int], lists: &Vec[int], marks: &mut Vec[int], local: int, slot: int, number: int) -> bool {
     vessel change = slots[local + CHANGE];
-    if slots[local + HOLDS] == LENT {
+    if slots[slot + BLOCK] >= 0 {
+        return change == GONE || changes[change + AT] >= slots[slot + USED];
+    } else if slots[local + HOLDS] == LENT && slots[local + FIRST_CHANGE] == GONE {
         return true;
     }
-    return slots[slot + BLOCK] >= 0 && (change == GONE || changes[change] >= slots[slot + USED]);
+    return slots[local + HOLDS] != NOTHING && slots[slot + TIMES_SET] == 1 && is_steady(slots, changes, reads, spans, before, lists, &mut *marks, local, slot, slots[slot + MADE], number);
+}
+
+// The local that keeps the value of this one alive.
+rite root(slots: &Vec[int], local: int) -> int {
+    if slots[local + LENDER] != GONE {
+        return slots[local + LENDER];
+    }
+    return local;
 }
 
 // The local that keeps the result of an instruction alive, or `GONE`. Records, options
@@ -296,12 +403,34 @@ rite lender(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> int {
     if operation == mir::LOAD {
         vessel local = own_index(code, locals, code[row + mir::FIRST]);
         if slots[local + IS_BORROWED] == 0 && slots[local + HOLDS] != OWNED {
-            return local;
+            return root(slots, local);
         }
     } else if operation == mir::CALL && supply::is_lent(code[row + mir::FIRST]) && !supply::is_element(code[row + mir::FIRST]) && is_temporary(code, code[row + mir::VALUES]) && tissues::is_counted(code[code[row + mir::OUT] + mir::TISSUE]) {
         return slots[own_index(code, locals, code[row + mir::VALUES]) + LENDER];
     }
     return GONE;
+}
+
+// Whether a local only ever has the lent value that this row stores, as the payload of a
+// `match` does, and the lender of that outlasts every read of the local.
+rite is_lent_on(code: &Vec[int], function: int, locals: int, slots: &Vec[int], changes: &Vec[int], reads: &Vec[int], spans: &Vec[int], before: &Vec[int], lists: &Vec[int], marks: &mut Vec[int], row: int, at: int, number: int) -> bool {
+    vessel local = own_index(code, locals, code[row + mir::FIRST]);
+    if slots[local + HOLDS] != COUNTED || slots[local + IS_BORROWED] == 1 || slots[local + TIMES_SET] != 1 || local < code[function + mir::PARAMETERS] * SLOT || !is_temporary(code, code[row + mir::SECOND]) {
+        return false;
+    }
+    vessel owner = slots[own_index(code, locals, code[row + mir::SECOND]) + LENDER];
+    if owner == GONE || owner == local {
+        return false;
+    }
+    // What was read from the local before this row would have the local as its lender.
+    vessel mut read = slots[local + READS];
+    while read != GONE {
+        if reads[read + AT] < at {
+            return false;
+        }
+        read = reads[read + NEXT];
+    }
+    return is_steady(slots, changes, reads, spans, before, lists, &mut *marks, owner, local, at, number);
 }
 
 // A value that is made only to be stored next is made in the local.
@@ -318,46 +447,71 @@ rite join_store(code: &Vec[int], locals: int, slots: &mut Vec[int], row: int, pr
 }
 
 // Decide what every slot holds, and which ones share a place.
-rite settle(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int], changes: &Vec[int]) {
+rite settle(code: &Vec[int], function: int, locals: int, slots: &mut Vec[int], changes: &mut Vec[int], reads: &Vec[int], spans: &Vec[int], before: &Vec[int], lists: &Vec[int]) {
     for i in 0..code[function + mir::PARAMETERS] {
         vessel slot = i * SLOT;
         if slots[slot + HOLDS] == COUNTED && slots[slot + CHANGE] == GONE && slots[slot + IS_BORROWED] == 0 {
             slots[slot + HOLDS] = LENT;
         }
     }
+    vessel mut marks = Vec::new();
+    for _ in 0..before.len() * 2 + 1 {
+        marks.push(0);
+    }
+    vessel mut number = 0;
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
+        vessel mut at = spans[number * 2];
         vessel mut previous = mir::NONE;
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
             vessel operation = code[row + mir::OPERATION];
             vessel out = code[row + mir::OUT];
-            if operation == mir::STORE || operation == mir::RELEASE {
+            if operation == mir::STORE && is_lent_on(code, function, locals, &*slots, &*changes, reads, spans, before, lists, &mut marks, row, at, number) {
                 vessel local = own_index(code, locals, code[row + mir::FIRST]);
-                slots[local + CHANGE] = changes[slots[local + CHANGE] + 1];
+                vessel change = slots[local + CHANGE];
+                slots[local + HOLDS] = LENT;
+                slots[local + LENDER] = slots[own_index(code, locals, code[row + mir::SECOND]) + LENDER];
+                // Giving up a lent value does nothing, so that this is the only change.
+                slots[local + FIRST_CHANGE] = change;
+                slots[local + CHANGE] = GONE;
+                changes[change + NEXT] = GONE;
+            } else if operation == mir::STORE || operation == mir::RELEASE {
+                vessel local = own_index(code, locals, code[row + mir::FIRST]);
+                if slots[local + HOLDS] != LENT {
+                    slots[local + CHANGE] = changes[slots[local + CHANGE] + NEXT];
+                }
             }
             if operation == mir::STORE {
                 join_store(code, locals, &mut *slots, row, previous);
             }
             if out != mir::NONE {
                 vessel slot = own_index(code, locals, out);
-                vessel local = lender(code, locals, &*slots, row);
+                vessel owner = lender(code, locals, &*slots, row);
+                vessel mut is_kept = owner != GONE && outlasts(&*slots, &*changes, reads, spans, before, lists, &mut marks, owner, slot, number);
+                if is_kept && operation == mir::LOAD {
+                    // The place of the local must not get another value either.
+                    vessel local = own_index(code, locals, code[row + mir::FIRST]);
+                    is_kept = local == owner || outlasts(&*slots, &*changes, reads, spans, before, lists, &mut marks, local, slot, number);
+                }
                 if operation == mir::STRING {
                     slots[slot + HOLDS] = NOTHING;
-                } else if local != GONE && outlasts(&*slots, changes, local, slot) {
+                } else if is_kept {
                     if operation == mir::LOAD {
-                        slots[slot + SAME] = local;
+                        slots[slot + SAME] = own_index(code, locals, code[row + mir::FIRST]);
                     } else {
                         slots[slot + HOLDS] = LENT;
                     }
-                    slots[slot + LENDER] = local;
+                    slots[slot + LENDER] = owner;
                 } else if slots[slot + BLOCK] == MANY && slots[slot + HOLDS] == BRIEF {
                     slots[slot + HOLDS] = COUNTED;
                 }
             }
             previous = row;
+            at = at + 1;
             row = code[row + mir::NEXT];
         }
+        number = number + 1;
         block = code[block + mir::NEXT];
     }
 }
@@ -374,7 +528,8 @@ rite is_quiet(code: &Vec[int], locals: int, slots: &Vec[int], row: int) -> bool 
     } else if operation == mir::LOAD {
         return slots[own_index(code, locals, out) + SAME] != GONE || slots[own_index(code, locals, out) + HOLDS] == NOTHING;
     } else if operation == mir::STORE || operation == mir::RELEASE {
-        return slots[own_index(code, locals, first) + HOLDS] == NOTHING;
+        vessel holds = slots[own_index(code, locals, first) + HOLDS];
+        return holds == NOTHING || holds == LENT;
     } else if operation == mir::LOAD_REF {
         return slots[own_index(code, locals, out) + HOLDS] == NOTHING;
     } else if operation == mir::STORE_REF {
@@ -568,7 +723,12 @@ rite note(code: &Vec[int], locals: int, slots: &mut Vec[int], lists: &mut Vec[in
     }
     if operation == mir::STORE || operation == mir::RELEASE {
         vessel local = own_index(code, locals, code[row + mir::FIRST]);
-        if operation == mir::RELEASE || !is_temporary(code, code[row + mir::SECOND]) || index_of(code, locals, &*slots, code[row + mir::SECOND]) != local {
+        if operation == mir::RELEASE {
+            // A lent value stays where it is.
+            if slots[local + HOLDS] != LENT {
+                write(&mut *slots, &mut *lists, local, number, at * 2 + 1, cost);
+            }
+        } else if !is_temporary(code, code[row + mir::SECOND]) || index_of(code, locals, &*slots, code[row + mir::SECOND]) != local {
             write(&mut *slots, &mut *lists, local, number, at * 2 + 1, cost);
         }
     } else if out != mir::NONE {
@@ -638,14 +798,15 @@ expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls:
     add_slots(code, code[function + mir::FIRST_TEMP], BRIEF, &mut *slots);
     vessel mut spans = Vec::new();
     vessel mut changes = Vec::new();
-    vessel passed = find_uses(code, function, locals, &mut *slots, &mut spans, &mut changes);
-    settle(code, function, locals, &mut *slots, &changes);
-
+    vessel mut reads = Vec::new();
+    vessel passed = find_uses(code, function, locals, &mut *slots, &mut spans, &mut changes, &mut reads);
     vessel count = spans.len() / 2;
     vessel mut before = Vec::new();
     vessel mut costs = Vec::new();
     vessel mut lists = Vec::new();
     find_ways(code, function, count, &mut before, &mut costs, &mut lists);
+    settle(code, function, locals, &mut *slots, &mut changes, &reads, &spans, &before, &lists);
+
     // The start of the rite is before its first row. It calls the runtime for references.
     calls.push(0);
     for i in 0..code[function + mir::PARAMETERS] {
@@ -707,4 +868,100 @@ expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls:
         }
     }
     return passed;
+}
+
+/* --------------------------------------------------------------------- ends */
+
+// Go on from a block at whose end a slot has a reference. A return of that value gives the
+// reference to the caller.
+rite go_on(code: &Vec[int], locals: int, slots: &Vec[int], block: int, slot: int, kept: &mut Vec[int], is_seen: &mut Vec[int], pending: &mut Vec[int]) {
+    vessel value = code[block + mir::VALUE];
+    if code[block + mir::END] == mir::RETURN && !(is_temporary(code, value) && index_of(code, locals, slots, value) == slot) {
+        kept[code[block + mir::BLOCK_NUMBER]] = 1;
+    }
+    for i in 0..successor_count(code, block) {
+        vessel to = successor(code, block, i);
+        if to != mir::NONE && is_seen[code[to + mir::BLOCK_NUMBER]] != slot {
+            is_seen[code[to + mir::BLOCK_NUMBER]] = slot;
+            pending.push(to);
+        }
+    }
+}
+
+/// Find the blocks that return while a counted slot may still have a reference. `kept` gets
+/// 1 for each of those, and 0 for every other block.
+expose rite find_kept(code: &Vec[int], function: int, slots: &Vec[int], kept: &mut Vec[int]) {
+    vessel mut locals = 0;
+    vessel mut local = code[function + mir::FIRST_LOCAL];
+    while local != mir::NONE {
+        locals = locals + 1;
+        local = code[local + mir::NEXT];
+    }
+    // For each slot, the blocks that set or clear it, whether they set it last, and the
+    // next of these.
+    vessel mut ends = Vec::new();
+    vessel mut lists = Vec::new();
+    for _ in 0..slots.len() / SLOT {
+        ends.push(GONE);
+    }
+    vessel mut is_set = Vec::new();
+    vessel mut is_seen = Vec::new();
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        kept.push(0);
+        is_set.push(GONE);
+        is_seen.push(GONE);
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel operation = code[row + mir::OPERATION];
+            vessel mut place = code[row + mir::OUT];
+            if operation == mir::STORE || operation == mir::RELEASE || operation == mir::BORROW_LOCAL {
+                place = code[row + mir::FIRST];
+            }
+            if place != mir::NONE {
+                vessel slot = index_of(code, locals, slots, place) / SLOT;
+                if slots[slot * SLOT + HOLDS] == COUNTED {
+                    if ends[slot] == GONE || lists[ends[slot]] != block {
+                        lists.push(block);
+                        lists.push(0);
+                        lists.push(ends[slot]);
+                        ends[slot] = lists.len() - 3;
+                    }
+                    lists[ends[slot] + 1] = 1;
+                    if operation == mir::RELEASE && slots[slot * SLOT + IS_BORROWED] == 0 {
+                        lists[ends[slot] + 1] = 0;
+                    }
+                }
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    vessel mut pending = Vec::new();
+    for i in 0..slots.len() / SLOT {
+        vessel slot = i * SLOT;
+        if slots[slot + HOLDS] == COUNTED && slots[slot + SAME] == GONE {
+            if i < code[function + mir::PARAMETERS] {
+                is_seen[0] = slot;
+                pending.push(code[function + mir::FIRST_BLOCK]);
+            }
+            vessel mut end = ends[i];
+            while end != GONE {
+                is_set[code[lists[end] + mir::BLOCK_NUMBER]] = slot;
+                if lists[end + 1] == 1 {
+                    go_on(code, locals, slots, lists[end], slot, &mut *kept, &mut is_seen, &mut pending);
+                }
+                end = lists[end + 2];
+            }
+            while pending.len() > 0 {
+                vessel next = match pending.pop() {
+                    Some(found) => found,
+                    None => 0,
+                };
+                if is_set[code[next + mir::BLOCK_NUMBER]] != slot {
+                    go_on(code, locals, slots, next, slot, &mut *kept, &mut is_seen, &mut pending);
+                }
+            }
+        }
+    }
 }

@@ -142,7 +142,7 @@ RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 # on ARM64, as their collections are in registers.
 HELD_IN_REGISTERS = {"homes": [1]}
 # What the rites, by the order of a program, must not call the runtime for in release mode on ARM64.
-CALLS_NONE = {"objects": [(0, OBJECTS), (1, OBJECTS)]}
+CALLS_NONE = {"objects": [(0, OBJECTS), (1, OBJECTS + ["retain", "release", "clean_up"])]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
 # The last loop of each program with the lesion of an index, on a vector of 12 items. Those of
@@ -521,14 +521,17 @@ rite main() { for i in 0..n(3) { io::println(last(i)); } }
 """
 # The slot for the value of the condition gets a new vector in each turn, which ends the
 # old one, and nothing else calls the runtime before the length is read. The value that is
-# stored has to be a vessel, since otherwise the old vector ends elsewhere.
+# stored has to be a vessel, since otherwise the old vector ends elsewhere, and a borrowed
+# one, since otherwise the slot only lends it.
 REPLACED = """graft std::io;
 graft std::collections::Vec;
 rite n(value: int) -> int { return value; }
 rite made(size: int) -> Vec[int] { vessel mut all = Vec::new(); for i in 0..size { all.push(i); } return all; }
+rite more(all: &mut Vec[int]) { all.push(9); }
 rite turns(most: int) -> int {
     vessel mut i = 0;
     vessel mut next = made(9);
+    more(&mut next);
     while (if i < most { next } else { return -1; }).len() > 3 { i = i + 1; next = made(9 - i); }
     return i;
 }
@@ -1605,6 +1608,196 @@ tissue Tree { left: Option[Tree], right: Option[Tree], }
 tissue Inner { name: str, size: int, }
 tissue Whole { number: int, part: float, is_set: bool, text: str, maybe: Option[int], word: Option[str], inner: Inner, }
 tissue View { items: &mut Vec[int], first: int, }
+"""
+    # Parts of values that are printed in another block than the one that reads them, after
+    # their owner has changed, or together with the owner. The new texts between take the
+    # memory of what was let go too early.
+    cases["lent-long"] = """
+graft std::io;
+graft std::collections::Vec;
+rite text(start: str, turns: int) -> str {
+    if turns > 0 { return text(start ++ "+", turns - 1); }
+    return start ++ ".";
+}
+rite leaf(name: str) -> Leaf { return Leaf { name: text(name, 2), size: 1 }; }
+rite branch(name: str) -> Branch { return Branch { title: text(name, 3), leaf: leaf(name), word: Some(text(name, 1)), other: Some(leaf(name ++ "o")) }; }
+rite fill() { for i in 0..4 { io::println(text("f", i)); } }
+rite replaced(turns: int) {
+    vessel mut owner = leaf("replaced");
+    vessel name = owner.name;
+    if turns > 0 { owner = leaf("new"); fill(); }
+    io::println(name);
+    io::println(owner.name);
+}
+rite replaced_option(turns: int) {
+    vessel mut owner = Some(leaf("option"));
+    match owner {
+        Some(found) => { if turns > 0 { owner = None; fill(); } io::println(found.name); },
+        None => io::println("none"),
+    }
+    owner = Some(leaf("another"));
+    match owner { Some(found) => { fill(); io::println(found.name); }, None => io::println("none"), }
+}
+rite replaced_always(turns: int) {
+    vessel mut owner = leaf("always");
+    vessel name = owner.name;
+    owner = leaf("new");
+    if turns > 0 { fill(); }
+    io::println(name);
+    io::println(owner.name);
+}
+rite looped(turns: int) {
+    vessel mut owner = leaf("looped");
+    for i in 0..turns {
+        vessel name = owner.name;
+        vessel size = owner.size;
+        if i % 2 == 0 { owner = Leaf { name: text("round", i), size: size + 1 }; fill(); }
+        io::println(name);
+        io::println(size);
+    }
+}
+rite carried(turns: int) {
+    vessel mut owner = leaf("carried");
+    vessel mut last = owner.name;
+    for i in 0..turns {
+        io::println(last);
+        last = owner.name;
+        owner = leaf(text("turn", i));
+        fill();
+    }
+    io::println(last);
+}
+rite late(turns: int) {
+    vessel mut owner = leaf("late");
+    vessel name = owner.name;
+    for i in 0..turns {
+        io::println(name);
+        owner = leaf(text("turn", i));
+        fill();
+    }
+    io::println(owner.name);
+}
+rite scoped(turns: int) {
+    vessel mut kept = "";
+    for i in 0..turns {
+        vessel owner = branch(text("scoped", i));
+        vessel leaf = owner.leaf;
+        if i != 1 { kept = leaf.name; }
+        match owner.word { Some(word) => { if i == 2 { kept = word; } }, None => {}, }
+    }
+    fill();
+    io::println(kept);
+}
+rite pushed(names: &mut Vec[str], leaves: &mut Vec[Leaf], owner: Branch, turns: int) {
+    vessel leaf = owner.leaf;
+    vessel name = leaf.name;
+    if turns > 0 { names.push(name); leaves.push(leaf); }
+    match owner.word { Some(word) => { io::println(word); names.push(word); }, None => {}, }
+    io::println(name);
+}
+rite pick(owner: Branch, turns: int) -> str {
+    match owner.other { Some(found) => { fill(); if turns > 0 { return found.name; } }, None => {}, }
+    vessel leaf = owner.leaf;
+    if turns < 0 { fill(); }
+    return leaf.name;
+}
+rite pick_own(turns: int) -> Leaf {
+    vessel owner = branch("own");
+    vessel leaf = owner.leaf;
+    if turns > 0 { fill(); return leaf; }
+    match owner.other { Some(found) => { io::println(found.name); return found; }, None => { return leaf; }, }
+}
+rite wrapped(owner: Branch, turns: int) -> Branch {
+    vessel leaf = owner.leaf;
+    vessel name = leaf.name;
+    if turns > 0 { fill(); }
+    vessel made = Branch { title: name, leaf: leaf, word: Some(name), other: owner.other };
+    io::println(name);
+    return made;
+}
+rite given_up(given: Branch, turns: int) {
+    vessel mut owner = given;
+    vessel leaf = owner.leaf;
+    if turns > 0 { owner = branch("other"); fill(); vessel now = owner.leaf; io::println(now.name); }
+    io::println(leaf.name);
+}
+rite give(turns: int) {
+    vessel mut owner = branch("give");
+    vessel title = owner.title;
+    given_up(owner, turns);
+    if turns > 1 { owner = branch("given"); fill(); io::println(owner.title); }
+    fill();
+    io::println(title);
+}
+rite outer(turns: int) {
+    vessel mut owner = branch("outer");
+    vessel leaf = owner.leaf;
+    vessel name = leaf.name;
+    if turns > 0 { owner = branch("inner"); fill(); vessel next = owner.leaf; io::println(next.name); }
+    io::println(name);
+    io::println(leaf.size);
+}
+rite middle(turns: int) {
+    vessel first = branch("first");
+    vessel second = branch("second");
+    vessel mut leaf = first.leaf;
+    vessel name = leaf.name;
+    if turns > 0 { leaf = second.leaf; fill(); }
+    io::println(name);
+    io::println(leaf.name);
+}
+rite change(owner: &mut Leaf, turns: int) { if turns > 0 { change(&mut *owner, turns - 1); } *owner = leaf("changed"); }
+rite borrowed(turns: int) {
+    vessel mut owner = leaf("borrowed");
+    vessel name = owner.name;
+    change(&mut owner, turns);
+    if turns > 0 { fill(); }
+    io::println(name);
+    io::println(owner.name);
+}
+rite twice(turns: int) {
+    vessel word = text("twice", turns);
+    vessel pair = Pair { first: word, second: word };
+    if turns > 0 { fill(); }
+    io::println(word);
+    io::println(pair.first);
+    io::println(pair.second);
+    vessel again = Pair { first: pair.second, second: pair.second };
+    if turns > 0 { fill(); }
+    io::println(again.first ++ again.second ++ pair.first);
+}
+rite one_of(owner: Branch, turns: int) {
+    vessel spare = branch("spare");
+    vessel mut name = "";
+    if turns > 0 { vessel leaf = owner.leaf; name = leaf.name; } else { vessel leaf = spare.leaf; name = leaf.name; }
+    fill();
+    io::println(name);
+}
+rite main() {
+    vessel mut names = Vec::new();
+    vessel mut leaves = Vec::new();
+    for turns in 0..3 {
+        replaced(turns); replaced_option(turns); replaced_always(turns); looped(turns + 2); carried(turns); late(turns);
+        scoped(turns + 1); give(turns); outer(turns); middle(turns); borrowed(turns); twice(turns);
+        pushed(&mut names, &mut leaves, branch("pushed"), turns);
+        io::println(pick(branch("pick"), turns));
+        vessel own = pick_own(turns);
+        fill();
+        io::println(own.name);
+        vessel made = wrapped(branch("wrapped"), turns);
+        fill();
+        vessel leaf = made.leaf;
+        io::println(leaf.name);
+        match made.word { Some(word) => io::println(word), None => {}, }
+        match made.other { Some(found) => io::println(found.name), None => {}, }
+        one_of(branch("one"), turns);
+    }
+    for i in 0..names.len() { io::println(names[i]); }
+    while leaves.len() > 0 { match leaves.pop() { Some(found) => io::println(found.name), None => {}, } }
+}
+tissue Leaf { name: str, size: int, }
+tissue Branch { title: str, leaf: Leaf, word: Option[str], other: Option[Leaf], }
+tissue Pair { first: str, second: str, }
 """
     return cases
 

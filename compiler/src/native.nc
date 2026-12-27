@@ -885,7 +885,10 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         if frames::is_same(code, frame, &*slots, first, second) {
             return;
         }
-        objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
+        // A local that borrows its value needs no reference to it.
+        if frames::holds(code, frame, &*slots, first) != lifetimes::LENT {
+            objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
+        }
         vessel from = pass(code, frame, &*slots, &mut *steps, frames::target(code, frame, &*slots, 0, first), second);
         put(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, from, first);
     } else if operation == mir::BORROW_LOCAL {
@@ -925,6 +928,9 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         machine::step(&mut *steps, machine::STORE, machine::ZERO, 1, 0);
         objects::call(&mut *steps, &mut *ids, &mut *others, "drop_owned");
     } else if operation == mir::RELEASE {
+        if frames::holds(code, frame, &*slots, first) == lifetimes::LENT {
+            return;
+        }
         put(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, machine::ZERO, first);
     } else if operation == mir::OWNED_VECTOR || operation == mir::OWNED_COLLECTION {
         owned(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
@@ -976,9 +982,10 @@ rite jump_to(code: &Vec[int], steps: &mut Vec[int], jumps: &mut Vec[int], what: 
     jumps.push(code[block + mir::BLOCK_NUMBER]);
 }
 
-// Leave the rite with its result in the register for that.
-rite leave(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
-    if frame.counted + frame.owned > 0 {
+// Leave the rite with its result in the register for that. Only an end where a slot may
+// still have something has to give it up.
+rite leave(frame: &frames::Frame, is_kept: bool, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
+    if is_kept || frame.owned > 0 {
         machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, frame.spare);
         machine::step(&mut *steps, machine::ADDRESS, 0, machine::SP, frame.held);
         machine::step(&mut *steps, machine::CONSTANT, 1, frame.counted, 0);
@@ -1005,8 +1012,8 @@ rite give_back(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: 
 }
 
 // End a block. `condition` is for the flags of the last instruction, if that compares for
-// a branch.
-rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, condition: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], jumps: &mut Vec[int]) {
+// a branch. `is_kept` is for a return with references that are still in slots.
+rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, condition: int, is_kept: bool, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], jumps: &mut Vec[int]) {
     vessel kind = code[block + mir::END];
     vessel value = code[block + mir::VALUE];
     vessel next = code[block + mir::NEXT];
@@ -1016,7 +1023,7 @@ rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, c
         if value != mir::NONE {
             give_back(code, frame, slots, &mut *steps, &mut *ids, &mut *others, value);
         }
-        leave(frame, &mut *steps, &mut *ids, &mut *others);
+        leave(frame, is_kept, &mut *steps, &mut *ids, &mut *others);
     } else if kind == mir::PANIC {
         frames::load(code, frame, slots, &mut *steps, 0, value);
         objects::call(&mut *steps, &mut *ids, &mut *others, "panic");
@@ -1245,6 +1252,8 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
     // The first block does not have to compare again.
     vessel is_settled = early_block != mir::NONE && !repeats_first(code, function);
     start(code, frame, &*slots, function, &mut *steps, &mut *ids, &mut *others);
+    vessel mut kept = Vec::new();
+    lifetimes::find_kept(code, function, &*slots, &mut kept);
     vessel mut blocks = Vec::new();
     vessel mut jumps = Vec::new();
     vessel mut block = code[function + mir::FIRST_BLOCK];
@@ -1280,7 +1289,7 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
             };
             jump_to(code, &mut *steps, &mut jumps, machine::JUMP, 0, other);
         } else {
-            end(code, frame, &*slots, block, condition, &mut *steps, &mut *ids, &mut *others, &mut jumps);
+            end(code, frame, &*slots, block, condition, kept[code[block + mir::BLOCK_NUMBER]] == 1, &mut *steps, &mut *ids, &mut *others, &mut jumps);
         }
         block = code[block + mir::NEXT];
     }
