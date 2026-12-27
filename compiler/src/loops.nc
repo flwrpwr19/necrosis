@@ -145,12 +145,16 @@ rite goes_on(code: &Vec[int], inside: &Vec[int], header: int, to: int) -> bool {
     return to != mir::NONE && to != header && inside[code[to + mir::BLOCK_NUMBER]] == 1;
 }
 
-/// Whether only the header can come after itself, and the way out of the header is the one
-/// at the end.
+/// Whether the way out of a loop that counts is the one at the end, and no other loop is in it.
 rite is_innermost(code: &Vec[int], blocks: &Vec[int], inside: &Vec[int], header: int) -> bool {
     if inside[code[code[header + mir::YES] + mir::BLOCK_NUMBER]] == 0 || inside[code[code[header + mir::NO] + mir::BLOCK_NUMBER]] == 1 {
         return false;
     }
+    return has_no_loop(code, blocks, inside, header);
+}
+
+/// Whether only the header of a loop can come after itself.
+expose rite has_no_loop(code: &Vec[int], blocks: &Vec[int], inside: &Vec[int], header: int) -> bool {
     vessel mut waiting = Vec::new();
     for _ in 0..blocks.len() {
         waiting.push(0);

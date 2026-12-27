@@ -158,7 +158,7 @@ expose rite is_called(operator: int, tissue_kind: int) -> bool {
 /// length, a read, taking the first item of a queue, or a write or push of what has no
 /// reference to give up. A push still calls the runtime for more room.
 expose rite direct(code: &Vec[int], row: int) -> int {
-    if code[row + mir::OPERATION] != mir::CALL || code[row + mir::COUNT] == 0 {
+    if code[row + mir::OPERATION] != mir::CALL || code[row + mir::COUNT] == 0 || code[row + mir::SECOND] == mir::BY_RUNTIME {
         return mir::NONE;
     }
     vessel receiver = tissue_of(code, code[row + mir::VALUES]);
@@ -185,7 +185,8 @@ expose rite direct(code: &Vec[int], row: int) -> int {
 /// Whether the last instruction of a block only compares for the branch at its end.
 expose rite is_condition(code: &Vec[int], locals: int, slots: &Vec[int], block: int, row: int) -> bool {
     vessel out = code[row + mir::OUT];
-    if code[row + mir::OPERATION] != mir::BINARY || code[row + mir::FIRST] < mir::EQ || code[row + mir::NEXT] != mir::NONE {
+    vessel is_below = code[row + mir::OPERATION] == mir::MEMORY && code[row + mir::FIRST] == mir::BELOW;
+    if !is_below && (code[row + mir::OPERATION] != mir::BINARY || code[row + mir::FIRST] < mir::EQ) || code[row + mir::NEXT] != mir::NONE {
         return false;
     }
     return code[block + mir::END] == mir::BRANCH && code[block + mir::VALUE] == out && !is_supplied(tissue_of(code, code[row + mir::VALUES])) && slots[own_index(code, locals, out) + USES] == 1;
@@ -826,7 +827,12 @@ expose rite measure(code: &Vec[int], function: int, slots: &mut Vec[int], calls:
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
         vessel mut is_fused = false;
-        vessel is_last = code[block + mir::END] == mir::RETURN || code[block + mir::END] == mir::PANIC;
+        vessel kind = code[block + mir::END];
+        vessel is_last = kind == mir::RETURN || kind == mir::PANIC || kind == mir::NEVER;
+        if kind == mir::NEVER {
+            // The program gets here once at most, also from within a loop.
+            costs[number] = 1;
+        }
         vessel mut first_calls = MOST_CALLS;
         if is_last {
             first_calls = calls[calls.len() - 1];

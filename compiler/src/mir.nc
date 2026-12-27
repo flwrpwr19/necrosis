@@ -68,6 +68,9 @@ expose fossil SWITCH: int = 3;
 expose fossil RETURN: int = 4;
 expose fossil PANIC: int = 5;
 expose fossil EXTERN: int = 6;
+/// After a call that does not come back. Nothing follows, and this makes no code. Only
+/// `fields` ends a block so.
+expose fossil NEVER: int = 7;
 
 // An instruction: a place, an operation, the temporary it makes, two operands, and the
 // values that it takes.
@@ -98,9 +101,12 @@ expose fossil BINARY: int = 14;
 /// A call of the rite with a number, or of an intrinsic.
 expose fossil CALL_RITE: int = 15;
 expose fossil CALL: int = 16;
-/// An operation on memory, in the code of the runtime. Only `native` makes these, of
-/// calls. They take an address, a distance, and what to store. `STATE` takes nothing, and
-/// `HIGH` takes two numbers.
+/// The second operand of a call that goes to the runtime in any case, as the code before it
+/// has found that nothing faster is left. Only `fields` makes these.
+expose fossil BY_RUNTIME: int = 1;
+/// An operation on memory, in the code of the runtime. `native` makes these of calls, and
+/// passes for release mode make some too. They take an address, a distance, and what to
+/// store. `STATE` takes nothing, and `HIGH` takes two numbers.
 expose fossil MEMORY: int = 17;
 expose fossil READ: int = 1;
 expose fossil READ_BYTE: int = 2;
@@ -112,13 +118,15 @@ expose fossil WRITE_FOUR: int = 6;
 expose fossil STATE: int = 7;
 /// The upper half of the product of two numbers without signs.
 expose fossil HIGH: int = 8;
-/// An item, at an address plus eight times an index. Only `ranges` makes these.
+/// An item, at an address plus eight times an index. Only `ranges` and `fields` make these.
 expose fossil READ_ITEM: int = 9;
 expose fossil WRITE_ITEM: int = 10;
 /// Two floats at an address plus a distance, or one float twice. Only `lanes` makes these.
 expose fossil READ_PAIR: int = 11;
 expose fossil WRITE_PAIR: int = 12;
 expose fossil BOTH: int = 13;
+/// Whether one number is less than another, both without signs. Only `fields` makes these.
+expose fossil BELOW: int = 14;
 /// What the operation before this one put in the spare place of the frame.
 expose fossil SPARE: int = 18;
 

@@ -11,6 +11,7 @@ graft checker;
 graft equals;
 graft facts;
 graft faults;
+graft fields;
 graft imports;
 graft inline;
 graft lowering;
@@ -239,6 +240,8 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
         // still lose their checks.
         equals::simplify(&mut code);
         ranges::check_before_loops(&mut code);
+        fields::hold(&mut code);
+        equals::simplify(&mut code);
     }
     vessel mut bytes = Vec::new();
     native::write(texts, names, &*rows, &code, processor, purpose, &mut bytes)?;

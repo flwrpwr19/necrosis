@@ -6,8 +6,9 @@
 // goes straight on.
 //
 // All that is known of a block comes from the blocks that every way to it goes through, one
-// after another. A block with two ways to it starts with nothing, and so does the first
-// block of a loop: no value of one turn is taken for one of the next.
+// after another. Where ways meet, only the locals that no way changes are still known. The
+// first block of a loop starts with nothing: no value of one turn is taken for one of the
+// next.
 
 graft std::collections::Vec;
 graft inline;
@@ -42,7 +43,7 @@ fossil ANSWER: int = -2;
 
 /* ------------------------------------------------------------------ values */
 
-rite is_plain(tissue_kind: int) -> bool {
+expose rite is_plain(tissue_kind: int) -> bool {
     return tissue_kind == tissues::INT || tissue_kind == tissues::FLOAT || tissue_kind == tissues::BOOL || tissue_kind == tissues::CHAR;
 }
 
@@ -338,6 +339,8 @@ rite is_calculation(code: &Vec[int], row: int) -> bool {
         return is_plain(lifetimes::tissue_of(code, code[row + mir::SECOND]));
     } else if operation == mir::BINARY {
         return is_plain(lifetimes::tissue_of(code, code[row + mir::VALUES]));
+    } else if operation == mir::MEMORY {
+        return code[row + mir::FIRST] == mir::BELOW;
     }
     return operation == mir::CALL && supply::plain(code[row + mir::FIRST]) == mir::RT_OPTION_IS_SOME && code[row + mir::OUT] != mir::NONE;
 }
@@ -401,7 +404,7 @@ rite visit(code: &Vec[int], row: int, borrowed: &Vec[int], makers: &Vec[int], fa
     if operation != mir::UNARY {
         left = code[row + mir::VALUES];
     }
-    if operation == mir::BINARY {
+    if operation == mir::BINARY || operation == mir::MEMORY {
         right = code[row + mir::VALUES + 1];
     }
     if !is_fixed(code, makers, left) || right != mir::NONE && !is_fixed(code, makers, right) {
@@ -456,6 +459,62 @@ rite find_starts(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
     return starts;
 }
 
+/// The last block that every way to this one goes through, or `NOTHING`. All ways to it come
+/// from blocks before it, and `gates` has the answer for those.
+rite find_gate(lists: &Vec[int], first: int, gates: &Vec[int]) -> int {
+    vessel mut gate = lists[first];
+    vessel mut way = lists[first + 1];
+    while way != NOTHING && gate != NOTHING {
+        vessel mut other = lists[way];
+        while other != gate {
+            if other > gate {
+                other = gates[other];
+            } else {
+                gate = gates[gate];
+            }
+        }
+        way = lists[way + 1];
+    }
+    return gate;
+}
+
+/// Learn that the locals are not known any more that change between the block `gate` and the
+/// one that these ways lead to. The result is the last fact, or `NOTHING` if there are too many
+/// blocks between.
+rite forget_changed(code: &Vec[int], blocks: &Vec[int], lists: &Vec[int], before: &Vec[int], first: int, gate: int, seen: &mut Vec[int], number: int, facts: &mut Vec[int], known: int) -> int {
+    vessel mut last = known;
+    vessel mut steps = 0;
+    vessel mut pending = Vec::new();
+    pending.push(first);
+    while pending.len() > 0 {
+        vessel mut way = match pending.pop() {
+            Some(next) => next,
+            None => NOTHING,
+        };
+        while way != NOTHING {
+            vessel from = lists[way];
+            way = lists[way + 1];
+            if from == gate || seen[from] == number {
+                continue;
+            }
+            seen[from] = number;
+            steps = steps + 1;
+            if steps > STEPS {
+                return NOTHING;
+            }
+            vessel mut row = code[blocks[from] + mir::INSTRUCTIONS];
+            while row != mir::NONE {
+                if code[row + mir::OPERATION] == mir::STORE || code[row + mir::OPERATION] == mir::RELEASE {
+                    last = learn(&mut *facts, last, HOLDS, 0, code[row + mir::FIRST], mir::NONE, mir::NONE);
+                }
+                row = code[row + mir::NEXT];
+            }
+            pending.push(before[from]);
+        }
+    }
+    return last;
+}
+
 /// Remove the blocks that nothing leads to any more.
 rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
     vessel reached = reach(&*code, blocks, mir::NONE);
@@ -482,21 +541,39 @@ rite calculate_once(code: &mut Vec[int], function: int) -> bool {
     vessel yes = mir::constant(&mut *code, mir::BOOL, 1);
     vessel no = mir::constant(&mut *code, mir::BOOL, 0);
     vessel mut facts = Vec::new();
-    // How many ways to each block are left, and the last fact on one of them. All of them are
-    // known when it is the turn of the block, unless it starts with nothing.
-    vessel mut ways = nothing_for(blocks.len());
+    // The ways to each block that are left, as lists in `lists`, and the last fact on one of
+    // them. All of them are known when it is the turn of the block, unless it starts with
+    // nothing.
+    vessel mut lists = Vec::new();
+    vessel mut before = Vec::new();
     vessel mut known = nothing_for(blocks.len());
+    // The block that every way to each one goes through, and the last fact at its end.
+    vessel mut gates = Vec::new();
+    vessel mut ends = Vec::new();
+    vessel mut seen = Vec::new();
+    for _ in 0..blocks.len() {
+        before.push(NOTHING);
+        gates.push(NOTHING);
+        ends.push(NOTHING);
+        seen.push(NOTHING);
+    }
     vessel mut is_shorter = false;
     vessel mut is_cut_off = false;
     for number in 0..blocks.len() {
-        if ways[number] == 0 && starts[number] == 0 {
+        vessel first = before[number];
+        if first == NOTHING && starts[number] == 0 {
             is_cut_off = true;
             continue;
         }
         vessel block = blocks[number];
         vessel mut last = NOTHING;
-        if ways[number] == 1 && starts[number] == 0 {
-            last = known[number];
+        if starts[number] == 0 {
+            gates[number] = find_gate(&lists, first, &gates);
+            if lists[first + 1] == NOTHING {
+                last = known[number];
+            } else if gates[number] != NOTHING {
+                last = forget_changed(&*code, &blocks, &lists, &before, first, gates[number], &mut seen, number, &mut facts, ends[gates[number]]);
+            }
         }
         vessel mut previous = mir::NONE;
         vessel mut row = code[block + mir::INSTRUCTIONS];
@@ -510,6 +587,7 @@ rite calculate_once(code: &mut Vec[int], function: int) -> bool {
             }
             row = code[row + mir::NEXT];
         }
+        ends[number] = last;
         vessel tested = of(&*code, &equal, code[block + mir::VALUE]);
         vessel is_test = code[block + mir::END] == mir::BRANCH;
         if is_test {
@@ -527,7 +605,9 @@ rite calculate_once(code: &mut Vec[int], function: int) -> bool {
             vessel to = lifetimes::successor(&*code, block, i);
             if to != mir::NONE {
                 vessel target = code[to + mir::BLOCK_NUMBER];
-                ways[target] = ways[target] + 1;
+                lists.push(number);
+                lists.push(before[target]);
+                before[target] = lists.len() - 2;
                 known[target] = last;
                 if code[block + mir::END] == mir::BRANCH && is_fixed(&*code, &makers, tested) {
                     vessel mut constant = yes;

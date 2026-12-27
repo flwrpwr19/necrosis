@@ -227,6 +227,12 @@ rite memory(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
         machine::step(&mut *steps, machine::LOAD_ITEM, item, items, index);
         return item;
     }
+    if operation == mir::BELOW {
+        vessel condition = compare(code, frame, slots, &mut *steps, row);
+        vessel answer = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+        machine::step(&mut *steps, machine::SET, answer, condition, 0);
+        return answer;
+    }
     if operation == mir::READ_PAIR || operation == mir::WRITE_PAIR || operation == mir::BOTH {
         return pairs(code, frame, slots, &mut *steps, row);
     }
@@ -510,10 +516,17 @@ rite divide(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
     machine::step(&mut *steps, what, target, first, second);
 }
 
-// Compare two values, and give the condition for the flags. The runtime compares texts
-// and numbers with a fraction, and `make_supplied` has the answer for those.
+// Compare two values, and give the condition for the flags: with signs, or without them for
+// `mir::BELOW`. The runtime compares texts and numbers with a fraction, and `make_supplied`
+// has the answer for those.
 rite compare(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], row: int) -> int {
     vessel first = frames::find(code, frame, slots, &mut *steps, 0, code[row + mir::VALUES]);
+    if code[row + mir::OPERATION] == mir::MEMORY {
+        // An amount below zero would be added, which says nothing of numbers without signs.
+        vessel second = frames::find(code, frame, slots, &mut *steps, 1, code[row + mir::VALUES + 1]);
+        machine::step(&mut *steps, machine::SUBTRACT, machine::ZERO, first, second);
+        return machine::IS_BELOW;
+    }
     combine(code, frame, slots, &mut *steps, false, machine::ZERO, first, code[row + mir::VALUES + 1]);
     return condition_of(code[row + mir::FIRST]);
 }
@@ -1108,13 +1121,21 @@ rite give_back(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: 
 }
 
 // End a block. `condition` is for the flags of the last instruction, if that compares for
-// a branch. `is_kept` is for a return with references that are still in slots.
+// a branch. After a call that does not come back there is nothing to do. `is_kept` is for a
+// return with references that are still in slots.
 rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, condition: int, is_kept: bool, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], jumps: &mut Vec[int]) {
     vessel kind = code[block + mir::END];
     vessel value = code[block + mir::VALUE];
-    vessel next = code[block + mir::NEXT];
+    // The code of a block with this end comes after all others.
+    vessel mut next = code[block + mir::NEXT];
+    while next != mir::NONE && code[next + mir::END] == mir::NEVER {
+        next = code[next + mir::NEXT];
+    }
     vessel yes = code[block + mir::YES];
     vessel no = code[block + mir::NO];
+    if kind == mir::NEVER {
+        return;
+    }
     if kind == mir::RETURN {
         if value != mir::NONE {
             give_back(code, frame, slots, &mut *steps, &mut *ids, &mut *others, value);
@@ -1248,11 +1269,28 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
     start(code, frame, &*slots, function, &mut *steps, &mut *ids, &mut *others);
     vessel mut kept = Vec::new();
     lifetimes::find_kept(code, function, &*slots, &mut kept);
+    // What the program seldom needs comes last, so that the rest is close together. In the
+    // list it is where it is needed, and values are in use no longer than that.
+    vessel mut order = Vec::new();
+    vessel mut seldom = Vec::new();
     vessel mut blocks = Vec::new();
-    vessel mut jumps = Vec::new();
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
-        blocks.push(machine::here(&*steps));
+        if code[block + mir::END] == mir::NEVER {
+            seldom.push(block);
+        } else {
+            order.push(block);
+        }
+        blocks.push(0);
+        block = code[block + mir::NEXT];
+    }
+    for i in 0..seldom.len() {
+        order.push(seldom[i]);
+    }
+    vessel mut jumps = Vec::new();
+    for i in 0..order.len() {
+        block = order[i];
+        blocks[code[block + mir::BLOCK_NUMBER]] = machine::here(&*steps);
         vessel mut row = code[block + mir::INSTRUCTIONS];
         vessel mut condition = lifetimes::GONE;
         vessel mut is_known = false;
@@ -1285,7 +1323,6 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
         } else {
             end(code, frame, &*slots, block, condition, kept[code[block + mir::BLOCK_NUMBER]] == 1, &mut *steps, &mut *ids, &mut *others, &mut jumps);
         }
-        block = code[block + mir::NEXT];
     }
     for i in 0..jumps.len() / 2 {
         machine::aim(&mut *steps, jumps[i * 2], blocks[jumps[i * 2 + 1]]);

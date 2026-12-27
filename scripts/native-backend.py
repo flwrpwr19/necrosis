@@ -177,13 +177,16 @@ DIVISIONS = {
         (2 * len(DIVISORS), 4),
     ],
     "repeated": [
-        (0, 0), (1, 1), (2, 2), (3, 2), (4, 1), (6, 3), (7, 0), (8, 2), (9, 2), (10, 4), (11, 3), (12, 2), (13, 1),
-        (14, 2), (15, 2),
+        (0, 0), (1, 1), (2, 2), (3, 2), (4, 1), (6, 3), (7, 0), (8, 2), (9, 2), (10, 4), (11, 3), (12, 1), (13, 1),
+        (14, 2), (15, 1), (16, 2),
     ],
 }
 # How often rites, by the order of a program, take the upper half of a product in release mode
 # on ARM64: once for each quotient by a constant.
 QUOTIENTS = {"repeated": [(0, 1), (3, 1)]}
+# How many loads with a fixed offset, which are those of fields, the loops of rites have in
+# release mode on ARM64. The ones of `fields` load them only after a collection has grown.
+FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)]}
 # How often rites, by the order of a program, load the kind of an object in release mode on
 # ARM64: once for each `match`.
 TESTS_ONCE = {"objects": [(1, 2)]}
@@ -206,6 +209,12 @@ LEAVES_VECTOR = {
     "loops-step-wraps": "step(&mut cells, 0, 9, 2305843009213693952);",
     "loops-step-wraps-down": "step(&mut cells, 0, 9, -2305843009213693952);",
     "loops-late": "late(&mut cells, 12);",
+}
+# The last loop of `FIELDS_LEFT`, on a vector of 30 items: one reads the item after them, the
+# other sets the one before.
+LEAVES_FIELDS = {
+    "fields-past": "at = 25; vessel mut sum = 0; while at < 40 { sum = sum + cells[at]; if at == 29 { cells[0] = sum; } at = at + 1; } io::println(sum);",
+    "fields-before": "at = 3; while at > -5 { cells[at] = at; at = at - 1; }",
 }
 # The most instructions of the shortest loop that adds floats, in release mode.
 TIGHT_LOOPS = {"loops-tight": 11}
@@ -405,6 +414,14 @@ rite chosen(all: &Vec[int], n: int) -> int {
     if is_high { return 6; }
     return 7;
 }
+rite met(all: &Vec[int], n: int) -> int {
+    vessel mut a = all[0];
+    vessel mut sum = a / n;
+    if sum > 1 { if sum > 2 { a = a + n; } }
+    sum = sum * 10 + a / n;
+    if sum > 30 { sum = sum + 1; }
+    return sum * 10 + a / n;
+}
 rite main() {
     vessel mut all = Vec::new();
     all.push(0); all.push(0); all.push(8); all.push(4); all.push(33);
@@ -422,6 +439,7 @@ rite main() {
             io::println(turns(&all, n)); io::println(late(&all, n)); io::println(nested(&all, n));
             io::println(quit(&all, n - 2)); io::println(reals(&all, n));
             io::println(order(&all, n * 1000)); io::println(chosen(&all, n));
+            io::println(met(&all, n));
         }
     }
 }
@@ -1334,6 +1352,410 @@ rite main() {
 }"""
 
 
+# Loops over collections whose fields stay in registers. Each loop ends by its condition, by
+# `break` and by `return`. The one of `walk` is as in `benchmarks/maze.nc`.
+FIELDS = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+
+rite change(cells: &mut Vec[int], end: int, stop: int, last: int) -> int {
+    vessel mut at = 0;
+    while at < end {
+        if cells[at] == stop { break; }
+        if cells[at] == last { return at; }
+        cells[at] = cells[at] * 3 + cells[end - 1 - at];
+        at = at + 2;
+    }
+    return -at;
+}
+rite fill(cells: &mut Vec[int], stop: int, last: int) -> int {
+    vessel mut turns = 0;
+    while cells.len() < 100 {
+        turns = turns + 1;
+        cells.push(turns * 7);
+        if turns == stop { break; }
+        if turns == last { return turns; }
+    }
+    return -turns;
+}
+rite walk(cells: &mut Queue[int], distance: &mut Vec[int], stop: int, last: int) -> int {
+    vessel side = 12;
+    vessel mut visited = 0;
+    while cells.len() > 0 {
+        match cells.pop() {
+            Some(cell) => {
+                visited = visited + 1;
+                if visited == stop { break; }
+                if visited == last { return visited; }
+                vessel next = distance[cell] + 1;
+                if distance[cell - 1] < 0 { distance[cell - 1] = next; cells.push(cell - 1); }
+                if distance[cell + 1] < 0 { distance[cell + 1] = next; cells.push(cell + 1); }
+                if distance[cell - side] < 0 { distance[cell - side] = next; cells.push(cell - side); }
+                if distance[cell + side] < 0 { distance[cell + side] = next; cells.push(cell + side); }
+            },
+            None => {},
+        }
+    }
+    return -visited;
+}
+rite show(cells: &Vec[int]) {
+    io::println(cells.len());
+    for at in 0..cells.len() { io::println(cells[at]); }
+}
+rite main() {
+    for way in 0..3 {
+        vessel stop = if way == 1 { 30 } else { -1 };
+        vessel last = if way == 2 { 31 } else { -1 };
+        vessel mut cells: Vec[int] = Vec::new();
+        io::println(fill(&mut cells, stop, last));
+        show(&cells);
+        vessel end = cells.len();
+        io::println(change(&mut cells, end, stop * 7 + 7, last * 7));
+        show(&cells);
+        vessel mut distance: Vec[int] = Vec::new();
+        for cell in 0..144 {
+            vessel edge = cell < 12 || cell >= 132 || cell % 12 == 0 || cell % 12 == 11;
+            if edge || cell % 5 == 0 { distance.push(0); } else { distance.push(-1); }
+        }
+        vessel mut waiting: Queue[int] = Queue::new();
+        distance[13] = 1;
+        waiting.push(13);
+        io::println(walk(&mut waiting, &mut distance, stop, last));
+        show(&distance);
+        while waiting.len() > 0 {
+            match waiting.pop() { Some(cell) => io::println(cell), None => {}, }
+        }
+    }
+}
+"""
+
+# Collections that start empty and grow in a loop. A queue does so too while its first item is
+# in the middle of its memory.
+FIELDS_GROWN = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite show(cells: &Vec[int]) {
+    io::println(cells.len());
+    for at in 0..cells.len() { io::println(cells[at]); }
+}
+rite drain(cells: &mut Queue[int]) {
+    while cells.len() > 0 {
+        match cells.pop() { Some(cell) => io::println(cell), None => {}, }
+    }
+}
+rite from_nothing(cells: &mut Vec[int], waiting: &mut Queue[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < n {
+        cells.push(at * 3);
+        waiting.push(cells[at] + 1);
+        sum = sum + cells[cells.len() - 1] * cells.len() + waiting.len();
+        at = at + 1;
+    }
+    return sum;
+}
+// Each turn takes one and pushes one or two, so that the start goes around the end, and the
+// queue often grows with its first item in the middle.
+rite around(cells: &mut Queue[int], turns: int, often: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        match cells.pop() {
+            Some(cell) => { sum = (sum * 31 + cell) % 1000003; cells.push(turn); },
+            None => { sum = sum - 1; },
+        }
+        if turn % often == 0 { cells.push(-turn); }
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite empty(cells: &mut Queue[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        match cells.pop() {
+            Some(cell) => { sum = sum * 3 + cell; },
+            None => { sum = sum + 1000; cells.push(turn); cells.push(turn * 2); cells.push(turn * 3); },
+        }
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite main() {
+    vessel mut cells: Vec[int] = Vec::new();
+    vessel mut waiting: Queue[int] = Queue::new();
+    io::println(from_nothing(&mut cells, &mut waiting, 0));
+    show(&cells);
+    io::println(from_nothing(&mut cells, &mut waiting, 1));
+    show(&cells);
+    vessel mut more: Vec[int] = Vec::new();
+    io::println(from_nothing(&mut more, &mut waiting, 70));
+    show(&more);
+    drain(&mut waiting);
+    for i in 0..5 { waiting.push(i); }
+    io::println(around(&mut waiting, 100, 1000));
+    io::println(around(&mut waiting, 300, 7));
+    drain(&mut waiting);
+    io::println(empty(&mut waiting, 23));
+    drain(&mut waiting);
+    io::println(empty(&mut waiting, 12));
+    drain(&mut waiting);
+}
+"""
+
+# Loops that change one collection and read another, which are the same one or not, and loops
+# in which a collection gets a new value or is given to a rite that pushes to it.
+FIELDS_ALIAS = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite push_all(one: &mut Vec[int], other: &mut Vec[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        vessel before = other.len();
+        one.push(turn * 5);
+        vessel after = other.len();
+        sum = sum * 7 + before * 100 + after * 10 + other[after - 1];
+        one[turn % one.len()] = turn;
+        sum = (sum + other[turn % after]) % 1000003;
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite pass_on(one: &mut Queue[int], other: &mut Queue[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        one.push(turn);
+        one.push(turn + 1);
+        match other.pop() { Some(cell) => { sum = sum * 3 + cell; }, None => { sum = sum + 77; }, }
+        sum = (sum * 5 + one.len() * 10 + other.len()) % 1000003;
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite replaced(turns: int) -> int {
+    vessel mut cells: Vec[int] = Vec::new();
+    cells.push(1);
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        cells.push(turn);
+        sum = sum * 3 + cells.len() + cells[cells.len() - 1];
+        if turn % 5 == 4 { cells = Vec::new(); cells.push(sum % 100); }
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite push_two(cells: &mut Vec[int], value: int) { cells.push(value); cells.push(-value); }
+rite add(cells: &mut Vec[int], value: int) -> int {
+    cells.push(value);
+    if value % 3 == 0 { return add(&mut *cells, value + 1) + 1; }
+    return cells.len();
+}
+rite by_call(cells: &mut Vec[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        vessel before = cells.len();
+        vessel given = add(&mut *cells, turn);
+        sum = (sum * 3 + before + given * cells.len() + cells[cells.len() - 1]) % 1000003;
+        push_two(&mut *cells, sum);
+        sum = sum * 3 + cells.len() + cells[cells.len() - 1];
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite pick(cells: &mut Vec[int]) -> &mut Vec[int] { return cells; }
+// Each of these has two names for one vector, one after the other.
+rite borrowed(cells: &mut Vec[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        if turn % 2 == 0 { vessel view = &mut *cells; view.push(turn); }
+        if turn % 3 == 0 { vessel view = pick(&mut *cells); view.push(-turn); view[0] = view.len(); }
+        sum = (sum * 3 + cells.len() * 10 + cells[cells.len() - 1] + cells[0]) % 1000003;
+        turn = turn + 1;
+    }
+    return sum;
+}
+// The second name is a borrow of the first, and no call stands between them.
+rite viewed(cells: &mut Vec[int], turns: int) -> int {
+    vessel mut sum = 0;
+    vessel mut turn = 0;
+    while turn < turns {
+        if turn % 2 == 0 { vessel view = &mut *cells; view.push(turn); view[0] = view.len(); }
+        sum = (sum * 3 + cells.len() * 10 + cells[cells.len() - 1] + cells[0]) % 1000003;
+        turn = turn + 1;
+    }
+    return sum;
+}
+rite turned(turns: int) -> int {
+    vessel mut one: Vec[int] = Vec::new();
+    vessel mut other: Vec[int] = Vec::new();
+    other.push(1000);
+    vessel mut sum = 0;
+    if true {
+        vessel mut view = &mut one;
+        vessel mut turn = 0;
+        while turn < turns {
+            view.push(turn);
+            sum = (sum * 3 + view.len() + view[0]) % 1000003;
+            if turn == turns / 2 { view = &mut other; }
+            turn = turn + 1;
+        }
+    }
+    return sum * 100 + one.len() * 10 + other.len();
+}
+rite show(cells: &Vec[int]) {
+    io::println(cells.len());
+    for at in 0..cells.len() { io::println(cells[at]); }
+}
+rite main() {
+    vessel mut one: Vec[int] = Vec::new();
+    vessel mut other: Vec[int] = Vec::new();
+    one.push(1);
+    other.push(2);
+    io::println(push_all(&mut one, &mut other, 40));
+    io::println(push_all(&mut other, &mut one, 40));
+    vessel mut first: Queue[int] = Queue::new();
+    vessel mut last: Queue[int] = Queue::new();
+    io::println(pass_on(&mut first, &mut last, 50));
+    io::println(pass_on(&mut last, &mut first, 50));
+    io::println(replaced(23));
+    io::println(by_call(&mut one, 20));
+    io::println(borrowed(&mut one, 20));
+    io::println(viewed(&mut one, 20));
+    io::println(turned(9));
+    show(&one);
+    show(&other);
+}
+"""
+
+# Items that are no `int`, lengths before and after a push in one calculation, and loops
+# inside of loops.
+FIELDS_ORDER = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite same(value: int) -> int { return value; }
+rite turns(marks: &mut Vec[bool], signs: &mut Vec[char], halves: &mut Vec[float], n: int) -> float {
+    vessel mut at = 0;
+    vessel mut total = -0.0;
+    while at < n {
+        marks[at] = !marks[at];
+        if marks[at] { signs[at] = signs[n - 1 - at]; }
+        halves[at] = halves[at] * 0.5 + halves[n - 1 - at];
+        total = total + halves[at];
+        at = at + 1;
+        if at % 3 == 0 { halves.push(total); marks.push(at % 2 == 0); signs.push('é'); }
+    }
+    return total;
+}
+// An index and a length are what they were before the push that comes after them.
+rite before(cells: &mut Vec[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < n {
+        sum = (sum * 3 + cells[cells.len() - 1] * cells.len() + if at % 2 == 0 { cells.push(at); cells.len() } else { cells.len() * 5 }) % 1000003;
+        cells.push(cells[at] + cells.len());
+        cells[at] = cells.len() + cells[cells.len() - 1];
+        at = at + 1;
+    }
+    return sum;
+}
+rite nested(cells: &mut Vec[int], waiting: &mut Queue[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut row = 0;
+    while row < n {
+        vessel mut at = row;
+        while at < cells.len() {
+            if cells[at] % 7 == 3 { waiting.push(at); }
+            if cells[at] % 11 == 5 { break; }
+            cells[at] = cells[at] + row;
+            at = at + 1;
+        }
+        while waiting.len() > 3 {
+            match waiting.pop() { Some(cell) => { cells.push(cell); sum = sum + cell; }, None => {}, }
+            if sum % 13 == 1 { return sum; }
+        }
+        vessel mut never = 0;
+        while never > 0 { never = never + cells[-1]; cells.push(1); }
+        sum = sum + cells.len();
+        row = row + 1;
+    }
+    return -sum;
+}
+// The vector is empty in the first turn, and gets its last item in another loop.
+rite apart(n: int) -> int {
+    vessel mut sum = 0;
+    for turn in 0..n {
+        vessel mut cells: Vec[int] = Vec::new();
+        vessel mut at = 0;
+        while at < turn { cells.push(at * turn); at = at + 1; }
+        while at > 0 { at = at - 1; sum = sum * 3 % 1000003 + cells[at]; }
+    }
+    return sum;
+}
+rite forever(cells: &mut Vec[int]) -> int {
+    vessel mut at = 0;
+    while true {
+        if at >= cells.len() { cells.push(at * at); }
+        if cells[at] > 500 { return at; }
+        cells[at] = cells[at] + at;
+        at = at + 1;
+    }
+    return -1;
+}
+rite main() {
+    vessel mut marks: Vec[bool] = Vec::new();
+    vessel mut signs: Vec[char] = Vec::new();
+    vessel mut halves: Vec[float] = Vec::new();
+    for i in 0..20 { marks.push(i % 3 == 0); signs.push(if i % 2 == 0 { 'a' } else { '🦠' }); halves.push(0.25); }
+    io::println(1.0 / turns(&mut marks, &mut signs, &mut halves, 0));
+    io::println(turns(&mut marks, &mut signs, &mut halves, 20));
+    for i in 0..halves.len() { io::println(marks[i]); io::println(signs[i]); io::println(halves[i]); }
+    vessel mut cells: Vec[int] = Vec::new();
+    cells.push(same(4));
+    io::println(before(&mut cells, 30));
+    vessel mut waiting: Queue[int] = Queue::new();
+    io::println(nested(&mut cells, &mut waiting, 12));
+    io::println(nested(&mut cells, &mut waiting, 3));
+    io::println(apart(9));
+    io::println(forever(&mut cells));
+    vessel mut none: Vec[int] = Vec::new();
+    io::println(forever(&mut none));
+    for i in 0..cells.len() { io::println(cells[i]); }
+    for i in 0..none.len() { io::println(none[i]); }
+}
+"""
+
+# A loop that pushes and reads, and at last one with an index that leaves the vector.
+FIELDS_LEFT = """graft std::io;
+graft std::collections::Vec;
+rite walk(cells: &mut Vec[int], from: int, by: int, n: int) -> int {
+    vessel mut at = from;
+    vessel mut sum = 0;
+    while n > at {
+        cells.push(at);
+        sum = sum + cells[at];
+        cells[at] = sum;
+        at = at + by;
+    }
+    return sum;
+}
+rite main() {
+    vessel mut cells: Vec[int] = Vec::new();
+    cells.push(10);
+    io::println(walk(&mut cells, 0, 1, 20));
+    vessel mut at = 0;
+    while cells.len() < 30 { cells.push(cells[at] * 2); at = at + 1; }
+    while at >= 0 { io::println(cells[at]); at = at - 1; }
+    LAST
+    io::println(999);
+}
+"""
+
+
 def divided():
     """A rite for each divisor, which is a constant if a fossil can have it. The fossils have
     numbers too, so that they come after the rites."""
@@ -1822,6 +2244,12 @@ rite main() {
 """
     for name, last in LEAVES_VECTOR.items():
         cases[name] = past.replace("LAST", last)
+    cases["fields"] = FIELDS
+    cases["fields-grown"] = FIELDS_GROWN
+    cases["fields-alias"] = FIELDS_ALIAS
+    cases["fields-order"] = FIELDS_ORDER
+    for name, last in LEAVES_FIELDS.items():
+        cases[name] = FIELDS_LEFT.replace("LAST", last)
     cases["loops-kept"] = """
 graft std::io;
 graft std::collections::Vec;
@@ -2608,7 +3036,7 @@ class Writer:
                     lines += ["} else {", *self.statements(numbers, texts, depth - 1)]
                 lines.append("}")
             elif shape < 0.4:
-                lines += self.counted(choose(["items", "parts"]), number, condition)
+                lines += self.counted(choose(["items", "parts"]), number, condition) if self.random.random() < 0.5 else self.gathered(number, condition)
             elif shape < 0.53:
                 lines.append(choose([
                     f"items.push({number});",
@@ -2687,6 +3115,30 @@ class Writer:
             f"for at in {start}..{start + turns} {{",
             *(f"{item()} = ({item()} - {item()}) * 0.5 + 1.25;" for _ in range(self.random.choice([1, 1, 2]))),
             "}",
+        ]
+
+    def gathered(self, number, condition):
+        """A loop that changes a vector and a queue, with an index that fits the vector."""
+        choose = self.random.choice
+        steps = [
+            f"items.push({number} + at);",
+            f"if {condition} {{ items.push(at); items.push({number}); }}",
+            "waiting.push(at * 3);",
+            f"if at % {self.random.randrange(1, 4)} == 0 {{ waiting.push({number}); waiting.push(items[at]); }}",
+            f"match waiting.pop() {{ Some(value) => {{ {number} = ({number} + value) % 1009; waiting.push(at); }}, None => {{ {number} = 5; }}, }}",
+            f"match waiting.pop() {{ Some(value) => {{ {number} = value; }}, None => {{ waiting.push({number}); }}, }}",
+            f"{number} = ({number} * 3 + items[at] + items[items.len() - 1 - at]) % 1009;",
+            f"items[at] = {number}; {number} = {number} + items[items.len() - 1];",
+            f"{number} = (items[at] + items.len() * 5 + waiting.len()) % 1009;",
+            f"if {condition} {{ {choose(['break;', f'items[at] = {number};'])} }}",
+        ]
+        turns = self.random.randrange(13)
+        return [
+            "while items.len() < 12 { items.push(items.len()); }",
+            f"if true {{ vessel mut at = 0; while at < {turns} {{",
+            *(choose(steps) for _ in range(self.random.randrange(2, 6))),
+            "at = at + 1;",
+            "} }",
         ]
 
     def busy(self, name):
@@ -2875,7 +3327,7 @@ class Builds:
         texts = [line.split("\t", 1)[-1] for line in code.splitlines() if "\t" in line]
         # The relocation of a call comes after it.
         calls = [place - 1 for place, text in enumerate(texts) if text.endswith(f"_necrosis_rt_{name}")]
-        return not calls or any(not any(text.startswith("b.ne") for text in texts[call - 3 : call]) for call in calls)
+        return not calls or any(not any(text.startswith(("b.ne", "b\t")) for text in texts[call - 3 : call]) for call in calls)
 
     def code_of(self, found, rite):
         """The instructions of the rite with this number."""
@@ -2901,9 +3353,9 @@ class Builds:
                 sizes[rite] += int(taken[1] or taken[3], 0) << (12 if taken[2] else 0)
         return sizes
 
-    def loops(self, found, rite=None):
-        """The instructions of each loop, from where a jump goes back to up to the jump. With a
-        number, only those of this rite."""
+    def placed_loops(self, found, rite=None):
+        """The instructions of a program, and where each loop starts and ends in them: from
+        where a jump goes back to up to behind the jump. With a number, only those of this rite."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
         if rite is not None:
             code = code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
@@ -2913,8 +3365,19 @@ class Builds:
         for place, (_, text) in enumerate(lines):
             jump = re.match(r"(?:b|b\.\w+|cbn?z|tbn?z)\t.*?0x([0-9a-f]+) <", text)
             if jump and places.get(int(jump[1], 16), place + 1) <= place:
-                loops.append([text for _, text in lines[places[int(jump[1], 16)] : place + 1]])
-        return loops
+                loops.append((places[int(jump[1], 16)], place + 1))
+        return [text for _, text in lines], loops
+
+    def loops(self, found, rite=None):
+        """The instructions of each loop."""
+        lines, loops = self.placed_loops(found, rite)
+        return [lines[start:end] for start, end in loops]
+
+    def field_loads(self, found, rite):
+        """How many loads with a fixed offset the loops of this rite have, each counted once."""
+        lines, loops = self.placed_loops(found, rite)
+        inside = {place for start, end in loops for place in range(start, end)}
+        return sum(re.match(r"ldr\tx\d+, \[x\d+(, #\S+)?\]$", lines[place]) is not None for place in inside)
 
     def tests_turns(self):
         """Whether the release code of `AHEAD` compares a distance to the 64 bytes of eight
@@ -2971,6 +3434,10 @@ class Builds:
                 loops = self.loops(program.with_suffix(".o"), rite)
                 if not loops or any(text.startswith("ldr") and "[sp" in text for loop in loops for text in loop):
                     differences.append(f"{source.stem} ({label}): rite {rite} has no loop, or one that loads from the stack")
+            for rite, expected_loads in FIELD_LOADS.get(source.stem, []) if self.target == MAC and mode else []:
+                count = self.field_loads(program.with_suffix(".o"), rite)
+                if count != expected_loads:
+                    differences.append(f"{source.stem} ({label}): the loops of rite {rite} load {count} fields, not {expected_loads}")
             for rite, names in CALLS_NONE.get(source.stem, []) if self.target == MAC and mode else []:
                 calls = self.called(program.with_suffix(".o"), rite)
                 if found := [name for name in names if name in calls]:

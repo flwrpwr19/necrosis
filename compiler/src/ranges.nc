@@ -341,7 +341,7 @@ rite is_pure(code: &Vec[int], row: int) -> bool {
 }
 
 /// Count the uses of the temporaries of an instruction, or take them back.
-rite count_uses(code: &Vec[int], row: int, by: int, uses: &mut Vec[int]) {
+expose rite count_uses(code: &Vec[int], row: int, by: int, uses: &mut Vec[int]) {
     for i in 0..lifetimes::operand_count(code, row) {
         vessel value = lifetimes::operand(code, row, i);
         if value != mir::NONE {
@@ -351,8 +351,9 @@ rite count_uses(code: &Vec[int], row: int, by: int, uses: &mut Vec[int]) {
     }
 }
 
-/// Drop what the new blocks calculate for no use: the indexes of the checks that are gone.
-rite drop_unused(code: &mut Vec[int]) {
+/// Drop what the new blocks calculate for no use, such as the indexes of the checks that are
+/// gone. The new blocks are those in the header of the code.
+expose rite drop_unused(code: &mut Vec[int]) {
     vessel mut uses = Vec::new();
     for _ in 0..code[mir::TEMP_COUNT] {
         uses.push(0);
