@@ -519,23 +519,22 @@ rite last(x: int) -> int {
 }
 rite main() { for i in 0..n(3) { io::println(last(i)); } }
 """
-# The slot for the value of the condition gets a new vector in each turn, which ends the
-# old one, and nothing else calls the runtime before the length is read. The value that is
-# stored has to be a vessel, since otherwise the old vector ends elsewhere, and a borrowed
-# one, since otherwise the slot only lends it.
+# The vector that an index in branches waits for has a slot of its own. Each turn puts a new
+# vector in that slot, which ends the old one, and nothing else calls the runtime before the
+# item is read. So a register for the slot has to keep its value over the end of the old
+# vector. `next` is borrowed, since otherwise the slot only lends it.
 REPLACED = """graft std::io;
 graft std::collections::Vec;
-rite n(value: int) -> int { return value; }
-rite made(size: int) -> Vec[int] { vessel mut all = Vec::new(); for i in 0..size { all.push(i); } return all; }
+rite made(size: int) -> Vec[int] { vessel mut all = Vec::new(); for i in 0..size { all.push(i * 3); } return all; }
 rite more(all: &mut Vec[int]) { all.push(9); }
 rite turns(most: int) -> int {
-    vessel mut i = 0;
+    vessel mut sum = 0;
     vessel mut next = made(9);
     more(&mut next);
-    while (if i < most { next } else { return -1; }).len() > 3 { i = i + 1; next = made(9 - i); }
-    return i;
+    for i in 0..most { sum = sum + next[if i % 2 == 0 { i } else { 8 - i }]; next = made(9); }
+    return sum;
 }
-rite main() { for i in 0..n(9) { io::println(turns(i)); } }
+rite main() { for i in 0..9 { io::println(turns(i)); } }
 """
 
 # Where an instruction starts in a listing of objdump. A relocation and a name of a rite do
@@ -560,16 +559,39 @@ def takes_into_queue(listed):
 
 
 def reads_stored(listed):
-    """Whether a value gets a reference of its own, as that of a vessel does, is stored on the
-    stack and, right after a release, is read at its start, where a vector has its length."""
-    pattern = (rf"_necrosis_rt_retain\n((?:{between()}){{0,8}}?){AT}bl\t.*\n.*_necrosis_rt_release\n"
-               rf"{AT}ldr\tx\d+, \[(x\d+)\]$")
-    for found in re.finditer(pattern, listed, re.M):
-        stored = re.findall(r"\tstr\t(x\d+), \[sp", found[1])
-        copies = re.findall(r"\tmov\t(x\d+), (x\d+)$", found[1], re.M)
-        if found[2] in stored or any(to == found[2] and value in stored for to, value in copies):
-            return True
-    return False
+    """Whether a value gets a reference of its own, is stored on the stack from the register
+    that it was loaded in, and is read at its start, where a vector has its length, on every way
+    from the release right after that, with no other call before. A copy in another register
+    does not count, as the slot of one may count as in use over another call in any case."""
+    lines = re.findall(r"^\s*([0-9a-f]+):.*?\t(.*)$", listed, re.M)
+    lines = [(at, text) for at, text in lines if "RELOC" not in text]
+    places = {int(at, 16): place for place, (at, _) in enumerate(lines)}
+    pattern = (rf"_necrosis_rt_retain\n{AT}ldr\t(x\d+), \[sp.*\n{AT}ldr\tx1, \[sp.*\n{AT}str\t\1, \[sp.*\n"
+               rf"{AT}mov\tx0, x1\n\s*([0-9a-f]+):.*\tbl\t.*\n.*_necrosis_rt_release$")
+    return any(is_read_first(lines, places, places[int(found[2], 16)] + 1, found[1])
+               for found in re.finditer(pattern, listed, re.M))
+
+
+def is_read_first(lines, places, start, register):
+    """Whether each way from here loads from the start of what a register points at, before it
+    calls, returns or changes the register."""
+    pending, seen = [start], set()
+    while pending:
+        place = pending.pop()
+        if place in seen:
+            continue
+        seen.add(place)
+        text = lines[place][1]
+        if re.match(rf"ldr\tx\d+, \[{register}\]$", text):
+            continue
+        if re.match(rf"(?:bl|blr|br|ret|brk)\b|(?!st|cmp|cb|tb)[a-z]+\t{register}\b", text):
+            return False
+        jump = re.match(r"(b|b\.\w+|cbn?z|tbn?z)\t.*?0x([0-9a-f]+) <", text)
+        if jump:
+            pending.append(places[int(jump[2], 16)])
+        if not jump or jump[1] != "b":
+            pending.append(place + 1)
+    return True
 
 
 # What the release code for ARM64 of a program must do, or it no longer shows its fault.
