@@ -1,7 +1,9 @@
 ---
 import '../styles/site.css';
 import vault from '../../assets/containment-vault.webp';
-import logo from '../../assets/necrosis-specimen.png';
+import favicon from '../../assets/favicon.svg';
+import faviconPng from '../../assets/favicon-32.png';
+import logo from '../../assets/logo.svg';
 import { sitePath } from '../lib/paths';
 
 const { title, current = '' } = Astro.props;
@@ -14,7 +16,8 @@ const { title, current = '' } = Astro.props;
     <meta name="theme-color" content="#100e16" />
     <meta name="description" content="Necrosis is a statically typed programming language for desktop apps and websites." />
     <title>{title}</title>
-    <link rel="icon" href={logo.src} type="image/png" />
+    <link rel="icon" href={faviconPng.src} type="image/png" sizes="32x32" />
+    <link rel="icon" href={favicon.src} type="image/svg+xml" sizes="any" />
   </head>
   <body class:list={[!current && 'home']}>
     <a class="skip" href="#main">Skip to content</a>
@@ -35,7 +38,7 @@ const { title, current = '' } = Astro.props;
     <footer class="footer">
       <img class="footer-art" src={vault.src} width={vault.width} height={vault.height} loading="lazy" alt="" />
       <div class="wrap footer-inner">
-        <a class="brand" href={sitePath()}><img src={logo.src} width="48" height="48" alt="" /> Necrosis</a>
+        <a class="brand" href={sitePath()}><img src={logo.src} width="64" height="64" alt="" /> Necrosis</a>
         <nav aria-label="Footer navigation">
           <a href={sitePath('docs/specification.html')}>Docs</a>
           <a href={sitePath('docs/roadmap.html')}>Roadmap</a>

@@ -42,8 +42,11 @@ The press timer beside the live counter measures in the visitor's browser and st
 
 ## Image sources
 
-The homepage, favicon, and repository banner use the Necrosis specimen mark. Its
-transparent sprite is in `assets/necrosis-specimen.png`, and the containment
+The header, footer, and favicon use the Necrosis logo, copied from
+`docs/assets/logo/`: `mark-32.svg` as `assets/logo.svg`, `icon-16.svg` as
+`assets/favicon.svg`, and `icon-32.png` as `assets/favicon-32.png`. The animated
+specimen on the homepage is a separate transparent sprite,
+`assets/necrosis-specimen.png`, and the containment
 chamber is in `assets/containment-vault.webp`. `assets/tank.webp` is a crop of
 the same chamber, used by the ownership section. The homepage draws both in one
 WebGL 2 shader, `src/lib/vault-scene.ts`, which moves the light, liquid, cables,

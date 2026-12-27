@@ -2,6 +2,10 @@
   <img src="docs/assets/necrosis-pixel-banner.png" alt="Necrosis in pixel lettering beside a one-eyed specimen in a glowing tank" width="100%">
 </p>
 
+<p align="center">
+  <img src="docs/assets/logo/mark.svg" alt="Necrosis logo: a purple one-eyed creature, decaying on its right side" width="96" height="96">
+</p>
+
 <h1 align="center">Necrosis</h1>
 
 <p align="center">

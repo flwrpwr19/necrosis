@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect x="0.00" y="0.00" width="10" height="10" rx="3.33" fill="#14120F" opacity="1"/>
-  <rect x="11.00" y="0.00" width="10" height="10" rx="3.33" fill="#14120F" opacity="1"/>
-  <rect x="22.50" y="0.50" width="9" height="9" rx="3.00" fill="#14120F" opacity="1"/>
-  <rect x="0.00" y="11.00" width="10" height="10" rx="3.33" fill="#14120F" opacity="1"/>
-  <rect x="11.50" y="11.50" width="9" height="9" rx="3.00" fill="#14120F" opacity="1"/>
-  <rect x="23.00" y="12.00" width="8" height="8" rx="2.67" fill="#14120F" opacity="0.3"/>
-  <rect x="0.50" y="22.50" width="9" height="9" rx="3.00" fill="#14120F" opacity="1"/>
-  <rect x="12.00" y="23.00" width="8" height="8" rx="2.67" fill="#14120F" opacity="0.3"/>
-  <rect x="24.00" y="24.00" width="6" height="6" rx="2.00" fill="#C1121F" opacity="0.3"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><title>Necrosis</title><path fill="#191520" d="M0 0h7v1H0zM8 0h8v1H8zM0 1h6v1H0zM9 1h7v1H9zM0 2h5v1H0zM9 2h7v1H9zM0 3h4v1H0zM10 3h6v1H10zM0 4h3v1H0zM11 4h1v1H11zM13 4h3v1H13zM0 5h2v1H0zM5 5h5v1H5zM12 5h4v1H12zM0 6h2v1H0zM4 6h1v1H4zM10 6h1v1H10zM12 6h1v1H12zM14 6h2v1H14zM0 7h2v1H0zM4 7h1v1H4zM6 7h3v1H6zM10 7h1v1H10zM12 7h4v1H12zM0 8h2v1H0zM4 8h1v1H4zM6 8h3v1H6zM10 8h2v1H10zM13 8h3v1H13zM0 9h2v1H0zM4 9h1v1H4zM6 9h3v1H6zM10 9h1v1H10zM12 9h4v1H12zM0 10h2v1H0zM12 10h1v1H12zM14 10h2v1H14zM0 11h3v1H0zM11 11h5v1H11zM0 12h3v1H0zM5 12h1v1H5zM9 12h1v1H9zM12 12h4v1H12zM0 13h3v1H0zM4 13h2v1H4zM8 13h3v1H8zM12 13h4v1H12zM0 14h3v1H0zM4 14h2v1H4zM8 14h3v1H8zM12 14h4v1H12zM0 15h6v1H0zM7 15h9v1H7z"/><path fill="#d5ef72" d="M7 0h1v1H7zM6 1h1v1H6zM8 1h1v1H8zM5 2h1v1H5zM4 3h1v1H4zM3 4h1v1H3zM2 5h1v1H2zM5 6h5v1H5zM5 7h1v1H5zM9 7h1v1H9zM5 8h1v1H5zM9 8h1v1H9zM5 9h1v1H5zM9 9h1v1H9zM5 10h5v1H5z"/><path fill="#8f5bb8" d="M7 1h1v1H7zM7 2h2v1H7zM6 3h4v1H6zM5 4h6v1H5zM12 4h1v1H12zM4 5h1v1H4zM10 5h2v1H10zM3 6h1v1H3zM11 6h1v1H11zM13 6h1v1H13zM2 7h2v1H2zM11 7h1v1H11zM2 8h2v1H2zM12 8h1v1H12zM3 9h1v1H3zM11 9h1v1H11zM4 10h1v1H4zM10 10h1v1H10zM13 10h1v1H13zM4 11h7v1H4zM3 12h1v1H3zM6 12h2v1H6zM10 12h1v1H10zM3 13h1v1H3zM7 13h1v1H7zM11 13h1v1H11zM3 14h1v1H3zM6 14h1v1H6zM11 14h1v1H11zM6 15h1v1H6z"/><path fill="#b07fd3" d="M6 2h1v1H6zM5 3h1v1H5zM4 4h1v1H4zM3 5h1v1H3zM2 6h1v1H2zM6 13h1v1H6z"/><path fill="#4f2a6e" d="M2 9h1v1H2zM2 10h2v1H2zM11 10h1v1H11zM3 11h1v1H3zM4 12h1v1H4zM8 12h1v1H8zM11 12h1v1H11zM7 14h1v1H7z"/></svg>
