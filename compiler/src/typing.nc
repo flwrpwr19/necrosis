@@ -21,6 +21,7 @@ graft placement;
 graft prepare;
 graft project;
 graft ranges;
+graft recursion;
 graft solver;
 graft symbols;
 graft tree;
@@ -231,6 +232,8 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
         inline::drop_unused(&mut code, entry);
         // Without this, options and records that a copy gives would cost more than the call.
         placement::replace(&mut code);
+        recursion::repeat_last_calls(&mut code);
+        recursion::test_before_calls(&mut code);
         ranges::check_before_loops(&mut code);
     }
     vessel mut bytes = Vec::new();

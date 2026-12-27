@@ -18,7 +18,7 @@ graft tissues;
 fossil BLOCKS: int = 6;
 fossil INSTRUCTIONS: int = 24;
 /// The size at which a caller gets no more copies.
-fossil CALLER_INSTRUCTIONS: int = 2000;
+expose fossil CALLER_INSTRUCTIONS: int = 2000;
 
 /* ------------------------------------------------------------- small rites */
 
@@ -33,7 +33,7 @@ rite count(code: &Vec[int], list: int) -> int {
 }
 
 /// How many instructions a rite has.
-rite size(code: &Vec[int], function: int) -> int {
+expose rite size(code: &Vec[int], function: int) -> int {
     vessel mut found = 0;
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
@@ -127,7 +127,8 @@ rite by_symbol(code: &Vec[int], only_small: bool) -> Vec[int] {
 
 /* -------------------------------------------------------------- the caller */
 
-rite calls_small(code: &Vec[int], small: &Vec[int], function: int) -> bool {
+/// Whether a rite calls one that `small` has.
+expose rite calls_small(code: &Vec[int], small: &Vec[int], function: int) -> bool {
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
         vessel mut row = code[block + mir::INSTRUCTIONS];
@@ -158,7 +159,7 @@ rite is_counted_temporary(code: &Vec[int], value: int) -> bool {
 }
 
 /// For each temporary, 1 if a block uses it that has not made it before.
-rite find_shared(code: &Vec[int], function: int) -> Vec[int] {
+expose rite find_shared(code: &Vec[int], function: int) -> Vec[int] {
     vessel mut homes = Vec::new();
     vessel mut shared = Vec::new();
     for _ in 0..count(code, code[function + mir::FIRST_TEMP]) {
@@ -368,7 +369,7 @@ rite rename(code: &mut Vec[int], row: int, old: int, new: int) {
 /// The counted temporaries that the current block has made and still uses in the rows from
 /// `after`, or at its end. One that other blocks use lives longer in any case, and nothing
 /// counts the uses of a text of the program itself.
-rite find_kept(code: &Vec[int], shared: &Vec[int], after: int) -> Vec[int] {
+expose rite find_kept(code: &Vec[int], shared: &Vec[int], after: int) -> Vec[int] {
     vessel mut made = Vec::new();
     vessel mut row = code[code[mir::CURRENT] + mir::INSTRUCTIONS];
     while row != mir::NONE {

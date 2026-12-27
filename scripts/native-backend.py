@@ -143,6 +143,21 @@ RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 HELD_IN_REGISTERS = {"homes": [1]}
 # What the rites, by the order of a program, must not call the runtime for in release mode on ARM64.
 CALLS_NONE = {"objects": [(0, OBJECTS), (1, OBJECTS + ["retain", "release", "clean_up"])]}
+# How often rites, by the order of a program, call themselves in release mode on ARM64. A last
+# call that is a loop does not count, and one that has to stay a call does.
+CALLS_ITSELF = {
+    "last-calls": [
+        (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), (8, 0), (9, 1), (10, 1), (11, 1),
+    ],
+    "last-calls-more": [
+        (1, 0), (2, 2), (3, 1), (4, 1), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 1), (11, 2), (12, 1),
+        (14, 0), (15, 0), (16, 0), (17, 1), (18, 0),
+    ],
+    "last-wraps": [(0, 0), (1, 2)],
+    "early": [(0, 1)],
+}
+# Programs that are only the same in release mode, as their numbers wrap.
+ONLY_RELEASE = ["last-wraps"]
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
 # The last loop of each program with the lesion of an index, on a vector of 12 items. Those of
@@ -888,14 +903,261 @@ rite main() {
 """
 
 
+# Rites that call themselves last, or nearly.
+LAST_CALLS = """rite sum(n: int) -> int {
+    if n == 0 { return 0; }
+    return n + sum(n - 1);
+}
+rite sum_after(n: int) -> int {
+    if n == 0 { return 3; }
+    return sum_after(n - 1) + n;
+}
+rite swap(a: int, b: int, n: int) -> int {
+    if n == 0 { return a * 10 + b; }
+    return swap(b, a, n - 1);
+}
+rite greatest(a: int, b: int) -> int {
+    if b == 0 { return a; }
+    return greatest(b, a % b);
+}
+rite two_ways(n: int) -> int {
+    if n < 1 { return n; }
+    if n % 2 == 0 { return 1 + two_ways(n / 2); }
+    return n + two_ways(n - 1);
+}
+rite less(n: int) -> int {
+    if n == 0 { return 0; }
+    return n - less(n - 1);
+}
+rite say(n: int) -> int {
+    io::println(n);
+    return n * 2;
+}
+rite loud(n: int) -> int {
+    if n == 0 { return 0; }
+    return loud(n - 1) + say(n);
+}
+rite loud_first(n: int) -> int {
+    if n == 0 { return 0; }
+    return say(n) + loud_first(n - 1);
+}
+rite parts(n: int) -> float {
+    if n == 0 { return 0.7; }
+    return 0.1 + parts(n - 1);
+}
+rite held(text: str, n: int) -> int {
+    if n == 0 { return 0; }
+    return text.len() + held(text ++ "a", n - 1);
+}
+rite borrowed(before: &mut int, n: int) -> int {
+    *before = *before + n;
+    if n == 0 { return 7; }
+    vessel mut own = n * 3;
+    return borrowed(&mut own, n - 1);
+}
+rite main() {
+    for n in 0..9 {
+        io::println(sum(n));
+        io::println(sum_after(n));
+        io::println(swap(1, 2, n));
+        io::println(greatest(n * 6, 9));
+        io::println(two_ways(n * 5));
+        io::println(less(n));
+        io::println(loud(n));
+        io::println(loud_first(n));
+        io::println(parts(n));
+        io::println(held("b", n));
+        vessel mut first = n;
+        io::println(borrowed(&mut first, n) + first);
+    }
+    io::println(sum(5000));
+    io::println(sum_after(5000));
+    io::println(swap(1, 2, 5001));
+    io::println(greatest(7540113804746346429, 4660046610375530309));
+    io::println(two_ways(5000));
+    io::println(less(5000));
+    io::println(loud(5000));
+    io::println(loud_first(5000));
+    io::println(parts(5000));
+    io::println(held("", 5000));
+    vessel mut last = 1;
+    io::println(borrowed(&mut last, 5000) + last);
+}"""
+
+# The rites that need more care: several ways to return, calls in arguments, numbers that only
+# some turns set, and values with references around a call. No caller gets a copy of `tell`, as it
+# has a call itself.
+LAST_CALLS_MORE = """graft std::fmt;
+rite say(n: int) -> int {
+    io::println(n);
+    return n;
+}
+rite several(n: int, other: int) -> int {
+    if n == 0 { return other; }
+    if n % 7 == 3 { return several(n - 1, other + 1); }
+    if n % 11 == 5 && other > 20 { return 100; }
+    if n % 13 == 6 && other > 10 { return other - n; }
+    return n + several(n - 1, other);
+}
+rite plain_only(n: int, other: int) -> int {
+    if n < 1 { return other; }
+    if n % 5 == 1 { return 2 * plain_only(n - 1, 1); }
+    if n % 5 == 2 { return 1 + plain_only(n - 1, 2); }
+    return plain_only(n - 1, n + other);
+}
+rite ninety_one(n: int) -> int {
+    if n > 100 { return n - 10; }
+    return ninety_one(ninety_one(n + 11));
+}
+rite nested(n: int) -> int {
+    if n < 1 { return n; }
+    return 1 + nested(nested(n - 2) - 1);
+}
+rite halves(n: int) -> int {
+    vessel half = n / 2;
+    if half == 0 { return n; }
+    return half + halves(half);
+}
+rite count_down(n: int) {
+    if n == 0 { return; }
+    say(n);
+    count_down(n - 1);
+}
+rite sometimes(n: int) -> int {
+    if n == 0 { return 0; }
+    vessel mut found = 1;
+    if n % 3 == 0 { found = n; }
+    vessel mut i = 0;
+    while i < n {
+        if i * i == n + 5 { return i; }
+        found = found + i % 2;
+        i = i + 1;
+    }
+    return found + sometimes(n - 1);
+}
+rite power(n: int) -> int {
+    if n == 0 { return 1; }
+    return power(n - 1) * 2;
+}
+rite in_order(a: int, b: int, n: int) -> int {
+    if n <= b { return a; }
+    return say(a) + in_order(say(a + 1), say(b + 1), n - 1);
+}
+rite is_even(n: int) -> bool {
+    if n == 0 { return true; }
+    return !is_even(n - 1);
+}
+rite both_twice(n: int, other: int) -> int {
+    if other > n { return n; }
+    return both_twice(n - 1, other) - both_twice(n - 3, other + 1);
+}
+rite fib(n: int) -> int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+rite texts(n: int) -> str {
+    return fmt::format("{} {} {} {}", fmt::format("<{}>", n), fib(n), fmt::format("[{}]", fib(n + 3)), fib(1));
+}
+rite in_loop(n: int) -> int {
+    while n > 0 {
+        if n % 2 == 0 { return n + in_loop(n - 1); }
+        if n % 2 == 1 { return 3 + in_loop(n - 1); }
+    }
+    return 4;
+}
+rite while_more(n: int, other: int) -> int {
+    if n > 0 {
+        if n % 2 == 0 { return n + while_more(n - 1, other + 1); }
+        if n % 5 == 0 { return while_more(n - 2, other); }
+        if n % 11 != 1 { return 3 + while_more(n - 1, other); }
+    }
+    return other;
+}
+rite tell(n: int) -> int {
+    if n < 0 { return tell(-n); }
+    io::println(n);
+    return n * 2;
+}
+rite told_after(n: int) -> int {
+    if n == 0 { return 0; }
+    return told_after(n - 1) + tell(n);
+}
+rite told_before(n: int) -> int {
+    if n == 0 { return 0; }
+    return tell(n) + told_before(tell(-n) / 2 - 1);
+}
+rite main() {
+    for n in 0..14 {
+        io::println(several(n * 3, n));
+        io::println(plain_only(n, 1));
+        io::println(ninety_one(n * 9));
+        io::println(nested(n));
+        io::println(halves(n * 11));
+        count_down(n);
+        io::println(sometimes(n));
+        io::println(power(n));
+        io::println(in_order(n, 0, 5));
+        io::println(is_even(n));
+        io::println(both_twice(n, 1));
+        io::println(texts(n));
+        io::println(both_twice(say(n), say(n - 3)));
+        io::println(in_loop(n));
+        io::println(told_after(n));
+        io::println(told_before(n));
+        io::println(while_more(n * 3, n));
+    }
+    io::println(several(5000, 1));
+    io::println(plain_only(4, 5));
+    io::println(halves(9223372036854775807));
+    count_down(5000);
+    io::println(sometimes(300));
+    io::println(is_even(5001));
+}"""
+
+
 def written():
     cases = {
         f"overflow-{name}": f"{NUMBER}rite main() {{ io::println(1); io::println({text}); }}"
         for name, text in OVERFLOWS.items()
     }
     cases["early"] = "graft std::collections::Vec;\n" + EARLY
+    cases["last-calls"] = LAST_CALLS
+    cases["last-calls-more"] = LAST_CALLS_MORE
+    # The product and the powers of two wrap. The first is odd only at its start.
+    cases["last-wraps"] = """rite product(n: int) -> int {
+    if n == 0 { return 1; }
+    return n * product(n - 1);
+}
+rite mixed(n: int) -> int {
+    if n == 0 { return 5; }
+    if n % 3 == 0 { return 2 * mixed(n - 1); }
+    return 1 + mixed(n - 1);
+}
+rite main() {
+    for n in 0..71 {
+        io::println(product(n));
+        io::println(mixed(n * 7));
+    }
+    io::println(mixed(5000));
+}"""
+    # The operand of a turn has its effect and its lesion before the arguments have theirs.
+    for name, last in {
+        "operand": "100 / (n - 3) + turn(say(n - 1))",
+        "argument": "say(n) + turn(say(n - 1) / (n - 4) * 0 + n - 1)",
+        "after": "turn(n - 1) + 100 / (n - 3)",
+        "twice": "turn(n - 1) - turn(6 / (n - 2))",
+    }.items():
+        cases[f"last-lesion-{name}"] = f"""rite say(n: int) -> int {{
+    io::println(n);
+    return n;
+}}
+rite turn(n: int) -> int {{
+    if n < 1 {{ return n; }}
+    return {last};
+}}
+rite main() {{ io::println(turn(6)); }}"""
     # What is in use after a call in a block that returns, and what is not.
-    cases["last-calls"] = "graft std::fmt;\n" + NUMBER + """
+    cases["after-calls"] = "graft std::fmt;\n" + NUMBER + """
 rite sum(a: int, b: int, c: int, d: int) -> int { return a * 1000 + b * 100 + c * 10 + d; }
 rite ways(way: int, a: int, b: int, c: int) -> int {
     if way == 0 { return n(b); }
@@ -997,7 +1259,8 @@ rite main() {
         "rite main() { assert_eq(1, 1); assert_eq(1.5, 1.5); assert_eq(\"a\", \"a\");\n"
         "assert_eq(true, true); assert_eq('a', 'a'); io::println(1); assert_eq(1, 2); }"
     )
-    cases["endless"] = "rite down(n: int) -> int { return down(n + 1) + 1; }\nrite main() { io::println(down(0)); }"
+    # A sum would be a loop without an end in release mode.
+    cases["endless"] = "rite down(n: int) -> int { return 1 - down(n + 1); }\nrite main() { io::println(down(0)); }"
     # The amounts that an instruction has in itself end at 4095.
     amounts = [0, 1, 4095, 4096, -1, -4095, -4096, 65536]
     cases["amounts"] = (
@@ -2411,10 +2674,10 @@ class Builds:
             raise RuntimeError(f"{source.name}: {built.stdout}{built.stderr}")
         return source.parent / "target" / ("release" if mode else "debug") / source.stem
 
-    def compare(self, source):
+    def compare(self, source, modes=MODES):
         """The reason of a refusal, and the differences."""
         differences = []
-        for mode in MODES:
+        for mode in modes:
             label = "release" if mode else "debug"
             program = self.directory / f"{source.stem}-{label}"
             refused = self.native([source], program, mode)
@@ -2444,6 +2707,10 @@ class Builds:
                 calls = self.called(program.with_suffix(".o"), rite)
                 if found := [name for name in names if name in calls]:
                     differences.append(f"{source.stem} ({label}): rite {rite} still calls {', '.join(found)}")
+            for rite, expected_calls in CALLS_ITSELF.get(source.stem, []) if self.target == MAC and mode else []:
+                count = self.called(program.with_suffix(".o"), rite).count(f"_necrosis_rite_{rite}")
+                if count != expected_calls:
+                    differences.append(f"{source.stem} ({label}): rite {rite} calls itself {count} times, not {expected_calls}")
             if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:
@@ -2472,6 +2739,10 @@ class Builds:
                             f"{source.stem} ({label}, memory {memory}): {part} is {getattr(actual, part)!r}, not {getattr(expected, part)!r}"
                         )
         return None, differences
+
+
+def modes_of(source):
+    return [mode for mode in MODES if mode or source.stem not in ONLY_RELEASE]
 
 
 def golden_programs(directory):
@@ -2535,7 +2806,7 @@ def main():
         with ThreadPoolExecutor(arguments.jobs) as pool:
             for group, paths in groups.items():
                 compared = 0
-                for path, (refused, differences) in zip(paths, pool.map(builds.compare, paths)):
+                for path, (refused, differences) in zip(paths, pool.map(builds.compare, paths, map(modes_of, paths))):
                     if refused is None:
                         compared += 1
                     else:
