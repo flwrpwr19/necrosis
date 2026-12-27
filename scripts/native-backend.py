@@ -141,6 +141,8 @@ RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 16), (6, 15), (7, 22)]}
 # The rites, by the order of a program, whose loops load nothing from the stack in release mode
 # on ARM64, as their collections are in registers.
 HELD_IN_REGISTERS = {"homes": [1]}
+# What the rites, by the order of a program, must not call the runtime for in release mode on ARM64.
+CALLS_NONE = {"objects": [(0, OBJECTS), (1, OBJECTS)]}
 # Programs with no larger frames in release mode than in debug mode, on ARM64.
 SMALL_FRAMES = ["seldom"]
 # The last loop of each program with the lesion of an index, on a vector of 12 items. Those of
@@ -1515,6 +1517,95 @@ rite main() {
     raised(&mut cells, 19); show(&cells);
 }
 """
+    # Each rite calls itself or is long, so that none becomes a part of another. The tissues
+    # have numbers too, so that they come after the rites.
+    cases["objects"] = """
+graft std::io;
+graft std::collections::Vec;
+rite grow(depth: int) -> Tree {
+    if depth == 0 { return Tree { left: None, right: None }; }
+    return Tree { left: Some(grow(depth - 1)), right: Some(grow(depth - 1)) };
+}
+rite count(tree: Tree) -> int {
+    vessel left = match tree.left { Some(node) => count(node), None => 0, };
+    vessel right = match tree.right { Some(node) => count(node), None => 0, };
+    return left + right + 1;
+}
+rite whole(turns: int, text: str) -> Whole {
+    if turns > 0 { return whole(turns - 1, text ++ "+"); }
+    return Whole { number: -5, part: -0.0, is_set: false, text: text, maybe: Some(0), word: Some(text ++ "!"), inner: Inner { name: text, size: 3 } };
+}
+rite show(value: Whole) {
+    io::println(value.number);
+    io::println(1.0 / value.part);
+    io::println(value.is_set);
+    io::println(value.text);
+    match value.maybe { Some(number) => io::println(number), None => io::println("no number"), }
+    match value.word { Some(word) => io::println(word), None => io::println("no word"), }
+    vessel inner = value.inner;
+    io::println(inner.name);
+    io::println(inner.size);
+}
+rite nested(which: int, turns: int) -> Option[Option[int]] {
+    if turns > 0 { return nested(which, turns - 1); }
+    if which == 0 { return None; }
+    if which == 1 { return Some(None); }
+    return Some(Some(which - 2));
+}
+rite nested_text(which: int, turns: int) -> Option[Option[str]] {
+    if turns > 0 { return nested_text(which, turns - 1); }
+    if which == 0 { return None; }
+    if which == 1 { return Some(None); }
+    if which == 2 { return Some(Some("")); }
+    return Some(Some("text"));
+}
+rite tell(value: Option[Option[int]], text: Option[Option[str]]) {
+    match value {
+        Some(inner) => match inner { Some(number) => io::println(number), None => io::println("some none"), },
+        None => io::println("none"),
+    }
+    match text {
+        Some(inner) => match inner { Some(found) => io::println("[" ++ found ++ "]"), None => io::println("some none"), },
+        None => io::println("none"),
+    }
+}
+rite number(value: int, turns: int) -> Option[int] {
+    if turns > 0 { return number(value, turns - 1); }
+    return Some(value);
+}
+rite part(value: float, turns: int) -> Option[float] {
+    if turns > 0 { return part(value, turns - 1); }
+    return Some(value);
+}
+rite truth(value: bool, turns: int) -> Option[bool] {
+    if turns > 0 { return truth(value, turns - 1); }
+    return Some(value);
+}
+rite plant(depth: int, turns: int) -> Result[Tree, str] {
+    if turns > 0 { return plant(depth, turns - 1); }
+    if depth < 0 { return Err("too low"); }
+    return Ok(grow(depth));
+}
+rite main() {
+    io::println(count(grow(6)));
+    vessel made = whole(2, "a");
+    show(made);
+    vessel mut items = Vec::new();
+    items.push(7);
+    vessel view = View { items: &mut items, first: 1 };
+    view.items.push(-8);
+    io::println(view.items[view.first]);
+    for which in 0..4 { tell(nested(which, 1), nested_text(which, 1)); }
+    for value in -1..1 { match number(value, 1) { Some(found) => io::println(found), None => io::println("no number"), } }
+    match part(-0.0, 1) { Some(found) => io::println(1.0 / found), None => io::println("no part"), }
+    match truth(false, 1) { Some(found) => io::println(found), None => io::println("no truth"), }
+    for depth in -1..2 { match plant(depth, 1) { Ok(tree) => io::println(count(tree)), Err(text) => io::println(text), } }
+}
+tissue Tree { left: Option[Tree], right: Option[Tree], }
+tissue Inner { name: str, size: int, }
+tissue Whole { number: int, part: float, is_set: bool, text: str, maybe: Option[int], word: Option[str], inner: Inner, }
+tissue View { items: &mut Vec[int], first: int, }
+"""
     return cases
 
 
@@ -2053,6 +2144,13 @@ class Builds:
         calls = [place - 1 for place, text in enumerate(texts) if text.endswith(f"_necrosis_rt_{name}")]
         return not calls or any(not any(text.startswith("b.ne") for text in texts[call - 3 : call]) for call in calls)
 
+    def called(self, found, rite):
+        """What the rite with this number calls. A rite of the runtime is without its prefix."""
+        code = subprocess.run(["objdump", "-dr", found], check=True, capture_output=True, text=True).stdout
+        code = code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
+        inside = re.findall(r"\tbl\t0x[0-9a-f]+ <(_necrosis_rite_\d+)>", code)
+        return inside + [name.removeprefix("_necrosis_rt_") for name in re.findall(r"ARM64_RELOC_BRANCH26\t(\w+)", code)]
+
     def frames(self, found):
         """How many bytes each rite takes of the stack."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
@@ -2127,6 +2225,10 @@ class Builds:
                 loops = self.loops(program.with_suffix(".o"), rite)
                 if not loops or any(text.startswith("ldr") and "[sp" in text for loop in loops for text in loop):
                     differences.append(f"{source.stem} ({label}): rite {rite} has no loop, or one that loads from the stack")
+            for rite, names in CALLS_NONE.get(source.stem, []) if self.target == MAC and mode else []:
+                calls = self.called(program.with_suffix(".o"), rite)
+                if found := [name for name in names if name in calls]:
+                    differences.append(f"{source.stem} ({label}): rite {rite} still calls {', '.join(found)}")
             if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:

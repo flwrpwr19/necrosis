@@ -22,6 +22,7 @@ graft machine;
 graft macho;
 graft mir;
 graft names;
+graft objects;
 graft supply;
 graft symbols;
 graft tidy;
@@ -274,12 +275,6 @@ rite outside(ids: &mut Map[str, int], others: &mut Vec[str], name: str) -> int {
     return names::intern(&mut *ids, &mut *others, name);
 }
 
-// Call a function of the runtime.
-rite call(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], name: str) {
-    vessel target = outside(&mut *ids, &mut *others, "necrosis_rt_" ++ name);
-    machine::step(&mut *steps, machine::CALL_OTHER, target, 0, 0);
-}
-
 rite condition_of(operator: int) -> int {
     return match operator {
         6 => machine::IS_EQ,
@@ -325,7 +320,7 @@ rite combine(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &m
 rite fail(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], name: str, first: int, value: int) {
     machine::move(&mut *steps, 0, first);
     frames::load(code, frame, slots, &mut *steps, 1, value);
-    call(&mut *steps, &mut *ids, &mut *others, name);
+    objects::call(&mut *steps, &mut *ids, &mut *others, name);
 }
 
 // The places that a multiplication by this value moves bits up, or zero if it is no
@@ -430,15 +425,15 @@ rite compare(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &m
 // Do an operation of the runtime on the values in the first registers.
 rite make_supplied(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], operator: int, tissue_kind: int) {
     if tissue_kind == tissues::FLOAT {
-        call(&mut *steps, &mut *ids, &mut *others, "float_rem");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "float_rem");
     } else if operator == mir::EQ || operator == mir::NE {
-        call(&mut *steps, &mut *ids, &mut *others, "str_equal");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "str_equal");
         if operator == mir::NE {
             machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, machine::RESULT, 0);
             machine::step(&mut *steps, machine::SET, machine::RESULT, machine::IS_EQ, 0);
         }
     } else {
-        call(&mut *steps, &mut *ids, &mut *others, "str_compare");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "str_compare");
         machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, machine::RESULT, 0);
         machine::step(&mut *steps, machine::SET, machine::RESULT, condition_of(operator), 0);
     }
@@ -541,30 +536,10 @@ rite unary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut
 // Give up what is in the first register, which was in a slot of this tissue.
 rite give_up(steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], tissue_kind: int) {
     if tissues::is_owner(tissue_kind) {
-        call(&mut *steps, &mut *ids, &mut *others, "drop_owned");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "drop_owned");
     } else {
-        call(&mut *steps, &mut *ids, &mut *others, "release");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "release");
     }
-}
-
-// Make sure that there is a reference to give with this value. The last use of a
-// temporary gives the one that it has.
-rite acquire(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, value: int) {
-    if !tissues::is_counted(lifetimes::tissue_of(code, value)) || frames::holds(code, frame, &*slots, value) == lifetimes::NOTHING {
-        return;
-    }
-    vessel mut uses = 0;
-    for i in 0..lifetimes::operand_count(code, row) {
-        vessel used = lifetimes::operand(code, row, i);
-        if used != mir::NONE && code[used + mir::NUMBER] == code[value + mir::NUMBER] {
-            uses = uses + 1;
-        }
-    }
-    if uses == 1 && frames::ends(code, frame, &mut *slots, row, value) {
-        return;
-    }
-    frames::load(code, frame, &*slots, &mut *steps, 0, value);
-    call(&mut *steps, &mut *ids, &mut *others, "retain");
 }
 
 // Find a value to give or lend it. An owner leaves its slot, as it has only one.
@@ -611,7 +586,7 @@ rite supplied(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], step
     }
     for i in 1..parts.len() {
         if lexer::byte(&parts[i], 0) == 64 {
-            acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, code[values + lexer::byte(&parts[i], 1) - 48]);
+            objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, code[values + lexer::byte(&parts[i], 1) - 48]);
         }
     }
     if is_owned {
@@ -619,7 +594,7 @@ rite supplied(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], step
         machine::step(&mut *steps, machine::LOAD, 0, 0, 0);
         vessel mut from = 0;
         if parts.len() == 1 || parts[1] != "^" {
-            call(&mut *steps, &mut *ids, &mut *others, "owner_payload");
+            objects::call(&mut *steps, &mut *ids, &mut *others, "owner_payload");
             from = machine::RESULT;
         }
         machine::step(&mut *steps, machine::STORE, from, machine::SP, frame.spare);
@@ -648,18 +623,7 @@ rite supplied(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], step
             frames::load(code, frame, &*slots, &mut *steps, i - 1, code[values + index]);
         }
     }
-    call(&mut *steps, &mut *ids, &mut *others, parts[0]);
-}
-
-// The result of a call may be a part of a value that is still in use. It needs a
-// reference of its own then.
-rite share(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], tissue_kind: int) {
-    if tissues::is_counted(tissue_kind) {
-        machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, frame.spare);
-        machine::move(&mut *steps, 0, machine::RESULT);
-        call(&mut *steps, &mut *ids, &mut *others, "retain");
-        machine::step(&mut *steps, machine::LOAD, machine::RESULT, machine::SP, frame.spare);
-    }
+    objects::call(&mut *steps, &mut *ids, &mut *others, parts[0]);
 }
 
 // Add a value at the end of a vector or queue. Only a full one needs the runtime, which
@@ -684,7 +648,7 @@ rite push_direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps
     vessel has_room = machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_NE, 0);
     machine::move(&mut *steps, 1, value);
     machine::move(&mut *steps, 0, holder);
-    call(&mut *steps, &mut *ids, &mut *others, name);
+    objects::call(&mut *steps, &mut *ids, &mut *others, name);
     vessel done = machine::jump(&mut *steps, machine::JUMP, 0, 0);
     vessel store = machine::here(&*steps);
     machine::aim(&mut *steps, has_room, store);
@@ -790,7 +754,7 @@ rite direct(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
     machine::step(&mut *steps, machine::LOAD, 2, vector, VECTOR_VALUES);
     machine::step(&mut *steps, machine::LOAD_ITEM, target, 2, index);
     if is_shared {
-        share(frame, &mut *steps, &mut *ids, &mut *others, tissue_kind);
+        objects::share(frame, &mut *steps, &mut *ids, &mut *others, tissue_kind);
     }
     return target;
 }
@@ -801,6 +765,10 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], ste
     vessel out = code[row + mir::OUT];
     if lifetimes::direct(code, row) != mir::NONE {
         return direct(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, row, lifetimes::direct(code, row));
+    } else if objects::is_read(code, row) {
+        return objects::read(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, row, number);
+    } else if objects::is_made(code, row) {
+        return objects::make(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, number);
     }
     vessel mut receiver = tissues::NOTHING;
     if code[row + mir::COUNT] > 0 {
@@ -816,7 +784,7 @@ rite intrinsic(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], ste
     supplied(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, form, receiver, false);
     // What an argument keeps alive needs no reference.
     if out != mir::NONE && supply::is_lent(number) && frames::holds(code, frame, &*slots, out) != lifetimes::LENT {
-        share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
+        objects::share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     }
     return machine::RESULT;
 }
@@ -835,7 +803,7 @@ rite owned(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: 
     }
     supplied(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, supply::form(number, receiver), receiver, true);
     if out != mir::NONE && supply::is_lent(number) {
-        share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
+        objects::share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     }
 }
 
@@ -911,13 +879,13 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         if frames::is_same(code, frame, &*slots, out, first) {
             return;
         }
-        acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, first);
+        objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, first);
         made = frames::find(code, frame, &*slots, &mut *steps, frames::target(code, frame, &*slots, 0, out), first);
     } else if operation == mir::STORE {
         if frames::is_same(code, frame, &*slots, first, second) {
             return;
         }
-        acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
+        objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
         vessel from = pass(code, frame, &*slots, &mut *steps, frames::target(code, frame, &*slots, 0, first), second);
         put(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, from, first);
     } else if operation == mir::BORROW_LOCAL {
@@ -932,10 +900,10 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
             made = frames::target(code, frame, &*slots, 0, out);
         }
         machine::step(&mut *steps, machine::LOAD, made, from, 0);
-        share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
+        objects::share(frame, &mut *steps, &mut *ids, &mut *others, code[out + mir::TISSUE]);
     } else if operation == mir::STORE_REF {
         vessel tissue_kind = tissues::referent(code[first + mir::TISSUE]);
-        acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
+        objects::acquire(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, second);
         vessel to = frames::find(code, frame, &*slots, &mut *steps, 2, first);
         vessel from = pass(code, frame, &*slots, &mut *steps, 1, second);
         if tissues::is_owner(tissue_kind) || tissues::is_counted(tissue_kind) {
@@ -950,12 +918,12 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     } else if operation == mir::READ_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 0, first);
         machine::step(&mut *steps, machine::LOAD, 0, 0, 0);
-        call(&mut *steps, &mut *ids, &mut *others, supply::reader(lifetimes::owned_tissue(code, first)));
+        objects::call(&mut *steps, &mut *ids, &mut *others, supply::reader(lifetimes::owned_tissue(code, first)));
     } else if operation == mir::DROP_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 1, first);
         machine::step(&mut *steps, machine::LOAD, 0, 1, 0);
         machine::step(&mut *steps, machine::STORE, machine::ZERO, 1, 0);
-        call(&mut *steps, &mut *ids, &mut *others, "drop_owned");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "drop_owned");
     } else if operation == mir::RELEASE {
         put(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, machine::ZERO, first);
     } else if operation == mir::OWNED_VECTOR || operation == mir::OWNED_COLLECTION {
@@ -985,6 +953,11 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
         put(code, frame, &*slots, &mut *steps, &mut *ids, &mut *others, made, out);
         end_use(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, out);
     }
+    end_uses(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
+}
+
+// Give up the references of the operands that an instruction uses last.
+rite end_uses(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) {
     for i in 0..lifetimes::operand_count(code, row) {
         end_use(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row, lifetimes::operand(code, row, i));
     }
@@ -993,7 +966,7 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
 rite end_use(code: &Vec[int], frame: &frames::Frame, slots: &mut Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int, value: int) {
     if value != mir::NONE && frames::ends(code, frame, &mut *slots, row, value) {
         frames::load(code, frame, &*slots, &mut *steps, 0, value);
-        call(&mut *steps, &mut *ids, &mut *others, "release");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "release");
     }
 }
 
@@ -1010,7 +983,7 @@ rite leave(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int],
         machine::step(&mut *steps, machine::ADDRESS, 0, machine::SP, frame.held);
         machine::step(&mut *steps, machine::CONSTANT, 1, frame.counted, 0);
         machine::step(&mut *steps, machine::CONSTANT, 2, frame.owned, 0);
-        call(&mut *steps, &mut *ids, &mut *others, "clean_up");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "clean_up");
         machine::step(&mut *steps, machine::LOAD, machine::RESULT, machine::SP, frame.spare);
     }
     machine::step(&mut *steps, machine::LEAVE, frame.size, frame.saved, 0);
@@ -1027,7 +1000,7 @@ rite give_back(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: 
         // The result takes the reference of its slot.
         frames::store(code, frame, slots, &mut *steps, machine::ZERO, value);
     } else if holds == lifetimes::LENT {
-        share(frame, &mut *steps, &mut *ids, &mut *others, lifetimes::tissue_of(code, value));
+        objects::share(frame, &mut *steps, &mut *ids, &mut *others, lifetimes::tissue_of(code, value));
     }
 }
 
@@ -1046,7 +1019,7 @@ rite end(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], block: int, c
         leave(frame, &mut *steps, &mut *ids, &mut *others);
     } else if kind == mir::PANIC {
         frames::load(code, frame, slots, &mut *steps, 0, value);
-        call(&mut *steps, &mut *ids, &mut *others, "panic");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "panic");
         machine::step(&mut *steps, machine::STOP, 0, 0, 0);
     } else if kind == mir::BRANCH {
         vessel mut if_yes = machine::JUMP_IF;
@@ -1112,7 +1085,7 @@ rite start(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], function: i
     for _ in 0..code[function + mir::PARAMETERS] {
         if frames::holds(code, frame, slots, slot) == lifetimes::COUNTED {
             frames::load(code, frame, slots, &mut *steps, 0, slot);
-            call(&mut *steps, &mut *ids, &mut *others, "retain");
+            objects::call(&mut *steps, &mut *ids, &mut *others, "retain");
         }
         slot = code[slot + mir::NEXT];
     }
@@ -1280,6 +1253,8 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
         vessel mut row = code[block + mir::INSTRUCTIONS];
         vessel mut condition = lifetimes::GONE;
         vessel mut is_known = false;
+        // How many of the next rows set fields that a new record already has.
+        vessel mut filled = 0;
         while row != mir::NONE {
             if lifetimes::is_condition(code, frame.locals, &*slots, block, row) {
                 is_known = is_settled && block == code[function + mir::FIRST_BLOCK];
@@ -1288,7 +1263,13 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
                 }
                 break;
             }
-            instruction(texts, code, frame, &mut *slots, row, &mut *steps, &mut *ids, &mut *others, &mut *data, &mut *literals);
+            if filled > 0 {
+                end_uses(code, frame, &mut *slots, &mut *steps, &mut *ids, &mut *others, row);
+                filled = filled - 1;
+            } else {
+                instruction(texts, code, frame, &mut *slots, row, &mut *steps, &mut *ids, &mut *others, &mut *data, &mut *literals);
+                filled = objects::field_count(code, row);
+            }
             row = code[row + mir::NEXT];
         }
         if is_known {
@@ -1313,23 +1294,23 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
 rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     vessel result = code[entry + mir::RESULT];
     machine::step(&mut *steps, machine::START, 16, 0, 0);
-    call(&mut *steps, &mut *ids, &mut *others, "set_args");
+    objects::call(&mut *steps, &mut *ids, &mut *others, "set_args");
     machine::step(&mut *steps, machine::CALL_RITE, code[entry + mir::SYMBOL], 0, 0);
     if result == tissues::NOTHING {
         machine::step(&mut *steps, machine::CONSTANT, machine::RESULT, 0, 0);
     }
     machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, 0);
-    call(&mut *steps, &mut *ids, &mut *others, "check_owners");
+    objects::call(&mut *steps, &mut *ids, &mut *others, "check_owners");
     if result == tissues::RESULT {
         machine::step(&mut *steps, machine::LOAD, 0, machine::SP, 0);
-        call(&mut *steps, &mut *ids, &mut *others, "result_status");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "result_status");
         machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, 8);
         machine::step(&mut *steps, machine::LOAD, 0, machine::SP, 0);
-        call(&mut *steps, &mut *ids, &mut *others, "release");
+        objects::call(&mut *steps, &mut *ids, &mut *others, "release");
         machine::step(&mut *steps, machine::LOAD, machine::RESULT, machine::SP, 8);
         machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, 0);
     }
-    call(&mut *steps, &mut *ids, &mut *others, "check_live");
+    objects::call(&mut *steps, &mut *ids, &mut *others, "check_live");
     machine::step(&mut *steps, machine::LOAD_BYTE, machine::RESULT, machine::SP, 0);
     machine::step(&mut *steps, machine::LEAVE, 16, 0, 0);
 }
