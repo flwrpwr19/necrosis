@@ -1,5 +1,5 @@
 {
-  "commit": "8be5ceb",
+  "commit": "11f9f0d",
   "machine": "Apple M5 Pro",
   "system": "macOS 27.4",
   "tools": [
@@ -14,7 +14,7 @@
       "Rust": 1736704
     },
     "calls": {
-      "Necrosis": 1622016,
+      "Necrosis": 1638400,
       "Necrosis, own backend": 1654784,
       "C": 1605632,
       "Rust": 1736704
@@ -41,31 +41,31 @@
       "Necrosis": 2277376,
       "Necrosis, own backend": 2392064,
       "C": 1966080,
-      "Rust": 2195456
+      "Rust": 2211840
     },
     "points": {
-      "Necrosis": 1654784,
+      "Necrosis": 1638400,
       "Necrosis, own backend": 1654784,
       "C": 1589248,
       "Rust": 1736704
     },
     "maze": {
-      "Necrosis": 35848192,
+      "Necrosis": 35864576,
       "Necrosis, own backend": 35897344,
       "C": 33619968,
       "Rust": 35995648
     },
     "pieces": {
-      "Necrosis": 1654784,
+      "Necrosis": 1671168,
       "Necrosis, own backend": 1687552,
       "C": 1720320,
       "Rust": 1835008
     },
     "trees": {
-      "Necrosis": 10076160,
+      "Necrosis": 10059776,
       "Necrosis, own backend": 10076160,
-      "C": 3719168,
-      "Rust": 3915776
+      "C": 3735552,
+      "Rust": 3948544
     }
   },
   "size_bytes": {
@@ -132,78 +132,89 @@
   },
   "start_milliseconds": {
     "hello": {
-      "Necrosis": 1.075,
-      "Necrosis, own backend": 1.075,
-      "C": 1.021,
-      "Rust": 1.197
+      "Necrosis": 1.127,
+      "Necrosis, own backend": 1.113,
+      "C": 1.06,
+      "Rust": 1.25
     }
   },
   "build_milliseconds": {
     "hello": {
-      "Necrosis": 456.3,
-      "Necrosis, own backend": 39.2,
-      "C": 46.2,
-      "Rust": 63.0
+      "Necrosis": 379.2,
+      "Necrosis, own backend": 406.3,
+      "C": 39.6,
+      "Rust": 54.5,
+      "Own backend, runtime ready": 33.8
     },
     "calls": {
-      "Necrosis": 421.1,
-      "Necrosis, own backend": 35.2,
-      "C": 43.6,
-      "Rust": 59.4
+      "Necrosis": 411.9,
+      "Necrosis, own backend": 352.4,
+      "C": 44.9,
+      "Rust": 63.0,
+      "Own backend, runtime ready": 35.9
     },
     "sieve": {
-      "Necrosis": 414.4,
-      "Necrosis, own backend": 35.1,
-      "C": 49.0,
-      "Rust": 75.3
+      "Necrosis": 392.3,
+      "Necrosis, own backend": 340.0,
+      "C": 48.5,
+      "Rust": 73.6,
+      "Own backend, runtime ready": 34.3
     },
     "matrix": {
-      "Necrosis": 398.5,
-      "Necrosis, own backend": 35.4,
-      "C": 47.6,
-      "Rust": 83.1
+      "Necrosis": 394.8,
+      "Necrosis, own backend": 338.2,
+      "C": 47.4,
+      "Rust": 82.8,
+      "Own backend, runtime ready": 35.9
     },
     "numbers": {
-      "Necrosis": 404.1,
-      "Necrosis, own backend": 35.6,
-      "C": 49.7,
-      "Rust": 108.4
+      "Necrosis": 393.7,
+      "Necrosis, own backend": 405.6,
+      "C": 49.4,
+      "Rust": 108.2,
+      "Own backend, runtime ready": 34.1
     },
     "words": {
-      "Necrosis": 422.3,
-      "Necrosis, own backend": 35.2,
-      "C": 55.3,
-      "Rust": 117.2
+      "Necrosis": 414.5,
+      "Necrosis, own backend": 335.1,
+      "C": 55.6,
+      "Rust": 117.5,
+      "Own backend, runtime ready": 34.6
     },
     "points": {
-      "Necrosis": 393.5,
-      "Necrosis, own backend": 34.4,
-      "C": 42.6,
-      "Rust": 59.7
+      "Necrosis": 384.2,
+      "Necrosis, own backend": 334.6,
+      "C": 41.7,
+      "Rust": 58.6,
+      "Own backend, runtime ready": 34.7
     },
     "maze": {
-      "Necrosis": 398.2,
-      "Necrosis, own backend": 36.0,
+      "Necrosis": 402.5,
+      "Necrosis, own backend": 336.7,
       "C": 53.9,
-      "Rust": 81.5
+      "Rust": 82.0,
+      "Own backend, runtime ready": 35.4
     },
     "pieces": {
-      "Necrosis": 401.8,
-      "Necrosis, own backend": 34.5,
-      "C": 48.2,
-      "Rust": 84.7
+      "Necrosis": 396.8,
+      "Necrosis, own backend": 333.1,
+      "C": 47.3,
+      "Rust": 84.3,
+      "Own backend, runtime ready": 34.6
     },
     "trees": {
-      "Necrosis": 400.2,
-      "Necrosis, own backend": 35.5,
-      "C": 45.0,
-      "Rust": 67.5
+      "Necrosis": 395.9,
+      "Necrosis, own backend": 338.3,
+      "C": 44.3,
+      "Rust": 65.9,
+      "Own backend, runtime ready": 33.9
     },
     "large": {
-      "Necrosis": 3067.3,
-      "Necrosis, own backend": 109.4,
-      "C": 546.6,
-      "Rust": 1030.4
+      "Necrosis": 2987.8,
+      "Necrosis, own backend": 411.1,
+      "C": 494.5,
+      "Rust": 1016.4,
+      "Own backend, runtime ready": 109.5
     }
   }
 }
