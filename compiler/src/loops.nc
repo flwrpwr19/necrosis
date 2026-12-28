@@ -200,7 +200,7 @@ rite keeps_lengths(code: &Vec[int], row: int) -> bool {
     vessel operation = code[row + mir::OPERATION];
     if operation == mir::CALL {
         vessel number = supply::plain(code[row + mir::FIRST]);
-        return number != mir::RT_VEC_PUSH && number != mir::RT_VEC_POP && number != mir::RT_VEC_TAKE;
+        return number != mir::RT_VEC_PUSH && number != mir::RT_VEC_POP && number != mir::RT_VEC_TAKE && number != mir::RT_READ_BYTES;
     }
     return operation == mir::STRING || operation == mir::LOAD || operation == mir::LOAD_REF || operation == mir::UNARY || operation == mir::BINARY || operation == mir::SPARE;
 }

@@ -699,6 +699,7 @@ fn keeps_lengths(kind: &InstructionKind) -> bool {
                 | Intrinsic::StrVecPop
                 | Intrinsic::TypedVecPush
                 | Intrinsic::TypedVecPop
+                | Intrinsic::ReadBytes
         ),
         _ => false,
     }

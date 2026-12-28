@@ -344,7 +344,7 @@ graft intrinsic::io;
 == every std name:
 -- tome main
 graft std::io::println; graft std::io::eprintln; graft std::io::print; graft std::io::read_line;
-graft std::io::read_all; graft std::io::read_to_string; graft std::io::write; graft std::io::write_bytes; graft std::env::args;
+graft std::io::read_all; graft std::io::read_to_string; graft std::io::write; graft std::io::write_bytes; graft std::io::read_bytes; graft std::env::args;
 graft std::fmt::format; graft std::fmt::display; graft std::option::Option; graft std::result::Result;
 graft Std::one;
 graft std::collections::Vec; graft std::collections::Map; graft std::collections::Set; graft std::collections::Queue;
@@ -1400,6 +1400,7 @@ rite f(x: bool) { vessel a = ~1; if x { a; } else { return; } vessel b = ~""; wh
 rite f(a: ~int, b: bool) -> ~int { vessel mut c = a; if b { c = ~2; } return c; } rite main() { }
 rite main() { io::write("a", "b"); io::read_to_string("a"); }
 rite f(x: &Vec[int]) -> Result[void, str] { io::write_bytes("a", x)?; return io::write_bytes("a", x); } rite main() { vessel mut x = Vec::new(); x.push(1); io::write_bytes("a", &x); f(&x); }
+rite f(x: &mut Vec[int]) -> Result[void, str] { io::read_bytes("a", &mut *x)?; return io::read_bytes("a", x); } rite main() { vessel mut x = Vec::new(); io::read_bytes("a", &mut x); f(&mut x); for i in 0..4 { io::read_bytes("a", &mut x); x[i] = i; } }
 rite f(x: Option[Option[int]]) { x; } rite main() { }
 rite f(x: Option[Result[int, str]]) { x; } rite main() { }
 rite f(x: Result[Vec[int], str]) { x; } rite main() { }
@@ -1431,7 +1432,7 @@ rite main() { vessel v = [1, 2]; v; } rite g(x: int) -> str { return "a"; } tiss
 """
 
 # Programs that pass every check and that the lowering refuses.
-REFUSED = r"""
+REFUSED = r"""rite main() { vessel mut x = Vec::new(); x.push(1); vessel mut a: ~Vec[int] = ~x; io::read_bytes("a", &mut a); a; }
 rite f(x: ~~int) { x; } rite main() { f(~~1); }
 rite main() { vessel x: ~~int = ~~1; x; }
 rite id[T](x: T) -> T { return x; } rite f(g: fn(int) -> int) -> int { return g(1); } rite main() { f(id); }

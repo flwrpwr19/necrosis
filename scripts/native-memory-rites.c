@@ -38,6 +38,7 @@ void *necrosis_rt_record_new(int64_t count);
 void necrosis_rt_record_set(void *record, int64_t index, int64_t tag, uint64_t bits);
 uint64_t necrosis_rt_record_get(void *record, int64_t index, int64_t tag);
 void *necrosis_rt_vec_new(int64_t tag);
+void *necrosis_rt_read_bytes(const void *path, void *vector);
 void necrosis_rt_vec_push(void *vector, int64_t value);
 void necrosis_rt_vec_push_bits(void *vector, uint64_t value);
 void necrosis_rt_str_vec_push(void *vector, const void *text);
@@ -223,6 +224,42 @@ static void check_kinds(void) {
     necrosis_rt_release(necrosis_rt_vec_new(TEXT));
     necrosis_rt_release(necrosis_rt_map_new(TEXT, TEXT));
     necrosis_rt_release(necrosis_rt_queue_new(TEXT));
+}
+
+/* The file that `check_read_bytes` reads: this program, which is larger than any block. */
+static const char *itself;
+
+/* A read gets its room in one step, between pushes that grow the same vector. */
+static void check_read_bytes(void) {
+    size_t length = strlen(itself);
+    char *path = (char *)(uintptr_t)necrosis_rt_new_text((int64_t)length);
+    memcpy(path + 8, itself, length);
+    path[8 + length] = '\0';
+    void *vector = necrosis_rt_vec_new(INT);
+    necrosis_rt_vec_push(vector, -1);
+    for (int i = 0; i < 2; i++) {
+        void *read = necrosis_rt_read_bytes(path, vector);
+        expect(necrosis_rt_result_is_ok(read) == 1, "read bytes", "the program cannot be read");
+        necrosis_rt_release(read);
+        necrosis_rt_vec_push(vector, -2);
+    }
+    FILE *file = fopen(itself, "rb");
+    int64_t at = 1;
+    for (int byte; file && (byte = fgetc(file)) != EOF; at++) {
+        if (necrosis_rt_vec_index(vector, at) != byte) {
+            break;
+        }
+    }
+    int64_t size = at - 1;
+    expect(file && feof(file) && size > 0, "read bytes", "a byte is not that of the file");
+    expect(necrosis_rt_vec_len(vector) == 2 * size + 3, "read bytes", "the length is not right");
+    expect(necrosis_rt_vec_index(vector, 0) == -1 && necrosis_rt_vec_index(vector, size + 1) == -2,
+           "read bytes", "what was there before is gone");
+    if (file) {
+        fclose(file);
+    }
+    necrosis_rt_release(vector);
+    necrosis_rt_release(path);
 }
 
 /* With their headers, the first two are the largest of the small blocks. */
@@ -1375,7 +1412,7 @@ static int run(void (*const *checks)(void), size_t count) {
 
 static int check(void) {
     static void (*const checks[])(void) = {
-        check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_model,
+        check_state, check_access, check_reuse, check_chain, check_shared, check_kinds, check_read_bytes, check_model,
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
@@ -1386,7 +1423,7 @@ static int check(void) {
 
 static int check_whole_c(void) {
     static void (*const checks[])(void) = {
-        check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
+        check_vectors, check_read_bytes, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
     };
     return run(checks, sizeof checks / sizeof *checks);
@@ -1539,6 +1576,7 @@ static int speed(void) {
 }
 
 int main(int count, char **values) {
+    itself = values[0];
     if (count == 2 && !strcmp(values[1], "check")) {
         return check();
     }

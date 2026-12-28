@@ -253,6 +253,7 @@ impl Builder<'_> {
                     "display" => Intrinsic::Display,
                     "write" => Intrinsic::Write,
                     "write_bytes" => Intrinsic::WriteBytes,
+                    "read_bytes" => Intrinsic::ReadBytes,
                     "assert_eq" => Intrinsic::AssertEq,
                     "Vec::new" => self.vector_constructor(expr, span)?,
                     "Map::new" => Intrinsic::MapNew,
@@ -265,7 +266,7 @@ impl Builder<'_> {
             }
             _ => return Err(unsupported(span, "callee is outside scalar MIR")),
         };
-        let args = args
+        let mut args: Vec<Value> = args
             .into_iter()
             .map(|arg| {
                 let Callee::Intrinsic(
@@ -300,10 +301,20 @@ impl Builder<'_> {
                 Ok(value)
             })
             .collect::<Result<_, _>>()?;
+        // The runtime appends to the vector itself, so it gets what the reference names.
+        if matches!(callee, Callee::Intrinsic(Intrinsic::ReadBytes)) {
+            args[1] = self.named_vector(args[1], span);
+        }
         let result = self
             .context
             .optional_scalar(&self.native_ty(expr, span)?, span)?;
         Ok(self.emit_call(callee, args, result, span))
+    }
+
+    fn named_vector(&mut self, reference: Value, span: Span) -> Value {
+        let out = self.temp(crate::Scalar::Handle);
+        self.emit(span, InstructionKind::LoadRef { out, reference });
+        Value::Temp(out)
     }
 
     pub(super) fn emit_call(

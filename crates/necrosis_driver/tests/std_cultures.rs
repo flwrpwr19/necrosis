@@ -210,6 +210,179 @@ fn a_program_writes_bytes_that_are_not_text() {
     assert_eq!(fs::read(project.path().join("bytes")).unwrap(), b"\0\xff\n");
 }
 
+const READS: &str = r#"graft std::collections::Vec;
+graft std::fmt::format;
+graft std::io::read_bytes;
+graft std::io::read_to_string;
+graft std::io::write_bytes;
+rite read(path: str, bytes: &mut Vec[int]) {
+    match read_bytes(path, bytes) {
+        Ok(_) => io::println("read"),
+        Err(message) => io::println(message),
+    }
+}
+rite list(bytes: &Vec[int]) {
+    vessel mut line = format("{}:", bytes.len());
+    for i in 0..bytes.len() {
+        line = line ++ format(" {}", bytes[i]);
+    }
+    io::println(line);
+}
+rite total(bytes: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    for i in 0..bytes.len() {
+        sum = sum + bytes[i];
+    }
+    return sum;
+}
+// Writes by index after the read has moved the items.
+rite bumped(bytes: &mut Vec[int]) -> int {
+    for i in 0..4 {
+        if i == 1 {
+            read_bytes("four", &mut *bytes);
+        }
+        bytes[i] = bytes[i] + 1;
+    }
+    return total(&*bytes);
+}
+rite four() -> Vec[int] {
+    vessel mut bytes = Vec::new();
+    for i in 1..5 {
+        bytes.push(i);
+    }
+    return bytes;
+}
+rite main() {
+    vessel mut written = Vec::new();
+    written.push(0);
+    written.push(255);
+    written.push(10);
+    written.push(128);
+    write_bytes("four", &written);
+    write_bytes("empty", &Vec::new());
+
+    vessel mut bytes: Vec[int] = Vec::new();
+    read("empty", &mut bytes);
+    read("/dev/null", &mut bytes);
+    list(&bytes);
+    read("four", &mut bytes);
+    list(&bytes);
+    read("four", &mut bytes);
+    list(&bytes);
+    read("missing", &mut bytes);
+    match read_to_string("missing") {
+        Ok(text) => io::println(text),
+        Err(message) => io::println(message),
+    }
+    read(".", &mut bytes);
+    bytes.push(-1);
+    list(&bytes);
+
+    vessel mut grown = Vec::new();
+    grown.push(1);
+    vessel mut at = 0;
+    vessel mut sum = 0;
+    while at < grown.len() {
+        if at == 0 {
+            read("four", &mut grown);
+        }
+        sum = sum + grown[at];
+        at = at + 1;
+    }
+    io::println(sum);
+
+    vessel mut referred = four();
+    io::println(bumped(&mut referred));
+    vessel mut local = four();
+    for i in 0..4 {
+        if i == 1 {
+            read_bytes("four", &mut local);
+        }
+        local[i] = local[i] + 1;
+    }
+    io::println(total(&local));
+
+    vessel mut piped = Vec::new();
+    piped.push(7);
+    read("/dev/stdin", &mut piped);
+    io::println(piped.len());
+    io::println(total(&piped));
+}"#;
+
+#[test]
+fn reads_the_bytes_of_a_file() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(project.path().join("main.nc"), READS).unwrap();
+    let input: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    let sum: u64 = 7 + input.iter().map(|byte| u64::from(*byte)).sum::<u64>();
+    let expected = format!(
+        "read\nread\n0:\nread\n4: 0 255 10 128\nread\n8: 0 255 10 128 0 255 10 128\n\
+         No such file or directory\nNo such file or directory\nIs a directory\n\
+         9: 0 255 10 128 0 255 10 128 -1\nread\n394\n407\n407\nread\n100001\n{sum}\n"
+    );
+    for mode in [&[][..], &["--release"][..]] {
+        let mut command = if let Some(reader) = emitted_c::reader() {
+            emitted_c::build(&reader, project.path(), &[])
+        } else {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+            command
+                .env("NECROSIS_DEBUG_LEAKS", "1")
+                .args(["run", "main.nc", "--no-color"])
+                .args(mode);
+            command
+        };
+        let mut child = command
+            .current_dir(project.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A program that does not build closes the pipe early.
+        let _ = child.stdin.take().unwrap().write_all(&input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{mode:?} {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{mode:?}"
+        );
+        assert!(output.stderr.is_empty(), "{mode:?} {output:?}");
+    }
+}
+
+#[test]
+fn an_owned_vector_cannot_be_read_into_as_it_cannot_be_passed_on() {
+    let project = tempfile::tempdir().unwrap();
+    let mut lesions = Vec::new();
+    for call in ["add(&mut bytes);", "io::read_bytes(\"a\", &mut bytes);"] {
+        fs::write(
+            project.path().join("main.nc"),
+            format!(
+                "graft std::collections::Vec; graft std::io;\n\
+                 rite add(bytes: &mut Vec[int]) {{ bytes.push(1); }}\n\
+                 rite main() {{\n\
+                 vessel mut plain = Vec::new(); plain.push(1);\n\
+                 vessel mut bytes: ~Vec[int] = ~plain;\n\
+                 {call}\n\
+                 io::println(bytes.len()); }}\n"
+            ),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(project.path())
+            .args(["build", "main.nc", "--no-color"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("E904"), "{text}");
+        lesions.push(lines[1].to_string());
+    }
+    assert_eq!(lesions[0], lesions[1]);
+}
+
 #[test]
 fn bootstrap_intrinsic_names_are_private_to_bundled_tomes() {
     let project = tempfile::tempdir().unwrap();

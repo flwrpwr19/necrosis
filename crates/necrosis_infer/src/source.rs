@@ -1251,6 +1251,13 @@ impl<'a> Checker<'a> {
                 };
                 function(vec![Ty::Str, bytes], result(Ty::Void))
             }
+            "read_bytes" => {
+                let bytes = Ty::Ref {
+                    mutable: true,
+                    inner: Box::new(Ty::Vec(Box::new(Ty::Int))),
+                };
+                function(vec![Ty::Str, bytes], result(Ty::Void))
+            }
             "Vec::new" => function(Vec::new(), Ty::Vec(Box::new(self.solver.fresh()))),
             "Map::new" => {
                 let key = self.solver.fresh();

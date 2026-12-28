@@ -102,12 +102,18 @@ expose rite builtin(rows: &mut Vec[int], links: &mut Map[int, int], name: int, s
     } else if name == names::ARGS {
         vessel all = types::one(&mut *rows, &mut *links, types::VEC, text);
         return supplier(&mut *rows, &mut *links, all);
-    } else if name == names::WRITE || name == names::WRITE_BYTES {
+    } else if name == names::WRITE || name == names::WRITE_BYTES || name == names::READ_BYTES {
         vessel mut content = text;
-        if name == names::WRITE_BYTES {
+        if name != names::WRITE {
             vessel number = types::leaf(&*rows, types::INT);
             vessel numbers = types::one(&mut *rows, &mut *links, types::VEC, number);
-            content = types::reference(&mut *rows, &mut *links, numbers, 0);
+            // Only reading changes the vector.
+            vessel is_mutable = if name == names::READ_BYTES {
+                1
+            } else {
+                0
+            };
+            content = types::reference(&mut *rows, &mut *links, numbers, is_mutable);
         }
         vessel written = result_of(&mut *rows, &mut *links, nothing);
         vessel mut parts = Vec::new();

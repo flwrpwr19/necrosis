@@ -174,6 +174,7 @@ expose rite form(intrinsic: int, receiver: int) -> str {
         78 => "map_find 0 1 &",
         79 => "queue_first 0 &",
         80 => "queue_take 0 &",
+        81 => "read_bytes 0 1",
         // What is left makes an owner of a text, a collection or an aggregate.
         _ => fmt::format("own_{} 0", word(receiver)),
     };

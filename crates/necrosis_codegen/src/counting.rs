@@ -394,6 +394,7 @@ pub(crate) fn references(intrinsic: Intrinsic) -> References {
         | Intrinsic::OwnBits
         | Intrinsic::Write
         | Intrinsic::WriteBytes
+        | Intrinsic::ReadBytes
         | Intrinsic::AssertEq
         | Intrinsic::VecNew
         | Intrinsic::StrVecNew

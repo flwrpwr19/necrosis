@@ -32,3 +32,9 @@ expose rite write(path: str, content: str) -> Result[void, str] {
 expose rite write_bytes(path: str, bytes: &Vec[int]) -> Result[void, str] {
     return raw::write_bytes(path, bytes);
 }
+
+/// Append one integer from 0 to 255 to `bytes` for each byte of the file at path.
+/// After an error, `bytes` is as it was.
+expose rite read_bytes(path: str, bytes: &mut Vec[int]) -> Result[void, str] {
+    return raw::read_bytes(path, bytes);
+}

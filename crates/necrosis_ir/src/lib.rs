@@ -498,6 +498,7 @@ pub enum Intrinsic {
     OwnBits,
     Write,
     WriteBytes,
+    ReadBytes,
     AssertEq,
     VecNew,
     StrVecNew,

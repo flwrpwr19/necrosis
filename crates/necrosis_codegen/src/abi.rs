@@ -52,6 +52,14 @@ pub(crate) fn symbol(
     (format!("necrosis_rite_{}", function.symbol.0), linkage)
 }
 
+fn file_rite(intrinsic: Intrinsic) -> &'static str {
+    match intrinsic {
+        Intrinsic::Write => "necrosis_rt_write",
+        Intrinsic::WriteBytes => "necrosis_rt_write_bytes",
+        _ => "necrosis_rt_read_bytes",
+    }
+}
+
 /// Access to an element that a check before its loop covers.
 fn unchecked_access(intrinsic: Intrinsic) -> &'static str {
     if intrinsic == Intrinsic::VecWrite {
@@ -747,8 +755,7 @@ pub(crate) trait Machine {
                     .expect("verified owned result");
                 return self.allocate_collection(tissue, values);
             }
-            Intrinsic::Write => "necrosis_rt_write",
-            Intrinsic::WriteBytes => "necrosis_rt_write_bytes",
+            Intrinsic::Write | Intrinsic::WriteBytes | Intrinsic::ReadBytes => file_rite(intrinsic),
         };
         let result = out.map(|id| self.function().temporaries[id.0]);
         self.runtime(name, values, result)

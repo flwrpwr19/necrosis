@@ -13,7 +13,7 @@ graft typing;
 /// Stands for the sources of the runtime that the native code is made for, as it knows how
 /// the runtime lays out its values. When these change, look at whether the code still fits
 /// them. A test in `crates/necrosis_codegen/src/own.rs` then gives the new value.
-fossil RUNTIME_SOURCES: str = "d07afedd3e554a54";
+fossil RUNTIME_SOURCES: str = "0c9c63987cdc0be1";
 
 /// What native code is for.
 tissue Options {

@@ -377,6 +377,7 @@ expose fossil RT_VEC_TAKE: int = 77;
 expose fossil RT_MAP_FIND: int = 78;
 expose fossil RT_QUEUE_FIRST: int = 79;
 expose fossil RT_QUEUE_TAKE: int = 80;
+expose fossil RT_READ_BYTES: int = 81;
 
 expose rite intrinsic_name(intrinsic: int) -> str {
     return match intrinsic {
@@ -454,7 +455,8 @@ expose rite intrinsic_name(intrinsic: int) -> str {
         72 => "option_payload",
         73 => "len",
         74 => "index",
-        _ => "write_bytes",
+        75 => "write_bytes",
+        _ => "read_bytes",
     };
 }
 

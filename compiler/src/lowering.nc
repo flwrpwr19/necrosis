@@ -907,6 +907,8 @@ rite builtin_intrinsic(name: int) -> int {
         return mir::RT_WRITE;
     } else if name == names::WRITE_BYTES {
         return mir::RT_WRITE_BYTES;
+    } else if name == names::READ_BYTES {
+        return mir::RT_READ_BYTES;
     } else if name == names::ASSERT_EQ {
         return mir::RT_ASSERT_EQ;
     } else if name == names::MAP_NEW {
@@ -943,6 +945,11 @@ rite builtin_call(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], link
         }
     } else {
         required_from(tokens, nodes, &mut *rows, &mut *links, &mut *code, node, 1, span, &mut arguments)?;
+    }
+    // The runtime appends to the vector itself, so it gets what the reference names.
+    if target == mir::RT_READ_BYTES {
+        vessel found = slots::tissue_of(&*code, arguments[1]);
+        arguments[1] = slots::make(&mut *code, span, mir::LOAD_REF, tissues::referent(found), arguments[1], mir::NONE);
     }
     vessel gives = outcome(tokens, nodes, &mut *rows, &mut *links, &mut *code, node, span)?;
     return Some(slots::call(&mut *code, span, mir::CALL, target, gives, &arguments));
