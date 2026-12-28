@@ -90,6 +90,10 @@ pub enum TokenKind {
     RBrack,
     LBrace,
     RBrace,
+    Pipe,
+    Caret,
+    Shl,
+    Shr,
 }
 
 impl TokenKind {
@@ -160,6 +164,10 @@ impl TokenKind {
             TokenKind::RBrack => "]",
             TokenKind::LBrace => "{",
             TokenKind::RBrace => "}",
+            TokenKind::Pipe => "|",
+            TokenKind::Caret => "^",
+            TokenKind::Shl => "<<",
+            TokenKind::Shr => ">>",
             TokenKind::Ident
             | TokenKind::Int
             | TokenKind::Float

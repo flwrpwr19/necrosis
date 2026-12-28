@@ -400,6 +400,11 @@ fn lower_binary(
         BinOp::Add => 0x7c,
         BinOp::Sub => 0x7d,
         BinOp::Mul => 0x7e,
+        BinOp::BitAnd => 0x83,
+        BinOp::BitOr => 0x84,
+        BinOp::BitXor => 0x85,
+        BinOp::Shl => 0x86,
+        BinOp::Shr => 0x87,
         // Positive literal divisors avoid a late divide-by-zero or
         // signed overflow after a pulse changes.
         BinOp::Rem if matches!(right, Expr::Int(value) if *value > 0) => 0x81,

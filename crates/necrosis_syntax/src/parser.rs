@@ -1264,8 +1264,12 @@ impl Parser {
                     BinOp::And => 4,
                     BinOp::Eq | BinOp::Neq => 5,
                     BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => 6,
-                    BinOp::Add | BinOp::Sub | BinOp::Concat => 7,
-                    BinOp::Mul | BinOp::Div | BinOp::Rem => 8,
+                    BinOp::BitOr => 7,
+                    BinOp::BitXor => 8,
+                    BinOp::BitAnd => 9,
+                    BinOp::Shl | BinOp::Shr => 10,
+                    BinOp::Add | BinOp::Sub | BinOp::Concat => 11,
+                    BinOp::Mul | BinOp::Div | BinOp::Rem => 12,
                 },
                 (None, Some(TokenKind::DotDot | TokenKind::DotDotEq)) => 2,
                 _ => break,
@@ -1308,6 +1312,13 @@ impl Parser {
             Some(TokenKind::OrOr) => Some(BinOp::Or),
             Some(TokenKind::Assign) => Some(BinOp::Assign),
             Some(TokenKind::PlusPlus) => Some(BinOp::Concat),
+            // Between two operands `&` is the operator; `parse_prefix_expr`
+            // takes it as a reference at the start of one.
+            Some(TokenKind::Amp) => Some(BinOp::BitAnd),
+            Some(TokenKind::Pipe) => Some(BinOp::BitOr),
+            Some(TokenKind::Caret) => Some(BinOp::BitXor),
+            Some(TokenKind::Shl) => Some(BinOp::Shl),
+            Some(TokenKind::Shr) => Some(BinOp::Shr),
             _ => None,
         }
     }

@@ -142,16 +142,31 @@ const OPERATORS: &[(&str, TokenKind)] = &[
     ("]", RBrack),
     ("{", LBrace),
     ("}", RBrace),
+    ("|", Pipe),
+    ("^", Caret),
+    ("<<", Shl),
+    (">>", Shr),
 ];
 
 #[test]
 fn operators_lex_one_per_kind() {
-    assert_eq!(OPERATORS.len(), 35, "the operator table must stay complete");
+    assert_eq!(OPERATORS.len(), 39, "the operator table must stay complete");
     for (src, kind) in OPERATORS {
         assert_eq!(kinds(src), [*kind, Eof], "operator `{src}`");
         // Operators carry no payload: text is the empty lexeme.
         assert_eq!(payloads(src), ["", ""], "operator `{src}`");
     }
+}
+
+#[test]
+fn bit_operators_munch_beside_their_neighbours() {
+    assert_eq!(
+        kinds("a||b|c<<d<=e>>f>=g^h"),
+        [
+            Ident, OrOr, Ident, Pipe, Ident, Shl, Ident, Le, Ident, Shr, Ident, Ge, Ident, Caret,
+            Ident, Eof
+        ]
+    );
 }
 
 #[test]

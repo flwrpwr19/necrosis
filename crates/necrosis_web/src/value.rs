@@ -522,7 +522,10 @@ impl Value {
 }
 
 fn binary(op: BinOp, left: Value, right: Value) -> Option<Value> {
-    use BinOp::{Add, And, Concat, Div, Eq, Ge, Gt, Le, Lt, Mul, Neq, Or, Rem, Sub};
+    use BinOp::{
+        Add, And, BitAnd, BitOr, BitXor, Concat, Div, Eq, Ge, Gt, Le, Lt, Mul, Neq, Or, Rem, Shl,
+        Shr, Sub,
+    };
     match (op, left, right) {
         (Eq, left, right) => Some(Value::Bool(left == right)),
         (Neq, left, right) => Some(Value::Bool(left != right)),
@@ -538,6 +541,11 @@ fn binary(op: BinOp, left: Value, right: Value) -> Option<Value> {
             Mul => Value::Int(left.checked_mul(right)?),
             Div => Value::Int(left.checked_div(right)?),
             Rem => Value::Int(left.checked_rem(right)?),
+            BitAnd => Value::Int(left & right),
+            BitOr => Value::Int(left | right),
+            BitXor => Value::Int(left ^ right),
+            Shl => Value::Int(left << (right & 63)),
+            Shr => Value::Int(left >> (right & 63)),
             Lt => Value::Bool(left < right),
             Gt => Value::Bool(left > right),
             Le => Value::Bool(left <= right),

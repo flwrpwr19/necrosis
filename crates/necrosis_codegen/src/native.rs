@@ -457,6 +457,12 @@ impl Machine for Emitter<'_, '_> {
             Binary::Sub => return self.builder.ins().isub(left, right),
             Binary::Mul => return self.builder.ins().imul(left, right),
             Binary::Div | Binary::Rem => unreachable!("division is checked by the runtime"),
+            // Cranelift takes a shift count modulo the width.
+            Binary::BitAnd => return self.builder.ins().band(left, right),
+            Binary::BitOr => return self.builder.ins().bor(left, right),
+            Binary::BitXor => return self.builder.ins().bxor(left, right),
+            Binary::Shl => return self.builder.ins().ishl(left, right),
+            Binary::Shr => return self.builder.ins().sshr(left, right),
             Binary::Eq => IntCC::Equal,
             Binary::Ne => IntCC::NotEqual,
             Binary::Lt => IntCC::SignedLessThan,

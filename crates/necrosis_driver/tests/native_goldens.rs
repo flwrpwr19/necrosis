@@ -10,10 +10,13 @@ use std::path::Path;
 use std::process::Command;
 
 fn golden(source: &str, expected: &str, release: bool) {
+    let test = std::thread::current().name().unwrap().to_owned();
+    // Until Task 2, the self-hosted compiler and the bootstrap reader do not
+    // know the bit operators.
+    let rust_only = test.starts_with("bit_operators");
     // scripts/compiler-parity.py collects these programs without running them.
     if let Some(corpus) = std::env::var_os("NECROSIS_CORPUS_DIR") {
-        if !release {
-            let test = std::thread::current().name().unwrap().to_owned();
+        if !release && !rust_only {
             fs::write(Path::new(&corpus).join(test + ".nc"), source).unwrap();
         }
         return;
@@ -31,7 +34,7 @@ fn golden(source: &str, expected: &str, release: bool) {
             command.args(["--backend", "llvm"]);
         }
     }
-    if let Some(reader) = emitted_c::reader().filter(|_| release) {
+    if let Some(reader) = emitted_c::reader().filter(|_| release && !rust_only) {
         command = emitted_c::build(&reader, dir.path(), &[]);
     }
     let output = command.output().unwrap();
@@ -70,6 +73,50 @@ macro_rules! bodies {
     ($($name:ident($source:literal) => $expected:literal;)*) => {
         $(profile_pair!($name, concat!("rite main() { ", $source, " }"), $expected);)*
     }
+}
+
+programs! {
+    // The second rite has literals only, so it tests constant folding.
+    bit_operators(r"
+rite variables() {
+    vessel a = 12;
+    vessel b = 10;
+    vessel low = -9223372036854775808;
+    io::println(a & b);
+    io::println(a | b);
+    io::println(a ^ b);
+    io::println(a ^ -1);
+    vessel one = 1;
+    io::println(one << 63 == low);
+    io::println(low >> 63);
+    vessel odd = -5;
+    io::println(odd >> one);
+    io::println(a << 64);
+    io::println(a >> -1);
+    vessel four = 4;
+    io::println(a & four == four);
+    vessel two = 2;
+    vessel three = 3;
+    vessel six = 6;
+    io::println(one | two ^ three & six << one);
+    io::println(one + one << two);
+}
+rite literals() {
+    io::println(12 & 10);
+    io::println(12 | 10);
+    io::println(12 ^ 10);
+    io::println(12 ^ -1);
+    io::println(1 << 63 == -9223372036854775808);
+    io::println(-9223372036854775808 >> 63);
+    io::println(-5 >> 1);
+    io::println(12 << 64);
+    io::println(12 >> -1);
+    io::println(12 & 4 == 4);
+    io::println(1 | 2 ^ 3 & 6 << 1);
+    io::println(1 + 1 << 2);
+}
+rite main() { variables(); literals(); }
+") => "8\n14\n6\n-13\ntrue\n-1\n-3\n12\n0\ntrue\n3\n8\n8\n14\n6\n-13\ntrue\n-1\n-3\n12\n0\ntrue\n3\n8\n";
 }
 
 bodies! {

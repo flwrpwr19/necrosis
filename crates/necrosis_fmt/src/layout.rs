@@ -322,6 +322,7 @@ fn render(pieces: &[Piece<'_>]) -> String {
             && (prev_line_comment
                 || p.start_line
                 || (p.kind.is_none() && p.lines_before > 0)
+                || (closed_block && p.kind == Some(K::Amp) && p.lines_before > 0)
                 || (!trailing_comment
                     && (after_statement
                         || (close && expanded)
@@ -354,7 +355,7 @@ fn render(pieces: &[Piece<'_>]) -> String {
         }
         out.push_str(p.text);
         out.push_str(p.suffix);
-        closed_block = false;
+        let after_block = std::mem::replace(&mut closed_block, false);
         if close {
             closed_block = frames
                 .pop()
@@ -370,8 +371,10 @@ fn render(pieces: &[Piece<'_>]) -> String {
             }
             frames.push(Frame { kind, expanded });
         }
-        prefix = matches!(p.kind, Some(K::Bang | K::Amp | K::Tilde))
-            || (matches!(p.kind, Some(K::Minus | K::Star)) && !ends_value(prev_code));
+        prefix = matches!(p.kind, Some(K::Bang | K::Tilde))
+            || (matches!(p.kind, Some(K::Amp | K::Minus | K::Star)) && !ends_value(prev_code))
+            // `}` then `&` on a new line starts a reference.
+            || (p.kind == Some(K::Amp) && after_block && p.lines_before > 0);
         prev_line_comment = p.kind.is_none()
             && (p.text.starts_with("//")
                 || pieces.get(i + 1).is_some_and(|next| next.lines_before > 0));

@@ -27,7 +27,7 @@ fn fixed_kinds() -> Vec<TokenKind> {
         Impl, For, In, While, If, Else, Match, Return, Break, Continue, As, True, False, Plus,
         Minus, Star, Slash, Percent, Assign, PlusPlus, Eq, Neq, Lt, Gt, Le, Ge, AndAnd, OrOr, Bang,
         Amp, AmpMut, Tilde, Arrow, FatArrow, PathSep, DotDot, DotDotEq, Dot, Comma, Semi, Colon,
-        Question, LParen, RParen, LBrack, RBrack, LBrace, RBrace,
+        Question, LParen, RParen, LBrack, RBrack, LBrace, RBrace, Pipe, Caret, Shl, Shr,
     ]
 }
 

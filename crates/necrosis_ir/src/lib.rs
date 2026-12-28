@@ -450,6 +450,12 @@ pub enum Binary {
     Le,
     Gt,
     Ge,
+    // Integers only. A shift uses the low six bits of its right operand.
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

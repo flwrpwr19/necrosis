@@ -20,6 +20,11 @@ const BINARY: &[(&str, Binary)] = &[
     ("le", Binary::Le),
     ("gt", Binary::Gt),
     ("ge", Binary::Ge),
+    ("and", Binary::BitAnd),
+    ("or", Binary::BitOr),
+    ("xor", Binary::BitXor),
+    ("shl", Binary::Shl),
+    ("shr", Binary::Shr),
 ];
 const UNARY: &[(&str, Unary)] = &[("neg", Unary::Neg), ("not", Unary::Not)];
 const INTRINSICS: &[(&str, Intrinsic)] = &[

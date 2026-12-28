@@ -13,3 +13,30 @@ addition, subtraction, multiplication, negation, and division overflow.
 `necrosis build --release` and `necrosis run --release` use two’s-complement
 wrapping for these operations. Division by zero reports a runtime lesion in
 both profiles. The checker validates operand types without executing the program.
+
+## Bit operators
+
+`&`, `|`, `^`, `<<`, and `>>` take two `int` operands and give an `int`.
+`>>` keeps the sign. A shift uses only the low six bits of its right operand,
+so `x << 64` equals `x`, and `x << -1` equals `x << 63`. No bit operator
+reports overflow, in debug or release builds. There is no unary “not”
+operator; write `x ^ -1`.
+
+Operators bind in this order, loosest first. All of them group from the left
+except `=`, which groups from the right.
+
+1. `=`
+2. `..`, `..=`
+3. `||`
+4. `&&`
+5. `==`, `!=`
+6. `<`, `>`, `<=`, `>=`
+7. `|`
+8. `^`
+9. `&`
+10. `<<`, `>>`
+11. `+`, `-`, `++`
+12. `*`, `/`, `%`
+
+So `a & 1 == 0` means `(a & 1) == 0`. Between two operands `&` is this
+operator; at the start of an operand it takes a reference, as in `f(&b)`.

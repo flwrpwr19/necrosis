@@ -77,6 +77,9 @@ impl Checker<'_> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 (numeric, "arithmetic requires int or float", false)
             }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                (integer, "arithmetic requires int or float", false)
+            }
             BinOp::Concat => (concatenable, "`++` requires strings or vectors", false),
             BinOp::Eq | BinOp::Neq => (
                 equatable,
@@ -192,6 +195,10 @@ impl Checker<'_> {
             receiver => self.iterator_item(&receiver, span),
         }
     }
+}
+
+fn integer(ty: &Ty) -> bool {
+    matches!(ty, Ty::Int)
 }
 
 fn numeric(ty: &Ty) -> bool {

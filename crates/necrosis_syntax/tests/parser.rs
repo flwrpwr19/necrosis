@@ -1,5 +1,5 @@
 use necrosis_diags::FileId;
-use necrosis_syntax::{parse_tome, BinOp, Expr, Stmt, TomeItem};
+use necrosis_syntax::{parse_tome, BinOp, Expr, Stmt, TomeItem, UnaryOp};
 
 #[test]
 fn precedence_and_associativity() {
@@ -22,6 +22,71 @@ fn precedence_and_associativity() {
         panic!("expected addition")
     };
     assert!(matches!(**rhs, Expr::Binary(BinOp::Mul, _, _)));
+}
+
+/// The expression of `rite f() { <source>; }`, fully parenthesized.
+fn grouping(source: &str) -> String {
+    fn group(expr: &Expr) -> String {
+        match expr {
+            Expr::Int(value) => value.to_string(),
+            Expr::Ident(name) => name.clone(),
+            Expr::Unary(UnaryOp::Ref, inner) => format!("(ref {})", group(inner)),
+            Expr::Binary(op, left, right) => {
+                format!("({} {op:?} {})", group(left), group(right))
+            }
+            Expr::Call(callee, args) => {
+                let args: Vec<_> = args.iter().map(group).collect();
+                format!("{}[{}]", group(callee), args.join(", "))
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let result = parse_tome(FileId(0), &format!("rite f() {{ {source}; }}"));
+    assert!(result.lesions.is_empty(), "{source}: {:?}", result.lesions);
+    let TomeItem::Rite(rite) = &result.tome.items[0].node else {
+        panic!("expected rite")
+    };
+    let Stmt::Expr(expr) = &rite.body.as_ref().unwrap().stmts[0].node else {
+        panic!("expected an expression")
+    };
+    group(expr)
+}
+
+#[test]
+fn bit_operators_bind_between_comparisons_and_sums() {
+    for (source, expected) in [
+        ("a & b", "(a BitAnd b)"),
+        ("a & 1 == 0", "((a BitAnd 1) Eq 0)"),
+        ("a < b | c", "(a Lt (b BitOr c))"),
+        (
+            "a | b ^ c & d << e + f",
+            "(a BitOr (b BitXor (c BitAnd (d Shl (e Add f)))))",
+        ),
+        (
+            "a + b >> c & d ^ e | f",
+            "(((((a Add b) Shr c) BitAnd d) BitXor e) BitOr f)",
+        ),
+        ("a >> b << c", "((a Shr b) Shl c)"),
+        ("a | b | c", "((a BitOr b) BitOr c)"),
+        ("a ^ b ^ c", "((a BitXor b) BitXor c)"),
+        ("a & b & c", "((a BitAnd b) BitAnd c)"),
+        ("a || b | c && d", "(a Or ((b BitOr c) And d))"),
+    ] {
+        assert_eq!(grouping(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn an_ampersand_is_an_operator_between_operands_and_a_reference_before_one() {
+    for (source, expected) in [
+        ("f(&b)", "f[(ref b)]"),
+        ("a & &b", "(a BitAnd (ref b))"),
+        ("a & & b", "(a BitAnd (ref b))"),
+        ("a | &b", "(a BitOr (ref b))"),
+        ("&a & b", "((ref a) BitAnd b)"),
+    ] {
+        assert_eq!(grouping(source), expected, "{source}");
+    }
 }
 
 #[test]

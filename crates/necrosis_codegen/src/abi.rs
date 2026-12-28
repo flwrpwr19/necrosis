@@ -141,6 +141,9 @@ pub(crate) trait Machine {
             Binary::Le => ("necrosis_rt_float_le", Scalar::Bool),
             Binary::Gt => ("necrosis_rt_float_gt", Scalar::Bool),
             Binary::Ge => ("necrosis_rt_float_ge", Scalar::Bool),
+            Binary::BitAnd | Binary::BitOr | Binary::BitXor | Binary::Shl | Binary::Shr => {
+                unreachable!("bit operators take integers")
+            }
         };
         Ok(self.runtime(runtime, &[left, right], Some(result))?[0])
     }

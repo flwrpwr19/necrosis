@@ -408,6 +408,9 @@ fn verify_binary(
     let numeric = matches!(left, Scalar::Int | Scalar::Float);
     let (supported, result) = match op {
         Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => (numeric, left),
+        Binary::BitAnd | Binary::BitOr | Binary::BitXor | Binary::Shl | Binary::Shr => {
+            (left == Scalar::Int, Scalar::Int)
+        }
         Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
             let ordered = numeric || matches!(left, Scalar::Char | Scalar::Str);
             (ordered, Scalar::Bool)

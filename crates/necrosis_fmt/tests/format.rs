@@ -26,6 +26,23 @@ fn preserves_escaped_literals_and_nested_comments() {
 }
 
 #[test]
+fn bit_operators_are_spaced_and_references_are_not() {
+    canonical(
+        "rite f(){vessel x=a&b|c<<1^d>>2;g(&a,a& &b,(a)&b,v[0]&b);}",
+        "rite f() {\n    vessel x = a & b | c << 1 ^ d >> 2;\n    g(&a, a & &b, (a) & b, v[0] & b);\n}\n",
+    );
+    canonical(
+        "rite f(){vessel x=(a|b)&c;vessel y=1<<(2+3);}",
+        "rite f() {\n    vessel x = (a | b) & c;\n    vessel y = 1 << (2 + 3);\n}\n",
+    );
+    // A reference may follow the block that ends a statement.
+    canonical(
+        "rite f(){if a{b();}\n&c;}",
+        "rite f() {\n    if a {\n        b();\n    }\n    &c;\n}\n",
+    );
+}
+
+#[test]
 fn lists_and_trailing_commas() {
     canonical(
         "tissue T{A(int,str),B}",

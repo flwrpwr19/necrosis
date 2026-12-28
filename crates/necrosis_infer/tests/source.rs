@@ -1584,3 +1584,28 @@ fn records_fixed_and_runtime_pulse_indexes_in_path_order() {
         }],
     );
 }
+
+#[test]
+fn bit_operators_take_integers_only() {
+    let src = "expose rite main() -> int { vessel a = 6; return a & 3 | a ^ 1 << 2 >> 1; }";
+    let (typed, _) = check(&[("app", src)]);
+    assert!(typed.lesions.is_empty(), "{:?}", typed.lesions);
+    for (expr, found) in [
+        ("1.0 & 2.0", "float"),
+        ("true | false", "bool"),
+        ("1.0 ^ 2.0", "float"),
+        ("\"a\" << \"b\"", "str"),
+        ("true >> false", "bool"),
+    ] {
+        let src = format!("expose rite main() {{ vessel x = {expr}; }}");
+        let (typed, _) = check(&[("app", &src)]);
+        let messages: Vec<_> = typed.lesions.iter().map(|lesion| &lesion.message).collect();
+        assert_eq!(
+            messages,
+            [&format!(
+                "arithmetic requires int or float, found `{found}`"
+            )],
+            "{expr}"
+        );
+    }
+}

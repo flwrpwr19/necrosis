@@ -656,6 +656,12 @@ impl<'a> Body<'a> {
             Binary::Gt => 0x55,
             Binary::Le => 0x57,
             Binary::Ge => 0x59,
+            // Wasm takes a shift count modulo 64.
+            Binary::BitAnd => 0x83,
+            Binary::BitOr => 0x84,
+            Binary::BitXor => 0x85,
+            Binary::Shl => 0x86,
+            Binary::Shr => 0x87,
         };
         self.bytes.push(opcode);
         if opcode <= 0x59 {

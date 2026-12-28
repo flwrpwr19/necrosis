@@ -366,6 +366,11 @@ pub enum BinOp {
     And,
     Or,
     Assign,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -51,6 +51,45 @@ fn standalone_wasm_runs_a_scalar_filter() {
 }
 
 #[test]
+fn standalone_wasm_runs_bit_operators() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("bits.nc"),
+        r"
+        rite main(a: int, b: int, op: int) -> int {
+            return match op { 0 => a & b, 1 => a | b, 2 => a ^ b, 3 => a << b, _ => a >> b, };
+        }
+    ",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(dir.path())
+        .args(["build", "bits.nc", "--wasm"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let artifact = dir.path().join("target/wasm/bits.wasm");
+    match Command::new("node").args(["-e", r"
+        const { instance } = await WebAssembly.instantiate((await import('node:fs')).readFileSync(process.argv[1]));
+        const low = -(1n << 63n);
+        const cases = [[12n, 10n, 0n, 8n], [12n, 10n, 1n, 14n], [12n, 10n, 2n, 6n],
+            [1n, 63n, 3n, low], [12n, 64n, 3n, 12n], [low, 63n, 4n, -1n],
+            [-5n, 1n, 4n, -3n], [12n, -1n, 4n, 0n]];
+        for (const [a, b, op, expected] of cases) {
+            if (instance.exports.main(a, b, op) !== expected) process.exit(1);
+        }
+    ", "--input-type=module"]).arg(artifact).status() {
+        Ok(status) => assert!(status.success()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
 fn unsupported_native_calls_preserve_the_previous_wasm_module() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("filter.nc");

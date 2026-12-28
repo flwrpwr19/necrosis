@@ -160,7 +160,9 @@ fn resolve(mut value: Value, aliases: &[Option<Value>]) -> Value {
 }
 
 fn folded(kind: &InstructionKind) -> Option<Value> {
-    use Binary::{Add, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Sub};
+    use Binary::{
+        Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
+    };
     use Value::{Bool, Int};
     let value = match *kind {
         InstructionKind::Unary {
@@ -185,6 +187,12 @@ fn folded(kind: &InstructionKind) -> Option<Value> {
             Div if b != 0 => Int(a.wrapping_div(b)),
             Rem if b != 0 => Int(a.wrapping_rem(b)),
             Div | Rem => return None,
+            BitAnd => Int(a & b),
+            BitOr => Int(a | b),
+            BitXor => Int(a ^ b),
+            // A shift uses the low six bits of its count, as at run time.
+            Shl => Int(a << (b & 63)),
+            Shr => Int(a >> (b & 63)),
             Eq => Bool(a == b),
             Ne => Bool(a != b),
             Lt => Bool(a < b),

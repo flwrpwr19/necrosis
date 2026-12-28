@@ -497,10 +497,21 @@ impl Machine for Emitter<'_> {
     }
 
     fn integer_binary(&mut self, op: Binary, left: Operand, right: Operand) -> Operand {
+        // LLVM gives a poison value for a shift of 64 or more.
+        let right = if matches!(op, Binary::Shl | Binary::Shr) {
+            self.register(format_args!("and i64 {right}, 63"))
+        } else {
+            right
+        };
         let instruction = match op {
             Binary::Add => "add",
             Binary::Sub => "sub",
             Binary::Mul => "mul",
+            Binary::BitAnd => "and",
+            Binary::BitOr => "or",
+            Binary::BitXor => "xor",
+            Binary::Shl => "shl",
+            Binary::Shr => "ashr",
             Binary::Eq => "icmp eq",
             Binary::Ne => "icmp ne",
             Binary::Lt => "icmp slt",
@@ -510,7 +521,17 @@ impl Machine for Emitter<'_> {
             Binary::Div | Binary::Rem => unreachable!("division is checked by the runtime"),
         };
         let result = self.register(format_args!("{instruction} i64 {left}, {right}"));
-        if matches!(op, Binary::Add | Binary::Sub | Binary::Mul) {
+        if matches!(
+            op,
+            Binary::Add
+                | Binary::Sub
+                | Binary::Mul
+                | Binary::BitAnd
+                | Binary::BitOr
+                | Binary::BitXor
+                | Binary::Shl
+                | Binary::Shr
+        ) {
             result
         } else {
             self.register(format_args!("zext i1 {result} to i64"))
@@ -536,6 +557,9 @@ impl Machine for Emitter<'_> {
             Binary::Le => "fcmp ole",
             Binary::Gt => "fcmp ogt",
             Binary::Ge => "fcmp oge",
+            Binary::BitAnd | Binary::BitOr | Binary::BitXor | Binary::Shl | Binary::Shr => {
+                unreachable!("bit operators take integers")
+            }
         };
         let left = self.double(left);
         let right = self.double(right);
