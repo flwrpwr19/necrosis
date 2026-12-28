@@ -1,0 +1,3 @@
+# Keeps the tests out of the user's cache.
+[env]
+NECROSIS_CACHE_DIR = { value = "target/test-cache", relative = true }

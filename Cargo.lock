@@ -1339,6 +1339,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "necrosis_cache"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "necrosis_check"
 version = "0.1.0"
 dependencies = [

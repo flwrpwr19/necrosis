@@ -22,6 +22,7 @@ members = [
     "crates/necrosis_lsp",
     "crates/necrosis_fmt",
     "crates/necrosis_pkg",
+    "crates/necrosis_cache",
 ]
 
 [workspace.lints.rust]
