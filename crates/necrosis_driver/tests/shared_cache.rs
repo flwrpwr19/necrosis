@@ -175,7 +175,10 @@ fn a_program_is_the_same_with_and_without_a_cache() {
     );
     let build = |cache: &Path| {
         let mut command = fixture.command(&project, &["build"]);
-        printed(&command.env("NECROSIS_CACHE_DIR", cache).output().unwrap());
+        command.env("NECROSIS_CACHE_DIR", cache);
+        // The CI sets `CC` to a script that adds sanitizers and debug information. Those put
+        // the name of the temporary folder into the program, so no two builds are the same.
+        printed(&command.env_remove("CC").output().unwrap());
         fs::read(project.join("target/debug/project")).unwrap()
     };
     let empty = build(&fixture.cache());
