@@ -72,6 +72,7 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define queue_grow necrosis_private_queue_grow
 #define queue_place necrosis_private_queue_place
 #define read_owner_copy necrosis_private_read_owner_copy
+#define read_stream necrosis_private_read_stream
 #define read_text necrosis_private_read_text
 #define record_field necrosis_private_record_field
 #define release_buffers necrosis_private_release_buffers
@@ -1097,40 +1098,49 @@ static int valid_utf8(const unsigned char *data, size_t length) {
     return 1;
 }
 
-/* Reads the rest of a stream into a Result, without closing it. */
-static void *read_text(FILE *file, const char *invalid) {
-    unsigned char *bytes = NULL;
-    size_t length = 0;
+/* Reads the rest of a stream, without closing it. The result is zero or the error;
+ * the caller frees the bytes in both cases. */
+static int read_stream(FILE *file, unsigned char **bytes, size_t *length) {
     size_t capacity = 0;
     unsigned char chunk[4096];
-    int error = 0;
+    *bytes = NULL;
+    *length = 0;
     for (;;) {
+        errno = 0;
         size_t count = fread(chunk, 1, sizeof(chunk), file);
-        if (count > SIZE_MAX - length) {
-            error = EOVERFLOW;
-            break;
+        if (count > SIZE_MAX - *length) {
+            return EOVERFLOW;
         }
-        if (length + count > capacity) {
-            capacity = capacity < SIZE_MAX / 2 && capacity * 2 >= length + count
-                ? capacity * 2 : length + count;
-            unsigned char *expanded = realloc(bytes, capacity);
+        if (*length + count > capacity) {
+            capacity = capacity < SIZE_MAX / 2 && capacity * 2 >= *length + count
+                ? capacity * 2 : *length + count;
+            unsigned char *expanded = realloc(*bytes, capacity);
             if (!expanded) {
-                error = ENOMEM;
-                break;
+                return ENOMEM;
             }
-            bytes = expanded;
+            *bytes = expanded;
         }
         if (count) {
-            memcpy(bytes + length, chunk, count);
-            length += count;
+            memcpy(*bytes + *length, chunk, count);
+            *length += count;
         }
         if (count != sizeof(chunk)) {
-            if (ferror(file)) {
-                error = errno ? errno : EIO;
+            if (!ferror(file)) {
+                return 0;
             }
-            break;
+            if (errno != EINTR) {
+                return errno ? errno : EIO;
+            }
+            clearerr(file);
         }
     }
+}
+
+/* Reads the rest of a stream into a Result, without closing it. */
+static void *read_text(FILE *file, const char *invalid) {
+    unsigned char *bytes;
+    size_t length;
+    int error = read_stream(file, &bytes, &length);
     if (error || !valid_utf8(bytes, length)) {
         free(bytes);
         return error ? file_error(error) : necrosis_rt_result_err(string_copy(invalid));
@@ -1175,6 +1185,37 @@ static void *write_file(const String *path, const void *bytes, size_t length) {
 void *necrosis_rt_write(const void *path, const void *contents_handle) {
     const String *contents = contents_handle;
     return write_file(path, contents->bytes, contents->length);
+}
+
+/* Appends one integer for each byte of the file, or leaves the vector as it was. */
+void *necrosis_rt_read_bytes(const void *path, void *vector_handle) {
+    FILE *file = open_path(path, "rb");
+    if (!file) {
+        return file_error(errno);
+    }
+    unsigned char *bytes;
+    size_t length;
+    int error = read_stream(file, &bytes, &length);
+    fclose(file);
+    if (error) {
+        free(bytes);
+        return file_error(error);
+    }
+    Vector *vector = vector_handle;
+    if (length > SIZE_MAX / sizeof(*vector->values) - vector->length) {
+        necrosis_rt_lesion_exit("lesion: vector is too large");
+    }
+    size_t total = vector->length + length;
+    if (total > vector->capacity) {
+        vector->values = buffer_grow(NULL, vector->values,
+            vector->capacity * sizeof(*vector->values), total * sizeof(*vector->values));
+        vector->capacity = total;
+    }
+    for (size_t index = 0; index < length; ++index) {
+        vector->values[vector->length++] = bytes[index];
+    }
+    free(bytes);
+    return necrosis_rt_result_ok(0);
 }
 
 /* Each integer is one byte, checked before the file changes. */
