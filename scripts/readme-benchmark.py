@@ -17,7 +17,7 @@ from base64 import b64encode
 from pathlib import Path
 from time import perf_counter_ns
 
-from benchmark_programs import rustc
+from benchmark_programs import environment, rustc
 
 ROOT = Path(__file__).resolve().parents[1]
 FIGURES = ROOT / "docs/perf/readme-benchmark.json"
@@ -64,7 +64,7 @@ def build(work, name):
     outputs = {"Necrosis": f"target/release/{name}", "Necrosis, own backend": f"{name}-own"}
     programs = {}
     for language, command in commands.items():
-        subprocess.run(command, cwd=work, check=True, capture_output=True)
+        subprocess.run(command, cwd=work, check=True, capture_output=True, env=environment(work / "cache"))
         program = work / outputs.get(language, f"{name}-{language.lower()}")
         subprocess.run(["strip", "-x", program], check=True, capture_output=True)
         programs[language] = [program]

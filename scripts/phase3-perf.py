@@ -8,10 +8,13 @@ import sys
 import tempfile
 import time
 
+from benchmark_programs import environment
 
-def elapsed(arguments):
+
+def elapsed(arguments, cache=None):
+    variables = environment(cache) if cache else None
     start = time.perf_counter()
-    subprocess.run(arguments, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(arguments, check=True, stdout=subprocess.DEVNULL, env=variables)
     return time.perf_counter() - start
 
 
@@ -38,10 +41,12 @@ def incremental(compiler, work):
     clean = []
     rebuild = []
     for constant in range(2, 7):
+        # All projects share the cache, so a build is only clean with a new one.
+        cache = work / f"cache-{constant}"
         changed.write_text(previous, encoding="utf-8")
-        clean.append(elapsed(command))
+        clean.append(elapsed(command, cache))
         changed.write_text(previous.replace("start + 1", f"start + {constant}", 1), encoding="utf-8")
-        rebuild.append(elapsed(command))
+        rebuild.append(elapsed(command, cache))
         shutil.rmtree(project / "target")
     return statistics.median(clean), statistics.median(rebuild)
 
@@ -54,7 +59,7 @@ def main():
         hello = work / "hello.nc"
         example = root / "crates/necrosis_syntax/tests/cases/positive/hello.nc"
         hello.write_bytes(example.read_bytes())
-        elapsed([compiler, "build", hello])
+        elapsed([compiler, "build", hello], work / "cache")
         binary = work / "target/debug/hello"
         size = binary.stat().st_size
         startup = statistics.median(elapsed([binary]) for _ in range(15))

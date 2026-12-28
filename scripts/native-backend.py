@@ -3395,7 +3395,8 @@ class Builds:
         return [f"{name} is refused: {reason.strip()}" for name, reason in reasons if reason is not None]
 
     def reference(self, source, mode):
-        built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, capture_output=True, text=True)
+        environment = {**os.environ, "NECROSIS_CACHE_DIR": str(self.directory / "cache")}
+        built = subprocess.run([self.rust, "build", source, *mode], cwd=source.parent, env=environment, capture_output=True, text=True)
         if built.returncode:
             raise RuntimeError(f"{source.name}: {built.stdout}{built.stderr}")
         return source.parent / "target" / ("release" if mode else "debug") / source.stem

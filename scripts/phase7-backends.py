@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+from benchmark_programs import environment
+
 
 INLINE_RECURRENCE = """\
 rite mix(limit: int) -> int {
@@ -26,9 +28,10 @@ CALL_RECURRENCE = "rite step(total: int, index: int) -> int { return total * 166
 )
 
 
-def timed(command, cwd):
+def timed(command, cwd, cache=None):
+    variables = environment(cache) if cache else None
     start = time.perf_counter()
-    result = subprocess.run(command, cwd=cwd, check=True, stdout=subprocess.PIPE)
+    result = subprocess.run(command, cwd=cwd, check=True, stdout=subprocess.PIPE, env=variables)
     return time.perf_counter() - start, result.stdout
 
 
@@ -49,9 +52,11 @@ def compare(compiler, root, workload, source, trials):
             target = cwd / "target"
             if target.exists():
                 shutil.rmtree(target)
+            # All projects share the cache, so a build is only cold with a new one.
+            cache = root / f"cache-{backend}-{trial}"
             build = [compiler, "build", "recurrence.nc", "--release", "--backend", backend]
-            cold[backend].append(timed(build, cwd)[0])
-            warm[backend].append(timed(build, cwd)[0])
+            cold[backend].append(timed(build, cwd, cache)[0])
+            warm[backend].append(timed(build, cwd, cache)[0])
             binary = target / "release/recurrence"
             for _ in range(3):
                 elapsed, output = timed([binary], cwd)
