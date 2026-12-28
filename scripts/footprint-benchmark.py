@@ -39,7 +39,7 @@ MEMORY_RUNS = 3
 START_RUNS = 1001
 # The first runs of a new program take longer, as macOS checks it.
 RUNS_BEFORE = 5
-BUILDS = 5
+BUILDS = 3
 
 # Each metric: its name in the figures, its title, its unit, and how many of the measured units
 # that is.
