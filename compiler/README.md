@@ -54,8 +54,10 @@ compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [-
 ```
 
 It reads the first project of the manifest. `--release` lets arithmetic wrap. It also
-runs a last call of a rite to itself as a loop, so endless recursion of this kind runs
-on instead of running out of stack.
+runs a last call of a rite to itself as a loop, if all parameters and locals of the
+rite are `int`, `float` or `bool` and it borrows none of them. Endless recursion of this
+kind runs on instead of running out of stack. Any other rite still uses stack for each
+call.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
 A program still needs the runtime, which is in C and partly in Necrosis, and the
 system's linker. This command builds the runtime and links everything:
