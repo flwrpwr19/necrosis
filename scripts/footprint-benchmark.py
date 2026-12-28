@@ -4,9 +4,10 @@ Peak memory is the median of three runs. Size is that of a copy after `strip -x`
 start is that of Hello World, which ran a few times before it is measured.
 
 The time to build is from the source to a linked release build, in a new directory each time. It
-also has a generated program of 400 rites, `large`. The runtime of our own backend is built once
-before and not timed, as C and Rust also come with their libraries built. With LLVM,
-`necrosis build` builds its runtime each time, so that is in its time.
+also has a generated program of 400 rites, `large`. Both commands of Necrosis build its runtime
+each time, so that is in their time, while C and Rust come with their libraries built. A column of
+its own has our own backend with its runtime built before. No command does that yet, so it does
+not count for whether the metric is reached.
 
 A backend of Necrosis is "ahead" in a program if it is better than both C and Rust, "level" if
 it is within a hundredth of the better one, and "behind" otherwise. A metric is reached if the
@@ -35,6 +36,7 @@ HELLO = "hello"
 LARGE = "large"
 LARGE_RITES = 400
 BACKENDS = ["Necrosis", "Necrosis, own backend"]
+READY = "Own backend, runtime ready"
 MEMORY_RUNS = 3
 START_RUNS = 1001
 # The first runs of a new program take longer, as macOS checks it.
@@ -183,24 +185,28 @@ def build_times(work, name, own, trials, programs=PROGRAMS):
         taken = {}
         start = perf_counter_ns()
         refused = own(directory / f"{name}.nc", directory / f"{name}-own-{trial}")
-        taken[BACKENDS[1]] = (perf_counter_ns() - start) / 1e6
+        ready = (perf_counter_ns() - start) / 1e6
         if refused is not None:
-            raise RuntimeError(f"{BACKENDS[1]}: {refused.strip()}")
+            raise RuntimeError(f"{READY}: {refused.strip()}")
         for language, (command, _) in plain.items():
-            if language != BACKENDS[1]:
-                try:
-                    taken[language] = timed(command, directory)
-                except RuntimeError as reason:
-                    raise RuntimeError(f"{language}: {reason}") from None
+            try:
+                taken[language] = timed(command, directory)
+            except RuntimeError as reason:
+                raise RuntimeError(f"{language}: {reason}") from None
+        taken[READY] = ready
         if trial:
-            for language in plain:
+            for language in taken:
                 samples.setdefault(language, []).append(taken[language])
     return {language: round(statistics.median(times), 1) for language, times in samples.items()}
 
 
+def against_better(measured, language):
+    return measured[language] / min(measured["C"], measured["Rust"])
+
+
 def verdict(measured, language):
     """Where a backend stands in one program."""
-    ratio = measured[language] / min(measured["C"], measured["Rust"])
+    ratio = against_better(measured, language)
     return "ahead" if ratio <= 0.99 else "behind" if ratio > 1.01 else "level"
 
 
@@ -226,7 +232,9 @@ def table(metric, unit, whole=True):
         if language in BACKENDS:
             found = [verdict(measured, language) for measured in metric.values()]
             stands = f"{language}: ahead of both in {found.count('ahead')} of {len(found)} programs, level in {found.count('level')}."
-            rows.append(f"- {stands}" + (" Reached." if whole and reached(metric, language) else ""))
+            near = [f"`{name}`" for name, measured in metric.items() if abs(against_better(measured, language) - 1) <= 0.03]
+            rows.append(f"- {stands}" + (" Reached." if whole and reached(metric, language) else "")
+                        + (f" Close to a limit: {', '.join(near)}." if near else ""))
     return "\n".join(rows)
 
 

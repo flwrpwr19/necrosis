@@ -38,6 +38,11 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("| `a` | 90 kB (0.90) | 100 kB (1.00) | 120 kB (1.20) |", text)
         self.assertIn("Necrosis: ahead of both in 1 of 2 programs, level in 1.", text)
 
+    def test_the_table_names_verdicts_near_a_limit(self):
+        text = footprint.table({"a": among(98, 100, 120), "b": among(50, 100, 120)}, "kB")
+        self.assertIn("Close to a limit: `a`.", text)
+        self.assertNotIn("Close", footprint.table({"b": among(50, 100, 120)}, "kB"))
+
     def test_only_a_whole_run_says_reached(self):
         ahead = {"a": among(90, 100, 120)}
         self.assertIn("Reached", footprint.table(ahead, "kB"))
@@ -88,8 +93,18 @@ class BuildTest(unittest.TestCase):
             footprint.build_times(Path(work), "hello", own, 3)
         self.assertEqual(len({output.parent for output in seen}), 4)
         self.assertEqual(len({output.name for output in seen}), 4)
-        self.assertEqual(len(folders), 12)
+        self.assertEqual(len(folders), 16)
         self.assertEqual(set(folders), {output.parent for output in seen})
+
+    def test_our_own_backend_is_timed_as_the_command_that_people_run(self):
+        def timed(command, directory):
+            return 500.0 if "--build" in command else 100.0
+
+        with tempfile.TemporaryDirectory() as work, patch.object(footprint, "timed", timed):
+            found = footprint.build_times(Path(work), "hello", lambda source, output: None, 1)
+        self.assertEqual(found["Necrosis, own backend"], 500.0)
+        self.assertLess(found[footprint.READY], 100.0)
+        self.assertFalse(footprint.reached({"hello": found}, "Necrosis, own backend"))
 
     def test_a_refused_build_is_not_a_fast_one(self):
         with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "E201"):
