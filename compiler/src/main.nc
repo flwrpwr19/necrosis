@@ -10,6 +10,19 @@ graft machine;
 graft symbols;
 graft typing;
 
+/// Stands for the sources of the runtime that the native code is made for, as it knows how
+/// the runtime lays out its values. When these change, look at whether the code still fits
+/// them. A test in `crates/necrosis_codegen/src/own.rs` then gives the new value.
+fossil RUNTIME_SOURCES: str = "d07afedd3e554a54";
+
+/// What native code is for.
+tissue Options {
+    processor: int,
+    purpose: int,
+    // The runtime that it has to fit, or nothing.
+    runtime: str,
+}
+
 rite write(paths: &Vec[str], stage: str) -> Result[void, str] {
     for i in 1..paths.len() {
         if stage == "symbols" {
@@ -36,14 +49,14 @@ rite processor_of(target: str) -> int {
     };
 }
 
-// The target after `native MANIFEST OUTPUT` and what the code is for, if all of the
-// arguments are known.
-rite native_options(arguments: &Vec[str]) -> Option[(int, int)] {
+// The options after `native MANIFEST OUTPUT`, if all of the arguments are known.
+rite native_options(arguments: &Vec[str]) -> Option[Options] {
     if arguments.len() < 3 || arguments[0] != "native" {
         return None;
     }
     vessel mut processor = machine::ARM64_MACOS;
     vessel mut purpose = machine::CHECKED;
+    vessel mut runtime = "";
     vessel mut at = 3;
     while at < arguments.len() {
         if arguments[at] == "--release" {
@@ -53,6 +66,9 @@ rite native_options(arguments: &Vec[str]) -> Option[(int, int)] {
         } else if arguments[at] == "--target" && at + 1 < arguments.len() {
             at = at + 1;
             processor = processor_of(arguments[at]);
+        } else if arguments[at] == "--fits" && at + 1 < arguments.len() && arguments[at + 1] != "" {
+            at = at + 1;
+            runtime = arguments[at];
         } else {
             processor = -1;
         }
@@ -61,40 +77,41 @@ rite native_options(arguments: &Vec[str]) -> Option[(int, int)] {
         }
         at = at + 1;
     }
-    return Some((processor, purpose));
+    return Some(Options { processor: processor, purpose: purpose, runtime: runtime });
 }
 
 rite is_stage(name: str) -> bool {
     return name == "tokens" || name == "tree" || name == "symbols" || name == "types" || name == "ownership" || name == "mir";
 }
 
-rite run(arguments: &Vec[str]) -> Result[bool, str] {
-    vessel (processor, purpose) = match native_options(arguments) {
-        Some(options) => options,
-        None => (-1, machine::CHECKED),
-    };
-    if processor != -1 {
-        typing::write(arguments[1], "native", arguments[2], processor, purpose)?;
-        return Ok(true);
+// Runs the command, and returns the exit code.
+rite run(arguments: &Vec[str]) -> Result[int, str] {
+    match native_options(arguments) {
+        Some(options) => {
+            if options.runtime != "" && options.runtime != RUNTIME_SOURCES {
+                io::eprintln(fmt::format("this compiler is for the runtime {}, not {}", RUNTIME_SOURCES, options.runtime));
+                return Ok(2);
+            }
+            typing::write(arguments[1], "native", arguments[2], options.processor, options.purpose)?;
+            return Ok(0);
+        },
+        None => {},
     }
     if arguments.len() < 2 || !is_stage(arguments[0]) {
-        return Ok(false);
+        io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
+        io::eprintln("       necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET] [--fits RUNTIME]");
+        io::eprintln("targets: aarch64-apple-darwin x86_64-unknown-linux-gnu");
+        return Ok(2);
     }
     write(arguments, arguments[0])?;
-    return Ok(true);
+    return Ok(0);
 }
 
 rite main() -> int {
     vessel arguments = env::args();
     match run(&arguments) {
-        Ok(is_known) => {
-            if is_known {
-                return 0;
-            }
-            io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
-            io::eprintln("       necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET]");
-            io::eprintln("targets: aarch64-apple-darwin x86_64-unknown-linux-gnu");
-            return 2;
+        Ok(code) => {
+            return code;
         },
         Err(problem) => {
             io::eprintln(problem);

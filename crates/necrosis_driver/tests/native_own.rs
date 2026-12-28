@@ -16,6 +16,8 @@ use std::time::Duration;
 use cache_folder::entries;
 
 const OWN: [&str; 2] = ["--backend", "own"];
+/// What the driver says of a compiler for another version of the runtime.
+const UNFIT: &str = "it does not fit this `necrosis`";
 
 /// A folder with projects, a cache and a folder for temporary files that only one test uses.
 struct Fixture {
@@ -394,6 +396,91 @@ fn a_compiler_that_finds_other_lesions_is_named() {
     assert!(errors.contains("E101 0 1 2 unknown"), "{errors}");
 }
 
+/// Our compiler with another mark for the runtime in its source.
+fn compiler_for_another_runtime(fixture: &Fixture) -> PathBuf {
+    let source = repository().join("compiler");
+    let read = |file: &str| fs::read_to_string(source.join(file)).unwrap();
+    let main = read("src/main.nc");
+    let (start, value) = main.split_once("RUNTIME_SOURCES: str = \"").unwrap();
+    let (_, end) = value.split_once('"').unwrap();
+    let main = format!("{start}RUNTIME_SOURCES: str = \"another\"{end}");
+    fixture.write(&[("compiler/Necrosis.toml", &read("Necrosis.toml"))]);
+    for entry in fs::read_dir(source.join("src")).unwrap() {
+        let name = format!("src/{}", entry.unwrap().file_name().to_str().unwrap());
+        fixture.write(&[(&format!("compiler/{name}"), &read(&name))]);
+    }
+    fixture.write(&[("compiler/src/main.nc", &main)]);
+    fixture.printed(&["build", "compiler", "--release", "--backend", "own"]);
+    fixture.path("compiler/target/release/necrosis")
+}
+
+#[test]
+fn a_compiler_for_another_runtime_is_refused() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let other = compiler_for_another_runtime(&fixture);
+    let fitting = std::mem::replace(&mut fixture.compiler, other);
+    fs::remove_dir_all(fixture.cache()).unwrap();
+    let errors = refusal(&fixture);
+    assert!(errors.contains(UNFIT), "{errors}");
+    assert!(errors.contains("for the runtime another, not"), "{errors}");
+
+    // The stamp of a script stays the same when the compiler behind it is another one.
+    let link = fixture.path("link");
+    std::os::unix::fs::symlink(fitting, &link).unwrap();
+    let script = format!("#!/bin/sh\nexec '{}' \"$@\"", link.display());
+    let other = std::mem::replace(&mut fixture.compiler, PathBuf::new());
+    fixture.compiler = fixture.script(&script);
+    fixture.write(&[("b.nc", "rite main() { io::println(1); }")]);
+    assert_eq!(fixture.printed(&["run", "b.nc", "--backend", "own"]), "1\n");
+    let kept = entries(&fixture.cache());
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(other, &link).unwrap();
+    let errors = refusal(&fixture);
+    assert!(errors.contains(UNFIT), "{errors}");
+    assert_eq!(entries(&fixture.cache()), kept);
+}
+
+#[test]
+fn an_older_compiler_is_refused() {
+    let mut fixture = Fixture::with(Path::new(""));
+    // Those before `--fits` have this answer to an option that they do not know.
+    fixture.compiler = fixture.script(
+        "#!/bin/sh\ncase \" $* \" in *' --fits '*) echo 'usage: necrosis' >&2; exit 2;; esac\necho 'took it' >&2; exit 1",
+    );
+    let errors = refusal(&fixture);
+    assert!(errors.contains(UNFIT), "{errors}");
+}
+
+#[test]
+fn a_missing_rite_in_c_is_an_error_of_the_linker() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[
+        (
+            "app/Necrosis.toml",
+            "[project]\nname='app'\n[native]\nsources=['native.c']\n",
+        ),
+        (
+            "app/native.c",
+            "#include <stdint.h>\nint64_t necrosis_rt_nope(void);\nint64_t sample(void) { return necrosis_rt_nope(); }",
+        ),
+        (
+            "app/src/main.nc",
+            "extern \"C\" rite sample() -> int;\nrite main() { io::println(sample()); }",
+        ),
+    ]);
+    let output = fixture.output(&["build", "app", "--backend", "own"]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = errors(&output);
+    assert!(errors.contains("native linking failed"), "{errors}");
+    assert!(errors.contains("necrosis_rt_nope"), "{errors}");
+    assert!(!errors.contains("NECROSIS_OWN_COMPILER"), "{errors}");
+    assert!(!fixture.path("app/target/debug/app").exists());
+}
+
 /// Builds with this compiler and gives what the driver says of it.
 fn refusal(fixture: &Fixture) -> String {
     fixture.write(&[("a.nc", "rite main() {}")]);
@@ -423,6 +510,10 @@ fn a_broken_compiler_is_named() {
             "this rite is new",
         ),
         ("#!/bin/sh\necho 'usage: other' >&2; exit 2", "usage: other"),
+        (
+            "#!/bin/sh\necho 'other' >&2; exit 3",
+            "exit status: 3: other",
+        ),
         ("#!/bin/sh\nkill -9 $$", "signal"),
         ("#!/bin/sh\nexit 0", "no object"),
         ("#!/bin/sh\necho text > \"$3\"", "no object"),

@@ -168,8 +168,9 @@ impl fmt::Display for CodegenError {
             Self::Compiler { path, problem } => write!(
                 f,
                 "could not use the compiler {}: {problem}\n  \
-                 `necrosis build --release compiler` in the repository of Necrosis makes one that \
-                 fits, compiler/target/release/necrosis. Set NECROSIS_OWN_COMPILER to its path",
+                 `necrosis build --release compiler` in the repository of Necrosis, at the commit \
+                 of this `necrosis`, makes one that fits, compiler/target/release/necrosis. Set \
+                 NECROSIS_OWN_COMPILER to its path",
                 path.display()
             ),
             Self::Refused { reason, .. } => f.write_str(reason),

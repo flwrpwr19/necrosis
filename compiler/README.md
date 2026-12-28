@@ -50,7 +50,7 @@ line with the first reason.
 or other code generator takes part in that.
 
 ```sh
-compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET]
+compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET] [--fits RUNTIME]
 ```
 
 It reads the first project of the manifest. `--release` lets arithmetic wrap. It also
@@ -68,7 +68,16 @@ necrosis build --backend own crates/necrosis_syntax/tests/cases/positive/fib.nc
 ```
 
 The sources of the runtime are a part of the driver, so a change in `runtime/` needs a new
-driver. This script reads them each time, and does not use the cache:
+driver. It also needs a new `RUNTIME_SOURCES` in [`main.nc`](src/main.nc), as does one in the
+runtime in C: the compiler knows how the runtime lays out its values. The driver passes the
+value of its own sources with `--fits`, and a compiler with another one refuses to work. This
+test gives the new value:
+
+```sh
+cargo test -p necrosis_codegen own::
+```
+
+This script reads the sources each time, and does not use the cache:
 
 ```sh
 python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/positive/fib.nc fib

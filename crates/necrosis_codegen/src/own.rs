@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 
 use necrosis_cache::Store;
 
-use crate::{cache, CodegenError, Target};
+use crate::{cache, CodegenError, Target, RUNTIME};
 
 /// What the runtime in Necrosis needs of the private part of the one in C.
 const ACCESS: &str = include_str!("../../../runtime/access.c");
@@ -97,15 +97,30 @@ pub fn emit(
     })?;
     let object = program_object(compiler, tomes, release, target)?;
     let objects = [object, c_runtime, runtime];
-    crate::link(destination, &objects, c_sources, target, &c_compiler).map_err(|error| {
-        match error {
-            CodegenError::Link(problem) if problem.contains("necrosis_rt_") => unusable(
-                compiler,
-                format!("its code does not fit the runtime, so it may be older than this command: {problem}"),
-            ),
-            error => error,
+    crate::link(destination, &objects, c_sources, target, &c_compiler)
+}
+
+/// Stands for the sources of the runtime. Our compiler knows how the runtime lays out its
+/// values, so it holds this too, as `RUNTIME_SOURCES`, and refuses to work for another one.
+fn runtime_sources() -> String {
+    let mut tomes = RUNTIME_TOMES.to_vec();
+    tomes.sort_unstable_by_key(|tome| tome.module);
+    let tomes = tomes.iter().flat_map(|tome| [tome.module, tome.text]);
+    let parts: Vec<_> = tomes.chain([RUNTIME, ACCESS]).collect();
+    format!("{:016x}", fingerprint(&parts))
+}
+
+/// FNV-1a with 64 bits, over the length of each part and then its text. The hash of the
+/// standard library may be another one in each version of Rust.
+fn fingerprint(parts: &[&str]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        let length = (part.len() as u64).to_le_bytes();
+        for byte in length.iter().chain(part.as_bytes()) {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
         }
-    })
+    }
+    hash
 }
 
 fn c_runtime_object(c_compiler: &OsStr, target: Target) -> Result<Vec<u8>, CodegenError> {
@@ -190,12 +205,18 @@ fn compile(
         .arg("native")
         .args([&list, &object])
         .args(["--target", target.triple()])
+        .args(["--fits", &runtime_sources()])
         .args(mode)
         .output()
         .map_err(|error| unusable(compiler, format!("it could not be run: {error}")))?;
     let said = said(&output);
     if output.status.code() == Some(1) && !said.is_empty() {
         return Ok(Compiled::Refused(said));
+    }
+    // It answers so to another runtime, and to an option that it does not know.
+    if output.status.code() == Some(2) {
+        let problem = format!("it does not fit this `necrosis`: {said}");
+        return Err(unusable(compiler, problem));
     }
     if !output.status.success() {
         let problem = format!("it ended with {}: {said}", output.status);
@@ -252,7 +273,10 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::{refusal, replaced_rites, Tome, LIBRARY, MEMORY_TOMES, RUNTIME_TOMES};
+    use super::{
+        fingerprint, refusal, replaced_rites, runtime_sources, Tome, LIBRARY, MEMORY_TOMES,
+        RUNTIME_TOMES,
+    };
     use crate::CodegenError;
 
     fn assert_holds(tomes: &[Tome<'_>], folder: &str, others: &[&str]) {
@@ -273,6 +297,31 @@ mod tests {
         assert_holds(RUNTIME_TOMES, "runtime/src", &[]);
         // Nothing gets this one without a graft of it.
         assert_holds(LIBRARY, "crates/necrosis_driver/stdlib", &["anatomy"]);
+    }
+
+    #[test]
+    fn our_compiler_is_for_the_runtime_of_the_driver() {
+        const START: &str = "fossil RUNTIME_SOURCES: str = ";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/src/main.nc");
+        let main = fs::read_to_string(path).unwrap();
+        let held = main.lines().find(|line| line.starts_with(START));
+        let needed = format!("{START}\"{}\";", runtime_sources());
+        assert!(
+            held == Some(&needed),
+            "The sources of the runtime are not those that our compiler is for. If the code that \
+             it writes still fits them, change this line in compiler/src/main.nc:\n  {}\nto\n  \
+             {needed}",
+            held.unwrap_or("(it is missing)")
+        );
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_same_everywhere_and_tells_parts_apart() {
+        // The start value, and that times the prime eight times for the length of an empty part.
+        assert_eq!(fingerprint(&[]), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fingerprint(&[""]), 0xa8c7_f832_281a_39c5);
+        assert_ne!(fingerprint(&["ab", "c"]), fingerprint(&["a", "bc"]));
+        assert_ne!(fingerprint(&["a", ""]), fingerprint(&["", "a"]));
     }
 
     #[test]
