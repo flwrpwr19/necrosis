@@ -443,3 +443,29 @@ fn cache_without_a_folder_says_so() {
         assert!(shown.starts_with("There is no cache folder"), "{shown}");
     }
 }
+
+#[test]
+fn cache_clear_removes_what_it_can_and_reports_the_rest() {
+    let fixture = Fixture::new();
+    let project = fixture.project("project", &[]);
+    fs::create_dir_all(&project).unwrap();
+    let [locked, other] = ["aa", "bb"].map(|name| {
+        let folder = fixture.cache().join("v1").join(name);
+        write(&folder.join(format!("{name}00000000000000")), "text");
+        folder
+    });
+    let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let output = fixture
+        .command(&project, &["cache", "clear"])
+        .output()
+        .unwrap();
+    mode(0o700);
+
+    assert!(!output.status.success());
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(shown, "Removed 1 file, 4 B\n");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains(locked.to_str().unwrap()), "{message}");
+    assert!(!other.exists());
+}

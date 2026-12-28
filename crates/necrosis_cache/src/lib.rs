@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use tempfile::NamedTempFile;
 
-pub use prune::{clear_packages, limit, package_usage, prune_packages, Amount};
+pub use prune::{clear_packages, limit, package_usage, prune_packages, Amount, Removal};
 
 /// An entry that was used is marked as young again, but at most this often.
 const TOUCH_AFTER: Duration = Duration::from_secs(24 * 60 * 60);

@@ -3,7 +3,7 @@
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use necrosis_cache::{Amount, Store};
+use necrosis_cache::{Amount, Removal, Store};
 
 use crate::cli::CacheCommand;
 
@@ -18,20 +18,26 @@ pub(crate) fn run(operation: Option<&CacheCommand>) -> io::Result<()> {
     match operation {
         None => show(&folder, &store, &packages, limit)?,
         Some(&CacheCommand::Prune { dry_run }) => {
-            let mut removed = store.prune(limit.unwrap_or(u64::MAX), dry_run)?;
-            removed += necrosis_cache::prune_packages(&packages, dry_run)?;
+            let mut removal = store.prune(limit.unwrap_or(u64::MAX), dry_run);
+            removal += necrosis_cache::prune_packages(&packages, dry_run);
             let done = if dry_run { "Would remove" } else { "Removed" };
-            println!("{done} {}", amount(removed));
+            report(done, removal)?;
         }
         Some(&CacheCommand::Clear { packages: all }) => {
-            let mut removed = store.clear()?;
+            let mut removal = store.clear();
             if all {
-                removed += necrosis_cache::clear_packages(&packages)?;
+                removal += necrosis_cache::clear_packages(&packages);
             }
-            println!("Removed {}", amount(removed));
+            report("Removed", removal)?;
         }
     }
     Ok(())
+}
+
+/// Says what was removed, also when something else stayed.
+fn report(done: &str, removal: Removal) -> io::Result<()> {
+    println!("{done} {}", amount(removal.amount));
+    removal.result().map(drop)
 }
 
 fn show(folder: &Path, store: &Store, packages: &Path, limit: Option<u64>) -> io::Result<()> {

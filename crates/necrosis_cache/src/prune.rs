@@ -34,6 +34,57 @@ impl AddAssign for Amount {
     }
 }
 
+/// What was removed, and the first reason why something else stayed.
+#[must_use]
+#[derive(Debug, Default)]
+pub struct Removal {
+    pub amount: Amount,
+    pub error: Option<io::Error>,
+}
+
+impl Removal {
+    /// What was removed, if nothing stayed that should have gone.
+    ///
+    /// # Errors
+    ///
+    /// The first failure.
+    pub fn result(self) -> io::Result<Amount> {
+        self.error.map_or(Ok(self.amount), Err)
+    }
+
+    /// Keeps the first failure; the work goes on with the rest.
+    fn fail(&mut self, path: &Path, error: &io::Error) {
+        self.error.get_or_insert_with(|| at(path, error));
+    }
+
+    /// Removes `file`, or with `dry_run` only counts it. Whether it is gone, or
+    /// would be.
+    fn remove(&mut self, file: &Found, dry_run: bool) -> bool {
+        if !dry_run {
+            match fs::remove_file(&file.path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => return true,
+                Err(error) => {
+                    self.fail(&file.path, &error);
+                    return false;
+                }
+            }
+        }
+        self.amount += Amount {
+            files: 1,
+            bytes: file.bytes,
+        };
+        true
+    }
+}
+
+impl AddAssign for Removal {
+    fn add_assign(&mut self, other: Removal) {
+        self.amount += other.amount;
+        self.error = self.error.take().or(other.error);
+    }
+}
+
 /// The limit of the objects in bytes, from `NECROSIS_CACHE_LIMIT_GB`. `None`
 /// means no limit.
 ///
@@ -80,14 +131,16 @@ impl Found {
 }
 
 impl Store {
-    /// The objects in the store.
+    /// The objects in the store. A folder within that cannot be read is left
+    /// out.
     ///
     /// # Errors
     ///
-    /// A folder of the store cannot be read.
+    /// The store cannot be read.
     pub fn usage(&self) -> io::Result<Amount> {
+        readable(&self.folder)?;
         let mut amount = Amount::default();
-        for entry in self.entries()? {
+        for entry in self.entries(&mut Removal::default()) {
             amount += Amount {
                 files: 1,
                 bytes: entry.bytes,
@@ -98,51 +151,54 @@ impl Store {
 
     /// Removes old temporary files and, if the objects are over `limit` bytes,
     /// the oldest of them until 85% of it is left. Gives what was removed, or
-    /// with `dry_run` what would be.
-    ///
-    /// # Errors
-    ///
-    /// A folder cannot be read or a file cannot be removed.
-    pub fn prune(&self, limit: u64, dry_run: bool) -> io::Result<Amount> {
-        let mut doomed = self.temporaries()?;
-        doomed.retain(|file| old(file.modified));
-        let mut entries = self.entries()?;
+    /// with `dry_run` what would be. What cannot be removed stays, and the next
+    /// oldest goes.
+    pub fn prune(&self, limit: u64, dry_run: bool) -> Removal {
+        let mut removal = Removal::default();
+        for file in self.temporaries(&mut removal) {
+            if old(file.modified) {
+                removal.remove(&file, dry_run);
+            }
+        }
+        let mut entries = self.entries(&mut removal);
         let mut total: u64 = entries.iter().map(|entry| entry.bytes).sum();
         if total > limit {
             let target = limit / 100 * 85 + limit % 100 * 85 / 100;
             entries.sort_by_key(|entry| entry.modified);
-            doomed.extend(entries.into_iter().take_while(|entry| {
-                let over = total > target;
-                total -= if over { entry.bytes } else { 0 };
-                over
-            }));
+            for entry in entries {
+                if total <= target {
+                    break;
+                }
+                if removal.remove(&entry, dry_run) {
+                    total -= entry.bytes;
+                }
+            }
         }
-        remove(&doomed, dry_run)
+        removal
     }
 
-    /// Removes all objects and temporary files.
-    ///
-    /// # Errors
-    ///
-    /// A folder cannot be read or a file cannot be removed.
-    pub fn clear(&self) -> io::Result<Amount> {
-        let mut doomed = self.entries()?;
-        doomed.extend(self.temporaries()?);
-        let removed = remove(&doomed, false)?;
+    /// Removes all objects and temporary files that can be removed.
+    pub fn clear(&self) -> Removal {
+        let mut removal = Removal::default();
+        let mut doomed = self.entries(&mut removal);
+        doomed.extend(self.temporaries(&mut removal));
+        for file in &doomed {
+            removal.remove(file, false);
+        }
         if is_folder(&self.folder) {
             let stamp = self.folder.join("last-prune");
             if fs::symlink_metadata(&stamp).is_ok_and(|metadata| metadata.is_file()) {
                 let _ = fs::remove_file(stamp);
             }
-            // A folder that is not empty holds what is not ours, and stays.
-            for (name, path, metadata) in list(&self.folder)? {
+            // A folder that is not empty holds what is not ours or what stayed.
+            for (name, path, metadata) in list(&self.folder, &mut removal) {
                 if metadata.is_dir() && (name == "tmp" || is_entry_name(&name, 2)) {
                     let _ = fs::remove_dir(path);
                 }
             }
             let _ = fs::remove_dir(&self.folder);
         }
-        Ok(removed)
+        removal
     }
 
     /// Prunes if `last-prune` says that this was not done for a day. A build
@@ -174,48 +230,51 @@ impl Store {
                 .map(drop),
         };
         if marked.is_ok() {
+            // Silent, as all of this is.
             let _ = self.prune(self.limit.unwrap_or(u64::MAX), false);
         }
     }
 
-    fn entries(&self) -> io::Result<Vec<Found>> {
+    fn entries(&self, removal: &mut Removal) -> Vec<Found> {
         let mut entries = Vec::new();
-        for (folder, path, metadata) in list(&self.folder)? {
+        for (folder, path, metadata) in list(&self.folder, removal) {
             if !metadata.is_dir() || !is_entry_name(&folder, 2) {
                 continue;
             }
-            for (name, path, metadata) in list(&path)? {
+            for (name, path, metadata) in list(&path, removal) {
                 if metadata.is_file() && is_entry_name(&name, 16) && name.starts_with(&folder) {
                     entries.push(Found::new(path, &metadata));
                 }
             }
         }
-        Ok(entries)
+        entries
     }
 
     /// The files that `put` writes before it renames them.
-    fn temporaries(&self) -> io::Result<Vec<Found>> {
+    fn temporaries(&self, removal: &mut Removal) -> Vec<Found> {
         if !is_folder(&self.folder) {
-            return Ok(Vec::new());
+            return Vec::new();
         }
-        Ok(list(&self.folder.join("tmp"))?
+        list(&self.folder.join("tmp"), removal)
             .into_iter()
             .filter(|(name, _, metadata)| metadata.is_file() && name.starts_with(".tmp"))
             .map(|(_, path, metadata)| Found::new(path, &metadata))
-            .collect())
+            .collect()
     }
 }
 
-/// The downloaded packages in `folder`, which is `pkg` in the cache.
+/// The downloaded packages in `folder`, which is `pkg` in the cache. A folder
+/// within that cannot be read is left out.
 ///
 /// # Errors
 ///
-/// A folder cannot be read.
+/// `folder` cannot be read.
 pub fn package_usage(folder: &Path) -> io::Result<Amount> {
+    readable(folder)?;
     let mut amount = Amount::default();
-    for (name, path, metadata) in list(folder)? {
+    for (name, path, metadata) in list(folder, &mut Removal::default()) {
         if metadata.is_dir() && is_revision(&name) {
-            amount += measure(&path)?;
+            amount += measure(&path);
         }
     }
     Ok(amount)
@@ -223,44 +282,39 @@ pub fn package_usage(folder: &Path) -> io::Result<Amount> {
 
 /// Removes what a download that was stopped a day ago or longer left in
 /// `folder`.
-///
-/// # Errors
-///
-/// A folder cannot be read or removed.
 // The crate exports it by this name, beside `clear_packages`.
 #[allow(clippy::module_name_repetitions)]
-pub fn prune_packages(folder: &Path, dry_run: bool) -> io::Result<Amount> {
-    let mut amount = Amount::default();
-    for (name, path, metadata) in list(folder)? {
+pub fn prune_packages(folder: &Path, dry_run: bool) -> Removal {
+    let mut removal = Removal::default();
+    for (name, path, metadata) in list(folder, &mut removal) {
         if metadata.is_dir() && name.starts_with(".tmp") && metadata.modified().is_ok_and(old) {
-            amount += if dry_run {
-                measure(&path)?
+            if dry_run {
+                removal.amount += measure(&path);
             } else {
-                remove_folder(&path)?
-            };
+                remove_folder(&path, &mut removal);
+            }
         }
     }
-    Ok(amount)
+    removal
 }
 
 /// Removes all packages in `folder`.
-///
-/// # Errors
-///
-/// A folder cannot be read or removed.
-pub fn clear_packages(folder: &Path) -> io::Result<Amount> {
-    let mut amount = Amount::default();
-    for (name, path, metadata) in list(folder)? {
+pub fn clear_packages(folder: &Path) -> Removal {
+    let mut removal = Removal::default();
+    for (name, path, metadata) in list(folder, &mut removal) {
         if metadata.is_dir() && (is_revision(&name) || name.starts_with(".tmp")) {
-            amount += remove_folder(&path)?;
+            remove_folder(&path, &mut removal);
         } else if metadata.is_file() && name == "publish.lock" {
-            let _ = fs::remove_file(path);
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => removal.fail(&path, &error),
+                _ => {}
+            }
         }
     }
     if is_folder(folder) {
         let _ = fs::remove_dir(folder);
     }
-    Ok(amount)
+    removal
 }
 
 /// A time in the future is not old.
@@ -283,27 +337,41 @@ fn is_folder(path: &Path) -> bool {
 }
 
 /// What is in `folder`, or nothing if it is no folder itself. What vanishes
-/// while we look, as another process removes it, is left out.
-fn list(folder: &Path) -> io::Result<Vec<(String, PathBuf, Metadata)>> {
+/// while we look, as another process removes it, is left out. So is what cannot
+/// be read, which `removal` notes.
+fn list(folder: &Path, removal: &mut Removal) -> Vec<(String, PathBuf, Metadata)> {
+    let mut found = Vec::new();
     match fs::symlink_metadata(folder) {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok(Vec::new()),
+        Ok(_) => return found,
         // Below a file there is nothing either.
         Err(error)
             if error.kind() == ErrorKind::NotFound || folder.ancestors().any(Path::is_file) =>
         {
-            return Ok(Vec::new())
+            return found
         }
-        Err(error) => return Err(at(folder, &error)),
+        Err(error) => {
+            removal.fail(folder, &error);
+            return found;
+        }
     }
-    let mut found = Vec::new();
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(found),
-        Err(error) => return Err(at(folder, &error)),
+        Err(error) => {
+            if error.kind() != ErrorKind::NotFound {
+                removal.fail(folder, &error);
+            }
+            return found;
+        }
     };
     for entry in entries {
-        let entry = entry.map_err(|error| at(folder, &error))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                removal.fail(folder, &error);
+                continue;
+            }
+        };
         // The names that we give are all UTF-8.
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -311,18 +379,25 @@ fn list(folder: &Path) -> io::Result<Vec<(String, PathBuf, Metadata)>> {
         match entry.metadata() {
             Ok(metadata) => found.push((name, entry.path(), metadata)),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(at(&entry.path(), &error)),
+            Err(error) => removal.fail(&entry.path(), &error),
         }
     }
-    Ok(found)
+    found
 }
 
-/// The files below `folder`.
-fn measure(folder: &Path) -> io::Result<Amount> {
+/// Whether what is in `folder` can be listed.
+fn readable(folder: &Path) -> io::Result<()> {
+    let mut failed = Removal::default();
+    list(folder, &mut failed);
+    failed.result().map(drop)
+}
+
+/// The files below `folder` that can be read.
+fn measure(folder: &Path) -> Amount {
     let mut amount = Amount::default();
-    for (_, path, metadata) in list(folder)? {
+    for (_, path, metadata) in list(folder, &mut Removal::default()) {
         if metadata.is_dir() {
-            amount += measure(&path)?;
+            amount += measure(&path);
         } else if metadata.is_file() {
             amount += Amount {
                 files: 1,
@@ -330,42 +405,39 @@ fn measure(folder: &Path) -> io::Result<Amount> {
             };
         }
     }
-    Ok(amount)
+    amount
 }
 
-fn remove(files: &[Found], dry_run: bool) -> io::Result<Amount> {
-    let mut amount = Amount::default();
-    for file in files {
-        if !dry_run {
-            match fs::remove_file(&file.path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(at(&file.path, &error)),
-            }
+/// Removes a folder of `pkg`. It is first moved into a new `.tmp*` folder, so
+/// that it leaves its path in one step: a download that works there fails, and
+/// never gives a part of a package its name.
+fn remove_folder(folder: &Path, removal: &mut Removal) {
+    let Some(parent) = folder.parent() else {
+        return;
+    };
+    let aside = match tempfile::tempdir_in(parent) {
+        Ok(aside) => aside,
+        Err(error) => return removal.fail(folder, &error),
+    };
+    let before = measure(folder);
+    if let Err(error) = fs::rename(folder, aside.path().join("removed")) {
+        if error.kind() != ErrorKind::NotFound {
+            removal.fail(folder, &error);
         }
-        amount += Amount {
-            files: 1,
-            bytes: file.bytes,
-        };
+        return;
     }
-    Ok(amount)
-}
-
-fn remove_folder(folder: &Path) -> io::Result<Amount> {
-    let amount = measure(folder)?;
-    loop {
-        // This removes a link below the folder, not what it points to.
-        match fs::remove_dir_all(folder) {
-            Ok(()) => return Ok(amount),
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                // Another process removes it too. Go on until it is gone.
-                if fs::symlink_metadata(folder).is_err() {
-                    return Ok(Amount::default());
-                }
-            }
-            Err(error) => return Err(at(folder, &error)),
-        }
-    }
+    // A process that still works there may write meanwhile. What cannot go now
+    // keeps a `.tmp*` name, which `prune` takes later.
+    let aside = aside.into_path();
+    // This removes a link below the folder, not what it points to.
+    let left = match fs::remove_dir_all(&aside) {
+        Ok(()) => Amount::default(),
+        Err(_) => measure(&aside),
+    };
+    removal.amount += Amount {
+        files: before.files.saturating_sub(left.files),
+        bytes: before.bytes.saturating_sub(left.bytes),
+    };
 }
 
 fn at(path: &Path, error: &io::Error) -> io::Error {
