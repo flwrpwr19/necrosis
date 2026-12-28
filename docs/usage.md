@@ -85,9 +85,11 @@ The compiler loads exposed declarations through imports such as
 
 All projects of a user share the downloaded packages, so each revision is
 downloaded once. They are in `pkg` in the cache folder, which
-[Run a program](#run-a-program) describes, and their files are read-only. If that
-folder cannot be used, they go to `target/necrosis/pkg` in the project.
-`necrosis clean` removes those, and leaves the shared ones.
+[Run a program](#run-a-program) describes, and their files are read-only. A
+revision that cannot be downloaded there goes to `target/necrosis/pkg` in the
+project. `necrosis clean` removes those, and leaves the shared ones. A download
+with missing or cut files is fetched again. If a locked revision cannot be had,
+the command fails and `Necrosis.lock` stays as it is.
 
 ## Run a program
 

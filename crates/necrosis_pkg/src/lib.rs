@@ -1,4 +1,6 @@
 //! Git-based dependency resolution for Necrosis projects.
+mod checkout;
+mod folders;
 mod git;
 mod lock;
 mod manifest;
@@ -11,6 +13,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use folders::Folders;
 use lock::Pins;
 use semver::VersionReq;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
@@ -127,9 +130,9 @@ fn cached(find: Find, root: &Path, include_dev: bool) -> Result<Vec<Package>> {
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let cache = cached_packages(find, &root)?;
-    let pins = lock::read(&root.join("Necrosis.lock"), &cache)?;
-    let selected = solver::Solver::new(&cache, &pins, true).solve(pending, &Pins::new())?;
+    let folders = Folders::new(find, &root)?;
+    let pins = lock::read(&root.join("Necrosis.lock"), folders.own())?;
+    let selected = solver::Solver::new(&folders, &pins, true).solve(pending, &Pins::new())?;
     Ok(selected.into_values().collect())
 }
 
@@ -140,40 +143,8 @@ fn cached(find: Find, root: &Path, include_dev: bool) -> Result<Vec<Package>> {
 /// # Errors
 /// `NECROSIS_CACHE_DIR` is a relative path.
 pub fn packages(root: &Path) -> Result<PathBuf> {
-    packages_in(&necrosis_cache::directory, root)
-}
-
-fn packages_in(find: Find, root: &Path) -> Result<PathBuf> {
-    Ok(shared_packages(find)?
-        .filter(|folder| necrosis_cache::make_folder(folder).is_ok() && writable(folder))
-        .unwrap_or_else(|| project_packages(root)))
-}
-
-/// The folder that `packages` gives, found without making one.
-fn cached_packages(find: Find, root: &Path) -> Result<PathBuf> {
-    Ok(shared_packages(find)?
-        .filter(|folder| folder.is_dir() && writable(folder))
-        .unwrap_or_else(|| project_packages(root)))
-}
-
-fn shared_packages(find: Find) -> Result<Option<PathBuf>> {
-    let cache = find().map_err(|e| e.to_string())?;
-    Ok(cache.map(|folder| folder.join("pkg")))
-}
-
-fn project_packages(root: &Path) -> PathBuf {
-    root.join("target/necrosis/pkg")
-}
-
-#[cfg(unix)]
-fn writable(folder: &Path) -> bool {
-    use rustix::fs::{access, Access};
-    access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
-}
-
-#[cfg(not(unix))]
-fn writable(_: &Path) -> bool {
-    true
+    let folders = Folders::new(&necrosis_cache::directory, root)?;
+    Ok(folders.preferred().to_owned())
 }
 
 fn add_entry(doc: &mut DocumentMut, name: &str, source: &str, req: &str) -> Result<()> {
@@ -209,10 +180,10 @@ fn project(find: Find, root: &Path, op: &Operation) -> Result<Vec<Package>> {
         }
     }
     // The lock protects the lockfile of this project, so it stays with it.
-    let own = project_packages(&root);
+    let own = root.join("target/necrosis/pkg");
     fs::create_dir_all(&own).map_err(|e| error(&own, e))?;
     let _guard = lock::acquire(&own.join("resolution.lock"))?;
-    let cache = packages_in(find, &root)?;
+    let folders = Folders::new(find, &root)?;
     let mut doc = manifest::read(&file)?;
     manifest::identity(&doc)?;
     let mut default_req = None;
@@ -251,11 +222,11 @@ fn project(find: Find, root: &Path, op: &Operation) -> Result<Vec<Package>> {
     if !preserve_dev {
         pending.extend(dev.into_values());
     }
-    let mut previous = lock::read(&lockfile, &cache)?;
+    let mut previous = lock::read(&lockfile, &own)?;
     if matches!(op, Operation::Update) {
         previous.clear();
     }
-    let selected = solver::Solver::new(&cache, &previous, false).solve(pending, &Pins::new())?;
+    let selected = solver::Solver::new(&folders, &previous, false).solve(pending, &Pins::new())?;
     if let Some((name, source)) = default_req {
         add_entry(&mut doc, &name, source, &selected[&name].version)?;
     }

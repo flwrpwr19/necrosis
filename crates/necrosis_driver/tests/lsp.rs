@@ -325,6 +325,25 @@ fn editor_applies_native_buffers_to_web_and_tests_only_within_the_project() {
     }
 }
 
+/// A checkout of the package `name`, as `necrosis check` leaves one in the cache.
+fn write_checkout(cache: &Path, name: &str) {
+    std::fs::create_dir_all(cache.join("src")).unwrap();
+    let manifest = format!("[project]\nname = '{name}'\nversion = '1.0.0'\n");
+    let library = "expose rite answer() -> int { return 42; }";
+    std::fs::write(cache.join("Necrosis.toml"), &manifest).unwrap();
+    std::fs::write(cache.join("src/lib.nc"), library).unwrap();
+    // The list that says that the checkout is complete.
+    std::fs::write(
+        cache.join(".necrosis-files"),
+        format!(
+            "2\0{} Necrosis.toml\0{} src/lib.nc\0",
+            manifest.len(),
+            library.len()
+        ),
+    )
+    .unwrap();
+}
+
 #[test]
 fn editor_loads_locked_runtime_and_dev_packages_without_invoking_git() {
     let project = tempfile::tempdir().unwrap();
@@ -350,17 +369,7 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
     for (name, digit) in [("supply", "a"), ("fixture", "b")] {
         let revision = digit.repeat(40);
         let cache = shared.join("pkg").join(&revision);
-        std::fs::create_dir_all(cache.join("src")).unwrap();
-        std::fs::write(
-            cache.join("Necrosis.toml"),
-            format!("[project]\nname = '{name}'\nversion = '1.0.0'\n"),
-        )
-        .unwrap();
-        std::fs::write(
-            cache.join("src/lib.nc"),
-            "expose rite answer() -> int { return 42; }",
-        )
-        .unwrap();
+        write_checkout(&cache, name);
         write!(lock, "\n[[package]]\nname = '{name}'\ngit = 'https://example.invalid/{name}.git'\nversion = '1.0.0'\nrev = '{revision}'\n").unwrap();
     }
     let lock_path = root.join("Necrosis.lock");

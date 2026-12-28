@@ -3,15 +3,31 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn cli(project: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_necrosis"))
-        .current_dir(project)
-        .args(args)
+    command(project, args).output().unwrap()
+}
+
+/// `cli` with a cache folder of its own.
+fn cli_in(cache: &Path, project: &Path, args: &[&str]) -> Output {
+    command(project, args)
+        .env("NECROSIS_CACHE_DIR", cache)
         .output()
         .unwrap()
 }
 
+fn command(project: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+    command.current_dir(project).args(args);
+    command
+}
+
 fn success(project: &Path, args: &[&str]) -> Output {
     let output = cli(project, args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    output
+}
+
+fn success_in(cache: &Path, project: &Path, args: &[&str]) -> Output {
+    let output = cli_in(cache, project, args);
     assert!(output.status.success(), "{args:?}: {output:?}");
     output
 }
@@ -36,6 +52,8 @@ fn formatter_check_agrees_with_write_and_ignores_target() {
 #[test]
 fn a_git_library_is_importable_and_its_cultures_stay_private() {
     let temp = tempfile::tempdir().unwrap();
+    // A checkout that an earlier run left in a shared cache would hide a failure.
+    let cache = temp.path().join("cache");
     let lib = temp.path().join("arithmetic");
     let app = temp.path().join("app");
     fs::create_dir_all(lib.join("src")).unwrap();
@@ -86,16 +104,17 @@ fn a_git_library_is_importable_and_its_cultures_stay_private() {
     )
     .unwrap();
     fs::write(app.join("src/main.nc"), "graft arithmetic::answer; rite main() { assert_eq(answer(), 42); } culture linked { assert_eq(answer(), 42); }").unwrap();
-    success(&app, &["add", "../arithmetic", "--version", "^1"]);
+    success_in(&cache, &app, &["add", "../arithmetic", "--version", "^1"]);
     let lock = fs::read(app.join("Necrosis.lock")).unwrap();
-    success(&app, &["check"]);
-    success(&app, &["run"]);
+    success_in(&cache, &app, &["check"]);
+    success_in(&cache, &app, &["run"]);
     fs::rename(&lib, temp.path().join("offline")).unwrap();
     assert_eq!(
-        success(&app, &["culture", "--lib"]).stdout,
+        success_in(&cache, &app, &["culture", "--lib"]).stdout,
         b"culture: 1 passed, 0 lesions\n"
     );
     assert_eq!(lock, fs::read(app.join("Necrosis.lock")).unwrap());
-    success(&app, &["debride", "remove", "arithmetic"]);
-    assert!(!cli(&app, &["check"]).status.success());
+    success_in(&cache, &app, &["debride", "remove", "arithmetic"]);
+    assert!(!cli_in(&cache, &app, &["check"]).status.success());
+    assert!(cache.join("pkg").is_dir());
 }

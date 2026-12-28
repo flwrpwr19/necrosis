@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use semver::Version;
 
+use crate::checkout::{self, LIST};
 use crate::{error, Result};
 
 fn run(dir: &Path, source: &str, args: &[&str]) -> Result<String> {
@@ -82,7 +82,7 @@ pub(crate) fn checkout(cache: &Path, source: &str, rev: &str) -> Result<PathBuf>
         return Err(format!("invalid git commit {rev:?}"));
     }
     let path = cache.join(rev);
-    if path.is_dir() {
+    if checkout::complete(&path) {
         return Ok(path);
     }
     let temp = tempfile::tempdir_in(cache).map_err(|e| error(cache, e))?;
@@ -122,38 +122,20 @@ pub(crate) fn checkout(cache: &Path, source: &str, rev: &str) -> Result<PathBuf>
     {
         return Err(format!("package {source} contains a symlink or submodule"));
     }
+    // Our list of the files takes this name.
+    if tree.lines().any(|line| {
+        line.split_once('\t').is_some_and(|(_, file)| {
+            let first = file.split('/').next().unwrap_or(file);
+            first.eq_ignore_ascii_case(LIST)
+        })
+    }) {
+        return Err(format!("package {source} contains a file named {LIST}"));
+    }
     run(dir, source, &["checkout", "-q", "--detach", rev])?;
     fs::remove_dir_all(dir.join(".git")).map_err(|e| error(dir, e))?;
     // Projects share the checkout, so it is complete and protected before it
     // gets its name.
-    protect(dir).map_err(|e| error(dir, e))?;
-    if let Err(e) = fs::rename(dir, &path) {
-        // Another process was faster.
-        if !path.is_dir() {
-            return Err(error(&path, e));
-        }
-    }
+    checkout::seal(dir).map_err(|e| error(dir, e))?;
+    checkout::publish(cache, dir, &path)?;
     Ok(path)
-}
-
-/// Makes the files below `folder` read-only. The folders stay writable for their
-/// user, so that the checkout can be removed.
-fn protect(folder: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    }
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            protect(&path)?;
-        } else {
-            let mut permissions = entry.metadata()?.permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(path, permissions)?;
-        }
-    }
-    Ok(())
 }
