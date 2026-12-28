@@ -149,7 +149,8 @@ is 9.8 and 4.7 times as long as C.
   is linked whole. In a trial, letting the linker leave out what is not used took `calls`
   with our own backend from 113,296 to 55,232 bytes.
 - **Building with our own backend.** The small programs all take 37 to 38 ms, whatever they
-  do. In a trial, linking alone took 31 ms, so the linker is the next thing to look at.
+  do. In a trial before projects shared the build cache, linking alone took 31 ms, so the linker
+  is the next thing to look at.
 - **Building with LLVM.** Hello World takes 105 ms, 2.7 times as long as C. `large` takes 2.7 s,
   so its own code is slow to build as well.
 - **Starting.** Necrosis takes 0.05 to 0.06 ms longer than C. The cause is not known yet.

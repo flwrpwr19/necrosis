@@ -212,6 +212,9 @@ necrosis cache clear            # remove all compiled objects
 necrosis cache clear --packages # and the downloaded packages
 ```
 
+Do not clear the packages while a build runs, because the build may still read
+them.
+
 `prune` also removes what builds and downloads that were stopped more than a
 day ago left behind. The limit does not count packages, and only `clear
 --packages` removes them.
@@ -235,7 +238,9 @@ for the computer that it runs on.
 
 The compiler is `necrosis-own` in the folder of `necrosis`, as in the toolchain
 packages, or the program that `NECROSIS_OWN_COMPILER` names. In the repository,
-build it with the driver of the same commit:
+build it with the driver of the same commit. The cache tells compilers apart by the
+path, time and size of that program. Name the compiler itself and not a script that
+starts it, because behind a script the cache does not see that the compiler changed:
 
 ```sh
 necrosis build --release compiler
