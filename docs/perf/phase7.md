@@ -366,8 +366,8 @@ turns, 41 times each, twice. These are the times of `necrosis native`, without l
 | Median, second run | 246 ms | 269 ms | 9% |
 
 **Missed:** the new passes were to make the build at most 10% slower. It is 9% to 11%
-slower, over the limit in three of the four figures. The compiler's sources also grew. Each compiler building its own sources, the
-least time went from 218 to 268 ms, 23% more. One rite with 2000 loops takes 3.4 s to
+slower, over the limit in three of the four figures. The compiler's sources also grew.
+Each compiler building its own sources, the least time went from 218 to 268 ms, 23% more. One rite with 2000 loops takes 3.4 s to
 build, where it took 2.2 s before the last step, as `find_loop` builds the predecessors
 again for each loop.
 
@@ -380,7 +380,7 @@ itself becomes a loop if all parameters and locals of the rite are `int`, `float
 it ran out of stack. Any other rite, such as one with a `str` or a collection, still
 uses stack for each call.
 
-Some of those rites now run out of stack earlier. Of six rites tried on each target, one
-got worse on ARM64 and two on x64. A rite that loops over a `&mut Vec` and then calls
+Some rites that still use stack now run out of it earlier. Of six rites tried on each
+target, one got worse on ARM64 and two on x64. A rite that loops over a `&mut Vec` and then calls
 itself reached about 74,000 calls on ARM64, where it reached about 103,000 before, and
 about 87,000 on x64, where it reached about 129,000. The cause is not known yet.
