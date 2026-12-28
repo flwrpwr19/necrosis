@@ -11,6 +11,7 @@ mod native;
 pub mod own;
 mod wasm;
 
+pub use cache::compiler_identity;
 pub use wasm::{emit as emit_wasm, Error as WasmError};
 
 use std::collections::BTreeSet;

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::{env, fs};
 
 use necrosis_cache::Store;
@@ -328,12 +329,21 @@ fn executable_stamp(_: &OsStr) -> Option<()> {
     None
 }
 
+/// Which compiler this is, for the keys of what it stores. An update can put another one in the
+/// place of its file while it runs, so the first call looks at the file and later calls give
+/// what it found. A program that builds for longer than a moment calls this when it starts.
+///
 /// `None` if the running compiler cannot be told from others, so that nothing may be kept.
-fn compiler_identity() -> Option<String> {
-    let compiler = env::current_exe().ok()?;
-    let metadata = fs::metadata(&compiler).ok()?;
-    let modified = metadata.modified().ok()?;
-    Some(format!("{compiler:?} {modified:?} {}", metadata.len()))
+pub fn compiler_identity() -> Option<&'static str> {
+    static IDENTITY: OnceLock<Option<String>> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            let compiler = env::current_exe().ok()?;
+            let metadata = fs::metadata(&compiler).ok()?;
+            let modified = metadata.modified().ok()?;
+            Some(format!("{compiler:?} {modified:?} {}", metadata.len()))
+        })
+        .as_deref()
 }
 
 /// What the store has under the key, or what `compile` gives, which the store then keeps.

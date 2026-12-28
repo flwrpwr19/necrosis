@@ -14,6 +14,8 @@ use cli::{Cli, Command, PackageCommand};
 use cmd::check::{check, Mode};
 
 fn main() -> ExitCode {
+    // First of all, as an update may replace the file of this driver while it runs.
+    necrosis_codegen::compiler_identity();
     let cli = Cli::parse();
     let color = !cli.no_color && io::stdout().is_terminal();
     let result = match cli.command {

@@ -6,9 +6,12 @@
 mod cache_folder;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use cache_folder::entries;
 
@@ -43,7 +46,11 @@ impl Fixture {
     }
 
     fn command(&self, project: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+        self.command_of(Path::new(env!("CARGO_BIN_EXE_necrosis")), project, args)
+    }
+
+    fn command_of(&self, driver: &Path, project: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(driver);
         command
             .current_dir(project)
             .env("NECROSIS_CACHE_DIR", self.cache())
@@ -224,8 +231,8 @@ fn two_builds_at_once() {
         let project = fixture.project(value, &[("src/main.nc", &main)]);
         let build = fixture
             .command(&project, &["run"])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         (value, build)
@@ -284,6 +291,120 @@ fn a_program_with_c_reuses_the_runtime() {
         let written = fs::metadata(&entries[0]).unwrap().modified().unwrap();
         assert_eq!(*runtime.get_or_insert(written), written);
     }
+}
+
+/// Puts a copy of the driver at `path`, as an update does. Each `age` in seconds gives it another
+/// time.
+fn install_driver(path: &Path, age: u64) {
+    let new = path.with_extension("new");
+    fs::copy(env!("CARGO_BIN_EXE_necrosis"), &new).unwrap();
+    let time = std::time::SystemTime::now() - Duration::from_secs(age);
+    let file = fs::File::options().write(true).open(&new).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    fs::rename(new, path).unwrap();
+}
+
+#[test]
+fn a_driver_that_is_replaced_between_cultures_keeps_its_identity() {
+    let fixture = Fixture::new();
+    // The first culture says that it runs, and then waits for the other driver.
+    let wait = r#"#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+int64_t wait_for_driver(void) {
+    fclose(fopen("running", "w"));
+    for (int turn = 0; turn < 6000; turn++) {
+        if (access("replaced", F_OK) == 0) return 1;
+        usleep(10000);
+    }
+    return 0;
+}
+"#;
+    let project = fixture.project(
+        "project",
+        &[
+            (
+                "Necrosis.toml",
+                "[project]\nname = \"app\"\n[native]\nsources = [\"wait.c\"]\n",
+            ),
+            ("wait.c", wait),
+            (
+                "src/main.nc",
+                r#"extern "C" rite wait_for_driver() -> int;
+rite main() {}
+culture a_waits { assert_eq(wait_for_driver(), 1); }
+culture b_follows {}
+"#,
+            ),
+        ],
+    );
+    let driver = fixture.path("necrosis");
+    install_driver(&driver, 2000);
+    let mut old = fixture
+        .command_of(&driver, &project, &["culture"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while !project.join("running").exists() {
+        let running = old.try_wait().unwrap().is_none();
+        assert!(running, "{:?}", old.wait_with_output());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    install_driver(&driver, 1000);
+    fs::write(project.join("replaced"), "").unwrap();
+    printed(&old.wait_with_output().unwrap());
+    let count = || entries(&fixture.cache()).len();
+    assert_eq!(count(), 1, "the runtime of the old driver");
+
+    let new = fixture.command_of(&driver, &project, &["culture"]).output();
+    printed(&new.unwrap());
+    assert_eq!(count(), 2, "the new driver makes its own runtime");
+}
+
+#[test]
+fn a_driver_that_is_replaced_before_it_builds_keeps_its_identity() {
+    let fixture = Fixture::new();
+    let project = fixture.project(
+        "project",
+        &[("src/main.nc", "rite main() { io::println(7); }")],
+    );
+    // The driver waits at the manifest until something is written to it.
+    let manifest = project.join("Necrosis.toml");
+    let made = Command::new("mkfifo").arg(&manifest).status().unwrap();
+    assert!(made.success());
+    let driver = fixture.path("necrosis");
+    install_driver(&driver, 2000);
+    let old = fixture
+        .command_of(&driver, &project, &["run"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // This opens as soon as the driver reads.
+    let (sender, receiver) = mpsc::channel();
+    let pipe = manifest.clone();
+    std::thread::spawn(move || sender.send(fs::File::options().write(true).open(pipe)));
+    let mut pipe = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the driver reads the manifest")
+        .unwrap();
+    install_driver(&driver, 1000);
+    // What reads the manifest again gets a file.
+    let text = "[project]\nname = \"app\"\n";
+    let file = fixture.path("manifest");
+    fs::write(&file, text).unwrap();
+    fs::rename(file, &manifest).unwrap();
+    pipe.write_all(text.as_bytes()).unwrap();
+    drop(pipe);
+    assert_eq!(printed(&old.wait_with_output().unwrap()), "7\n");
+    let count = || entries(&fixture.cache()).len();
+    assert_eq!(count(), 2, "the program and the runtime");
+
+    let new = fixture.command_of(&driver, &project, &["run"]).output();
+    assert_eq!(printed(&new.unwrap()), "7\n");
+    assert_eq!(count(), 4, "the new driver makes its own");
 }
 
 /// Writes a file and the folders above it.
