@@ -10,13 +10,10 @@ use std::path::Path;
 use std::process::Command;
 
 fn golden(source: &str, expected: &str, release: bool) {
-    let test = std::thread::current().name().unwrap().to_owned();
-    // Until Task 2, the self-hosted compiler and the bootstrap reader do not
-    // know the bit operators.
-    let rust_only = test.starts_with("bit_operators");
     // scripts/compiler-parity.py collects these programs without running them.
     if let Some(corpus) = std::env::var_os("NECROSIS_CORPUS_DIR") {
-        if !release && !rust_only {
+        if !release {
+            let test = std::thread::current().name().unwrap().to_owned();
             fs::write(Path::new(&corpus).join(test + ".nc"), source).unwrap();
         }
         return;
@@ -34,7 +31,7 @@ fn golden(source: &str, expected: &str, release: bool) {
             command.args(["--backend", "llvm"]);
         }
     }
-    if let Some(reader) = emitted_c::reader().filter(|_| release && !rust_only) {
+    if let Some(reader) = emitted_c::reader().filter(|_| release) {
         command = emitted_c::build(&reader, dir.path(), &[]);
     }
     let output = command.output().unwrap();

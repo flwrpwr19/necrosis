@@ -572,6 +572,35 @@ rite float_step(operator: int) -> int {
     };
 }
 
+rite bit_step(operator: int) -> int {
+    return match operator {
+        14 => machine::BIT_AND,
+        15 => machine::BIT_OR,
+        16 => machine::BIT_XOR,
+        17 => machine::SHIFT_BY,
+        _ => machine::SHIFT_DOWN_BY,
+    };
+}
+
+// Do an operation on the bits of two integers, which always has a result.
+rite bits(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], operator: int, left: int, right: int, target: int) {
+    vessel first = frames::find(code, frame, slots, &mut *steps, 0, left);
+    if operator < mir::SHL || frames::is_slot(code, right) {
+        vessel second = frames::find(code, frame, slots, &mut *steps, 1, right);
+        machine::step(&mut *steps, bit_step(operator), target, first, second);
+        return;
+    }
+    // The lowest six bits of the amount, also of one below zero.
+    vessel places = (code[right + mir::NUMBER] % 64 + 64) % 64;
+    if places == 0 {
+        machine::move(&mut *steps, target, first);
+    } else if operator == mir::SHL {
+        machine::step(&mut *steps, machine::SHIFT, target, first, places);
+    } else {
+        machine::step(&mut *steps, machine::SHIFT_DOWN, target, first, places);
+    }
+}
+
 // Make the result of an operation on two values in the register that this gives.
 rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
     vessel operator = code[row + mir::FIRST];
@@ -595,6 +624,8 @@ rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
         vessel first = frames::find(code, frame, slots, &mut *steps, machine::FLOATS, left);
         vessel second = frames::find(code, frame, slots, &mut *steps, machine::FLOATS + 1, right);
         machine::step(&mut *steps, float_step(operator), target, first, second);
+    } else if operator > mir::GE {
+        bits(code, frame, slots, &mut *steps, operator, left, right, target);
     } else if operator >= mir::EQ {
         vessel condition = compare(code, frame, slots, &mut *steps, row);
         machine::step(&mut *steps, machine::SET, target, condition, 0);

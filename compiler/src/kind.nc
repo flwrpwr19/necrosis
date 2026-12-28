@@ -73,6 +73,10 @@ expose fossil LBRACK: int = 69;
 expose fossil RBRACK: int = 70;
 expose fossil LBRACE: int = 71;
 expose fossil RBRACE: int = 72;
+expose fossil PIPE: int = 73;
+expose fossil CARET: int = 74;
+expose fossil SHL: int = 75;
+expose fossil SHR: int = 76;
 
 expose rite name(kind: int) -> str {
     match kind {
@@ -295,6 +299,18 @@ expose rite name(kind: int) -> str {
         72 => {
             return "RBrace";
         },
+        73 => {
+            return "Pipe";
+        },
+        74 => {
+            return "Caret";
+        },
+        75 => {
+            return "Shl";
+        },
+        76 => {
+            return "Shr";
+        },
         _ => {
             return "unknown kind";
         },
@@ -366,6 +382,10 @@ expose rite spelling(kind: int) -> str {
         70 => "]",
         71 => "{",
         72 => "}",
+        73 => "|",
+        74 => "^",
+        75 => "<<",
+        76 => ">>",
         _ => "",
     };
 }

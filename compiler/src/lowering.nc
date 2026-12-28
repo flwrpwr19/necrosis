@@ -251,6 +251,11 @@ rite operator_of(operator: int) -> int {
         48 => mir::GT,
         49 => mir::LE,
         50 => mir::GE,
+        54 => mir::AND,
+        73 => mir::OR,
+        74 => mir::XOR,
+        75 => mir::SHL,
+        76 => mir::SHR,
         _ => mir::NONE,
     };
 }

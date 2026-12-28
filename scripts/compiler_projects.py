@@ -1052,6 +1052,15 @@ rite i() -> int { vessel x = rite(y: int) { y + 1 }; return x(1); }
 rite j() { return 1; }
 culture k { return 1; }
 
+== bit operators: E201 E201
+-- tome main
+rite a(x: int) -> int {
+    vessel f = rite(b: int, c: int) { b & c << 1 };
+    x & 1.5;
+    "" >> x;
+    return x & 1 | x ^ 2 & f(x, 3) << 1 + x >> 1;
+}
+
 == generalized values: E201 E201
 -- tome main
 rite id[T](x: T) -> T { return x; }
@@ -1382,6 +1391,7 @@ rite f[T](x: T) -> T { return x; } rite main() { f(1); f(""); f(1.5); f('a'); f(
 rite f[T](x: T) -> T { return f(x); } rite main() { f(1); }
 rite f(x: Vec[str]) { for y in x { y.len(); } } rite main() { }
 rite main() { vessel mut x = 1; x = -x; vessel y = !true; vessel z = -1.5 % 2.0; x; y; z; }
+rite main() { vessel x = 6; vessel y = -9; x & y; x | y; x ^ y; x << y; x >> y; x | y ^ x & y << x + y >> 1 == x && x & 1 == 0; f(&x, x & 3); } rite f(x: &int, y: int) { }
 rite main() { fmt::format("{{{}}} {} {}", 1, true, ""); fmt::format(""); fmt::format("{{}}"); fmt::format("{}", fmt::format("{}", 2)); }
 rite main() { assert_eq(1.5, 1.5); }
 rite main() { vessel x = {1}; x; }
@@ -1544,7 +1554,7 @@ def whole_project(name):
 SWAPS = [
     ["int", "str", "bool", "float", "char", "void", "never", "Self", "Option[int]", "Vec[str]", "(int, str)", "[int; 2]", "&int", "&mut str", "~int"],
     ["1", "0", "true", "1.5", "\"\"", "'a'", "None", "Some(1)", "(1, true)", "[1, 2]", "{ 1 }", "-1", "#fff", "()"],
-    [" + ", " ++ ", " == ", " < ", " && ", " = ", " - ", "..", " != ", " || "],
+    [" + ", " ++ ", " == ", " < ", " && ", " = ", " - ", "..", " != ", " || ", " & ", " | ", " ^ ", " << ", " >> "],
     ["Some(", "Ok(", "Err(", "(", "*(", "&(", "~("],
     [": Ord", ": Eq", ": Copy", ""],
     ["&mut ", "&", "", "*", "~", "mut "],

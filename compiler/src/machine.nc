@@ -152,6 +152,14 @@ expose fossil HIGH_SIGNED: int = 57;
 /// no flags that anything reads.
 expose fossil SHIFT_DOWN: int = 58;
 
+// A target and two registers. The shifts use the lowest six bits of the second one, and the
+// one down keeps the sign. These set no flags that anything reads.
+expose fossil BIT_AND: int = 59;
+expose fossil BIT_OR: int = 60;
+expose fossil BIT_XOR: int = 61;
+expose fossil SHIFT_BY: int = 62;
+expose fossil SHIFT_DOWN_BY: int = 63;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

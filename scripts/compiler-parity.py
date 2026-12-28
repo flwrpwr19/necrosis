@@ -32,7 +32,7 @@ rite vessel when token as in mutant _x é 变量 x̂ ' " \\ \\" \\' 'a' '\\n' 'a
 SYNTAX = """
 rite culture extern "C" tissue graft impl expose fossil vessel mut token surface derive Copy for in as fn self return
 break continue while if else match derived ambient when style true false x y T _ 'a 1 2.50 12px 3ms #fff "s" 'c'
-'ab' "\\q" 9223372036854775808 9223372036854775809 & &mut * ~ ! - + ++ / % = == != < <= > >= && || . .. ..= -> => ?
+'ab' "\\q" 9223372036854775808 9223372036854775809 & &mut * ~ ! - + ++ / % = == != < <= > >= && || | ^ << >> . .. ..= -> => ?
 :: : ; , ( ) [ ] { } ( ) { } ; ,
 """.split()
 # Every construct once, including the ones no real program here uses.
@@ -67,6 +67,7 @@ culture c {
     vessel l = match x { -1 => 'a', -2.5 => "\\t", (a, _) => return 1, a::B(c) => { 1 }, T { a, b: 1 } => _, (a) => (b), n => true, };
     vessel m = rite(x: int) { x };
     vessel e = T { x: 0.0, };
+    vessel b = a & b | c ^ d << e >> f + g & &h == i | j || k && l << m * n ^ -o;
     return;
 }
 """

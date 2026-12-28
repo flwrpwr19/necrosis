@@ -81,6 +81,22 @@ rite index(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], value:
     return None;
 }
 
+/// The greatest number that an index can be because the loop masks its bits, which also keeps
+/// it from being less than zero. -1 if no mask says that.
+rite mask(code: &Vec[int], counted: &Vec[int], value: int) -> int {
+    vessel row = loops::made(code, counted, value);
+    if row == mir::NONE || code[row + mir::OPERATION] != mir::BINARY || code[row + mir::FIRST] != mir::AND {
+        return -1;
+    }
+    for i in 0..2 {
+        vessel operand = code[row + mir::VALUES + i];
+        if loops::is_constant(code, operand) && code[operand + mir::NUMBER] >= 0 && !loops::is_large(code, operand) {
+            return code[operand + mir::NUMBER];
+        }
+    }
+    return -1;
+}
+
 /// Go on to a new block if the comparison holds, and to the loop with its checks if not.
 /// False if it never holds.
 rite require(code: &mut Vec[int], known: &mut Vec[int], header: int, operator: int, left: int, right: int) -> bool {
@@ -174,6 +190,14 @@ rite check(code: &mut Vec[int], known: &mut Vec[int], header: int, vector: int, 
     return true;
 }
 
+/// The index of an access, where one with a mask is a counter itself.
+rite item_index(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], item: int, masked: int) -> Option[Index] {
+    if masked >= 0 {
+        return Some(Index { base: loops::number(&mut *code, 0), step: loops::number(&mut *code, 1), counter: item, });
+    }
+    return index(&mut *code, &mut *known, counted, item);
+}
+
 /// Whether an instruction checks an index to read or write an item that is not counted.
 rite is_access(code: &Vec[int], row: int) -> bool {
     vessel number = lifetimes::direct(code, row);
@@ -218,10 +242,18 @@ rite test(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], blocks:
             if is_access(&*code, row) {
                 vessel vector = code[row + mir::VALUES];
                 vessel item = code[row + mir::VALUES + 1];
+                // What a mask gives counts like a counter from zero to the mask.
+                vessel masked = mask(&*code, counted, item);
+                vessel mut first_item = first;
+                vessel mut last_item = last;
+                if masked >= 0 {
+                    first_item = loops::number(&mut *code, 0);
+                    last_item = loops::number(&mut *code, masked);
+                }
                 match origin(&mut *code, &mut *known, counted, vector) {
-                    Some(from) => match index(&mut *code, &mut *known, counted, item) {
+                    Some(from) => match item_index(&mut *code, &mut *known, counted, item, masked) {
                         Some(place) => {
-                            if check(&mut *code, &mut *known, header, vector, &from, &place, first, last) {
+                            if check(&mut *code, &mut *known, header, vector, &from, &place, first_item, last_item) {
                                 rows.push(row);
                                 origins.push(from);
                                 indexes.push(place);

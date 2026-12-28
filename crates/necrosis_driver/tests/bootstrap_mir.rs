@@ -1898,6 +1898,17 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
             "tissue mismatch",
         ),
         (
+            template.replace("add 0 1 2", "xor 0 true true"),
+            "invalid binary operand tissue",
+        ),
+        (
+            template.replace(
+                "add 0 1 2",
+                "shl 0 f64:3ff0000000000000 f64:3ff0000000000000",
+            ),
+            "invalid binary operand tissue",
+        ),
+        (
             template.replace("return %0", "return false"),
             "tissue mismatch",
         ),

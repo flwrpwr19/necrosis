@@ -132,7 +132,7 @@ enum keyword {
     MIR = 1, RITE, NAME, LOCALS, TEMPS, BLOCK, END, AT,
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
     DROP_OWNED, BORROW_LOCAL, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
-    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT, RELEASE
+    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT, RELEASE, BITWISE
 };
 
 int64_t bootstrap_keyword(int64_t index) {
@@ -148,6 +148,7 @@ int64_t bootstrap_keyword(int64_t index) {
         {"add", BINARY}, {"sub", BINARY}, {"mul", BINARY}, {"div", BINARY},
         {"rem", BINARY}, {"eq", EQUALITY}, {"ne", EQUALITY}, {"lt", RELATIONAL},
         {"le", RELATIONAL}, {"gt", RELATIONAL}, {"ge", RELATIONAL},
+        {"and", BITWISE}, {"or", BITWISE}, {"xor", BITWISE}, {"shl", BITWISE}, {"shr", BITWISE},
         {"owned_vec", OWNED_VEC}, {"owned_collection", OWNED_COLLECTION}, {"_", UNDERSCORE},
         {"release", RELEASE}
     };
@@ -943,6 +944,13 @@ int64_t bootstrap_emit_begin(void) {
         "  memcpy(&value, &bits, sizeof(value));\n"
         "  return value;\n"
         "}\n"
+        "static inline uint64_t necrosis_bootstrap_shl(uint64_t bits, uint64_t places) {\n"
+        "  return bits << (places & 63);\n"
+        "}\n"
+        "static inline uint64_t necrosis_bootstrap_shr(uint64_t bits, uint64_t places) {\n"
+        "  uint64_t sign = UINT64_C(0) - (bits >> 63);\n"
+        "  return ((bits ^ sign) >> (places & 63)) ^ sign;\n"
+        "}\n"
         "static inline void *necrosis_bootstrap_hold(const void *handle) {\n"
         "  return (void *)(uintptr_t)handle;\n"
         "}\n"
@@ -1553,7 +1561,8 @@ static bool emit_binary_call(const char *function, const char *suffix) {
 static bool emit_binary(int64_t op) {
     static const struct { const char *word, *symbol; } operators[] = {
         {"add", " + "}, {"sub", " - "}, {"mul", " * "}, {"eq", " == "}, {"ne", " != "},
-        {"lt", " < "}, {"le", " <= "}, {"gt", " > "}, {"ge", " >= "}
+        {"lt", " < "}, {"le", " <= "}, {"gt", " > "}, {"ge", " >= "},
+        {"and", " & "}, {"or", " | "}, {"xor", " ^ "}
     };
     const char *word = field(2);
     int64_t type = emit_operand_type(4);
@@ -1571,6 +1580,14 @@ static bool emit_binary(int64_t op) {
     }
     if (type == INT && strcmp(word, "div") == 0) return emit_binary_call("div_wrapping", "");
     if (type == INT && strcmp(word, "rem") == 0) return emit_binary_call("rem", "");
+    if (op == BITWISE && word[0] == 's') {
+        fprintf(generated, "necrosis_bootstrap_%s(", word);
+        if (type != INT || emit_value(4) != INT) return false;
+        fputs(", ", generated);
+        if (emit_value(5) != INT) return false;
+        fputc(')', generated);
+        return true;
+    }
     const char *symbol = NULL;
     for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i) {
         if (strcmp(word, operators[i].word) == 0) symbol = operators[i].symbol;
@@ -1641,7 +1658,7 @@ static bool emit_instruction(void) {
         if (!emit_call()) return false;
     } else if (op == TAKE_OWNED || op == READ_OWNED || op == LOAD || op == BORROW_LOCAL ||
                op == LOAD_REF || op == NEG || op == NOT || op == BINARY || op == EQUALITY ||
-               op == RELATIONAL) {
+               op == RELATIONAL || op == BITWISE) {
         const char *end = emit_destination(1, 3);
         int64_t result = bootstrap_slot_get(1, number);
         if (op == TAKE_OWNED) {

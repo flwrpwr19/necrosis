@@ -112,6 +112,7 @@ fossil TAKE_OWNED: int = 32;
 fossil READ_OWNED: int = 33;
 fossil C_EXPORT: int = 34;
 fossil RELEASE: int = 35;
+fossil BITWISE: int = 36;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -201,6 +202,9 @@ rite binary(op: int, line: int) -> int {
     same_tissue(left, operand(5, line), line);
     if op == BINARY && numeric(left) {
         return left;
+    }
+    if op == BITWISE && left == INT {
+        return INT;
     }
     if op == RELATIONAL && (numeric(left) || left == CHAR || left == STR) {
         return BOOL;
@@ -521,7 +525,7 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         define(type_tag, line, &mut *remaining);
         return;
     }
-    if (op == BINARY || op == RELATIONAL || op == EQUALITY) && size == 6 {
+    if (op == BINARY || op == BITWISE || op == RELATIONAL || op == EQUALITY) && size == 6 {
         define(binary(op, line), line, &mut *remaining);
         return;
     }

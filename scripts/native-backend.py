@@ -244,6 +244,138 @@ SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
 
 
+# Bit operators on parameters, on a number on each side, and as indexes of a vector. Most of
+# the masks are tested before the loop, and some must keep their check.
+BITS = """graft std::collections::Vec;
+rite all(a: int, b: int) {
+    io::println(a & b);
+    io::println(a | b);
+    io::println(a ^ b);
+    io::println(a << b);
+    io::println(a >> b);
+}
+rite left(a: int) {
+    io::println(a & 12); io::println(a | 12); io::println(a ^ -1); io::println(a & -9223372036854775808);
+    io::println(a << 0); io::println(a << 1); io::println(a << 63); io::println(a << 64); io::println(a << 70); io::println(a << -1);
+    io::println(a >> 0); io::println(a >> 1); io::println(a >> 63); io::println(a >> 64); io::println(a >> 70); io::println(a >> -1);
+    io::println(a >> -9223372036854775808); io::println(a << 9223372036854775807);
+}
+rite right(a: int) {
+    io::println(12 & a); io::println(0 | a); io::println(-1 ^ a); io::println(1 << a); io::println(-5 >> a); io::println(0 << a); io::println(0 >> a);
+}
+rite same(a: int) {
+    io::println(a & a); io::println(a | a); io::println(a ^ a); io::println(a << a); io::println(a >> a);
+}
+rite tested(a: int, b: int) {
+    if a & b == 0 { io::println("none"); } else { io::println("some"); }
+    if a ^ b < 0 { io::println("signs"); }
+    if a & 1 == 1 && b >> 1 != a | 2 { io::println("odd"); }
+    while a << b > 100 { io::println("large"); return; }
+}
+// The result takes the place of the first operand, then of the second.
+rite mixed(first: int, second: int) -> int {
+    vessel mut a = first;
+    vessel mut b = second;
+    for i in 0..20 {
+        a = a << b;
+        b = a >> b;
+        a = b & a ^ i;
+        b = a | b;
+        b = i << b;
+        a = b ^ a;
+        b = i - b;
+        a = a + (b >> i);
+    }
+    return a ^ b;
+}
+// More numbers live at once than there are registers.
+rite crowded(a: int, b: int) -> int {
+    vessel c = a << b; vessel d = b >> a; vessel e = a & b; vessel f = a | b; vessel g = a ^ b;
+    vessel h = c >> d; vessel i = d << e; vessel j = e | f; vessel k = f ^ g; vessel l = g & c;
+    vessel m = h << i; vessel n = i >> j; vessel o = j ^ k; vessel p = k & l; vessel q = l | m;
+    vessel r = m >> n; vessel s = n << o; vessel t = o | p; vessel u = p ^ q; vessel v = q & r;
+    vessel w = r << s; vessel x = s >> t; vessel y = t ^ u; vessel z = u | v;
+    return (a ^ b ^ c ^ d ^ e ^ f ^ g ^ h ^ i ^ j ^ k ^ l ^ m) + (n ^ o ^ p ^ q ^ r ^ s ^ t ^ u ^ v ^ w ^ x ^ y ^ z)
+        + (a << z) + (b >> y) + (c << x) + (d >> w) + (e << v) + (f >> u) + (g << t) + (h >> s) + (i << r) + (j >> q);
+}
+rite numbers(count: int) -> Vec[int] {
+    vessel mut found = Vec::new();
+    for i in 0..count { found.push(i * i + 1); }
+    return found;
+}
+rite sum(v: &Vec[int], from: int, to: int) -> int {
+    vessel mut total = 0;
+    for i in from..to { total = total * 3 + v[i & 7] + v[7 & i * 5] + v[(i >> 1) & 3]; }
+    return total;
+}
+rite fill(v: &mut Vec[int], to: int) {
+    for i in 0..to { v[i & 7] = v[i + 3 & 7] ^ i; }
+}
+// The mask is a part of the index, or the index is another part of a mask.
+rite parts(v: &Vec[int], to: int) -> int {
+    vessel mut total = 0;
+    for i in 0..to { total = total + v[(i & 3) + 4] + v[(i & 1) * 7] + v[7 - (i & 7)] + v[(i & 3) + (i & 4)] + v[(i & 15) >> 1]; }
+    return total;
+}
+rite fixed(v: &Vec[int], at: int, to: int) -> int {
+    vessel mut total = 0;
+    for i in 0..to { total = total + v[at & 7] + i; }
+    return total;
+}
+rite wide(v: &Vec[int], to: int) -> int {
+    vessel mut total = 0;
+    for i in 0..to { total = total + v[i & 9223372036854775807]; }
+    return total;
+}
+rite negative(v: &Vec[int], from: int, to: int) -> int {
+    vessel mut total = 0;
+    for i in from..to { total = total + v[i & -1]; }
+    return total;
+}
+rite each(a: &mut Vec[int], b: &Vec[int]) {
+    for i in 0..a.len() { a[i] = b[i] & 12 | b[i] << 3 ^ a[i] >> 1; }
+}
+rite main() {
+    vessel mut some = Vec::new();
+    some.push(0); some.push(1); some.push(-1); some.push(12); some.push(-13); some.push(63); some.push(64); some.push(65); some.push(-64);
+    some.push(4294967296); some.push(6148914691236517205); some.push(9223372036854775807); some.push(-9223372036854775808);
+    for i in 0..some.len() {
+        left(some[i]);
+        right(some[i]);
+        same(some[i]);
+        for j in 0..some.len() {
+            all(some[i], some[j]);
+            tested(some[i], some[j]);
+            io::println(mixed(some[i], some[j]));
+            io::println(crowded(some[i], some[j]));
+        }
+    }
+    vessel mut v = numbers(8);
+    io::println(sum(&v, 0, 100));
+    io::println(sum(&v, -50, 50));
+    fill(&mut v, 50);
+    io::println(sum(&v, 3, 5));
+    io::println(parts(&v, 40));
+    io::println(fixed(&v, -3, 40));
+    io::println(wide(&v, 8));
+    io::println(negative(&v, 0, 8));
+    vessel b = numbers(8);
+    each(&mut v, &b);
+    io::println(sum(&v, 0, 40));
+    io::println(sum(&numbers(7), 0, 7));
+}
+"""
+# The first turns print before the index is outside of the vector.
+SHORT = """graft std::collections::Vec;
+rite main() {
+    vessel mut v = Vec::new();
+    for i in 0..COUNT { v.push(i); }
+    vessel mut total = 0;
+    for i in FROM..40 { total = total + v[INDEX]; if i & 3 == 0 { io::println(total); } }
+}
+"""
+
+
 # Options and records of numbers that stay in one rite. Some outlive a turn of a loop, where
 # a copy must keep its own fields.
 PLACED = """graft std::io;
@@ -1779,6 +1911,9 @@ def written():
     }
     cases["divided"] = divided()
     cases["repeated"] = REPEATED
+    cases["bits"] = BITS
+    for name, (count, first, index) in {"mask": (7, 0, "i & 7"), "wide": (20, 0, "i & 9223372036854775807"), "negative": (20, -9, "i & -1")}.items():
+        cases[f"bits-lesion-{name}"] = SHORT.replace("COUNT", str(count)).replace("FROM", str(first)).replace("INDEX", index)
     # The first of two equal divisions ends the program. The second comes too late for that, or
     # is no longer equal, or only one way gets to the first.
     for name, text in {
@@ -2992,7 +3127,10 @@ class Writer:
                 return f"{value('str')}.len()"
             if self.random.random() < 0.1:
                 return f"(-{value(ty)})"
-            operator = self.random.choice(["+", "-", "*", "+", "-", "*", "/", "%"])
+            operators = ["+", "-", "*", "+", "-", "*", "/", "%"]
+            if ty == "int":
+                operators += ["&", "|", "^", "<<", ">>"]
+            operator = self.random.choice(operators)
             # Most divisors are not zero, so that programs go on.
             right = "3" if ty == "int" and operator in "/%" and self.random.random() < 0.8 else value(ty)
             return f"({value(ty)} {operator} {right})"

@@ -190,6 +190,15 @@ rite takes_float(what: int, place: int) -> bool {
     return place == 1 && (what == machine::LOAD || what == machine::STORE || what == machine::LOAD_ITEM || what == machine::STORE_ITEM);
 }
 
+rite is_bits(what: int) -> bool {
+    return what >= machine::BIT_AND && what <= machine::BIT_XOR;
+}
+
+// Whether a step shifts by a register. On x64 it takes the fourth register for that.
+rite is_shift_by(what: int) -> bool {
+    return what == machine::SHIFT_BY || what == machine::SHIFT_DOWN_BY;
+}
+
 rite is_store(what: int) -> bool {
     return what == machine::STORE || what == machine::STORE_BYTE || what == machine::STORE_FOUR || what == machine::STORE_ITEM;
 }
@@ -206,7 +215,7 @@ rite reads_operand(what: int, place: int) -> bool {
     if what == machine::MULTIPLY || what == machine::MULTIPLY_CHECKED || what == machine::DIVIDE || what == machine::REMAINDER {
         return true;
     }
-    if what >= machine::PAIR_ADD && what <= machine::PAIR_DIVIDE {
+    if what >= machine::PAIR_ADD && what <= machine::PAIR_DIVIDE || is_bits(what) || is_shift_by(what) {
         return true;
     }
     if place == 3 {
@@ -237,14 +246,14 @@ rite is_plain(what: int) -> bool {
     if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::LOAD_ITEM || what == machine::SET {
         return true;
     }
-    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_float(what);
+    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_bits(what) || is_float(what);
 }
 
 rite has_target(what: int) -> bool {
     if is_plain(what) || what == machine::LOAD_PASSED || what == machine::HIGH || what == machine::HIGH_SIGNED || what == machine::MULTIPLY_CHECKED {
         return true;
     }
-    return what == machine::DIVIDE || what == machine::REMAINDER || is_pair(what) && what != machine::STORE_PAIR;
+    return what == machine::DIVIDE || what == machine::REMAINDER || is_shift_by(what) || is_pair(what) && what != machine::STORE_PAIR;
 }
 
 rite writes(steps: &Vec[int], row: int, register: int) -> bool {

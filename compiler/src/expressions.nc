@@ -905,6 +905,8 @@ rite takes(rows: &mut Vec[int], links: &mut Map[int, int], operator: int, ty: in
     }
     if operator == kind::PLUS_PLUS {
         return is_operand(&mut *rows, ty, sort == types::STR || sort == types::VEC, faults::CONCATENATION, span);
+    } else if operator == kind::AMP || operator >= kind::PIPE && operator <= kind::SHR {
+        return is_operand(&mut *rows, ty, sort == types::INT, faults::ARITHMETIC, span);
     } else if operator < kind::EQ || operator > kind::GE {
         return is_operand(&mut *rows, ty, bounds::is_numeric(sort), faults::ARITHMETIC, span);
     }

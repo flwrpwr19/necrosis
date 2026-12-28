@@ -186,7 +186,8 @@ expose rite direct(code: &Vec[int], row: int) -> int {
 expose rite is_condition(code: &Vec[int], locals: int, slots: &Vec[int], block: int, row: int) -> bool {
     vessel out = code[row + mir::OUT];
     vessel is_below = code[row + mir::OPERATION] == mir::MEMORY && code[row + mir::FIRST] == mir::BELOW;
-    if !is_below && (code[row + mir::OPERATION] != mir::BINARY || code[row + mir::FIRST] < mir::EQ) || code[row + mir::NEXT] != mir::NONE {
+    vessel compares = code[row + mir::OPERATION] == mir::BINARY && code[row + mir::FIRST] >= mir::EQ && code[row + mir::FIRST] <= mir::GE;
+    if !is_below && !compares || code[row + mir::NEXT] != mir::NONE {
         return false;
     }
     return code[block + mir::END] == mir::BRANCH && code[block + mir::VALUE] == out && !is_supplied(tissue_of(code, code[row + mir::VALUES])) && slots[own_index(code, locals, out) + USES] == 1;

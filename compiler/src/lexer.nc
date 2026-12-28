@@ -389,6 +389,9 @@ rite operator(text: &str, at: int) -> (int, int) {
             if next == 61 {
                 return (kind::LE, 2);
             }
+            if next == 60 {
+                return (kind::SHL, 2);
+            }
             return (kind::LT, 1);
         },
         61 => {
@@ -404,6 +407,9 @@ rite operator(text: &str, at: int) -> (int, int) {
             if next == 61 {
                 return (kind::GE, 2);
             }
+            if next == 62 {
+                return (kind::SHR, 2);
+            }
             return (kind::GT, 1);
         },
         63 => {
@@ -415,6 +421,9 @@ rite operator(text: &str, at: int) -> (int, int) {
         93 => {
             return (kind::RBRACK, 1);
         },
+        94 => {
+            return (kind::CARET, 1);
+        },
         123 => {
             return (kind::LBRACE, 1);
         },
@@ -422,7 +431,7 @@ rite operator(text: &str, at: int) -> (int, int) {
             if next == 124 {
                 return (kind::OR_OR, 2);
             }
-            return (kind::EOF, 1);
+            return (kind::PIPE, 1);
         },
         125 => {
             return (kind::RBRACE, 1);

@@ -9,6 +9,7 @@ graft machine;
 
 // The registers of the machine that an instruction names itself.
 fossil RAX: int = 0;
+fossil RCX: int = 1;
 fossil RDX: int = 2;
 fossil RSP: int = 4;
 fossil RBP: int = 5;
@@ -24,7 +25,10 @@ fossil SECOND_TABLE: int = 15; // 0f
 
 // Codes with a target that may be in memory, and a register.
 fossil ADD: int = 1;
+fossil OR: int = 9; // 09
+fossil AND: int = 33; // 21
 fossil SUBTRACT: int = 41; // 29
+fossil XOR: int = 49; // 31
 fossil COMPARE: int = 57; // 39
 fossil TEST: int = 133; // 85
 fossil MOVE: int = 137; // 89
@@ -73,6 +77,8 @@ fossil DO_COMPARE: int = 7;
 fossil SHIFT: int = 193; // c1
 fossil DO_SHIFT_UP: int = 4;
 fossil DO_SHIFT_DOWN: int = 7;
+/// The same by the lowest six bits of `RCX`.
+fossil SHIFT_BY: int = 211; // d3
 // Another code of that sort, with one operand.
 fossil ON_ONE: int = 247; // f7
 fossil DO_NEGATE: int = 3;
@@ -274,6 +280,14 @@ rite compare(words: &mut Vec[int], register: int, value: int) {
 }
 
 /* ------------------------------------------------------------------- steps */
+
+// Shift by a register. Neither the target nor the first operand is `RCX`, which is no
+// register for values, and the target can be the second one, which is not needed after that.
+rite shift_by(words: &mut Vec[int], what: int, target: int, first: int, second: int) {
+    move(&mut *words, RCX, second);
+    move(&mut *words, target, first);
+    pair(&mut *words, SHIFT_BY, target, what);
+}
 
 // Do an instruction that works in either order.
 rite combine(words: &mut Vec[int], code: int, target: int, first: int, second: int) {
@@ -622,6 +636,16 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             move(&mut *words, target, first);
             pair(&mut *words, SHIFT, target, DO_SHIFT_DOWN);
             words.push(third);
+        } else if what == machine::BIT_AND {
+            combine(&mut *words, AND, target, first, register_of(third));
+        } else if what == machine::BIT_OR {
+            combine(&mut *words, OR, target, first, register_of(third));
+        } else if what == machine::BIT_XOR {
+            combine(&mut *words, XOR, target, first, register_of(third));
+        } else if what == machine::SHIFT_BY {
+            shift_by(&mut *words, DO_SHIFT_UP, target, first, register_of(third));
+        } else if what == machine::SHIFT_DOWN_BY {
+            shift_by(&mut *words, DO_SHIFT_DOWN, target, first, register_of(third));
         } else if what == machine::DIVIDE {
             divide(&mut *words, RAX, target, first, register_of(third));
         } else if what == machine::REMAINDER {

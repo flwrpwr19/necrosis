@@ -960,13 +960,26 @@ rite parse_expr(text: &str, tokens: &Vec[int], p: &mut Vec[int], allow_struct: b
 
 // How tightly an operator binds, or -1 for any other token.
 rite precedence(operator: int) -> int {
-    if operator < kind::PLUS || operator > kind::DOT_DOT_EQ {
+    if operator < kind::PLUS || operator > kind::SHR {
         return -1;
     }
     if operator == kind::STAR || operator == kind::SLASH || operator == kind::PERCENT {
-        return 8;
+        return 12;
     }
     if operator == kind::PLUS || operator == kind::MINUS || operator == kind::PLUS_PLUS {
+        return 11;
+    }
+    if operator == kind::SHL || operator == kind::SHR {
+        return 10;
+    }
+    // At the start of an operand this is a reference, which `parse_prefix` takes.
+    if operator == kind::AMP {
+        return 9;
+    }
+    if operator == kind::CARET {
+        return 8;
+    }
+    if operator == kind::PIPE {
         return 7;
     }
     if operator >= kind::LT && operator <= kind::GE {

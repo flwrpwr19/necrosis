@@ -37,6 +37,12 @@ fossil DIVIDE: int = 2596277248; // 9ac00c00
 /// Move up by nothing. Each place more takes one from both of its amounts.
 fossil SHIFT: int = 3544251392; // d340fc00
 fossil SHIFT_DOWN: int = 2470509568; // 9340fc00
+fossil AND: int = 2315255808; // 8a000000
+fossil OR: int = 2852126720; // aa000000
+fossil XOR: int = 3388997632; // ca000000
+/// These use the lowest six bits of the second operand.
+fossil SHIFT_BY: int = 2596282368; // 9ac02000
+fossil SHIFT_DOWN_BY: int = 2596284416; // 9ac02800
 /// Compare with the sign of the second operand, as a target that is dropped.
 fossil SUBS_SIGN: int = 3951098880; // eb80fc00
 
@@ -437,6 +443,16 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             registers(&mut *words, MUL_HIGH, target, first, register_of(third));
         } else if what == machine::SHIFT_DOWN {
             words.push(SHIFT_DOWN + third * 65536 + first * 32 + target);
+        } else if what == machine::BIT_AND {
+            registers(&mut *words, AND, target, first, register_of(third));
+        } else if what == machine::BIT_OR {
+            registers(&mut *words, OR, target, first, register_of(third));
+        } else if what == machine::BIT_XOR {
+            registers(&mut *words, XOR, target, first, register_of(third));
+        } else if what == machine::SHIFT_BY {
+            registers(&mut *words, SHIFT_BY, target, first, register_of(third));
+        } else if what == machine::SHIFT_DOWN_BY {
+            registers(&mut *words, SHIFT_DOWN_BY, target, first, register_of(third));
         } else if what == machine::DIVIDE {
             registers(&mut *words, DIVIDE, target, first, register_of(third));
         } else if what == machine::REMAINDER {

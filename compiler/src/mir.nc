@@ -263,6 +263,13 @@ expose fossil GT: int = 10;
 expose fossil GE: int = 11;
 expose fossil NEG: int = 12;
 expose fossil NOT: int = 13;
+// Operations on the bits of two integers. The shifts use the lowest six bits of the second
+// one, and the one down keeps the sign.
+expose fossil AND: int = 14;
+expose fossil OR: int = 15;
+expose fossil XOR: int = 16;
+expose fossil SHL: int = 17;
+expose fossil SHR: int = 18;
 
 expose rite operator_name(operator: int) -> str {
     return match operator {
@@ -278,6 +285,11 @@ expose rite operator_name(operator: int) -> str {
         10 => "gt",
         11 => "ge",
         12 => "neg",
+        14 => "and",
+        15 => "or",
+        16 => "xor",
+        17 => "shl",
+        18 => "shr",
         _ => "not",
     };
 }
