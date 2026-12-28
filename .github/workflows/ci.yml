@@ -61,7 +61,9 @@ jobs:
         run: python3 scripts/native-memory.py target/debug/necrosis
 
       - name: Verify the LLVM release backend
-        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
+        run: |
+          NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
+          NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test shared_cache
 
       - name: Test native window presentation
         run: |
@@ -138,7 +140,9 @@ jobs:
       - name: Verify native compiler and command-line tools
         run: cargo test --locked -p necrosis_driver --features native-preview
       - name: Verify the LLVM release backend
-        run: NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
+        run: |
+          NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test native_llvm --test native_goldens --test native_memory release
+          NECROSIS_TEST_LLVM=1 cargo test --locked -p necrosis_driver --test shared_cache
 
       - name: Compare the native backend in Necrosis with the Rust compiler
         run: |
