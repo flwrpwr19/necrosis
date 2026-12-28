@@ -140,7 +140,8 @@ runtime. This was so before too.
 
 Measured on 2026-12-25 at `d445569`, on an Apple M5 Pro with macOS 27.3.1 on
 battery, as the median of 11 runs. The number after each time is the ratio to C.
-`speed.json` now has those of `b670c1c`. On battery everything takes about 1.6
+`speed.json` now has those of `aac19d5`,
+in [Cheaper calls and loops](#cheaper-calls-and-loops). On battery everything takes about 1.6
 times as long as on mains power, so compare ratios with earlier figures, and not
 times.
 
@@ -296,3 +297,81 @@ With LLVM, no program now takes more than 1.5 times as long as C, and `words` no
 longer needs texts that share memory to get there. `maze` is close to the limit:
 1.49, and 1.50, 1.49 and 1.47 in three runs with `--limit`. So CI does not use
 `--limit` yet.
+
+### Cheaper calls and loops
+
+Our own backend now turns a last recursive call into a loop, tests a quick return
+before a call, reads options and records without calls, divides by constants without
+a division, calculates equal things once and keeps the fields of collections in
+registers through loops. The LLVM backend did not change.
+
+These were measured at `aac19d5` on 2026-12-28, on an Apple M5 Pro with macOS 27.4 on
+mains power, as the median of 11 runs. A browser and a music player were open, and the
+load average was 3.7 before the run and 5.0 after it. The number after each time is the
+ratio to C.
+
+```sh
+cargo build --release -p necrosis_driver
+target/release/necrosis build --release compiler
+python3 scripts/speed-benchmark.py --record aac19d5
+```
+
+| Program | Necrosis | Necrosis, own backend | C | Rust |
+| --- | --: | --: | --: | --: |
+| `calls` | 372 ms (1.00) | 307 ms (0.82) | 372 ms (1.00) | 370 ms (1.00) |
+| `sieve` | 128 ms (1.07) | 132 ms (1.10) | 120 ms (1.00) | 124 ms (1.04) |
+| `matrix` | 19 ms (1.08) | 21 ms (1.20) | 18 ms (1.00) | 18 ms (1.02) |
+| `numbers` | 44 ms (0.74) | 55 ms (0.92) | 60 ms (1.00) | 114 ms (1.89) |
+| `words` | 17 ms (1.13) | 26 ms (1.74) | 15 ms (1.00) | 20 ms (1.29) |
+| `points` | 88 ms (1.02) | 87 ms (1.01) | 86 ms (1.00) | 86 ms (1.00) |
+| `maze` | 19 ms (1.46) | 21 ms (1.63) | 13 ms (1.00) | 22 ms (1.67) |
+| `pieces` | 128 ms (0.50) | 211 ms (0.82) | 258 ms (1.00) | 163 ms (0.63) |
+| `trees` | 162 ms (0.97) | 160 ms (0.95) | 168 ms (1.00) | 184 ms (1.09) |
+| **All** | **0.96** | **1.09** | **1.00** | **1.13** |
+
+| Own backend against C | Before (`b670c1c`) | After (`aac19d5`) | Goal |
+| --- | --: | --: | --: |
+| `calls` | 1.64 | 0.82 | 0.90 |
+| `trees` | 1.59 | 0.95 | 0.90 |
+| `maze` | 2.21 | 1.63 | 1.40 |
+| **All** | **1.31** | **1.09** | |
+
+`calls` reached its goal.
+
+**Missed:** `trees` takes 0.95 times as long as C, over 0.90. It is faster than C.
+
+**Missed:** `maze` takes 1.63 times as long as C, over 1.40. Three runs of each program
+with the same code gave 1.74 before, so 1.63 may be on the low side. C took 13 ms in
+this run and 10 ms at `b670c1c`.
+
+**Missed:** no other program was to get more than 5% worse against C. In this run
+`pieces` in our own backend went from 0.73 to 0.82, and `trees` with LLVM from 0.78 to
+0.97. Both were then run in turns with C, 31 times each, twice. The builds of `b66c3d4`,
+from before this work, took the place of `b670c1c`; between the two, only the maps of the
+runtime changed. `pieces` in our own backend took 0.79 and 0.80 times as long as C
+before, and 0.81 and 0.82 now. So it is 2% to 3% slower, and the rest of the difference
+in the table is not explained. `trees` with LLVM is the same program byte for byte as
+at `b66c3d4`, and took 0.88 times as long as C in both runs.
+
+**Time to build.** A compiler built by our own backend in release mode built the
+current sources of the compiler, the one from `b66c3d4` and the one from `aac19d5` in
+turns, 41 times each, twice. These are the times of `necrosis native`, without linking:
+
+| | `b66c3d4` | `aac19d5` | More |
+| --- | --: | --: | --: |
+| Least, first run | 232 ms | 258 ms | 11% |
+| Median, first run | 238 ms | 264 ms | 11% |
+| Least, second run | 236 ms | 262 ms | 11% |
+| Median, second run | 246 ms | 269 ms | 9% |
+
+**Missed:** the new passes were to make the build at most 10% slower. It is about 11%
+slower. The compiler's sources also grew. Each compiler building its own sources, the
+least time went from 218 to 268 ms, 23% more. One rite with 2000 loops takes 3.4 s to
+build, where it took 2.2 s before the last step, as `find_loop` builds the predecessors
+again for each loop.
+
+**Size.** Hello World from our own backend grew from 96,792 to 113,304 bytes. Its code
+grew by 816 bytes, past the end of a 16 kB page.
+
+**Changed behaviour.** In release mode of our own backend, endless recursion through a
+last call now runs on. Before, it ran out of stack.

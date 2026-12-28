@@ -53,7 +53,9 @@ or other code generator takes part in that.
 compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET]
 ```
 
-It reads the first project of the manifest. `--release` lets arithmetic wrap.
+It reads the first project of the manifest. `--release` lets arithmetic wrap. It also
+runs a last call of a rite to itself as a loop, so endless recursion of this kind runs
+on instead of running out of stack.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
 A program still needs the runtime, which is in C and partly in Necrosis, and the
 system's linker. This command builds the runtime and links everything:
@@ -82,9 +84,9 @@ them, and [`macho.nc`](src/macho.nc) or [`elf.nc`](src/elf.nc) the object file.
 
 [`lifetimes.nc`](src/lifetimes.nc) finds from where to where each value of a rite is
 used, and [`frames.nc`](src/frames.nc) gives the values registers in that order. One
-that gets no register stays on the stack. On ARM64, `fib(40)` takes 0.30 s, against
-0.32 s with Cranelift and 0.15 s with LLVM. The compiler compiles itself as fast as its
-build through LLVM does, in 0.16 s.
+that gets no register stays on the stack. On ARM64, `fib(40)` takes 0.13 s, against
+0.34 s with Cranelift and 0.16 s with LLVM. The compiler compiles itself in 0.29 s,
+against 0.22 s built through LLVM and 0.39 s built with Cranelift.
 
 Without `--build`, the script compares programs with the Rust compiler's builds in
 debug and release mode: their output, lesions, exit codes and leaks. It also lets the
