@@ -453,6 +453,9 @@ fn link(
 
     let mut command = Command::new(compiler);
     command.args(object_paths).args(["-std=c11", "-O2"]);
+    if target == Target::MacosArm64 {
+        command.arg("-Wl,-dead_strip");
+    }
     invoke_c_compiler(command.args(sources).arg("-lm").arg("-o").arg(&executable))?;
     if !target.is_host() {
         validate_executable(&executable, target)?;

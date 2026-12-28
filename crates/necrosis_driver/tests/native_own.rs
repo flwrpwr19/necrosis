@@ -259,6 +259,45 @@ fn builds_a_program_with_c() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_program_has_only_what_it_uses() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    // C calls `twice` and nothing calls the others. What C runs before `main` stays.
+    fixture.write(&[
+        (
+            "app/Necrosis.toml",
+            "[project]\nname='app'\n[native]\nsources=['native.c']\n",
+        ),
+        (
+            "app/native.c",
+            "#include <stdint.h>\nint64_t twice(int64_t);\nstatic int64_t more;\n__attribute__((constructor)) static void before(void) { more = 1; }\nconst char *lost(void) { return \"lost in C\"; }\nint64_t samples(int64_t n) { return twice(n) + more; }",
+        ),
+        (
+            "app/src/main.nc",
+            "extern \"C\" rite samples(n: int) -> int;\nextern \"C\" rite twice(n: int) -> int { return n * 2; }\nextern \"C\" rite unused(n: int) -> int { io::println(\"lost in a rite\"); return n; }\nrite main() { io::println(\"kept in a rite\"); io::println(samples(20)); }",
+        ),
+    ]);
+    for (mode, profile) in [(&[][..], "debug"), (&["--release"], "release")] {
+        for backend in [&[][..], &OWN] {
+            let args = [&["run", "app"], mode, backend].concat();
+            assert_eq!(fixture.printed(&args), "kept in a rite\n41\n", "{args:?}");
+            let program = fs::read(fixture.path(&format!("app/target/{profile}/app"))).unwrap();
+            let has = |text: &str| {
+                program
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            };
+            assert!(has("kept in a rite"), "{args:?}");
+            assert!(!has("lost in C"), "{args:?}");
+            // The objects of the other backends may be one piece.
+            assert!(backend.is_empty() || !has("lost in a rite"), "{args:?}");
+        }
+    }
+}
+
 #[test]
 fn overflow_ends_a_debug_program_and_wraps_in_release() {
     let Some(fixture) = Fixture::new() else {

@@ -22,8 +22,8 @@ rite is_call(what: int) -> bool {
     return what == machine::CALL_RITE || what == machine::CALL_OTHER;
 }
 
-// Whether the next step is reached from this one.
-rite goes_on(what: int) -> bool {
+/// Whether the next step is reached from this one.
+expose rite goes_on(what: int) -> bool {
     return what != machine::JUMP && what != machine::JUMP_OTHER && what != machine::LEAVE && what != machine::STOP && what != machine::RETURN && what != machine::JUMP_RITE;
 }
 

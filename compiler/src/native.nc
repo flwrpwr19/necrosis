@@ -1403,14 +1403,19 @@ expose rite entry_of(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> Resu
     return Err("there is no rite `main` to start with");
 }
 
-// Point the calls of rites at them, and name what is left for the linker.
+// Name what the linker has to fill. On x64 the calls of rites are filled here. On macOS they
+// are left too, so that the linker can move a rite or drop it.
 rite resolve(processor: int, words: &mut Vec[int], fixes: &Vec[int], starts: &Vec[int], literals: &Vec[int], exposed: &Vec[int], others: &Vec[str], labels: &mut Vec[str], symbols: &mut Vec[int], left: &mut Vec[int]) {
     for i in 0..literals.len() {
         labels.push(fmt::format("necrosis_text_{}", i));
         machine::symbol(&mut *symbols, machine::CONSTANT_TEXT, literals[i]);
     }
+    // The label of each rite, or -1 for one without code.
+    vessel mut rites = Vec::new();
     for i in 0..starts.len() {
+        rites.push(-1);
         if starts[i] != -1 {
+            rites[i] = labels.len();
             labels.push(fmt::format("necrosis_rite_{}", i));
             machine::symbol(&mut *symbols, machine::CODE, starts[i]);
         }
@@ -1433,7 +1438,7 @@ rite resolve(processor: int, words: &mut Vec[int], fixes: &Vec[int], starts: &Ve
         if kind == machine::TO_RITE && processor == machine::X64_LINUX {
             x64::aim(&mut *words, at, starts[target]);
         } else if kind == machine::TO_RITE {
-            arm64::aim(&mut *words, at, starts[target]);
+            machine::fix(&mut *left, at, kind, rites[target]);
         } else if kind == machine::TO_OTHER {
             machine::fix(&mut *left, at, kind, first + target);
         } else if kind == machine::TO_STATE || kind == machine::TO_STATE_PLACE {
@@ -1513,7 +1518,12 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
             }
             function_code(texts, code, function, &frame, &mut slots, &mut own_steps, &mut ids, &mut others, &mut data, &mut literals);
         }
-        vessel short = tidy::shorten(&own_steps, purpose == machine::RUNTIME);
+        vessel mut short = tidy::shorten(&own_steps, purpose == machine::RUNTIME);
+        // A rite can end with a call that does not come back. What follows it there may be
+        // any other rite, so this makes sure that nothing runs on.
+        if processor == machine::ARM64_MACOS && tidy::goes_on(short[short.len() - machine::STEP]) {
+            machine::step(&mut short, machine::STOP, 0, 0, 0);
+        }
         encode(processor, &short, &mut words, &mut fixes);
         function = code[function + mir::NEXT];
     }

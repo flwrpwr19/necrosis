@@ -179,8 +179,8 @@ rite aim_near(words: &mut Vec[int], at: int, to: int) {
     words[at] = words[at] + distance * 32;
 }
 
-/// Point the jump or call at one place to another.
-expose rite aim(words: &mut Vec[int], at: int, to: int) {
+/// Point a jump at one place to another in the same rite.
+rite aim(words: &mut Vec[int], at: int, to: int) {
     vessel mut distance = to - at;
     if distance < 0 {
         distance = distance + 67108864;

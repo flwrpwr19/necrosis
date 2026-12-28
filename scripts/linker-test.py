@@ -7,8 +7,10 @@ with tomes from compiler/src and a main tome from here.
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -131,6 +133,191 @@ def sha256(options, directory):
     if taken >= LIMIT:
         raise AssertionError(f"a million bytes took {taken * 1000:.1f} ms")
     return f"a million bytes in {taken * 1000:.1f} ms"
+
+
+# Keeps the objects that the driver has the C compiler link, in the folder `KEPT`.
+KEEPER = """#!/bin/sh
+for argument in "$@"; do
+    case "$argument" in
+        */tome-*.o) cp "$argument" "$KEPT" ;;
+    esac
+done
+exec cc "$@"
+"""
+
+
+def objects(options, directory, source, *mode):
+    """Build a program with our backend. Gives its object, both of its runtime, and what it is
+    linked to."""
+    kept = directory / "objects"
+    kept.mkdir(parents=True)
+    keeper = directory / "keeper"
+    keeper.write_text(KEEPER)
+    keeper.chmod(0o700)
+    (directory / "program.nc").write_text(source)
+    environment = {**os.environ, "CC": str(keeper), "KEPT": str(kept),
+                   "NECROSIS_OWN_COMPILER": str(options.compiler),
+                   "NECROSIS_CACHE_DIR": str(directory / "cache")}
+    run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=directory, env=environment)
+    found = sorted(kept.iterdir())
+    check([path.name for path in found], ["tome-0.o", "tome-1.o", "tome-2.o"], "the objects")
+    return found, directory / "target" / ("release" if mode else "debug") / "program"
+
+
+def code_symbols(path):
+    """The names in the code of an object or program, by address."""
+    found = {}
+    for line in run(["nm", "-n", path]).splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[1] in "tT":
+            found.setdefault(int(parts[0], 16), []).append(parts[2])
+    return found
+
+
+def fixes(path):
+    """Where an object needs which kind of address, and of what."""
+    found = {}
+    for line in run(["otool", "-rv", path]).splitlines():
+        parts = line.split()
+        if re.fullmatch("[0-9a-f]{8}", parts[0]):
+            found.setdefault(int(parts[0], 16), []).append((parts[4], parts[-1]))
+    return found
+
+
+def code_words(path):
+    words = {}
+    for line in run(["otool", "-t", path]).splitlines():
+        parts = line.split()
+        if re.fullmatch("[0-9a-f]{16}", parts[0]):
+            for place, word in enumerate(parts[1:]):
+                words[int(parts[0], 16) + place * 4] = int(word, 16)
+    return words
+
+
+def check_separate(path):
+    """Each rite of this object can move: only relocations go from one to another, and
+    nothing runs on from its end."""
+    header = run(["otool", "-hv", path])
+    if "SUBSECTIONS_VIA_SYMBOLS" not in header:
+        raise AssertionError(f"{path.name} has no flag SUBSECTIONS_VIA_SYMBOLS: {header}")
+    symbols, places, words = code_symbols(path), fixes(path), code_words(path)
+    check(min(symbols), 0, "the first symbol")
+    starts = sorted(symbols)
+    for start, end in zip(starts, starts[1:] + [max(words) + 4]):
+        rite = symbols[start][0]
+        for at in range(start, end, 4):
+            word = words[at]
+            if word >> 26 in (0b000101, 0b100101):
+                distance, bits = word % 2**26, 26
+            elif word >> 24 == 0b01010100 or word >> 25 == 0b1011010:
+                distance, bits = (word >> 5) % 2**19, 19
+            else:
+                continue
+            kinds = [kind for kind, _ in places.get(at, [])]
+            if kinds:
+                check((kinds, distance), (["BR26"], 0), f"the call at {at:#x} in {rite}")
+                continue
+            to = at + (distance - (2**bits if distance >> (bits - 1) else 0)) * 4
+            if word >> 31 and bits == 26 or not start <= to < end:
+                raise AssertionError(f"{path.name}: {rite} goes from {at:#x} to {to:#x} without a relocation")
+        # A jump, a return or a stop.
+        last = words[end - 4]
+        if last >> 26 != 0b000101 and last not in (0xD65F03C0, 0xD4200020):
+            raise AssertionError(f"{path.name}: {rite} runs on from its end, after {last:08x}")
+
+
+# `unused` is as large as the others, and calls and is called like them.
+DROPPABLE = """
+graft std::collections::Vec;
+graft std::fmt;
+
+rite count(n: int) -> int {
+    if n <= 0 {
+        return 0;
+    }
+    io::println(fmt::format("count {}", n));
+    return count(n - 1) + count(n - 2) + 1;
+}
+
+rite even(n: int) -> bool {
+    if n == 0 {
+        return true;
+    }
+    return odd(n - 1);
+}
+
+rite odd(n: int) -> bool {
+    if n == 0 {
+        return false;
+    }
+    return even(n - 1);
+}
+
+extern "C" rite unused_in_c(n: int) -> int {
+    io::println("nothing prints this");
+    if n <= 0 {
+        return count(3);
+    }
+    return unused_in_c(n - 1) + unused_in_c(n - 2);
+}
+
+// In a release, the code for an index without an item comes last and does not come back.
+rite sum(items: &Vec[int]) -> int {
+    vessel mut total = 0;
+    for i in 0..items.len() {
+        total = total + items[i] * items[items[i] - 1];
+    }
+    return total;
+}
+
+rite main() {
+    io::println(count(3));
+    io::println(even(7));
+    vessel mut numbers = Vec::new();
+    for i in 1..4 {
+        numbers.push(i);
+    }
+    io::println(numbers[count(1)]);
+    io::println(sum(&numbers));
+}
+"""
+PRINTED = "count 3\ncount 2\ncount 1\ncount 1\n4\nfalse\ncount 1\n2\n14\n"
+
+
+@test
+def droppable(options, directory):
+    for mode in ([], ["--release"]):
+        folder = directory / ("release" if mode else "debug")
+        found, built = objects(options, folder, DROPPABLE, *mode)
+        program, _, runtime = found
+        check_separate(program)
+        check_separate(runtime)
+
+        # Which rites call which, from their relocations alone.
+        symbols = code_symbols(program)
+        starts = sorted(symbols)
+        calls = set()
+        for at, targets in fixes(program).items():
+            start = max(place for place in starts if place <= at)
+            calls |= {(start, name) for kind, name in targets if kind == "BR26"}
+        unused = next(place for place in starts if "_unused_in_c" in symbols[place])
+        own = next(name for name in symbols[unused] if name != "_unused_in_c")
+        check((unused, own) in calls, True, f"that {own} calls itself")
+        others = [place for place in starts if place != unused]
+        check(any((place, name) in calls for place in others for name in symbols[place]), True,
+              "that a rite that is used calls itself")
+        check(any(name.startswith("_necrosis_rite_") for start, name in calls if start == 0), True,
+              "that main calls a rite")
+
+        whole, dropped = folder / "whole", folder / "dropped"
+        run(["cc", *found, "-lm", "-o", whole])
+        run(["cc", "-Wl,-dead_strip", *found, "-lm", "-o", dropped])
+        for path, is_there in ((whole, True), (dropped, False), (built, False)):
+            names = [name for listed in code_symbols(path).values() for name in listed]
+            check("_unused_in_c" in names, is_there, f"the unused rite in {path.name}")
+            check(b"nothing prints this" in path.read_bytes(), is_there, f"its text in {path.name}")
+            check(run([path]), PRINTED, f"what {path.name} prints")
+    return f"{whole.stat().st_size} bytes become {dropped.stat().st_size}"
 
 
 def main():

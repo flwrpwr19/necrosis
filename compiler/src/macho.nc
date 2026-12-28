@@ -12,6 +12,10 @@ fossil PAGE_OFFSET: int = 4;
 /// An external symbol, with a multiple of 2^4 as its address: 0400 0001.
 fossil SHARED: int = 67108865;
 
+/// What the header says of the object: the linker can move and drop what is between two
+/// symbols. So no code runs on past the next symbol, or knows how far away one is.
+fossil SEPARATE: int = 8192;
+
 fossil HEADER_SIZE: int = 32;
 fossil SEGMENT_SIZE: int = 232;
 fossil VERSION_SIZE: int = 24;
@@ -77,7 +81,7 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
 
     // The format, the processor and its variant, and an object file.
     four(&mut *bytes, 4277009103, 16777228, 0, 1);
-    four(&mut *bytes, 4, commands_size, 0, 0);
+    four(&mut *bytes, 4, commands_size, SEPARATE, 0);
 
     // One segment without a name, which can be read, written and run.
     octets::number(&mut *bytes, 25, 4);
