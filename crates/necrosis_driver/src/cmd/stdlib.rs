@@ -1,3 +1,4 @@
+use necrosis_codegen::own::Kind;
 use necrosis_diags::SourceMap;
 use necrosis_resolve::{query::Database, Module};
 
@@ -43,6 +44,16 @@ pub(super) fn add(sources: &mut SourceMap, database: &mut Database, modules: &mu
         if imports_anatomy {
             add_anatomy(sources, database, modules);
         }
+    }
+}
+
+/// What our own compiler takes a tome that `add` gives for. It knows the anatomy only as a
+/// tome like others.
+pub(super) fn kind(path: &[String]) -> Kind {
+    if path == ANATOMY_PATH {
+        Kind::Tome
+    } else {
+        Kind::Std
     }
 }
 

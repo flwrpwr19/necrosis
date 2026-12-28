@@ -226,6 +226,22 @@ with opaque pointer support. Set `NECROSIS_CLANG` to select a Clang executable.
 The system C compiler still supplies the linker and compiles the C runtime.
 Both backends use the same release arithmetic and native C ABI.
 
+Use `--backend own` with `build` or `run`, with or without `--release`, to
+compile with the compiler that is written in Necrosis. Checks and arithmetic are
+the same as with the other backends. The system C compiler still supplies the
+linker and compiles the part of the runtime that is in C. The runtime comes from
+the shared cache, and the program is compiled each time. This backend builds only
+for the computer that it runs on.
+
+The compiler is `necrosis-own` in the folder of `necrosis`, as in the toolchain
+packages, or the program that `NECROSIS_OWN_COMPILER` names. In the repository,
+build it with the driver of the same commit:
+
+```sh
+necrosis build --release compiler
+NECROSIS_OWN_COMPILER="$PWD/compiler/target/release/necrosis" necrosis run --backend own hello.nc
+```
+
 Use `--target aarch64-apple-darwin` or `--target x86_64-unknown-linux-gnu`
 to select an ABI explicitly. These builds write to
 `target/<triple>/<profile>/`.

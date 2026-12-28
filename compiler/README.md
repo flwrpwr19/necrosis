@@ -60,7 +60,15 @@ kind runs on instead of running out of stack. Any other rite still uses stack fo
 call.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
 A program still needs the runtime, which is in C and partly in Necrosis, and the
-system's linker. This command builds the runtime and links everything:
+system's linker. The driver keeps the runtime in the shared cache and links everything:
+
+```sh
+export NECROSIS_OWN_COMPILER="$PWD/compiler/target/release/necrosis"
+necrosis build --backend own crates/necrosis_syntax/tests/cases/positive/fib.nc
+```
+
+The sources of the runtime are a part of the driver, so a change in `runtime/` needs a new
+driver. This script reads them each time, and does not use the cache:
 
 ```sh
 python3 scripts/native-backend.py --build crates/necrosis_syntax/tests/cases/positive/fib.nc fib

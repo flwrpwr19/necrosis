@@ -38,7 +38,9 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           cargo build --locked --release -p necrosis_driver --features native-preview
-          sh scripts/package-toolchain.sh target/release/necrosis "$TARGET" "$GITHUB_SHA" package
+          target/release/necrosis build --release compiler
+          sh scripts/package-toolchain.sh target/release/necrosis "$TARGET" "$GITHUB_SHA" package \
+            compiler/target/release/necrosis
 
       - name: Sign the archive provenance
         id: attest

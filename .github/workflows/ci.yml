@@ -50,6 +50,7 @@ jobs:
         run: |
           python3 scripts/native-backend.py
           python3 scripts/native-backend.py --sanitize --part memory
+          NECROSIS_TEST_OWN=1 cargo test --locked -p necrosis_driver --test native_own
 
       - name: Compare the compiler that rebuilt itself with the Rust compiler
         run: |
@@ -144,6 +145,7 @@ jobs:
           target/debug/necrosis build --release compiler
           python3 scripts/native-backend.py
           python3 scripts/native-backend.py --sanitize --part memory
+          NECROSIS_TEST_OWN=1 cargo test --locked -p necrosis_driver --test native_own
 
       - name: Check that the benchmarks print the same in every language
         run: |

@@ -1,14 +1,15 @@
 #!/bin/sh
-# Package a built compiler and run a standalone program with the unpacked copy.
+# Package the built compilers and run a standalone program with the unpacked copy.
 set -eu
 
-if [ "$#" -ne 4 ]; then
-    printf 'Usage: %s COMPILER TARGET SOURCE_SHA OUTPUT_DIRECTORY\n' "$0" >&2
+if [ "$#" -ne 5 ]; then
+    printf 'Usage: %s COMPILER TARGET SOURCE_SHA OUTPUT_DIRECTORY OWN_COMPILER\n' "$0" >&2
     exit 2
 fi
 compiler=$1
 target=$2
 source_sha=$3
+own_compiler=$5
 case "$target" in
     aarch64-apple-darwin|x86_64-unknown-linux-gnu) ;;
     *) printf 'Unsupported package target %s\n' "$target" >&2; exit 2 ;;
@@ -23,9 +24,10 @@ archive="necrosis-$target.tar.gz"
 
 mkdir "$work/package" "$work/smoke"
 install -m 0755 "$compiler" "$work/package/necrosis"
+install -m 0755 "$own_compiler" "$work/package/necrosis-own"
 toolchain_version=$("$work/package/necrosis" --version)
 printf 'target=%s\nsource=%s\nversion=%s\n' "$target" "$source_sha" "$toolchain_version" > "$work/package/BUILD-INFO"
-COPYFILE_DISABLE=1 tar -czf "$work/$archive" -C "$work/package" necrosis BUILD-INFO
+COPYFILE_DISABLE=1 tar -czf "$work/$archive" -C "$work/package" necrosis necrosis-own BUILD-INFO
 
 tar -xzf "$work/$archive" -C "$work/smoke"
 cat > "$work/smoke/smoke.nc" <<'EOF'
@@ -36,12 +38,18 @@ rite main() {
     io::println(sample.label);
 }
 EOF
-actual=$("$work/smoke/necrosis" run "$work/smoke/smoke.nc" --release --target "$target")
+# Only what is in the archive takes part, and the cache of the user stays as it is.
+unset NECROSIS_OWN_COMPILER
+NECROSIS_CACHE_DIR="$work/cache"
+export NECROSIS_CACHE_DIR
 expected=$(printf '5\nN')
-if [ "$actual" != "$expected" ]; then
-    printf 'Packaged compiler returned unexpected output: %s\n' "$actual" >&2
-    exit 1
-fi
+for backend in cranelift own; do
+    actual=$("$work/smoke/necrosis" run "$work/smoke/smoke.nc" --release --target "$target" --backend "$backend")
+    if [ "$actual" != "$expected" ]; then
+        printf 'Packaged compiler returned unexpected output with --backend %s: %s\n' "$backend" "$actual" >&2
+        exit 1
+    fi
+done
 
 mv "$work/$archive" "$output_dir/$archive"
 printf '%s\n' "$output_dir/$archive"

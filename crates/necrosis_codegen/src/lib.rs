@@ -8,6 +8,7 @@ mod counting;
 mod llvm;
 mod llvm_runtime;
 mod native;
+pub mod own;
 mod wasm;
 
 pub use wasm::{emit as emit_wasm, Error as WasmError};
@@ -16,7 +17,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use necrosis_cache::Store;
@@ -125,9 +126,23 @@ pub enum CodegenError {
     InvalidMir(VerifyError),
     MissingEntry(SymbolId),
     InvalidEntry(String),
-    InvalidBinding { rite: SymbolId, reason: String },
+    InvalidBinding {
+        rite: SymbolId,
+        reason: String,
+    },
     UnsupportedTarget,
     Backend(String),
+    /// Our own compiler at `path` is missing, does not work, or does not fit the runtime.
+    Compiler {
+        path: PathBuf,
+        problem: String,
+    },
+    /// Our own compiler does not support a part of the program. The place is the index of a
+    /// tome, and a start and an end in it.
+    Refused {
+        place: (usize, u32, u32),
+        reason: String,
+    },
     Link(String),
     Io(io::Error),
 }
@@ -150,6 +165,14 @@ impl fmt::Display for CodegenError {
             }
             Self::InvalidBinding { reason, .. } => write!(f, "invalid native C binding: {reason}"),
             Self::Backend(error) => write!(f, "native code generation failed: {error}"),
+            Self::Compiler { path, problem } => write!(
+                f,
+                "could not use the compiler {}: {problem}\n  \
+                 `necrosis build --release compiler` in the repository of Necrosis makes one that \
+                 fits, compiler/target/release/necrosis. Set NECROSIS_OWN_COMPILER to its path",
+                path.display()
+            ),
+            Self::Refused { reason, .. } => f.write_str(reason),
             Self::Link(error) => write!(f, "native linking failed: {error}"),
             Self::Io(error) => write!(f, "native build I/O failed: {error}"),
         }
@@ -443,12 +466,14 @@ fn c_runtime(
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
     cache::runtime(store, startup, target, compiler, || {
-        compile_runtime(startup, target, compiler)
+        compile_runtime(startup, &[], target, compiler)
     })
 }
 
+/// Compile the runtime in C with `more` text at its end.
 fn compile_runtime(
-    startup: &str,
+    more: &str,
+    flags: &[String],
     target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
@@ -456,10 +481,11 @@ fn compile_runtime(
     let build_path = fs::canonicalize(build.path())?;
     let source = build_path.join("runtime.c");
     let output = build_path.join("runtime.o");
-    fs::write(&source, format!("{RUNTIME}\n{startup}"))?;
+    fs::write(&source, format!("{RUNTIME}\n{more}"))?;
     invoke_c_compiler(
         Command::new(compiler)
             .args(["-std=c11", "-O2", "-c"])
+            .args(flags)
             .arg(source)
             .arg("-o")
             .arg(&output),

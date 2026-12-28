@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use necrosis_codegen::own::Kind;
 use necrosis_diags::{Lesion, Renderer, Severity, SourceMap, Span};
 use necrosis_resolve::{query::Database, Module};
 use necrosis_syntax::parse_tome;
@@ -29,7 +30,9 @@ pub(crate) struct Checked {
     pub(crate) success: bool,
     pub(super) project_file_count: usize,
     pub(super) dependency_c_sources: Vec<PathBuf>,
+    /// In the order of the files, as `kinds` is.
     pub(super) module_names: Vec<String>,
+    pub(super) kinds: Vec<Kind>,
     pub(crate) analysis: Option<(necrosis_check::Analysis, SourceMap)>,
     pub(crate) verified: Option<(necrosis_check::VerifiedProgram, SourceMap)>,
 }
@@ -76,8 +79,12 @@ pub(super) fn check_with_database(
         }
     }
 
+    let mut kinds = vec![Kind::Tome; project_file_count];
+    kinds.resize(modules.len(), Kind::Package);
     if !modules.is_empty() {
         super::stdlib::add(&mut sources, database, &mut modules);
+        let library = modules[kinds.len()..].iter();
+        kinds.extend(library.map(|module| super::stdlib::kind(&module.path)));
     }
 
     match mode {
@@ -137,6 +144,7 @@ pub(super) fn check_with_database(
             .iter()
             .map(|module| module.path.join("::"))
             .collect(),
+        kinds,
         success: !lesions
             .iter()
             .any(|lesion| lesion.severity == Severity::Error),

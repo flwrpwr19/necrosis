@@ -235,10 +235,11 @@ pub(crate) struct CultureArgs {
     pub(crate) junit: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum NativeBackend {
     Cranelift,
     Llvm,
+    Own,
 }
 
 #[derive(clap::Args)]
@@ -249,12 +250,20 @@ pub(crate) struct NativeArgs {
     /// Optimize native code with wrapping signed arithmetic.
     #[arg(long)]
     pub(crate) release: bool,
-    /// Select the native backend. LLVM uses Clang and requires --release.
+    /// Select the native backend. LLVM uses Clang and requires --release. Own uses the
+    /// compiler written in Necrosis, and builds only for this computer.
     #[arg(long, value_enum)]
     pub(crate) backend: Option<NativeBackend>,
     /// Select aarch64-apple-darwin or x86_64-unknown-linux-gnu.
     #[arg(long, value_name = "TRIPLE")]
     pub(crate) target: Option<necrosis_codegen::Target>,
+}
+
+impl NativeArgs {
+    /// Whether our own compiler makes the native code.
+    pub(crate) fn is_own(&self) -> bool {
+        self.backend == Some(NativeBackend::Own)
+    }
 }
 
 #[derive(Subcommand)]
