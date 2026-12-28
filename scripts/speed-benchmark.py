@@ -8,8 +8,6 @@ scripts/readme-benchmark.py, which draws the README's chart.
 """
 import argparse
 import json
-import math
-import platform
 import statistics
 import subprocess
 import sys
@@ -17,45 +15,13 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
-ROOT = Path(__file__).resolve().parents[1]
-PROGRAMS = ROOT / "benchmarks"
+from benchmark_programs import NAMES, ROOT, build, machine, output, ratios, system, tools
+
 FIGURES = ROOT / "docs/perf/speed.json"
-NAMES = ["calls", "sieve", "matrix", "numbers", "words", "points", "maze", "pieces", "trees"]
 
 # How many times as long as C a release build in Necrosis may take: each program, and their mean.
 EACH_LIMIT = 1.5
 ALL_LIMIT = 1.1
-
-
-def build(work, name):
-    """Program `name` in each language."""
-    rust = ROOT / "target/release/necrosis"
-    source = work / f"{name}.nc"
-    source.write_text((PROGRAMS / f"{name}.nc").read_text())
-    outputs = {
-        "Necrosis": work / f"target/release/{name}",
-        "Necrosis, own backend": work / f"{name}-own",
-        "C": work / f"{name}-c",
-        "Rust": work / f"{name}-rust",
-    }
-    commands = {
-        "Necrosis": [rust, "build", "--release", "--backend", "llvm", source],
-        "Necrosis, own backend": [sys.executable, ROOT / "scripts/native-backend.py", "--rust", rust, "--release",
-                                  "--build", source, outputs["Necrosis, own backend"]],
-        "C": ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O3", PROGRAMS / f"{name}.c", "-o", outputs["C"]],
-        "Rust": ["rustc", "-D", "warnings", "-C", "opt-level=3", PROGRAMS / f"{name}.rs", "-o", outputs["Rust"]],
-    }
-    for language, command in commands.items():
-        done = subprocess.run(command, cwd=work, capture_output=True, text=True)
-        assert done.returncode == 0, f"{name} in {language}:\n{done.stdout}{done.stderr}"
-    return outputs
-
-
-def output(name, programs):
-    """What program `name` prints, which has to be the same in every language."""
-    printed = {language: subprocess.check_output([program], text=True) for language, program in programs.items()}
-    assert len(set(printed.values())) == 1, f"{name} does not print the same: {printed}"
-    return printed["C"]
 
 
 def milliseconds(programs, trials):
@@ -69,15 +35,6 @@ def milliseconds(programs, trials):
             subprocess.run([programs[language]], stdout=subprocess.DEVNULL, check=True)
             samples[language].append((perf_counter_ns() - start) / 1e6)
     return {language: round(statistics.median(times), 1) for language, times in samples.items()}
-
-
-def ratios(times):
-    """For each language, its time over C's in each program, and their geometric mean."""
-    found = {}
-    for language in next(iter(times.values())):
-        each = {name: measured[language] / measured["C"] for name, measured in times.items()}
-        found[language] = each | {"all": math.exp(statistics.fmean(map(math.log, each.values())))}
-    return found
 
 
 def table(times):
@@ -99,15 +56,6 @@ def over_limits(against, language, each, total):
     if against[language]["all"] > total:
         found.append(f"all take {against[language]['all']:.2f} times as long as C, over {total:.2f}")
     return found
-
-
-def machine():
-    if sys.platform == "darwin":
-        return subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-    for line in Path("/proc/cpuinfo").read_text().splitlines():
-        if line.startswith("model name"):
-            return line.split(":", 1)[1].strip()
-    return platform.machine()
 
 
 def main():
@@ -140,12 +88,11 @@ def main():
             times[name] = milliseconds(programs[name], args.trials)
     print(table(times))
     if args.record:
-        tools = [subprocess.check_output([tool, "--version"], text=True).splitlines()[0] for tool in ("cc", "rustc")]
         FIGURES.write_text(json.dumps({
             "commit": args.record,
             "machine": machine(),
-            "system": f"macOS {platform.mac_ver()[0]}" if sys.platform == "darwin" else platform.platform(),
-            "tools": tools,
+            "system": system(),
+            "tools": tools(),
             "trials": args.trials,
             "milliseconds": times,
             "times_over_c": {language: {name: round(value, 2) for name, value in each.items()}
