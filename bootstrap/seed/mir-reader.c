@@ -24,6 +24,7 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define block_free_class necrosis_private_block_free_class
 #define buffer_alloc necrosis_private_buffer_alloc
 #define buffer_free necrosis_private_buffer_free
+#define buffer_grow necrosis_private_buffer_grow
 #define checked_malloc necrosis_private_checked_malloc
 #define chunk_next necrosis_private_chunk_next
 #define chunk_remaining necrosis_private_chunk_remaining
@@ -34,34 +35,42 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define drop_reference necrosis_private_drop_reference
 #define encode_char necrosis_private_encode_char
 #define file_error necrosis_private_file_error
+#define find_byte necrosis_private_find_byte
 #define find_uppercase necrosis_private_find_uppercase
 #define float_from_bits necrosis_private_float_from_bits
 #define float_to_bits necrosis_private_float_to_bits
 #define free_blocks necrosis_private_free_blocks
+#define hash_mix necrosis_private_hash_mix
 #define is_boundary necrosis_private_is_boundary
 #define is_counted necrosis_private_is_counted
 #define is_space necrosis_private_is_space
 #define live_object_count necrosis_private_live_object_count
 #define live_objects necrosis_private_live_objects
 #define map_entry necrosis_private_map_entry
-#define map_find necrosis_private_map_find
 #define map_grow necrosis_private_map_grow
-#define map_hash necrosis_private_map_hash
 #define map_key_equal necrosis_private_map_key_equal
+#define map_lookup necrosis_private_map_lookup
+#define map_mark necrosis_private_map_mark
+#define map_rebuild necrosis_private_map_rebuild
+#define map_start necrosis_private_map_start
 #define map_store necrosis_private_map_store
 #define new_owner necrosis_private_new_owner
 #define next_scalar necrosis_private_next_scalar
 #define none necrosis_private_none
 #define none_object necrosis_private_none_object
 #define object_alloc necrosis_private_object_alloc
+#define object_kind necrosis_private_object_kind
 #define open_path necrosis_private_open_path
 #define option_copy necrosis_private_option_copy
+#define option_kind necrosis_private_option_kind
+#define option_read necrosis_private_option_read
 #define overflow necrosis_private_overflow
 #define own_copy necrosis_private_own_copy
 #define owned_cleanup_registered necrosis_private_owned_cleanup_registered
 #define owners necrosis_private_owners
 #define push_in_region necrosis_private_push_in_region
 #define queue_grow necrosis_private_queue_grow
+#define queue_place necrosis_private_queue_place
 #define read_owner_copy necrosis_private_read_owner_copy
 #define read_text necrosis_private_read_text
 #define record_field necrosis_private_record_field
@@ -78,9 +87,11 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define some_int necrosis_private_some_int
 #define string_alloc necrosis_private_string_alloc
 #define string_copy necrosis_private_string_copy
+#define text_hash necrosis_private_text_hash
 #define uppercase_bytes necrosis_private_uppercase_bytes
 #define uppercase_table necrosis_private_uppercase_table
 #define valid_utf8 necrosis_private_valid_utf8
+#define vector_grow necrosis_private_vector_grow
 #define vector_has_index necrosis_private_vector_has_index
 #define vector_index necrosis_private_vector_index
 #define vector_push necrosis_private_vector_push
@@ -88,6 +99,7 @@ _Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
 #define visit_payload necrosis_private_visit_payload
 #define whitespace_table necrosis_private_whitespace_table
 #define write_file necrosis_private_write_file
+#define write_int necrosis_private_write_int
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -457,6 +469,26 @@ static void buffer_free(Region *region, void *buffer, size_t size) {
     }
 }
 
+/* A larger buffer with the bytes of the old one, which it replaces. */
+static void *buffer_grow(Region *region, void *buffer, size_t size, size_t larger) {
+#if !defined(NECROSIS_OWN_MEMORY) && !defined(NECROSIS_DEBUG_ALLOC)
+    /* The C library can often extend a large block where it is. */
+    if (!region && size && !block_class(size)) {
+        void *moved = realloc(buffer, larger);
+        if (!moved) {
+            necrosis_rt_lesion_exit("lesion: native allocation failed");
+        }
+        return moved;
+    }
+#endif
+    void *copy = buffer_alloc(region, larger);
+    if (size) {
+        memcpy(copy, buffer, size);
+    }
+    buffer_free(region, buffer, size);
+    return copy;
+}
+
 static void retain_children(void *value, ObjectKind kind);
 
 #ifndef NECROSIS_OWN_MEMORY
@@ -559,6 +591,24 @@ static void release_payload(int64_t tag, uint64_t bits) {
     }
 }
 
+/* The kind of an object that is an option of itself, or the kind of an option. */
+static ObjectKind option_kind(int64_t tag) {
+    switch (tag) {
+    case PAYLOAD_STR:
+        return KIND_STRING;
+    case PAYLOAD_RECORD:
+        return KIND_RECORD;
+    case PAYLOAD_RESULT:
+        return KIND_RESULT;
+    default:
+        return KIND_OPTION;
+    }
+}
+
+static ObjectKind object_kind(const void *handle) {
+    return ((const ObjectHeader *)handle - 1)->kind;
+}
+
 typedef struct {
     size_t length;
     size_t capacity;
@@ -572,20 +622,22 @@ void *necrosis_rt_vec_new(int64_t tag) {
     return vector;
 }
 
+/* Not inlined, so that the rest of a push is small enough to be. */
+__attribute__((cold, noinline))
+static void vector_grow(Region *region, Vector *vector) {
+    if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
+        necrosis_rt_lesion_exit("lesion: vector is too large");
+    }
+    size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
+    vector->values = buffer_grow(region, vector->values,
+        vector->capacity * sizeof(*vector->values), capacity * sizeof(*vector->values));
+    vector->capacity = capacity;
+}
+
 /* Takes over one reference to a counted value. */
 static void push_in_region(Region *region, Vector *vector, uint64_t value) {
     if (vector->length == vector->capacity) {
-        if (vector->capacity > SIZE_MAX / sizeof(*vector->values) / 2) {
-            necrosis_rt_lesion_exit("lesion: vector is too large");
-        }
-        size_t capacity = vector->capacity ? vector->capacity * 2 : 4;
-        uint64_t *values = buffer_alloc(region, capacity * sizeof(*values));
-        if (vector->length) {
-            memcpy(values, vector->values, vector->length * sizeof(*values));
-        }
-        buffer_free(region, vector->values, vector->capacity * sizeof(*values));
-        vector->values = values;
-        vector->capacity = capacity;
+        vector_grow(region, vector);
     }
     vector->values[vector->length++] = value;
 }
@@ -636,6 +688,26 @@ void necrosis_rt_vec_set(void *handle, int64_t index, uint64_t value) {
     release_payload(vector->tag, previous);
 }
 
+/* For vectors whose elements are not counted. */
+void necrosis_rt_vec_put(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    if (!vector_has_index(vector, index)) {
+        necrosis_rt_lesion_exit("lesion: index out of bounds");
+    }
+    vector->values[index] = value;
+}
+
+/* The program has checked the index. */
+uint64_t necrosis_rt_vec_read(const void *handle, int64_t index) {
+    const Vector *vector = handle;
+    return vector->values[index];
+}
+
+void necrosis_rt_vec_write(void *handle, int64_t index, uint64_t value) {
+    Vector *vector = handle;
+    vector->values[index] = value;
+}
+
 int64_t necrosis_rt_div(int64_t left, int64_t right) {
     if (right == 0) {
         necrosis_rt_lesion_exit("lesion: division by zero");
@@ -665,8 +737,28 @@ typedef struct {
 int64_t necrosis_rt_str_equal(const void *left_handle, const void *right_handle) {
     const String *left = left_handle;
     const String *right = right_handle;
-    return left->length == right->length
-        && memcmp(left->bytes, right->bytes, left->length) == 0;
+    size_t length = left->length;
+    if (length != right->length) {
+        return 0;
+    }
+    if (length > 64) {
+        return memcmp(left->bytes, right->bytes, length) == 0;
+    }
+    /* Eight bytes at a time, counted from the object. The last eight end where the text
+     * does, and can overlap those before them, or the length, which is the same. */
+    const unsigned char *first = left_handle;
+    const unsigned char *second = right_handle;
+    uint64_t word, other;
+    for (size_t at = sizeof(String); at < length; at += 8) {
+        memcpy(&word, first + at, 8);
+        memcpy(&other, second + at, 8);
+        if (word != other) {
+            return 0;
+        }
+    }
+    memcpy(&word, first + length, 8);
+    memcpy(&other, second + length, 8);
+    return word == other;
 }
 
 /* UTF-8 bytes sort in the same order as the characters they encode. */
@@ -1105,7 +1197,10 @@ void *necrosis_rt_write_bytes(const void *path, const void *values_handle) {
 }
 
 /* Included after the object allocator, Vector, and String definitions.
- * Insertions take over one reference to each counted key and value. */
+ * Insertions take over one reference to each counted key and value.
+ *
+ * An option of a text, a record or a result is that value itself, without an object of its
+ * own: the kind in the header tells them apart. `Option` is the object for the others. */
 
 typedef struct {
     int64_t tag;
@@ -1118,8 +1213,28 @@ static const struct {
 } none_object = {.header = {.count = IMMORTAL, .kind = KIND_OPTION}};
 static const Option *const none = &none_object.value;
 
-void *necrosis_rt_own_option(const Option *source) {
-    return own_copy(source, sizeof(*source), KIND_OPTION);
+/* What an option holds, also if it has no object of its own. */
+static Option option_read(const void *handle) {
+    int64_t tag;
+    switch (object_kind(handle)) {
+    case KIND_OPTION:
+        return *(const Option *)handle;
+    case KIND_STRING:
+        tag = PAYLOAD_STR;
+        break;
+    case KIND_RECORD:
+        tag = PAYLOAD_RECORD;
+        break;
+    default:
+        tag = PAYLOAD_RESULT;
+    }
+    return (Option){.tag = tag, .bits = (uintptr_t)handle};
+}
+
+/* An owned option always has its object, so that its region can hold it. */
+void *necrosis_rt_own_option(const void *source) {
+    Option option = option_read(source);
+    return own_copy(&option, sizeof(option), KIND_OPTION);
 }
 
 void *necrosis_rt_read_owned_option(const OwnerAllocation *owner) {
@@ -1128,6 +1243,9 @@ void *necrosis_rt_read_owned_option(const OwnerAllocation *owner) {
 
 /* Takes over one reference to a counted payload. */
 const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits) {
+    if (option_kind(tag) != KIND_OPTION) {
+        return (const void *)(uintptr_t)bits;
+    }
     Option *option = object_alloc(sizeof(Option), KIND_OPTION);
     *option = (Option){.tag = tag, .bits = bits};
     return option;
@@ -1168,6 +1286,33 @@ const void *necrosis_rt_vec_pop(void *handle) {
     return necrosis_rt_vec_pop_tagged(handle, PAYLOAD_INT);
 }
 
+/* The functions that end in find, take or first give an option of a number
+   without an object: they return whether there is one and put it in `bits`. */
+int64_t necrosis_rt_vec_find(const void *handle, int64_t index, uint64_t *bits) {
+    const Vector *vector = handle;
+    if (!vector_has_index(vector, index)) {
+        return 0;
+    }
+    *bits = vector->values[index];
+    return 1;
+}
+
+int64_t necrosis_rt_vec_take(void *handle, uint64_t *bits) {
+    Vector *vector = handle;
+    if (!vector->length) {
+        return 0;
+    }
+    *bits = vector->values[--vector->length];
+    return 1;
+}
+
+uint64_t necrosis_rt_pair_payload(int64_t found, uint64_t bits) {
+    if (!found) {
+        necrosis_rt_lesion_exit("lesion: accessed an absent Option payload");
+    }
+    return bits;
+}
+
 void necrosis_rt_str_vec_push(void *handle, const void *value) {
     vector_push(handle, (uintptr_t)value);
 }
@@ -1185,11 +1330,16 @@ const void *necrosis_rt_str_vec_pop(void *handle) {
 }
 
 int64_t necrosis_rt_option_is_some(const void *handle) {
-    const Option *option = handle;
-    return option->tag != 0;
+    return object_kind(handle) != KIND_OPTION || ((const Option *)handle)->tag != 0;
 }
 
 uint64_t necrosis_rt_option_payload(const void *handle, int64_t tag) {
+    if (object_kind(handle) != KIND_OPTION) {
+        if (object_kind(handle) != option_kind(tag)) {
+            necrosis_rt_lesion_exit("lesion: invalid native Option payload");
+        }
+        return (uintptr_t)handle;
+    }
     const Option *option = handle;
     if (!option->tag) {
         necrosis_rt_lesion_exit("lesion: accessed an absent Option payload");
@@ -1207,7 +1357,7 @@ int64_t necrosis_rt_option_int(const void *handle) {
 typedef struct {
     uint64_t key;
     uint64_t value;
-    int occupied;
+    uint32_t mark; /* Zero without a key. */
 } MapEntry;
 
 typedef struct {
@@ -1217,7 +1367,15 @@ typedef struct {
     int64_t key_tag;
     int64_t value_tag;
     Region *region;
+    int64_t is_crowded; /* Zero, or one once the keys have crowded, which changes the hash of numbers. */
 } Map;
+
+/* Keys crowd if a new one is this many entries from where its search starts, or if after a
+ * growth the keys are this many bytes for each from theirs, and `MAP_FAR` entries besides. */
+enum { MAP_FAR = 64, MAP_TOGETHER = 12 };
+
+/* The fraction of the golden ratio in 64 bits, which spreads keys that are close. */
+#define MAP_SPREAD UINT64_C(0x9e3779b97f4a7c15)
 
 void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag) {
     Map *map = object_alloc(sizeof(Map), KIND_MAP);
@@ -1225,63 +1383,118 @@ void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag) {
     return map;
 }
 
-static uint64_t map_hash(const Map *map, uint64_t key) {
-    if (map->key_tag != PAYLOAD_STR) {
-        key ^= key >> 32;
-        key *= UINT64_C(0xd6e8feb86659fd93);
-        return key ^ (key >> 32);
-    }
-    const String *string = (const String *)(uintptr_t)key;
-    uint64_t hash = UINT64_C(14695981039346656037);
-    for (size_t i = 0; i < string->length; i++) {
-        hash ^= string->bytes[i];
-        hash *= UINT64_C(1099511628211);
-    }
-    return hash;
+static uint64_t hash_mix(uint64_t hash, const unsigned char *bytes) {
+    uint64_t word;
+    memcpy(&word, bytes, sizeof(word));
+    unsigned __int128 product = (unsigned __int128)(hash + word) * UINT64_C(0x9e3779b97f4a7c15);
+    return (uint64_t)product + (uint64_t)(product >> 64);
 }
 
-static int map_key_equal(const Map *map, uint64_t left, uint64_t right) {
-    return left == right || (map->key_tag == PAYLOAD_STR &&
-        necrosis_rt_str_equal((const void *)(uintptr_t)left, (const void *)(uintptr_t)right));
+/* Eight bytes at a time. The last eight overlap those before them, or the length. */
+static uint64_t text_hash(const String *string) {
+    _Static_assert(offsetof(String, bytes) == sizeof(uint64_t), "short texts are read with their length");
+    const unsigned char *last = (const unsigned char *)string + string->length;
+    uint64_t hash = string->length;
+    for (const unsigned char *at = string->bytes; at < last; at += 8) {
+        hash = hash_mix(hash, at);
+    }
+    return hash_mix(hash, last);
+}
+
+/* The mark of a text is a part of its hash, so that a search reads few other texts and a
+ * map can grow without reading any. */
+static uint32_t map_mark(const Map *map, uint64_t key) {
+    return map->key_tag == PAYLOAD_STR
+        ? (uint32_t)(text_hash((const String *)(uintptr_t)key) >> 32) | 1 : 1;
+}
+
+/* The entry where the search for a key starts.
+ *
+ * One product is fast, and spreads most keys well, but lets some crowd that are evenly far
+ * apart. The upper half of a square depends on all bits, and not in proportion to the key.
+ *
+ * This and the search are inlined: clang would make calls of them, which cost much of the
+ * time of a search. */
+__attribute__((always_inline))
+static inline size_t map_start(const Map *map, uint64_t key, uint32_t mark) {
+    if (map->key_tag == PAYLOAD_STR) {
+        return (mark >> 1) & (map->capacity - 1);
+    }
+    uint64_t hash = key * MAP_SPREAD;
+    if (map->is_crowded) {
+        hash = (hash + (uint64_t)(((unsigned __int128)hash * hash) >> 64)) * MAP_SPREAD;
+    }
+    return (size_t)(((unsigned __int128)hash * map->capacity) >> 64);
+}
+
+static int map_key_equal(const Map *map, const MapEntry *entry, uint64_t key, uint32_t mark) {
+    return entry->key == key || (map->key_tag == PAYLOAD_STR && entry->mark == mark &&
+        necrosis_rt_str_equal((const void *)(uintptr_t)entry->key, (const void *)(uintptr_t)key));
 }
 
 /* Capacity is a power of two and the table always has empty slots. */
-static MapEntry *map_entry(const Map *map, uint64_t key) {
+__attribute__((always_inline))
+static inline MapEntry *map_entry(const Map *map, uint64_t key, uint32_t mark) {
     size_t mask = map->capacity - 1;
-    size_t index = map_hash(map, key) & mask;
+    size_t index = map_start(map, key, mark);
     for (;;) {
         MapEntry *entry = &map->entries[index];
-        if (!entry->occupied || map_key_equal(map, entry->key, key)) {
+        if (!entry->mark || map_key_equal(map, entry, key, mark)) {
             return entry;
         }
         index = (index + 1) & mask;
     }
 }
 
+/* Moves all keys to this many new entries. The result is the sum of the entries between each
+ * number and where its search starts, and 0 for texts. */
+static size_t map_rebuild(Map *map, size_t capacity) {
+    Map previous = *map;
+    size_t bytes = capacity * sizeof(MapEntry);
+    map->capacity = capacity;
+    map->entries = buffer_alloc(map->region, bytes);
+    memset(map->entries, 0, bytes);
+    size_t mask = capacity - 1;
+    size_t away = 0;
+    for (size_t i = 0; i < previous.capacity; i++) {
+        const MapEntry *entry = &previous.entries[i];
+        if (entry->mark) {
+            /* All keys differ, so the first free entry is the right one. */
+            size_t start = map_start(map, entry->key, entry->mark);
+            size_t index = start;
+            while (map->entries[index].mark) {
+                index = (index + 1) & mask;
+            }
+            if (map->key_tag != PAYLOAD_STR) {
+                away += (index - start) & mask;
+            }
+            map->entries[index] = *entry;
+        }
+    }
+    buffer_free(map->region, previous.entries, previous.capacity * sizeof(MapEntry));
+    return away;
+}
+
+__attribute__((cold, noinline))
 static void map_grow(Map *map) {
     if (map->capacity > SIZE_MAX / sizeof(MapEntry) / 2) {
         necrosis_rt_lesion_exit("lesion: map is too large");
     }
-    Map previous = *map;
-    map->capacity = map->capacity ? map->capacity * 2 : 8;
-    size_t bytes = map->capacity * sizeof(MapEntry);
-    map->entries = buffer_alloc(map->region, bytes);
-    memset(map->entries, 0, bytes);
-    for (size_t i = 0; i < previous.capacity; i++) {
-        MapEntry entry = previous.entries[i];
-        if (entry.occupied) {
-            *map_entry(map, entry.key) = entry;
-        }
+    size_t capacity = map->capacity ? map->capacity * 2 : 8;
+    size_t away = map_rebuild(map, capacity);
+    if (away * sizeof(MapEntry) > map->length * MAP_TOGETHER + MAP_FAR * sizeof(MapEntry) && !map->is_crowded) {
+        map->is_crowded = 1;
+        map_rebuild(map, capacity);
     }
-    buffer_free(map->region, previous.entries, previous.capacity * sizeof(MapEntry));
 }
 
 static int64_t map_store(Map *map, uint64_t key, uint64_t value) {
     if (!map->capacity) {
         map_grow(map);
     }
-    MapEntry *entry = map_entry(map, key);
-    if (entry->occupied) {
+    uint32_t mark = map_mark(map, key);
+    MapEntry *entry = map_entry(map, key, mark);
+    if (entry->mark) {
         uint64_t replaced = entry->value;
         entry->value = value;
         release_payload(map->key_tag, key);
@@ -1290,10 +1503,18 @@ static int64_t map_store(Map *map, uint64_t key, uint64_t value) {
     }
     if (map->length == map->capacity / 2) {
         map_grow(map);
-        entry = map_entry(map, key);
+        entry = map_entry(map, key, mark);
     }
-    *entry = (MapEntry){.key = key, .value = value, .occupied = 1};
+    *entry = (MapEntry){.key = key, .value = value, .mark = mark};
     map->length++;
+    /* Keys that crowd may arrive long after the last growth. */
+    if (map->key_tag != PAYLOAD_STR && !map->is_crowded) {
+        size_t past = (size_t)(entry - map->entries) - map_start(map, key, mark);
+        if ((past & (map->capacity - 1)) > MAP_FAR) {
+            map->is_crowded = 1;
+            map_rebuild(map, map->capacity);
+        }
+    }
     return 1;
 }
 
@@ -1301,17 +1522,26 @@ void necrosis_rt_map_insert(void *handle, uint64_t key, uint64_t value) {
     map_store(handle, key, value);
 }
 
-static const MapEntry *map_find(const Map *map, uint64_t key) {
+static const MapEntry *map_lookup(const Map *map, uint64_t key) {
     if (!map->capacity) {
         return NULL;
     }
-    const MapEntry *entry = map_entry(map, key);
-    return entry->occupied ? entry : NULL;
+    const MapEntry *entry = map_entry(map, key, map_mark(map, key));
+    return entry->mark ? entry : NULL;
 }
 
 const void *necrosis_rt_map_get(const void *handle, uint64_t key, int64_t value_tag) {
-    const MapEntry *entry = map_find(handle, key);
+    const MapEntry *entry = map_lookup(handle, key);
     return entry ? option_copy(value_tag, entry->value) : none;
+}
+
+int64_t necrosis_rt_map_find(const void *handle, uint64_t key, uint64_t *bits) {
+    const MapEntry *entry = map_lookup(handle, key);
+    if (!entry) {
+        return 0;
+    }
+    *bits = entry->value;
+    return 1;
 }
 
 int64_t necrosis_rt_map_len(const void *handle) {
@@ -1324,7 +1554,7 @@ int64_t necrosis_rt_set_insert(void *handle, uint64_t key) {
 }
 
 int64_t necrosis_rt_set_contains(const void *handle, uint64_t key) {
-    return map_find(handle, key) != NULL;
+    return map_lookup(handle, key) != NULL;
 }
 
 typedef struct {
@@ -1342,6 +1572,13 @@ void *necrosis_rt_queue_new(int64_t tag) {
     return queue;
 }
 
+/* The capacity is a power of two, and not zero. */
+static size_t queue_place(const Queue *queue, size_t distance) {
+    return (queue->head + distance) & (queue->capacity - 1);
+}
+
+/* Not inlined, so that the rest of a push is small enough to be. */
+__attribute__((cold, noinline))
 static void queue_grow(Queue *queue) {
     if (queue->capacity > SIZE_MAX / sizeof(uint64_t) / 2) {
         necrosis_rt_lesion_exit("lesion: queue is too large");
@@ -1349,7 +1586,7 @@ static void queue_grow(Queue *queue) {
     size_t capacity = queue->capacity ? queue->capacity * 2 : 4;
     uint64_t *values = buffer_alloc(queue->region, capacity * sizeof(uint64_t));
     for (size_t i = 0; i < queue->length; i++) {
-        values[i] = queue->values[(queue->head + i) % queue->capacity];
+        values[i] = queue->values[queue_place(queue, i)];
     }
     buffer_free(queue->region, queue->values, queue->capacity * sizeof(uint64_t));
     queue->values = values;
@@ -1362,20 +1599,32 @@ void necrosis_rt_queue_push(void *handle, uint64_t value) {
     if (queue->length == queue->capacity) {
         queue_grow(queue);
     }
-    size_t tail = (queue->head + queue->length) % queue->capacity;
-    queue->values[tail] = value;
+    queue->values[queue_place(queue, queue->length)] = value;
     queue->length++;
 }
 
-const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
-    Queue *queue = handle;
+int64_t necrosis_rt_queue_first(const void *handle, uint64_t *bits) {
+    const Queue *queue = handle;
     if (!queue->length) {
-        return none;
+        return 0;
     }
-    uint64_t value = queue->values[queue->head];
-    queue->head = (queue->head + 1) % queue->capacity;
+    *bits = queue->values[queue->head];
+    return 1;
+}
+
+int64_t necrosis_rt_queue_take(void *handle, uint64_t *bits) {
+    Queue *queue = handle;
+    if (!necrosis_rt_queue_first(queue, bits)) {
+        return 0;
+    }
+    queue->head = queue_place(queue, 1);
     queue->length--;
-    return necrosis_rt_option_wrap(tag, value);
+    return 1;
+}
+
+const void *necrosis_rt_queue_pop_tagged(void *handle, int64_t tag) {
+    uint64_t value;
+    return necrosis_rt_queue_take(handle, &value) ? necrosis_rt_option_wrap(tag, value) : none;
 }
 
 const void *necrosis_rt_queue_peek_tagged(const void *handle, int64_t tag) {
@@ -1439,7 +1688,7 @@ static void copy_queue(Queue *copy, const Queue *source, Region *region) {
     if (source->capacity) {
         copy->values = buffer_alloc(region, source->capacity * sizeof(*source->values));
         for (size_t i = 0; i < source->length; i++) {
-            copy->values[i] = source->values[(source->head + i) % source->capacity];
+            copy->values[i] = source->values[queue_place(source, i)];
         }
         retain_children(copy, KIND_QUEUE);
     }
@@ -3040,9 +3289,39 @@ static const String *copy_range(const String *input, size_t start, size_t end) {
         necrosis_rt_retain(input);
         return input;
     }
-    String *output = string_alloc(end - start);
-    memcpy(output->bytes, input->bytes + start, end - start);
+    size_t length = end - start;
+    String *output = string_alloc(length);
+    if (length <= 32) {
+        /* Eight bytes at a time, counted from the object. The last eight can overlap
+         * the length, which is stored again. */
+        const unsigned char *from = (const unsigned char *)input + start;
+        unsigned char *to = (unsigned char *)output;
+        for (size_t at = sizeof(String); at < length; at += 8) {
+            memcpy(to + at, from + at, 8);
+        }
+        memcpy(to + length, from + length, 8);
+        output->length = length;
+    } else {
+        memcpy(output->bytes, input->bytes + start, length);
+    }
     return output;
+}
+
+/* The first place of a byte, or null. A place in the first 16 bytes needs no call. */
+static const unsigned char *find_byte(const unsigned char *bytes, unsigned char byte, size_t length) {
+    const uint64_t ones = UINT64_C(0x0101010101010101);
+    size_t at = 0;
+    for (; at < 16 && length - at >= 8; at += 8) {
+        uint64_t word;
+        memcpy(&word, bytes + at, 8);
+        word ^= byte * ones;
+        /* The lowest bit set is in the first byte that is now zero. */
+        uint64_t found = (word - ones) & ~word & (ones << 7);
+        if (found) {
+            return bytes + at + __builtin_ctzll(found) / 8;
+        }
+    }
+    return memchr(bytes + at, byte, length - at);
 }
 
 static int is_space(uint32_t code) {
@@ -3110,12 +3389,13 @@ void *necrosis_rt_str_split(const void *handle, const void *separator) {
     size_t start = 0;
     for (size_t offset = 0; delimiter->length <= input->length - offset;) {
         size_t candidates = input->length - offset - delimiter->length + 1;
-        const unsigned char *next = memchr(input->bytes + offset, delimiter->bytes[0], candidates);
+        const unsigned char *next = find_byte(input->bytes + offset, delimiter->bytes[0], candidates);
         if (!next) {
             break;
         }
         offset = (size_t)(next - input->bytes);
-        if (memcmp(next, delimiter->bytes, delimiter->length) == 0) {
+        if (delimiter->length == 1
+                || memcmp(next, delimiter->bytes, delimiter->length) == 0) {
             necrosis_rt_str_vec_push(parts, copy_range(input, start, offset));
             offset += delimiter->length;
             start = offset;
@@ -3275,10 +3555,27 @@ int64_t necrosis_rt_str_len(const void *handle) {
     return (int64_t)string->length;
 }
 
+/* Writes a number so that it stops before `end`, and gives its number of bytes. */
+static size_t write_int(char *end, int64_t value) {
+    uint64_t rest = value < 0 ? -(uint64_t)value : (uint64_t)value;
+    char *at = end;
+    do {
+        *--at = (char)('0' + rest % 10);
+        rest /= 10;
+    } while (rest);
+    if (value < 0) {
+        *--at = '-';
+    }
+    return (size_t)(end - at);
+}
+
 const void *necrosis_rt_display_int(int64_t value) {
-    char bytes[32];
-    snprintf(bytes, sizeof(bytes), "%" PRId64, value);
-    return string_copy(bytes);
+    char bytes[20];
+    char *end = bytes + sizeof(bytes);
+    size_t length = write_int(end, value);
+    String *text = string_alloc(length);
+    memcpy(text->bytes, end - length, length);
+    return text;
 }
 
 const void *necrosis_rt_display_float(uint64_t bits) {
@@ -3425,7 +3722,7 @@ static void visit_children(void *value, ObjectKind kind, Visitor visit, ObjectHe
         }
         for (size_t i = 0; i < map->capacity; i++) {
             const MapEntry *entry = &map->entries[i];
-            if (entry->occupied) {
+            if (entry->mark) {
                 visit_payload(map->key_tag, entry->key, visit, pending);
                 visit_payload(map->value_tag, entry->value, visit, pending);
             }
@@ -3435,7 +3732,7 @@ static void visit_children(void *value, ObjectKind kind, Visitor visit, ObjectHe
     case KIND_QUEUE: {
         const Queue *queue = value;
         for (size_t i = 0; is_counted(queue->tag) && i < queue->length; i++) {
-            uint64_t bits = queue->values[(queue->head + i) % queue->capacity];
+            uint64_t bits = queue->values[queue_place(queue, i)];
             visit_payload(queue->tag, bits, visit, pending);
         }
         break;
@@ -3499,9 +3796,11 @@ EXPECT_OFFSET(Map, capacity, 8);
 EXPECT_OFFSET(Map, entries, 16);
 EXPECT_OFFSET(Map, key_tag, 24);
 EXPECT_OFFSET(Map, value_tag, 32);
+EXPECT_OFFSET(Map, is_crowded, 48);
+_Static_assert(sizeof(Map) == 56, "runtime/src/maps.nc depends on this size");
 EXPECT_OFFSET(MapEntry, key, 0);
 EXPECT_OFFSET(MapEntry, value, 8);
-EXPECT_OFFSET(MapEntry, occupied, 16);
+EXPECT_OFFSET(MapEntry, mark, 16);
 _Static_assert(sizeof(MapEntry) == 24, "runtime/src/counts.nc depends on this size");
 EXPECT_OFFSET(Queue, head, 0);
 EXPECT_OFFSET(Queue, length, 8);
@@ -3514,6 +3813,13 @@ static inline int64_t necrosis_bootstrap_signed_value(uint64_t bits) {
   int64_t value;
   memcpy(&value, &bits, sizeof(value));
   return value;
+}
+static inline uint64_t necrosis_bootstrap_shl(uint64_t bits, uint64_t places) {
+  return bits << (places & 63);
+}
+static inline uint64_t necrosis_bootstrap_shr(uint64_t bits, uint64_t places) {
+  uint64_t sign = UINT64_C(0) - (bits >> 63);
+  return ((bits ^ sign) >> (places & 63)) ^ sign;
 }
 static inline void *necrosis_bootstrap_hold(const void *handle) {
   return (void *)(uintptr_t)handle;
@@ -3641,40 +3947,40 @@ static uint64_t necrosis_bootstrap_rite_136(uint64_t, uint64_t, uint64_t, uint64
 static uint64_t necrosis_bootstrap_rite_137(uint64_t);
 static uint64_t necrosis_bootstrap_rite_138(uint64_t);
 static uint64_t necrosis_bootstrap_rite_139(uint64_t);
-static uint64_t necrosis_bootstrap_rite_188(uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_189(uint64_t, uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_190(uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_191(uint64_t, uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_192(uint64_t, uint64_t, uint64_t *);
-static uint64_t necrosis_bootstrap_rite_193(uint64_t);
-static uint64_t necrosis_bootstrap_rite_194(uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_195(uint64_t *);
+static uint64_t necrosis_bootstrap_rite_189(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_190(uint64_t, uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_191(uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_192(uint64_t, uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_193(uint64_t, uint64_t, uint64_t *);
+static uint64_t necrosis_bootstrap_rite_194(uint64_t);
+static uint64_t necrosis_bootstrap_rite_195(uint64_t, uint64_t);
 static uint64_t necrosis_bootstrap_rite_196(uint64_t *);
-static uint64_t necrosis_bootstrap_rite_197(uint64_t, uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_197(uint64_t *);
 static uint64_t necrosis_bootstrap_rite_198(uint64_t, uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_199(uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_200(uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_201(uint64_t, uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_202(uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_203(uint64_t);
-static uint64_t necrosis_bootstrap_rite_204(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_199(uint64_t, uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_200(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_201(uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_202(uint64_t, uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_203(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_204(uint64_t);
 static uint64_t necrosis_bootstrap_rite_205(uint64_t, uint64_t);
 static uint64_t necrosis_bootstrap_rite_206(uint64_t, uint64_t);
 static uint64_t necrosis_bootstrap_rite_207(uint64_t, uint64_t);
 static uint64_t necrosis_bootstrap_rite_208(uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_209(uint64_t, uint64_t, uint64_t);
-static uint64_t necrosis_bootstrap_rite_210(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_209(uint64_t, uint64_t);
+static uint64_t necrosis_bootstrap_rite_210(uint64_t, uint64_t, uint64_t);
 static uint64_t necrosis_bootstrap_rite_211(uint64_t, uint64_t);
-static void necrosis_bootstrap_rite_212(uint64_t, uint64_t *, uint64_t);
-static void necrosis_bootstrap_rite_213(uint64_t, uint64_t, uint64_t *);
-static void necrosis_bootstrap_rite_214(uint64_t, uint64_t, uint64_t, uint64_t *);
-static uint64_t necrosis_bootstrap_rite_215(uint64_t, uint64_t *, uint64_t);
-static uint64_t necrosis_bootstrap_rite_216(uint64_t, uint64_t, uint64_t *);
-static void necrosis_bootstrap_rite_217(uint64_t *);
-static void necrosis_bootstrap_rite_218(void);
+static uint64_t necrosis_bootstrap_rite_212(uint64_t, uint64_t);
+static void necrosis_bootstrap_rite_213(uint64_t, uint64_t *, uint64_t);
+static void necrosis_bootstrap_rite_214(uint64_t, uint64_t, uint64_t *);
+static void necrosis_bootstrap_rite_215(uint64_t, uint64_t, uint64_t, uint64_t *);
+static uint64_t necrosis_bootstrap_rite_216(uint64_t, uint64_t *, uint64_t);
+static uint64_t necrosis_bootstrap_rite_217(uint64_t, uint64_t, uint64_t *);
+static void necrosis_bootstrap_rite_218(uint64_t *);
 static void necrosis_bootstrap_rite_219(void);
 static void necrosis_bootstrap_rite_220(void);
 static void necrosis_bootstrap_rite_221(void);
+static void necrosis_bootstrap_rite_222(void);
 extern void necrosis_bootstrap_import_0(void) __asm__(NECROSIS_BOOTSTRAP_C_PREFIX "bootstrap_flow_reset");
 static void necrosis_bootstrap_rite_0(void) {
   necrosis_bootstrap_import_0();
@@ -8224,7 +8530,7 @@ extern int64_t necrosis_bootstrap_import_139(int64_t) __asm__(NECROSIS_BOOTSTRAP
 static uint64_t necrosis_bootstrap_rite_139(uint64_t l0) {
   return (uint64_t)necrosis_bootstrap_import_139(necrosis_bootstrap_signed_value(l0));
 }
-static uint64_t necrosis_bootstrap_rite_188(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_189(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -8355,7 +8661,7 @@ b10: ;
   l3 = t33;
   goto b3;
 }
-static uint64_t necrosis_bootstrap_rite_189(uint64_t l0, uint64_t l1, uint64_t l2) {
+static uint64_t necrosis_bootstrap_rite_190(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t l3;
   uint64_t t0;
   uint64_t t1;
@@ -8402,7 +8708,7 @@ b2: ;
   t11 = l3;
   return t11;
 }
-static uint64_t necrosis_bootstrap_rite_190(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_191(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -8447,7 +8753,7 @@ b1: ;
   l3 = t4;
   t5 = l3;
   t6 = l1;
-  t7 = necrosis_bootstrap_rite_189(UINT64_C(1), t5, t6);
+  t7 = necrosis_bootstrap_rite_190(UINT64_C(1), t5, t6);
   t8 = necrosis_rt_rem(t7, UINT64_C(32768));
   l4 = t8;
   t9 = l4;
@@ -8508,7 +8814,7 @@ b10: ;
   t28 = l2;
   return t28;
 }
-static void necrosis_bootstrap_rite_191(uint64_t l0, uint64_t l1, uint64_t l2) {
+static void necrosis_bootstrap_rite_192(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -8548,7 +8854,7 @@ b1: ;
 b2: ;
   return;
 }
-static void necrosis_bootstrap_rite_192(uint64_t l0, uint64_t l1, uint64_t * l2) {
+static void necrosis_bootstrap_rite_193(uint64_t l0, uint64_t l1, uint64_t * l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -8597,11 +8903,11 @@ static void necrosis_bootstrap_rite_192(uint64_t l0, uint64_t l1, uint64_t * l2)
   uint64_t * t42;
   t0 = UINT64_C(0) - UINT64_C(1);
   t1 = l1;
-  t2 = necrosis_bootstrap_rite_198(UINT64_C(3), t0, t1);
+  t2 = necrosis_bootstrap_rite_199(UINT64_C(3), t0, t1);
   l3 = t2;
   t3 = l3;
   t4 = l1;
-  t5 = necrosis_bootstrap_rite_189(UINT64_C(1), t3, t4);
+  t5 = necrosis_bootstrap_rite_190(UINT64_C(1), t3, t4);
   l4 = t5;
   t6 = l4;
   t7 = necrosis_bootstrap_signed_value(t6) >= necrosis_bootstrap_signed_value(UINT64_C(32768));
@@ -8637,7 +8943,7 @@ b3: ;
   t16 = l4;
   t17 = l0;
   t18 = l1;
-  necrosis_bootstrap_rite_191(t16, t17, t18);
+  necrosis_bootstrap_rite_192(t16, t17, t18);
   goto b5;
 b4: ;
   goto b5;
@@ -8703,7 +9009,7 @@ b13: ;
   *t42 = t41;
   return;
 }
-static uint64_t necrosis_bootstrap_rite_193(uint64_t l0) {
+static uint64_t necrosis_bootstrap_rite_194(uint64_t l0) {
   uint64_t l1;
   uint64_t t0;
   uint64_t t1;
@@ -8725,7 +9031,7 @@ b3: ;
   t4 = l1;
   return t4;
 }
-static uint64_t necrosis_bootstrap_rite_194(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_195(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -8735,6 +9041,7 @@ static uint64_t necrosis_bootstrap_rite_194(uint64_t l0, uint64_t l1) {
   uint64_t l8;
   uint64_t l9;
   uint64_t l10;
+  uint64_t l11;
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -8772,26 +9079,31 @@ static uint64_t necrosis_bootstrap_rite_194(uint64_t l0, uint64_t l1) {
   uint64_t t34;
   uint64_t t35;
   uint64_t t36;
-  void * t37;
-  void * t38;
+  uint64_t t37;
+  uint64_t t38;
   uint64_t t39;
-  void * t40;
-  void * t41;
+  uint64_t t40;
+  uint64_t t41;
   void * t42;
+  void * t43;
+  uint64_t t44;
+  void * t45;
+  void * t46;
+  void * t47;
   t0 = l1;
-  t1 = necrosis_bootstrap_rite_190(UINT64_C(4), t0);
+  t1 = necrosis_bootstrap_rite_191(UINT64_C(4), t0);
   l2 = t1;
   t2 = l2;
   t3 = l1;
-  t4 = necrosis_bootstrap_rite_190(UINT64_C(5), t3);
+  t4 = necrosis_bootstrap_rite_191(UINT64_C(5), t3);
   t5 = l1;
-  necrosis_bootstrap_rite_191(t2, t4, t5);
+  necrosis_bootstrap_rite_192(t2, t4, t5);
   t6 = l0;
   t7 = t6 == UINT64_C(17);
   if (t7) goto b1; else goto b2;
 b1: ;
   t8 = l2;
-  t9 = necrosis_bootstrap_rite_193(t8);
+  t9 = necrosis_bootstrap_rite_194(t8);
   l3 = t9;
   goto b3;
 b2: ;
@@ -8805,117 +9117,134 @@ b4: ;
   return t11;
 b5: ;
   t12 = l0;
-  t13 = t12 == UINT64_C(27);
+  t13 = t12 == UINT64_C(36);
   if (t13) goto b6; else goto b7;
 b6: ;
   t14 = l2;
-  t15 = necrosis_bootstrap_rite_193(t14);
-  if (t15) goto b10; else goto b9;
+  t15 = t14 == UINT64_C(2);
+  l4 = t15;
+  goto b8;
 b7: ;
   l4 = 0;
   goto b8;
 b8: ;
-  t22 = l4;
-  if (t22) goto b15; else goto b16;
+  t16 = l4;
+  if (t16) goto b9; else goto b10;
 b9: ;
-  t16 = l2;
-  t17 = t16 == UINT64_C(5);
-  l5 = t17;
-  goto b11;
+  return UINT64_C(2);
 b10: ;
-  l5 = 1;
-  goto b11;
+  t17 = l0;
+  t18 = t17 == UINT64_C(27);
+  if (t18) goto b11; else goto b12;
 b11: ;
-  t18 = l5;
-  if (t18) goto b13; else goto b12;
-b12: ;
   t19 = l2;
-  t20 = t19 == UINT64_C(6);
-  l6 = t20;
-  goto b14;
+  t20 = necrosis_bootstrap_rite_194(t19);
+  if (t20) goto b15; else goto b14;
+b12: ;
+  l5 = 0;
+  goto b13;
 b13: ;
-  l6 = 1;
-  goto b14;
+  t27 = l5;
+  if (t27) goto b20; else goto b21;
 b14: ;
-  t21 = l6;
-  l4 = t21;
-  goto b8;
+  t21 = l2;
+  t22 = t21 == UINT64_C(5);
+  l6 = t22;
+  goto b16;
 b15: ;
-  return UINT64_C(3);
+  l6 = 1;
+  goto b16;
 b16: ;
-  t23 = l0;
-  t24 = t23 == UINT64_C(28);
-  if (t24) goto b17; else goto b18;
+  t23 = l6;
+  if (t23) goto b18; else goto b17;
 b17: ;
-  t25 = l2;
-  t26 = necrosis_bootstrap_rite_193(t25);
-  if (t26) goto b21; else goto b20;
+  t24 = l2;
+  t25 = t24 == UINT64_C(6);
+  l7 = t25;
+  goto b19;
 b18: ;
-  l7 = 0;
+  l7 = 1;
   goto b19;
 b19: ;
-  t36 = l7;
-  if (t36) goto b29; else goto b30;
+  t26 = l7;
+  l5 = t26;
+  goto b13;
 b20: ;
-  t27 = l2;
-  t28 = t27 == UINT64_C(5);
-  l8 = t28;
-  goto b22;
-b21: ;
-  l8 = 1;
-  goto b22;
-b22: ;
-  t29 = l8;
-  if (t29) goto b24; else goto b23;
-b23: ;
-  t30 = l2;
-  t31 = t30 == UINT64_C(3);
-  l9 = t31;
-  goto b25;
-b24: ;
-  l9 = 1;
-  goto b25;
-b25: ;
-  t32 = l9;
-  if (t32) goto b27; else goto b26;
-b26: ;
-  t33 = l2;
-  t34 = t33 == UINT64_C(6);
-  l10 = t34;
-  goto b28;
-b27: ;
-  l10 = 1;
-  goto b28;
-b28: ;
-  t35 = l10;
-  l7 = t35;
-  goto b19;
-b29: ;
   return UINT64_C(3);
+b21: ;
+  t28 = l0;
+  t29 = t28 == UINT64_C(28);
+  if (t29) goto b22; else goto b23;
+b22: ;
+  t30 = l2;
+  t31 = necrosis_bootstrap_rite_194(t30);
+  if (t31) goto b26; else goto b25;
+b23: ;
+  l8 = 0;
+  goto b24;
+b24: ;
+  t41 = l8;
+  if (t41) goto b34; else goto b35;
+b25: ;
+  t32 = l2;
+  t33 = t32 == UINT64_C(5);
+  l9 = t33;
+  goto b27;
+b26: ;
+  l9 = 1;
+  goto b27;
+b27: ;
+  t34 = l9;
+  if (t34) goto b29; else goto b28;
+b28: ;
+  t35 = l2;
+  t36 = t35 == UINT64_C(3);
+  l10 = t36;
+  goto b30;
+b29: ;
+  l10 = 1;
+  goto b30;
 b30: ;
-  t37 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  t37 = l10;
+  if (t37) goto b32; else goto b31;
+b31: ;
+  t38 = l2;
+  t39 = t38 == UINT64_C(6);
+  l11 = t39;
+  goto b33;
+b32: ;
+  l11 = 1;
+  goto b33;
+b33: ;
+  t40 = l11;
+  l8 = t40;
+  goto b24;
+b34: ;
+  return UINT64_C(3);
+b35: ;
+  t42 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t38 = necrosis_bootstrap_hold(&text.length);
+    t43 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t37, (uintptr_t)t38);
-  t39 = l1;
-  t40 = necrosis_bootstrap_hold(necrosis_rt_display_int(t39));
-  necrosis_rt_vec_push_bits(t37, (uintptr_t)t40);
+  necrosis_rt_vec_push_bits(t42, (uintptr_t)t43);
+  t44 = l1;
+  t45 = necrosis_bootstrap_hold(necrosis_rt_display_int(t44));
+  necrosis_rt_vec_push_bits(t42, (uintptr_t)t45);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[32]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 31,
       "\072\040\151\156\166\141\154\151\144\040\142\151\156\141\162\171\040\157\160\145\162\141\156\144\040\164\151\163\163\165\145"};
-    t41 = necrosis_bootstrap_hold(&text.length);
+    t46 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t37, (uintptr_t)t41);
-  t42 = necrosis_bootstrap_hold(necrosis_rt_format_join(t37));
-  necrosis_rt_release(t37);
-  necrosis_rt_panic(t42);
+  necrosis_rt_vec_push_bits(t42, (uintptr_t)t46);
+  t47 = necrosis_bootstrap_hold(necrosis_rt_format_join(t42));
+  necrosis_rt_release(t42);
+  necrosis_rt_panic(t47);
 }
-static uint64_t necrosis_bootstrap_rite_195(uint64_t * l0) {
+static uint64_t necrosis_bootstrap_rite_196(uint64_t * l0) {
   uint64_t l1;
   uint64_t t0;
   uint64_t t1;
@@ -9029,7 +9358,7 @@ b10: ;
 b11: ;
   goto b1;
 }
-static uint64_t necrosis_bootstrap_rite_196(uint64_t * l0) {
+static uint64_t necrosis_bootstrap_rite_197(uint64_t * l0) {
   uint64_t l1;
   uint64_t * t0;
   uint64_t t1;
@@ -9045,7 +9374,7 @@ static uint64_t necrosis_bootstrap_rite_196(uint64_t * l0) {
   void * t11;
   uint64_t t12;
   t0 = l0;
-  t1 = necrosis_bootstrap_rite_195(t0);
+  t1 = necrosis_bootstrap_rite_196(t0);
   l1 = t1;
   t2 = necrosis_bootstrap_rite_115();
   t3 = t2 == UINT64_C(0);
@@ -9078,7 +9407,7 @@ b2: ;
   t12 = l1;
   return t12;
 }
-static uint64_t necrosis_bootstrap_rite_197(uint64_t l0, uint64_t l1, uint64_t l2) {
+static uint64_t necrosis_bootstrap_rite_198(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -9121,7 +9450,7 @@ b2: ;
   t10 = necrosis_bootstrap_rite_119();
   return t10;
 }
-static uint64_t necrosis_bootstrap_rite_198(uint64_t l0, uint64_t l1, uint64_t l2) {
+static uint64_t necrosis_bootstrap_rite_199(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t l3;
   uint64_t t0;
   uint64_t t1;
@@ -9139,7 +9468,7 @@ static uint64_t necrosis_bootstrap_rite_198(uint64_t l0, uint64_t l1, uint64_t l
   t0 = l0;
   t1 = l1;
   t2 = l2;
-  t3 = necrosis_bootstrap_rite_197(t0, t1, t2);
+  t3 = necrosis_bootstrap_rite_198(t0, t1, t2);
   l3 = t3;
   t4 = l3;
   t5 = necrosis_bootstrap_signed_value(t4) < necrosis_bootstrap_signed_value(UINT64_C(0));
@@ -9170,7 +9499,7 @@ b2: ;
   t12 = l3;
   return t12;
 }
-static void necrosis_bootstrap_rite_199(uint64_t l0, uint64_t l1) {
+static void necrosis_bootstrap_rite_200(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -9238,15 +9567,15 @@ b1: ;
 b2: ;
   t9 = l0;
   t10 = l1;
-  t11 = necrosis_bootstrap_rite_198(t9, UINT64_C(0), t10);
+  t11 = necrosis_bootstrap_rite_199(t9, UINT64_C(0), t10);
   l2 = t11;
   t12 = l0;
   t13 = l1;
-  t14 = necrosis_bootstrap_rite_198(t12, UINT64_C(1), t13);
+  t14 = necrosis_bootstrap_rite_199(t12, UINT64_C(1), t13);
   l3 = t14;
   t15 = l0;
   t16 = l1;
-  t17 = necrosis_bootstrap_rite_198(t15, UINT64_C(2), t16);
+  t17 = necrosis_bootstrap_rite_199(t15, UINT64_C(2), t16);
   l4 = t17;
   t18 = l2;
   t19 = necrosis_bootstrap_signed_value(t18) > necrosis_bootstrap_signed_value(UINT64_C(4294967295));
@@ -9299,7 +9628,7 @@ b9: ;
 b10: ;
   return;
 }
-static uint64_t necrosis_bootstrap_rite_200(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_201(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -9393,16 +9722,16 @@ b10: ;
 b11: ;
   t18 = UINT64_C(0) - UINT64_C(1);
   t19 = l1;
-  t20 = necrosis_bootstrap_rite_198(UINT64_C(1), t18, t19);
+  t20 = necrosis_bootstrap_rite_199(UINT64_C(1), t18, t19);
   l6 = t20;
   t21 = l1;
-  necrosis_bootstrap_rite_199(UINT64_C(4), t21);
+  necrosis_bootstrap_rite_200(UINT64_C(4), t21);
   t22 = UINT64_C(0) - UINT64_C(1);
   t23 = l1;
-  t24 = necrosis_bootstrap_rite_198(UINT64_C(2), t22, t23);
+  t24 = necrosis_bootstrap_rite_199(UINT64_C(2), t22, t23);
   return t24;
 }
-static void necrosis_bootstrap_rite_201(uint64_t l0, uint64_t l1, uint64_t l2) {
+static void necrosis_bootstrap_rite_202(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -9432,7 +9761,7 @@ b1: ;
   l3 = t3;
   t4 = l3;
   t5 = l1;
-  t6 = necrosis_bootstrap_rite_189(UINT64_C(1), t4, t5);
+  t6 = necrosis_bootstrap_rite_190(UINT64_C(1), t4, t5);
   t7 = necrosis_rt_rem(t6, UINT64_C(32768));
   l4 = t7;
   t8 = l4;
@@ -9465,7 +9794,7 @@ b8: ;
 b9: ;
   return;
 }
-static void necrosis_bootstrap_rite_202(uint64_t l0, uint64_t l1) {
+static void necrosis_bootstrap_rite_203(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t t0;
   uint64_t t1;
@@ -9486,7 +9815,7 @@ b2: ;
   t3 = l2;
   t4 = t3 + UINT64_C(5);
   t5 = l1;
-  necrosis_bootstrap_rite_201(t4, t5, 1);
+  necrosis_bootstrap_rite_202(t4, t5, 1);
   t6 = l2;
   t7 = t6 + UINT64_C(1);
   l2 = t7;
@@ -9494,7 +9823,7 @@ b2: ;
 b3: ;
   return;
 }
-static uint64_t necrosis_bootstrap_rite_203(uint64_t l0) {
+static uint64_t necrosis_bootstrap_rite_204(uint64_t l0) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -9511,13 +9840,13 @@ b1: ;
 b2: ;
   t2 = UINT64_C(0) - UINT64_C(1);
   t3 = l0;
-  t4 = necrosis_bootstrap_rite_198(UINT64_C(3), t2, t3);
+  t4 = necrosis_bootstrap_rite_199(UINT64_C(3), t2, t3);
   t5 = l0;
-  t6 = necrosis_bootstrap_rite_189(UINT64_C(1), t4, t5);
+  t6 = necrosis_bootstrap_rite_190(UINT64_C(1), t4, t5);
   t7 = necrosis_rt_rem(t6, UINT64_C(32768));
   return t7;
 }
-static uint64_t necrosis_bootstrap_rite_204(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_205(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -9533,10 +9862,10 @@ b1: ;
 b2: ;
   t3 = l0;
   t4 = l1;
-  t5 = necrosis_bootstrap_rite_190(t3, t4);
+  t5 = necrosis_bootstrap_rite_191(t3, t4);
   return t5;
 }
-static uint64_t necrosis_bootstrap_rite_205(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_206(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -9667,16 +9996,16 @@ b1: ;
   necrosis_rt_panic(t7);
 b2: ;
   t8 = l0;
-  t9 = necrosis_bootstrap_rite_203(t8);
+  t9 = necrosis_bootstrap_rite_204(t8);
   l2 = t9;
   t10 = l0;
-  t11 = necrosis_bootstrap_rite_204(UINT64_C(5), t10);
+  t11 = necrosis_bootstrap_rite_205(UINT64_C(5), t10);
   l3 = t11;
   t12 = l0;
-  t13 = necrosis_bootstrap_rite_204(UINT64_C(6), t12);
+  t13 = necrosis_bootstrap_rite_205(UINT64_C(6), t12);
   l4 = t13;
   t14 = l0;
-  t15 = necrosis_bootstrap_rite_204(UINT64_C(7), t14);
+  t15 = necrosis_bootstrap_rite_205(UINT64_C(7), t14);
   l5 = t15;
   t16 = l2;
   t17 = l3;
@@ -9714,7 +10043,7 @@ b4: ;
 b5: ;
   t30 = UINT64_C(0) - UINT64_C(1);
   t31 = l0;
-  t32 = necrosis_bootstrap_rite_198(UINT64_C(3), t30, t31);
+  t32 = necrosis_bootstrap_rite_199(UINT64_C(3), t30, t31);
   necrosis_bootstrap_rite_66(t32, 1);
   goto b7;
 b6: ;
@@ -9756,7 +10085,7 @@ b15: ;
   if (t44) goto b16; else goto b17;
 b16: ;
   t45 = l0;
-  t46 = necrosis_bootstrap_rite_211(UINT64_C(5), t45);
+  t46 = necrosis_bootstrap_rite_212(UINT64_C(5), t45);
   l9 = t46;
   t47 = l9;
   t48 = l0;
@@ -9767,7 +10096,7 @@ b17: ;
   goto b24;
 b18: ;
   t50 = l0;
-  t51 = necrosis_bootstrap_rite_211(UINT64_C(7), t50);
+  t51 = necrosis_bootstrap_rite_212(UINT64_C(7), t50);
   l10 = t51;
   t52 = UINT64_C(0) - UINT64_C(1);
   t53 = necrosis_bootstrap_rite_118(UINT64_C(6), t52);
@@ -9831,11 +10160,11 @@ b33: ;
   if (t72) goto b34; else goto b35;
 b34: ;
   t73 = l0;
-  t74 = necrosis_bootstrap_rite_211(UINT64_C(5), t73);
+  t74 = necrosis_bootstrap_rite_212(UINT64_C(5), t73);
   l14 = t74;
   t75 = UINT64_C(0) - UINT64_C(1);
   t76 = l0;
-  t77 = necrosis_bootstrap_rite_198(UINT64_C(3), t75, t76);
+  t77 = necrosis_bootstrap_rite_199(UINT64_C(3), t75, t76);
   l15 = t77;
   t78 = UINT64_C(0) - UINT64_C(1);
   t79 = necrosis_bootstrap_rite_118(UINT64_C(6), t78);
@@ -9864,7 +10193,7 @@ b40: ;
   t88 = l2;
   return t88;
 }
-static uint64_t necrosis_bootstrap_rite_206(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_207(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t l3;
   uint64_t l4;
@@ -10037,7 +10366,7 @@ b2: ;
 b3: ;
   t15 = l0;
   t16 = l1;
-  t17 = necrosis_bootstrap_rite_205(t15, t16);
+  t17 = necrosis_bootstrap_rite_206(t15, t16);
   return t17;
 b4: ;
   t18 = l2;
@@ -10110,7 +10439,7 @@ b10: ;
   t42 = l5;
   t43 = t42 + UINT64_C(5);
   t44 = l0;
-  t45 = necrosis_bootstrap_rite_190(t43, t44);
+  t45 = necrosis_bootstrap_rite_191(t43, t44);
   t46 = l5;
   t47 = t46 + UINT64_C(1);
   t48 = necrosis_bootstrap_rite_139(t47);
@@ -10119,7 +10448,7 @@ b10: ;
 b11: ;
   t58 = l3;
   t59 = l0;
-  necrosis_bootstrap_rite_202(t58, t59);
+  necrosis_bootstrap_rite_203(t58, t59);
   t60 = necrosis_bootstrap_rite_139(UINT64_C(0));
   l6 = t60;
   t61 = necrosis_bootstrap_rite_116(UINT64_C(3));
@@ -10185,7 +10514,7 @@ b15: ;
 b16: ;
   t74 = UINT64_C(0) - UINT64_C(1);
   t75 = l0;
-  t76 = necrosis_bootstrap_rite_198(UINT64_C(3), t74, t75);
+  t76 = necrosis_bootstrap_rite_199(UINT64_C(3), t74, t75);
   necrosis_bootstrap_rite_66(t76, 0);
   goto b18;
 b17: ;
@@ -10260,7 +10589,7 @@ b30: ;
 b31: ;
   t97 = UINT64_C(0) - UINT64_C(1);
   t98 = l0;
-  t99 = necrosis_bootstrap_rite_198(UINT64_C(3), t97, t98);
+  t99 = necrosis_bootstrap_rite_199(UINT64_C(3), t97, t98);
   l10 = t99;
   t100 = l3;
   l11 = UINT64_C(0);
@@ -10280,7 +10609,7 @@ b35: ;
   t106 = l11;
   t107 = t106 + UINT64_C(5);
   t108 = l0;
-  t109 = necrosis_bootstrap_rite_211(t107, t108);
+  t109 = necrosis_bootstrap_rite_212(t107, t108);
   l12 = t109;
   t110 = l10;
   t111 = l12;
@@ -10304,7 +10633,7 @@ b38: ;
   t121 = l6;
   return t121;
 }
-static uint64_t necrosis_bootstrap_rite_207(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_208(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t t0;
   uint64_t t1;
@@ -10314,7 +10643,7 @@ static uint64_t necrosis_bootstrap_rite_207(uint64_t l0, uint64_t l1) {
   uint64_t t5;
   t0 = l0;
   t1 = l1;
-  t2 = necrosis_bootstrap_rite_189(UINT64_C(0), t0, t1);
+  t2 = necrosis_bootstrap_rite_190(UINT64_C(0), t0, t1);
   l2 = t2;
   t3 = l0;
   t4 = l1;
@@ -10322,7 +10651,7 @@ static uint64_t necrosis_bootstrap_rite_207(uint64_t l0, uint64_t l1) {
   t5 = l2;
   return t5;
 }
-static uint64_t necrosis_bootstrap_rite_208(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_209(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t t0;
   uint64_t t1;
@@ -10368,7 +10697,7 @@ b2: ;
   t10 = l2;
   return t10;
 }
-static uint64_t necrosis_bootstrap_rite_209(uint64_t l0, uint64_t l1, uint64_t l2) {
+static uint64_t necrosis_bootstrap_rite_210(uint64_t l0, uint64_t l1, uint64_t l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -10474,7 +10803,7 @@ b3: ;
 b4: ;
   t12 = l3;
   t13 = l1;
-  t14 = necrosis_bootstrap_rite_189(UINT64_C(1), t12, t13);
+  t14 = necrosis_bootstrap_rite_190(UINT64_C(1), t12, t13);
   t15 = necrosis_rt_rem(t14, UINT64_C(32768));
   l4 = t15;
   t16 = l3;
@@ -10483,19 +10812,19 @@ b4: ;
   t18 = l4;
   t19 = necrosis_bootstrap_rite_124(t18);
   t20 = l1;
-  t21 = necrosis_bootstrap_rite_208(t19, t20);
+  t21 = necrosis_bootstrap_rite_209(t19, t20);
   return t21;
 b5: ;
   t26 = necrosis_bootstrap_rite_119();
   l6 = t26;
   t27 = l6;
   t28 = l1;
-  t29 = necrosis_bootstrap_rite_189(UINT64_C(1), t27, t28);
+  t29 = necrosis_bootstrap_rite_190(UINT64_C(1), t27, t28);
   t30 = necrosis_rt_rem(t29, UINT64_C(32768));
   l7 = t30;
   t31 = l7;
   t32 = l1;
-  t33 = necrosis_bootstrap_rite_208(t31, t32);
+  t33 = necrosis_bootstrap_rite_209(t31, t32);
   l8 = t33;
   t34 = l2;
   if (t34) goto b7; else goto b8;
@@ -10503,13 +10832,13 @@ b6: ;
   t40 = l0;
   t41 = UINT64_C(0) - UINT64_C(1);
   t42 = l1;
-  t43 = necrosis_bootstrap_rite_198(t40, t41, t42);
+  t43 = necrosis_bootstrap_rite_199(t40, t41, t42);
   l9 = t43;
   t44 = l9;
   t45 = l1;
-  t46 = necrosis_bootstrap_rite_189(UINT64_C(0), t44, t45);
+  t46 = necrosis_bootstrap_rite_190(UINT64_C(0), t44, t45);
   t47 = l1;
-  t48 = necrosis_bootstrap_rite_208(t46, t47);
+  t48 = necrosis_bootstrap_rite_209(t46, t47);
   l10 = t48;
   t49 = l2;
   if (t49) goto b10; else goto b11;
@@ -10539,7 +10868,7 @@ b12: ;
   t53 = l10;
   return t53;
 }
-static uint64_t necrosis_bootstrap_rite_210(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_211(uint64_t l0, uint64_t l1) {
   uint64_t l2;
   uint64_t t0;
   uint64_t t1;
@@ -10556,7 +10885,7 @@ static uint64_t necrosis_bootstrap_rite_210(uint64_t l0, uint64_t l1) {
   uint64_t t12;
   t0 = l0;
   t1 = l1;
-  t2 = necrosis_bootstrap_rite_190(t0, t1);
+  t2 = necrosis_bootstrap_rite_191(t0, t1);
   t3 = necrosis_bootstrap_rite_124(t2);
   l2 = t3;
   t4 = l2;
@@ -10589,7 +10918,7 @@ b2: ;
   t12 = l2;
   return t12;
 }
-static uint64_t necrosis_bootstrap_rite_211(uint64_t l0, uint64_t l1) {
+static uint64_t necrosis_bootstrap_rite_212(uint64_t l0, uint64_t l1) {
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -10631,7 +10960,7 @@ b2: ;
   t9 = necrosis_bootstrap_rite_119();
   return t9;
 }
-static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2) {
+static void necrosis_bootstrap_rite_213(uint64_t l0, uint64_t * l1, uint64_t l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -10689,6 +11018,7 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t l57;
   uint64_t l58;
   uint64_t l59;
+  uint64_t l60;
   uint64_t t0;
   uint64_t t1;
   uint64_t t2;
@@ -10884,10 +11214,10 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t192;
   uint64_t t193;
   uint64_t t194;
-  uint64_t * t195;
+  uint64_t t195;
   uint64_t t196;
   uint64_t t197;
-  uint64_t t198;
+  uint64_t * t198;
   uint64_t t199;
   uint64_t t200;
   uint64_t t201;
@@ -10898,18 +11228,18 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t206;
   uint64_t t207;
   uint64_t t208;
-  void * t209;
-  void * t210;
+  uint64_t t209;
+  uint64_t t210;
   uint64_t t211;
   void * t212;
   void * t213;
-  void * t214;
-  uint64_t t215;
-  uint64_t t216;
-  uint64_t * t217;
+  uint64_t t214;
+  void * t215;
+  void * t216;
+  void * t217;
   uint64_t t218;
   uint64_t t219;
-  uint64_t t220;
+  uint64_t * t220;
   uint64_t t221;
   uint64_t t222;
   uint64_t t223;
@@ -10924,18 +11254,18 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t232;
   uint64_t t233;
   uint64_t t234;
-  void * t235;
-  void * t236;
+  uint64_t t235;
+  uint64_t t236;
   uint64_t t237;
   void * t238;
   void * t239;
-  void * t240;
-  uint64_t t241;
-  uint64_t t242;
-  uint64_t * t243;
+  uint64_t t240;
+  void * t241;
+  void * t242;
+  void * t243;
   uint64_t t244;
   uint64_t t245;
-  uint64_t t246;
+  uint64_t * t246;
   uint64_t t247;
   uint64_t t248;
   uint64_t t249;
@@ -10950,19 +11280,19 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t258;
   uint64_t t259;
   uint64_t t260;
-  uint64_t * t261;
+  uint64_t t261;
   uint64_t t262;
   uint64_t t263;
-  uint64_t t264;
+  uint64_t * t264;
   uint64_t t265;
   uint64_t t266;
   uint64_t t267;
   uint64_t t268;
   uint64_t t269;
-  uint64_t * t270;
+  uint64_t t270;
   uint64_t t271;
   uint64_t t272;
-  uint64_t t273;
+  uint64_t * t273;
   uint64_t t274;
   uint64_t t275;
   uint64_t t276;
@@ -10972,10 +11302,10 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t280;
   uint64_t t281;
   uint64_t t282;
-  uint64_t * t283;
+  uint64_t t283;
   uint64_t t284;
   uint64_t t285;
-  uint64_t t286;
+  uint64_t * t286;
   uint64_t t287;
   uint64_t t288;
   uint64_t t289;
@@ -11011,37 +11341,40 @@ static void necrosis_bootstrap_rite_212(uint64_t l0, uint64_t * l1, uint64_t l2)
   uint64_t t319;
   uint64_t t320;
   uint64_t t321;
-  void * t322;
-  void * t323;
+  uint64_t t322;
+  uint64_t t323;
   uint64_t t324;
   void * t325;
   void * t326;
-  void * t327;
-  uint64_t t328;
-  uint64_t t329;
-  uint64_t t330;
+  uint64_t t327;
+  void * t328;
+  void * t329;
+  void * t330;
   uint64_t t331;
-  uint64_t * t332;
+  uint64_t t332;
   uint64_t t333;
   uint64_t t334;
-  uint64_t t335;
+  uint64_t * t335;
   uint64_t t336;
   uint64_t t337;
   uint64_t t338;
   uint64_t t339;
   uint64_t t340;
-  void * t341;
-  void * t342;
+  uint64_t t341;
+  uint64_t t342;
   uint64_t t343;
   void * t344;
   void * t345;
-  void * t346;
+  uint64_t t346;
   void * t347;
   void * t348;
-  uint64_t t349;
+  void * t349;
   void * t350;
   void * t351;
-  void * t352;
+  uint64_t t352;
+  void * t353;
+  void * t354;
+  void * t355;
   t0 = necrosis_bootstrap_rite_115();
   l3 = t0;
   t1 = l3;
@@ -11071,7 +11404,7 @@ b1: ;
   necrosis_rt_panic(t8);
 b2: ;
   t9 = l0;
-  necrosis_bootstrap_rite_199(UINT64_C(1), t9);
+  necrosis_bootstrap_rite_200(UINT64_C(1), t9);
   t10 = necrosis_bootstrap_rite_116(UINT64_C(2));
   l4 = t10;
   t11 = l4;
@@ -11090,7 +11423,7 @@ b5: ;
   if (t15) goto b6; else goto b7;
 b6: ;
   t16 = l0;
-  t17 = necrosis_bootstrap_rite_209(UINT64_C(3), t16, 0);
+  t17 = necrosis_bootstrap_rite_210(UINT64_C(3), t16, 0);
   l6 = t17;
   return;
 b7: ;
@@ -11111,11 +11444,11 @@ b10: ;
 b11: ;
   t23 = UINT64_C(0) - UINT64_C(1);
   t24 = l0;
-  t25 = necrosis_bootstrap_rite_198(UINT64_C(3), t23, t24);
+  t25 = necrosis_bootstrap_rite_199(UINT64_C(3), t23, t24);
   l8 = t25;
   t26 = l8;
   t27 = l0;
-  t28 = necrosis_bootstrap_rite_189(UINT64_C(0), t26, t27);
+  t28 = necrosis_bootstrap_rite_190(UINT64_C(0), t26, t27);
   t29 = necrosis_bootstrap_rite_127(t28);
   t30 = t29 == UINT64_C(0);
   if (t30) goto b13; else goto b14;
@@ -11164,17 +11497,17 @@ b17: ;
 b18: ;
   t43 = UINT64_C(0) - UINT64_C(1);
   t44 = l0;
-  t45 = necrosis_bootstrap_rite_198(UINT64_C(3), t43, t44);
+  t45 = necrosis_bootstrap_rite_199(UINT64_C(3), t43, t44);
   l10 = t45;
   t46 = l0;
-  t47 = necrosis_bootstrap_rite_190(UINT64_C(4), t46);
+  t47 = necrosis_bootstrap_rite_191(UINT64_C(4), t46);
   l11 = t47;
   t48 = l11;
   t49 = l10;
   t50 = l0;
-  t51 = necrosis_bootstrap_rite_189(UINT64_C(0), t49, t50);
+  t51 = necrosis_bootstrap_rite_190(UINT64_C(0), t49, t50);
   t52 = l0;
-  necrosis_bootstrap_rite_191(t48, t51, t52);
+  necrosis_bootstrap_rite_192(t48, t51, t52);
   t53 = l11;
   t54 = necrosis_bootstrap_signed_value(t53) > necrosis_bootstrap_signed_value(UINT64_C(6));
   if (t54) goto b20; else goto b21;
@@ -11196,7 +11529,7 @@ b22: ;
   if (t58) goto b23; else goto b24;
 b23: ;
   t59 = l0;
-  necrosis_bootstrap_rite_201(UINT64_C(4), t59, 0);
+  necrosis_bootstrap_rite_202(UINT64_C(4), t59, 0);
   goto b25;
 b24: ;
   goto b25;
@@ -11240,7 +11573,7 @@ b34: ;
 b35: ;
   t71 = l10;
   t72 = l0;
-  t73 = necrosis_bootstrap_rite_211(UINT64_C(4), t72);
+  t73 = necrosis_bootstrap_rite_212(UINT64_C(4), t72);
   necrosis_bootstrap_rite_55(t71, t73, 1);
   goto b37;
 b36: ;
@@ -11262,13 +11595,13 @@ b40: ;
   if (t79) goto b41; else goto b42;
 b41: ;
   t80 = l0;
-  t81 = necrosis_bootstrap_rite_190(UINT64_C(4), t80);
+  t81 = necrosis_bootstrap_rite_191(UINT64_C(4), t80);
   l17 = t81;
   t82 = l17;
   t83 = l0;
-  t84 = necrosis_bootstrap_rite_210(UINT64_C(3), t83);
+  t84 = necrosis_bootstrap_rite_211(UINT64_C(3), t83);
   t85 = l0;
-  necrosis_bootstrap_rite_191(t82, t84, t85);
+  necrosis_bootstrap_rite_192(t82, t84, t85);
   t86 = l17;
   t87 = necrosis_bootstrap_signed_value(t86) > necrosis_bootstrap_signed_value(UINT64_C(6));
   if (t87) goto b43; else goto b44;
@@ -11290,7 +11623,7 @@ b45: ;
   if (t91) goto b46; else goto b47;
 b46: ;
   t92 = l0;
-  necrosis_bootstrap_rite_201(UINT64_C(4), t92, 0);
+  necrosis_bootstrap_rite_202(UINT64_C(4), t92, 0);
   goto b48;
 b47: ;
   goto b48;
@@ -11310,11 +11643,11 @@ b51: ;
 b52: ;
   t98 = UINT64_C(0) - UINT64_C(1);
   t99 = l0;
-  t100 = necrosis_bootstrap_rite_198(UINT64_C(4), t98, t99);
+  t100 = necrosis_bootstrap_rite_199(UINT64_C(4), t98, t99);
   l20 = t100;
   t101 = l20;
   t102 = l0;
-  t103 = necrosis_bootstrap_rite_207(t101, t102);
+  t103 = necrosis_bootstrap_rite_208(t101, t102);
   l21 = t103;
   t104 = l21;
   t105 = necrosis_bootstrap_signed_value(t104) > necrosis_bootstrap_signed_value(UINT64_C(6));
@@ -11362,7 +11695,7 @@ b58: ;
   t116 = l21;
   t117 = l0;
   t118 = l1;
-  necrosis_bootstrap_rite_192(t116, t117, t118);
+  necrosis_bootstrap_rite_193(t116, t117, t118);
   t119 = l21;
   t120 = t119 == UINT64_C(8);
   if (t120) goto b60; else goto b59;
@@ -11403,7 +11736,7 @@ b68: ;
   t130 = l20;
   t131 = UINT64_C(0) - UINT64_C(1);
   t132 = l0;
-  t133 = necrosis_bootstrap_rite_198(UINT64_C(3), t131, t132);
+  t133 = necrosis_bootstrap_rite_199(UINT64_C(3), t131, t132);
   necrosis_bootstrap_rite_55(t130, t133, 0);
   goto b70;
 b69: ;
@@ -11455,7 +11788,7 @@ b76: ;
 b77: ;
   t147 = l0;
   t148 = l1;
-  necrosis_bootstrap_rite_192(UINT64_C(6), t147, t148);
+  necrosis_bootstrap_rite_193(UINT64_C(6), t147, t148);
   return;
 b78: ;
   t151 = l4;
@@ -11481,7 +11814,7 @@ b83: ;
   if (t156) goto b84; else goto b85;
 b84: ;
   t157 = l0;
-  t158 = necrosis_bootstrap_rite_190(UINT64_C(4), t157);
+  t158 = necrosis_bootstrap_rite_191(UINT64_C(4), t157);
   l29 = t158;
   t159 = l4;
   t160 = t159 == UINT64_C(25);
@@ -11492,7 +11825,7 @@ b85: ;
   if (t181) goto b98; else goto b97;
 b86: ;
   t161 = l29;
-  t162 = necrosis_bootstrap_rite_193(t161);
+  t162 = necrosis_bootstrap_rite_194(t161);
   t163 = !t162;
   l30 = t163;
   goto b88;
@@ -11550,11 +11883,11 @@ b96: ;
   t177 = l29;
   t178 = l0;
   t179 = l1;
-  necrosis_bootstrap_rite_192(t177, t178, t179);
+  necrosis_bootstrap_rite_193(t177, t178, t179);
   return;
 b97: ;
   t182 = l4;
-  t183 = t182 == UINT64_C(27);
+  t183 = t182 == UINT64_C(36);
   l33 = t183;
   goto b99;
 b98: ;
@@ -11565,7 +11898,7 @@ b99: ;
   if (t184) goto b101; else goto b100;
 b100: ;
   t185 = l4;
-  t186 = t185 == UINT64_C(28);
+  t186 = t185 == UINT64_C(27);
   l34 = t186;
   goto b102;
 b101: ;
@@ -11573,295 +11906,295 @@ b101: ;
   goto b102;
 b102: ;
   t187 = l34;
-  if (t187) goto b103; else goto b104;
+  if (t187) goto b104; else goto b103;
 b103: ;
-  t188 = l3;
-  t189 = t188 == UINT64_C(6);
+  t188 = l4;
+  t189 = t188 == UINT64_C(28);
   l35 = t189;
   goto b105;
 b104: ;
-  l35 = 0;
+  l35 = 1;
   goto b105;
 b105: ;
   t190 = l35;
   if (t190) goto b106; else goto b107;
 b106: ;
-  t191 = l4;
-  t192 = l0;
-  t193 = necrosis_bootstrap_rite_194(t191, t192);
-  t194 = l0;
-  t195 = l1;
-  necrosis_bootstrap_rite_192(t193, t194, t195);
-  return;
+  t191 = l3;
+  t192 = t191 == UINT64_C(6);
+  l36 = t192;
+  goto b108;
 b107: ;
-  t196 = l4;
-  t197 = t196 == UINT64_C(16);
-  if (t197) goto b108; else goto b109;
-b108: ;
-  t198 = l3;
-  t199 = t198 == UINT64_C(5);
-  l36 = t199;
-  goto b110;
-b109: ;
   l36 = 0;
-  goto b110;
+  goto b108;
+b108: ;
+  t193 = l36;
+  if (t193) goto b109; else goto b110;
+b109: ;
+  t194 = l4;
+  t195 = l0;
+  t196 = necrosis_bootstrap_rite_195(t194, t195);
+  t197 = l0;
+  t198 = l1;
+  necrosis_bootstrap_rite_193(t196, t197, t198);
+  return;
 b110: ;
-  t200 = l36;
+  t199 = l4;
+  t200 = t199 == UINT64_C(16);
   if (t200) goto b111; else goto b112;
 b111: ;
-  t201 = UINT64_C(0) - UINT64_C(1);
-  t202 = l0;
-  t203 = necrosis_bootstrap_rite_198(UINT64_C(4), t201, t202);
-  t204 = l0;
-  t205 = necrosis_bootstrap_rite_207(t203, t204);
-  t206 = necrosis_bootstrap_rite_125(t205);
-  l37 = t206;
-  t207 = l37;
-  t208 = t207 == UINT64_C(0);
-  if (t208) goto b113; else goto b114;
+  t201 = l3;
+  t202 = t201 == UINT64_C(5);
+  l37 = t202;
+  goto b113;
 b112: ;
-  t222 = l4;
-  t223 = t222 == UINT64_C(31);
-  if (t223) goto b118; else goto b119;
+  l37 = 0;
+  goto b113;
 b113: ;
-  t209 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  t203 = l37;
+  if (t203) goto b114; else goto b115;
+b114: ;
+  t204 = UINT64_C(0) - UINT64_C(1);
+  t205 = l0;
+  t206 = necrosis_bootstrap_rite_199(UINT64_C(4), t204, t205);
+  t207 = l0;
+  t208 = necrosis_bootstrap_rite_208(t206, t207);
+  t209 = necrosis_bootstrap_rite_125(t208);
+  l38 = t209;
+  t210 = l38;
+  t211 = t210 == UINT64_C(0);
+  if (t211) goto b116; else goto b117;
+b115: ;
+  t225 = l4;
+  t226 = t225 == UINT64_C(31);
+  if (t226) goto b121; else goto b122;
+b116: ;
+  t212 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t210 = necrosis_bootstrap_hold(&text.length);
+    t213 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t209, (uintptr_t)t210);
-  t211 = l0;
-  t212 = necrosis_bootstrap_hold(necrosis_rt_display_int(t211));
-  necrosis_rt_vec_push_bits(t209, (uintptr_t)t212);
+  necrosis_rt_vec_push_bits(t212, (uintptr_t)t213);
+  t214 = l0;
+  t215 = necrosis_bootstrap_hold(necrosis_rt_display_int(t214));
+  necrosis_rt_vec_push_bits(t212, (uintptr_t)t215);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[42]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 41,
       "\072\040\154\157\143\141\154\040\164\151\163\163\165\145\040\143\141\156\156\157\164\040\142\145\040\155\165\164\141\142\154\171"
       "\040\142\157\162\162\157\167\145\144"};
-    t213 = necrosis_bootstrap_hold(&text.length);
+    t216 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t209, (uintptr_t)t213);
-  t214 = necrosis_bootstrap_hold(necrosis_rt_format_join(t209));
-  necrosis_rt_release(t209);
-  necrosis_rt_panic(t214);
-b114: ;
-  t215 = l37;
-  t216 = l0;
-  t217 = l1;
-  necrosis_bootstrap_rite_192(t215, t216, t217);
-  t218 = l2;
-  if (t218) goto b115; else goto b116;
-b115: ;
-  t219 = UINT64_C(0) - UINT64_C(1);
-  t220 = l0;
-  t221 = necrosis_bootstrap_rite_198(UINT64_C(3), t219, t220);
-  necrosis_bootstrap_rite_52(t221);
-  goto b117;
-b116: ;
-  goto b117;
+  necrosis_rt_vec_push_bits(t212, (uintptr_t)t216);
+  t217 = necrosis_bootstrap_hold(necrosis_rt_format_join(t212));
+  necrosis_rt_release(t212);
+  necrosis_rt_panic(t217);
 b117: ;
-  return;
+  t218 = l38;
+  t219 = l0;
+  t220 = l1;
+  necrosis_bootstrap_rite_193(t218, t219, t220);
+  t221 = l2;
+  if (t221) goto b118; else goto b119;
 b118: ;
-  t224 = l3;
-  t225 = t224 == UINT64_C(5);
-  l38 = t225;
+  t222 = UINT64_C(0) - UINT64_C(1);
+  t223 = l0;
+  t224 = necrosis_bootstrap_rite_199(UINT64_C(3), t222, t223);
+  necrosis_bootstrap_rite_52(t224);
   goto b120;
 b119: ;
-  l38 = 0;
   goto b120;
 b120: ;
-  t226 = l38;
-  if (t226) goto b121; else goto b122;
+  return;
 b121: ;
-  t227 = l0;
-  t228 = necrosis_bootstrap_rite_210(UINT64_C(4), t227);
+  t227 = l3;
+  t228 = t227 == UINT64_C(5);
   l39 = t228;
-  t229 = l39;
-  t230 = necrosis_bootstrap_signed_value(t229) > necrosis_bootstrap_signed_value(UINT64_C(6));
-  if (t230) goto b123; else goto b124;
+  goto b123;
 b122: ;
-  t244 = l4;
-  t245 = t244 == UINT64_C(32);
-  if (t245) goto b128; else goto b129;
+  l39 = 0;
+  goto b123;
 b123: ;
-  t231 = l39;
-  t232 = necrosis_bootstrap_rite_126(t231);
-  t233 = t232 != UINT64_C(0);
-  l40 = t233;
-  goto b125;
+  t229 = l39;
+  if (t229) goto b124; else goto b125;
 b124: ;
-  l40 = 0;
-  goto b125;
+  t230 = l0;
+  t231 = necrosis_bootstrap_rite_211(UINT64_C(4), t230);
+  l40 = t231;
+  t232 = l40;
+  t233 = necrosis_bootstrap_signed_value(t232) > necrosis_bootstrap_signed_value(UINT64_C(6));
+  if (t233) goto b126; else goto b127;
 b125: ;
-  t234 = l40;
-  if (t234) goto b126; else goto b127;
+  t247 = l4;
+  t248 = t247 == UINT64_C(32);
+  if (t248) goto b131; else goto b132;
 b126: ;
-  t235 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  t234 = l40;
+  t235 = necrosis_bootstrap_rite_126(t234);
+  t236 = t235 != UINT64_C(0);
+  l41 = t236;
+  goto b128;
+b127: ;
+  l41 = 0;
+  goto b128;
+b128: ;
+  t237 = l41;
+  if (t237) goto b129; else goto b130;
+b129: ;
+  t238 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t236 = necrosis_bootstrap_hold(&text.length);
+    t239 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t235, (uintptr_t)t236);
-  t237 = l0;
-  t238 = necrosis_bootstrap_hold(necrosis_rt_display_int(t237));
-  necrosis_rt_vec_push_bits(t235, (uintptr_t)t238);
+  necrosis_rt_vec_push_bits(t238, (uintptr_t)t239);
+  t240 = l0;
+  t241 = necrosis_bootstrap_hold(necrosis_rt_display_int(t240));
+  necrosis_rt_vec_push_bits(t238, (uintptr_t)t241);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[41]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 40,
       "\072\040\141\040\162\145\146\145\162\145\156\143\145\144\040\157\167\156\145\162\040\162\145\161\165\151\162\145\163\040\162\145"
       "\141\144\137\157\167\156\145\144"};
-    t239 = necrosis_bootstrap_hold(&text.length);
+    t242 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t235, (uintptr_t)t239);
-  t240 = necrosis_bootstrap_hold(necrosis_rt_format_join(t235));
-  necrosis_rt_release(t235);
-  necrosis_rt_panic(t240);
-b127: ;
-  t241 = l39;
-  t242 = l0;
-  t243 = l1;
-  necrosis_bootstrap_rite_192(t241, t242, t243);
-  return;
-b128: ;
-  t246 = l3;
-  t247 = t246 == UINT64_C(5);
-  l41 = t247;
-  goto b130;
-b129: ;
-  l41 = 0;
-  goto b130;
+  necrosis_rt_vec_push_bits(t238, (uintptr_t)t242);
+  t243 = necrosis_bootstrap_hold(necrosis_rt_format_join(t238));
+  necrosis_rt_release(t238);
+  necrosis_rt_panic(t243);
 b130: ;
-  t248 = l41;
-  if (t248) goto b131; else goto b132;
+  t244 = l40;
+  t245 = l0;
+  t246 = l1;
+  necrosis_bootstrap_rite_193(t244, t245, t246);
+  return;
 b131: ;
-  t249 = UINT64_C(0) - UINT64_C(1);
-  t250 = l0;
-  t251 = necrosis_bootstrap_rite_198(UINT64_C(4), t249, t250);
-  l42 = t251;
-  t252 = l42;
+  t249 = l3;
+  t250 = t249 == UINT64_C(5);
+  l42 = t250;
+  goto b133;
+b132: ;
+  l42 = 0;
+  goto b133;
+b133: ;
+  t251 = l42;
+  if (t251) goto b134; else goto b135;
+b134: ;
+  t252 = UINT64_C(0) - UINT64_C(1);
   t253 = l0;
-  t254 = necrosis_bootstrap_rite_207(t252, t253);
+  t254 = necrosis_bootstrap_rite_199(UINT64_C(4), t252, t253);
   l43 = t254;
   t255 = l43;
   t256 = l0;
   t257 = necrosis_bootstrap_rite_208(t255, t256);
   l44 = t257;
-  t258 = l42;
-  necrosis_bootstrap_rite_31(t258);
-  t259 = l43;
-  t260 = l0;
-  t261 = l1;
-  necrosis_bootstrap_rite_192(t259, t260, t261);
+  t258 = l44;
+  t259 = l0;
+  t260 = necrosis_bootstrap_rite_209(t258, t259);
+  l45 = t260;
+  t261 = l43;
+  necrosis_bootstrap_rite_31(t261);
+  t262 = l44;
+  t263 = l0;
+  t264 = l1;
+  necrosis_bootstrap_rite_193(t262, t263, t264);
   return;
-b132: ;
-  t262 = l4;
-  t263 = t262 == UINT64_C(33);
-  if (t263) goto b133; else goto b134;
-b133: ;
-  t264 = l3;
-  t265 = t264 == UINT64_C(5);
-  l45 = t265;
-  goto b135;
-b134: ;
-  l45 = 0;
-  goto b135;
 b135: ;
-  t266 = l45;
+  t265 = l4;
+  t266 = t265 == UINT64_C(33);
   if (t266) goto b136; else goto b137;
 b136: ;
-  t267 = l0;
-  t268 = necrosis_bootstrap_rite_209(UINT64_C(4), t267, 1);
-  t269 = l0;
-  t270 = l1;
-  necrosis_bootstrap_rite_192(t268, t269, t270);
-  return;
+  t267 = l3;
+  t268 = t267 == UINT64_C(5);
+  l46 = t268;
+  goto b138;
 b137: ;
-  t271 = l4;
-  t272 = t271 == UINT64_C(19);
-  if (t272) goto b138; else goto b139;
-b138: ;
-  t273 = l3;
-  t274 = necrosis_bootstrap_signed_value(t273) >= necrosis_bootstrap_signed_value(UINT64_C(5));
-  l46 = t274;
-  goto b140;
-b139: ;
   l46 = 0;
-  goto b140;
+  goto b138;
+b138: ;
+  t269 = l46;
+  if (t269) goto b139; else goto b140;
+b139: ;
+  t270 = l0;
+  t271 = necrosis_bootstrap_rite_210(UINT64_C(4), t270, 1);
+  t272 = l0;
+  t273 = l1;
+  necrosis_bootstrap_rite_193(t271, t272, t273);
+  return;
 b140: ;
-  t275 = l46;
+  t274 = l4;
+  t275 = t274 == UINT64_C(19);
   if (t275) goto b141; else goto b142;
 b141: ;
-  t276 = l0;
-  t277 = l2;
-  t278 = necrosis_bootstrap_rite_206(t276, t277);
-  l47 = t278;
-  t279 = necrosis_bootstrap_rite_116(UINT64_C(3));
-  t280 = t279 != UINT64_C(30);
-  if (t280) goto b143; else goto b144;
+  t276 = l3;
+  t277 = necrosis_bootstrap_signed_value(t276) >= necrosis_bootstrap_signed_value(UINT64_C(5));
+  l47 = t277;
+  goto b143;
 b142: ;
-  t284 = l4;
-  t285 = t284 == UINT64_C(18);
-  if (t285) goto b146; else goto b147;
+  l47 = 0;
+  goto b143;
 b143: ;
-  t281 = l47;
-  t282 = l0;
-  t283 = l1;
-  necrosis_bootstrap_rite_192(t281, t282, t283);
-  goto b145;
+  t278 = l47;
+  if (t278) goto b144; else goto b145;
 b144: ;
-  goto b145;
+  t279 = l0;
+  t280 = l2;
+  t281 = necrosis_bootstrap_rite_207(t279, t280);
+  l48 = t281;
+  t282 = necrosis_bootstrap_rite_116(UINT64_C(3));
+  t283 = t282 != UINT64_C(30);
+  if (t283) goto b146; else goto b147;
 b145: ;
-  return;
+  t287 = l4;
+  t288 = t287 == UINT64_C(18);
+  if (t288) goto b149; else goto b150;
 b146: ;
-  t286 = l3;
-  t287 = t286 == UINT64_C(7);
-  if (t287) goto b150; else goto b149;
+  t284 = l48;
+  t285 = l0;
+  t286 = l1;
+  necrosis_bootstrap_rite_193(t284, t285, t286);
+  goto b148;
 b147: ;
-  l48 = 0;
   goto b148;
 b148: ;
-  t291 = l48;
-  if (t291) goto b153; else goto b152;
+  return;
 b149: ;
-  t288 = l3;
-  t289 = t288 == UINT64_C(8);
-  l49 = t289;
-  goto b151;
+  t289 = l3;
+  t290 = t289 == UINT64_C(7);
+  if (t290) goto b153; else goto b152;
 b150: ;
-  l49 = 1;
+  l49 = 0;
   goto b151;
 b151: ;
-  t290 = l49;
-  l48 = t290;
-  goto b148;
+  t294 = l49;
+  if (t294) goto b156; else goto b155;
 b152: ;
-  t292 = l4;
-  t293 = t292 == UINT64_C(20);
-  if (t293) goto b155; else goto b156;
+  t291 = l3;
+  t292 = t291 == UINT64_C(8);
+  l50 = t292;
+  goto b154;
 b153: ;
   l50 = 1;
   goto b154;
 b154: ;
-  t300 = l50;
-  if (t300) goto b161; else goto b162;
+  t293 = l50;
+  l49 = t293;
+  goto b151;
 b155: ;
-  t294 = l3;
-  t295 = necrosis_bootstrap_signed_value(t294) >= necrosis_bootstrap_signed_value(UINT64_C(6));
-  l51 = t295;
-  goto b157;
+  t295 = l4;
+  t296 = t295 == UINT64_C(20);
+  if (t296) goto b158; else goto b159;
 b156: ;
-  l51 = 0;
+  l51 = 1;
   goto b157;
 b157: ;
-  t296 = l51;
-  if (t296) goto b158; else goto b159;
+  t303 = l51;
+  if (t303) goto b164; else goto b165;
 b158: ;
   t297 = l3;
-  t298 = necrosis_bootstrap_signed_value(t297) <= necrosis_bootstrap_signed_value(UINT64_C(8));
+  t298 = necrosis_bootstrap_signed_value(t297) >= necrosis_bootstrap_signed_value(UINT64_C(6));
   l52 = t298;
   goto b160;
 b159: ;
@@ -11869,106 +12202,106 @@ b159: ;
   goto b160;
 b160: ;
   t299 = l52;
-  l50 = t299;
-  goto b154;
+  if (t299) goto b161; else goto b162;
 b161: ;
-  t301 = l0;
-  t302 = necrosis_bootstrap_rite_209(UINT64_C(4), t301, 1);
-  l53 = t302;
-  t303 = l0;
-  t304 = necrosis_bootstrap_rite_203(t303);
-  l54 = t304;
-  l55 = UINT64_C(1);
-  l56 = UINT64_C(1);
-  t305 = l4;
-  t306 = t305 == UINT64_C(18);
-  if (t306) goto b163; else goto b164;
+  t300 = l3;
+  t301 = necrosis_bootstrap_signed_value(t300) <= necrosis_bootstrap_signed_value(UINT64_C(8));
+  l53 = t301;
+  goto b163;
 b162: ;
-  t333 = l4;
-  t334 = necrosis_bootstrap_signed_value(t333) < necrosis_bootstrap_signed_value(UINT64_C(15));
-  if (t334) goto b175; else goto b174;
+  l53 = 0;
+  goto b163;
 b163: ;
-  l55 = UINT64_C(2);
-  t307 = necrosis_bootstrap_rite_116(UINT64_C(6));
-  t308 = t307 != UINT64_C(30);
-  if (t308) goto b165; else goto b166;
+  t302 = l53;
+  l51 = t302;
+  goto b157;
 b164: ;
-  t311 = l0;
-  t312 = necrosis_bootstrap_rite_204(UINT64_C(6), t311);
-  l56 = t312;
-  goto b168;
+  t304 = l0;
+  t305 = necrosis_bootstrap_rite_210(UINT64_C(4), t304, 1);
+  l54 = t305;
+  t306 = l0;
+  t307 = necrosis_bootstrap_rite_204(t306);
+  l55 = t307;
+  l56 = UINT64_C(1);
+  l57 = UINT64_C(1);
+  t308 = l4;
+  t309 = t308 == UINT64_C(18);
+  if (t309) goto b166; else goto b167;
 b165: ;
-  t309 = l0;
-  t310 = necrosis_bootstrap_rite_190(UINT64_C(6), t309);
-  l56 = t310;
-  goto b167;
+  t336 = l4;
+  t337 = necrosis_bootstrap_signed_value(t336) < necrosis_bootstrap_signed_value(UINT64_C(15));
+  if (t337) goto b178; else goto b177;
 b166: ;
-  goto b167;
+  l56 = UINT64_C(2);
+  t310 = necrosis_bootstrap_rite_116(UINT64_C(6));
+  t311 = t310 != UINT64_C(30);
+  if (t311) goto b168; else goto b169;
 b167: ;
-  goto b168;
+  t314 = l0;
+  t315 = necrosis_bootstrap_rite_205(UINT64_C(6), t314);
+  l57 = t315;
+  goto b171;
 b168: ;
-  t313 = l0;
-  t314 = necrosis_bootstrap_rite_204(UINT64_C(7), t313);
-  l57 = t314;
-  t315 = l55;
-  t316 = l54;
-  t317 = l53;
-  t318 = l56;
-  t319 = l57;
-  t320 = necrosis_bootstrap_rite_136(t315, UINT64_C(5), t316, t317, t318, t319);
-  t321 = t320 == UINT64_C(0);
-  if (t321) goto b169; else goto b170;
+  t312 = l0;
+  t313 = necrosis_bootstrap_rite_191(UINT64_C(6), t312);
+  l57 = t313;
+  goto b170;
 b169: ;
-  t322 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  goto b170;
+b170: ;
+  goto b171;
+b171: ;
+  t316 = l0;
+  t317 = necrosis_bootstrap_rite_205(UINT64_C(7), t316);
+  l58 = t317;
+  t318 = l56;
+  t319 = l55;
+  t320 = l54;
+  t321 = l57;
+  t322 = l58;
+  t323 = necrosis_bootstrap_rite_136(t318, UINT64_C(5), t319, t320, t321, t322);
+  t324 = t323 == UINT64_C(0);
+  if (t324) goto b172; else goto b173;
+b172: ;
+  t325 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t323 = necrosis_bootstrap_hold(&text.length);
+    t326 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t322, (uintptr_t)t323);
-  t324 = l0;
-  t325 = necrosis_bootstrap_hold(necrosis_rt_display_int(t324));
-  necrosis_rt_vec_push_bits(t322, (uintptr_t)t325);
+  necrosis_rt_vec_push_bits(t325, (uintptr_t)t326);
+  t327 = l0;
+  t328 = necrosis_bootstrap_hold(necrosis_rt_display_int(t327));
+  necrosis_rt_vec_push_bits(t325, (uintptr_t)t328);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[36]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 35,
       "\072\040\151\156\166\141\154\151\144\040\157\167\156\145\144\040\157\160\145\162\141\164\151\157\156\040\163\151\147\156\141\164"
       "\165\162\145"};
-    t326 = necrosis_bootstrap_hold(&text.length);
+    t329 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t322, (uintptr_t)t326);
-  t327 = necrosis_bootstrap_hold(necrosis_rt_format_join(t322));
-  necrosis_rt_release(t322);
-  necrosis_rt_panic(t327);
-b170: ;
-  t328 = l54;
-  t329 = t328 != UINT64_C(1);
-  if (t329) goto b171; else goto b172;
-b171: ;
-  t330 = l54;
-  t331 = l0;
-  t332 = l1;
-  necrosis_bootstrap_rite_192(t330, t331, t332);
-  goto b173;
-b172: ;
-  goto b173;
+  necrosis_rt_vec_push_bits(t325, (uintptr_t)t329);
+  t330 = necrosis_bootstrap_hold(necrosis_rt_format_join(t325));
+  necrosis_rt_release(t325);
+  necrosis_rt_panic(t330);
 b173: ;
-  return;
+  t331 = l55;
+  t332 = t331 != UINT64_C(1);
+  if (t332) goto b174; else goto b175;
 b174: ;
-  t335 = l4;
-  t336 = t335 == UINT64_C(21);
-  l58 = t336;
+  t333 = l55;
+  t334 = l0;
+  t335 = l1;
+  necrosis_bootstrap_rite_193(t333, t334, t335);
   goto b176;
 b175: ;
-  l58 = 1;
   goto b176;
 b176: ;
-  t337 = l58;
-  if (t337) goto b178; else goto b177;
+  return;
 b177: ;
   t338 = l4;
-  t339 = t338 == UINT64_C(30);
+  t339 = t338 == UINT64_C(21);
   l59 = t339;
   goto b179;
 b178: ;
@@ -11976,53 +12309,64 @@ b178: ;
   goto b179;
 b179: ;
   t340 = l59;
-  if (t340) goto b180; else goto b181;
+  if (t340) goto b181; else goto b180;
 b180: ;
-  t341 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  t341 = l4;
+  t342 = t341 == UINT64_C(30);
+  l60 = t342;
+  goto b182;
+b181: ;
+  l60 = 1;
+  goto b182;
+b182: ;
+  t343 = l60;
+  if (t343) goto b183; else goto b184;
+b183: ;
+  t344 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t342 = necrosis_bootstrap_hold(&text.length);
+    t345 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t341, (uintptr_t)t342);
-  t343 = l0;
-  t344 = necrosis_bootstrap_hold(necrosis_rt_display_int(t343));
-  necrosis_rt_vec_push_bits(t341, (uintptr_t)t344);
+  necrosis_rt_vec_push_bits(t344, (uintptr_t)t345);
+  t346 = l0;
+  t347 = necrosis_bootstrap_hold(necrosis_rt_display_int(t346));
+  necrosis_rt_vec_push_bits(t344, (uintptr_t)t347);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[22]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 21,
       "\072\040\165\156\153\156\157\167\156\040\151\156\163\164\162\165\143\164\151\157\156"};
-    t345 = necrosis_bootstrap_hold(&text.length);
+    t348 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t341, (uintptr_t)t345);
-  t346 = necrosis_bootstrap_hold(necrosis_rt_format_join(t341));
-  necrosis_rt_release(t341);
-  necrosis_rt_panic(t346);
-b181: ;
-  t347 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
+  necrosis_rt_vec_push_bits(t344, (uintptr_t)t348);
+  t349 = necrosis_bootstrap_hold(necrosis_rt_format_join(t344));
+  necrosis_rt_release(t344);
+  necrosis_rt_panic(t349);
+b184: ;
+  t350 = necrosis_bootstrap_hold(necrosis_rt_vec_new(3));
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[10]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 9,
       "\115\111\122\040\154\151\156\145\040"};
-    t348 = necrosis_bootstrap_hold(&text.length);
+    t351 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t347, (uintptr_t)t348);
-  t349 = l0;
-  t350 = necrosis_bootstrap_hold(necrosis_rt_display_int(t349));
-  necrosis_rt_vec_push_bits(t347, (uintptr_t)t350);
+  necrosis_rt_vec_push_bits(t350, (uintptr_t)t351);
+  t352 = l0;
+  t353 = necrosis_bootstrap_hold(necrosis_rt_display_int(t352));
+  necrosis_rt_vec_push_bits(t350, (uintptr_t)t353);
   {
     static const struct { ObjectHeader header; uint64_t length; unsigned char bytes[26]; } text = {
       {.count = IMMORTAL, .kind = KIND_STRING}, 25,
       "\072\040\167\162\157\156\147\040\151\156\163\164\162\165\143\164\151\157\156\040\141\162\151\164\171"};
-    t351 = necrosis_bootstrap_hold(&text.length);
+    t354 = necrosis_bootstrap_hold(&text.length);
   }
-  necrosis_rt_vec_push_bits(t347, (uintptr_t)t351);
-  t352 = necrosis_bootstrap_hold(necrosis_rt_format_join(t347));
-  necrosis_rt_release(t347);
-  necrosis_rt_panic(t352);
+  necrosis_rt_vec_push_bits(t350, (uintptr_t)t354);
+  t355 = necrosis_bootstrap_hold(necrosis_rt_format_join(t350));
+  necrosis_rt_release(t350);
+  necrosis_rt_panic(t355);
 }
-static void necrosis_bootstrap_rite_213(uint64_t l0, uint64_t l1, uint64_t * l2) {
+static void necrosis_bootstrap_rite_214(uint64_t l0, uint64_t l1, uint64_t * l2) {
   uint64_t l3;
   uint64_t t0;
   uint64_t t1;
@@ -12046,7 +12390,7 @@ static void necrosis_bootstrap_rite_213(uint64_t l0, uint64_t l1, uint64_t * l2)
   t0 = l0;
   t1 = UINT64_C(0) - UINT64_C(1);
   t2 = l1;
-  t3 = necrosis_bootstrap_rite_198(t0, t1, t2);
+  t3 = necrosis_bootstrap_rite_199(t0, t1, t2);
   l3 = t3;
   t4 = l3;
   t5 = t4 == UINT64_C(0);
@@ -12091,7 +12435,7 @@ b4: ;
 b5: ;
   return;
 }
-static void necrosis_bootstrap_rite_214(uint64_t l0, uint64_t l1, uint64_t l2, uint64_t * l3) {
+static void necrosis_bootstrap_rite_215(uint64_t l0, uint64_t l1, uint64_t l2, uint64_t * l3) {
   uint64_t l4;
   uint64_t l5;
   uint64_t l6;
@@ -12264,9 +12608,9 @@ b8: ;
   if (t10) goto b9; else goto b10;
 b9: ;
   t11 = l2;
-  t12 = necrosis_bootstrap_rite_190(UINT64_C(1), t11);
+  t12 = necrosis_bootstrap_rite_191(UINT64_C(1), t11);
   t13 = l2;
-  necrosis_bootstrap_rite_191(t12, UINT64_C(6), t13);
+  necrosis_bootstrap_rite_192(t12, UINT64_C(6), t13);
   return;
 b10: ;
   t14 = l0;
@@ -12286,7 +12630,7 @@ b13: ;
 b14: ;
   t19 = l1;
   t20 = l2;
-  necrosis_bootstrap_rite_191(UINT64_C(1), t19, t20);
+  necrosis_bootstrap_rite_192(UINT64_C(1), t19, t20);
   return;
 b15: ;
   t21 = l0;
@@ -12305,10 +12649,10 @@ b18: ;
   if (t25) goto b19; else goto b20;
 b19: ;
   t26 = l2;
-  t27 = necrosis_bootstrap_rite_190(UINT64_C(1), t26);
+  t27 = necrosis_bootstrap_rite_191(UINT64_C(1), t26);
   t28 = l1;
   t29 = l2;
-  necrosis_bootstrap_rite_191(t27, t28, t29);
+  necrosis_bootstrap_rite_192(t27, t28, t29);
   t30 = l1;
   t31 = t30 == UINT64_C(8);
   if (t31) goto b21; else goto b22;
@@ -12318,7 +12662,7 @@ b20: ;
   if (t46) goto b30; else goto b31;
 b21: ;
   t32 = l2;
-  t33 = necrosis_bootstrap_rite_211(UINT64_C(1), t32);
+  t33 = necrosis_bootstrap_rite_212(UINT64_C(1), t32);
   t34 = UINT64_C(0) - UINT64_C(1);
   t35 = l2;
   necrosis_bootstrap_rite_80(t33, t34, UINT64_C(0), UINT64_C(1), t35);
@@ -12341,7 +12685,7 @@ b25: ;
   if (t41) goto b26; else goto b27;
 b26: ;
   t42 = l2;
-  t43 = necrosis_bootstrap_rite_211(UINT64_C(1), t42);
+  t43 = necrosis_bootstrap_rite_212(UINT64_C(1), t42);
   t44 = l2;
   necrosis_bootstrap_rite_54(t43, t44);
   goto b28;
@@ -12365,7 +12709,7 @@ b32: ;
 b33: ;
   t50 = l2;
   t51 = l3;
-  necrosis_bootstrap_rite_213(UINT64_C(1), t50, t51);
+  necrosis_bootstrap_rite_214(UINT64_C(1), t50, t51);
   return;
 b34: ;
   t52 = l0;
@@ -12384,15 +12728,15 @@ b37: ;
   if (t56) goto b38; else goto b39;
 b38: ;
   t57 = l2;
-  t58 = necrosis_bootstrap_rite_190(UINT64_C(1), t57);
+  t58 = necrosis_bootstrap_rite_191(UINT64_C(1), t57);
   t59 = l2;
-  necrosis_bootstrap_rite_191(t58, UINT64_C(3), t59);
+  necrosis_bootstrap_rite_192(t58, UINT64_C(3), t59);
   t60 = l2;
   t61 = l3;
-  necrosis_bootstrap_rite_213(UINT64_C(2), t60, t61);
+  necrosis_bootstrap_rite_214(UINT64_C(2), t60, t61);
   t62 = l2;
   t63 = l3;
-  necrosis_bootstrap_rite_213(UINT64_C(3), t62, t63);
+  necrosis_bootstrap_rite_214(UINT64_C(3), t62, t63);
   return;
 b39: ;
   t64 = l0;
@@ -12423,7 +12767,7 @@ b45: ;
   if (t72) goto b46; else goto b47;
 b46: ;
   t73 = l2;
-  t74 = necrosis_bootstrap_rite_190(UINT64_C(1), t73);
+  t74 = necrosis_bootstrap_rite_191(UINT64_C(1), t73);
   l14 = t74;
   t75 = l14;
   t76 = t75 != UINT64_C(2);
@@ -12496,7 +12840,7 @@ b53: ;
 b54: ;
   t95 = l2;
   t96 = l3;
-  necrosis_bootstrap_rite_213(UINT64_C(2), t95, t96);
+  necrosis_bootstrap_rite_214(UINT64_C(2), t95, t96);
   l16 = UINT64_C(3);
   goto b55;
 b55: ;
@@ -12509,7 +12853,7 @@ b56: ;
   t101 = t100 + UINT64_C(1);
   t102 = l2;
   t103 = l3;
-  necrosis_bootstrap_rite_213(t101, t102, t103);
+  necrosis_bootstrap_rite_214(t101, t102, t103);
   t104 = l16;
   t105 = t104 + UINT64_C(2);
   l16 = t105;
@@ -12572,7 +12916,7 @@ b62: ;
   necrosis_rt_release(t117);
   necrosis_rt_panic(t122);
 }
-static uint64_t necrosis_bootstrap_rite_215(uint64_t l0, uint64_t * l1, uint64_t l2) {
+static uint64_t necrosis_bootstrap_rite_216(uint64_t l0, uint64_t * l1, uint64_t l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -12635,7 +12979,7 @@ static uint64_t necrosis_bootstrap_rite_215(uint64_t l0, uint64_t * l1, uint64_t
   t1 = t0 == UINT64_C(34);
   l3 = t1;
   t2 = l1;
-  t3 = necrosis_bootstrap_rite_196(t2);
+  t3 = necrosis_bootstrap_rite_197(t2);
   t4 = t3 != UINT64_C(3);
   if (t4) goto b2; else goto b1;
 b1: ;
@@ -12746,7 +13090,7 @@ b14: ;
   goto b15;
 b15: ;
   t36 = l1;
-  t37 = necrosis_bootstrap_rite_196(t36);
+  t37 = necrosis_bootstrap_rite_197(t36);
   t38 = t37 != UINT64_C(4);
   if (t38) goto b17; else goto b16;
 b16: ;
@@ -12788,10 +13132,10 @@ b19: ;
 b20: ;
   t51 = l1;
   t52 = *t51;
-  t53 = necrosis_bootstrap_rite_188(UINT64_C(0), t52);
+  t53 = necrosis_bootstrap_rite_189(UINT64_C(0), t52);
   return t53;
 }
-static uint64_t necrosis_bootstrap_rite_216(uint64_t l0, uint64_t l1, uint64_t * l2) {
+static uint64_t necrosis_bootstrap_rite_217(uint64_t l0, uint64_t l1, uint64_t * l2) {
   uint64_t l3;
   uint64_t l4;
   uint64_t l5;
@@ -13047,7 +13391,7 @@ b7: ;
 b8: ;
   t16 = l0;
   t17 = l2;
-  t18 = necrosis_bootstrap_rite_215(t16, t17, 0);
+  t18 = necrosis_bootstrap_rite_216(t16, t17, 0);
   l6 = t18;
   t19 = l3;
   if (t19) goto b9; else goto b10;
@@ -13065,10 +13409,10 @@ b12: ;
   t23 = l7;
   t24 = l2;
   t25 = *t24;
-  t26 = necrosis_bootstrap_rite_189(UINT64_C(0), t23, t25);
+  t26 = necrosis_bootstrap_rite_190(UINT64_C(0), t23, t25);
   t27 = l2;
   t28 = *t27;
-  necrosis_bootstrap_rite_191(t26, UINT64_C(2), t28);
+  necrosis_bootstrap_rite_192(t26, UINT64_C(2), t28);
   t29 = l7;
   t30 = t29 + UINT64_C(1);
   l7 = t30;
@@ -13077,7 +13421,7 @@ b13: ;
   goto b14;
 b14: ;
   t31 = l2;
-  t32 = necrosis_bootstrap_rite_196(t31);
+  t32 = necrosis_bootstrap_rite_197(t31);
   t33 = t32 != UINT64_C(5);
   if (t33) goto b15; else goto b16;
 b15: ;
@@ -13106,7 +13450,7 @@ b15: ;
 b16: ;
   t41 = l2;
   t42 = *t41;
-  t43 = necrosis_bootstrap_rite_188(UINT64_C(1), t42);
+  t43 = necrosis_bootstrap_rite_189(UINT64_C(1), t42);
   l8 = t43;
   t44 = l8;
   l9 = t44;
@@ -13128,7 +13472,7 @@ b19: ;
   l13 = UINT64_C(0);
   l14 = UINT64_C(0);
   t55 = l2;
-  t56 = necrosis_bootstrap_rite_196(t55);
+  t56 = necrosis_bootstrap_rite_197(t55);
   l15 = t56;
   goto b23;
 b20: ;
@@ -13165,7 +13509,7 @@ b27: ;
   t63 = t62 + UINT64_C(1);
   l13 = t63;
   t64 = l2;
-  t65 = necrosis_bootstrap_rite_196(t64);
+  t65 = necrosis_bootstrap_rite_197(t64);
   l15 = t65;
   t66 = l2;
   t67 = *t66;
@@ -13184,9 +13528,9 @@ b30: ;
   t71 = *t70;
   t72 = &l9;
   t73 = l12;
-  necrosis_bootstrap_rite_212(t71, t72, t73);
+  necrosis_bootstrap_rite_213(t71, t72, t73);
   t74 = l2;
-  t75 = necrosis_bootstrap_rite_196(t74);
+  t75 = necrosis_bootstrap_rite_197(t74);
   l15 = t75;
   goto b29;
 b31: ;
@@ -13305,10 +13649,10 @@ b55: ;
   t111 = l25;
   t112 = l2;
   t113 = *t112;
-  t114 = necrosis_bootstrap_rite_189(UINT64_C(0), t111, t113);
+  t114 = necrosis_bootstrap_rite_190(UINT64_C(0), t111, t113);
   t115 = l2;
   t116 = *t115;
-  necrosis_bootstrap_rite_191(t114, UINT64_C(2), t116);
+  necrosis_bootstrap_rite_192(t114, UINT64_C(2), t116);
   t117 = l25;
   t118 = t117 + UINT64_C(1);
   l25 = t118;
@@ -13321,9 +13665,9 @@ b57: ;
   t121 = l2;
   t122 = *t121;
   t123 = &l14;
-  necrosis_bootstrap_rite_214(t119, t120, t122, t123);
+  necrosis_bootstrap_rite_215(t119, t120, t122, t123);
   t124 = l2;
-  t125 = necrosis_bootstrap_rite_196(t124);
+  t125 = necrosis_bootstrap_rite_197(t124);
   l15 = t125;
   t126 = l18;
   if (t126) goto b58; else goto b59;
@@ -13472,7 +13816,7 @@ b74: ;
   t174 = l13;
   return t174;
 }
-static void necrosis_bootstrap_rite_217(uint64_t * l0) {
+static void necrosis_bootstrap_rite_218(uint64_t * l0) {
   uint64_t l1;
   uint64_t l2;
   uint64_t * t0;
@@ -13492,7 +13836,7 @@ static void necrosis_bootstrap_rite_217(uint64_t * l0) {
   void * t14;
   void * t15;
   t0 = l0;
-  t1 = necrosis_bootstrap_rite_196(t0);
+  t1 = necrosis_bootstrap_rite_197(t0);
   t2 = t1 != UINT64_C(1);
   if (t2) goto b2; else goto b1;
 b1: ;
@@ -13543,7 +13887,7 @@ b7: ;
 b8: ;
   return;
 }
-static void necrosis_bootstrap_rite_218(void) {
+static void necrosis_bootstrap_rite_219(void) {
   uint64_t l0;
   uint64_t l1;
   uint64_t l2;
@@ -13621,9 +13965,9 @@ static void necrosis_bootstrap_rite_218(void) {
   void * t66;
   l0 = UINT64_C(0);
   t0 = &l0;
-  necrosis_bootstrap_rite_217(t0);
+  necrosis_bootstrap_rite_218(t0);
   t1 = &l0;
-  t2 = necrosis_bootstrap_rite_195(t1);
+  t2 = necrosis_bootstrap_rite_196(t1);
   l1 = t2;
   goto b1;
 b1: ;
@@ -13633,11 +13977,11 @@ b1: ;
 b2: ;
   t5 = l1;
   t6 = l0;
-  t7 = necrosis_bootstrap_rite_200(t5, t6);
+  t7 = necrosis_bootstrap_rite_201(t5, t6);
   l2 = t7;
   t8 = UINT64_C(0) - UINT64_C(1);
   t9 = l0;
-  t10 = necrosis_bootstrap_rite_198(UINT64_C(1), t8, t9);
+  t10 = necrosis_bootstrap_rite_199(UINT64_C(1), t8, t9);
   l3 = t10;
   t11 = necrosis_bootstrap_rite_123(UINT64_C(3));
   l4 = t11;
@@ -13673,7 +14017,7 @@ b4: ;
 b5: ;
   t20 = l2;
   t21 = &l0;
-  t22 = necrosis_bootstrap_rite_215(t20, t21, 1);
+  t22 = necrosis_bootstrap_rite_216(t20, t21, 1);
   l5 = t22;
   t23 = l3;
   t24 = l2;
@@ -13705,7 +14049,7 @@ b6: ;
   necrosis_rt_panic(t33);
 b7: ;
   t34 = &l0;
-  t35 = necrosis_bootstrap_rite_196(t34);
+  t35 = necrosis_bootstrap_rite_197(t34);
   l1 = t35;
   goto b8;
 b8: ;
@@ -13725,12 +14069,12 @@ b11: ;
   if (t40) goto b12; else goto b13;
 b12: ;
   t41 = &l0;
-  t42 = necrosis_bootstrap_rite_196(t41);
+  t42 = necrosis_bootstrap_rite_197(t41);
   l1 = t42;
   goto b8;
 b13: ;
   t43 = &l0;
-  t44 = necrosis_bootstrap_rite_195(t43);
+  t44 = necrosis_bootstrap_rite_196(t43);
   l1 = t44;
   goto b1;
 b14: ;
@@ -13802,7 +14146,7 @@ b18: ;
 b19: ;
   return;
 }
-static void necrosis_bootstrap_rite_219(void) {
+static void necrosis_bootstrap_rite_220(void) {
   uint64_t l0;
   uint64_t l1;
   uint64_t l2;
@@ -13840,18 +14184,18 @@ b2: ;
   t4 = t3 - UINT64_C(1);
   l1 = t4;
   t5 = &l1;
-  t6 = necrosis_bootstrap_rite_196(t5);
+  t6 = necrosis_bootstrap_rite_197(t5);
   l2 = t6;
   t7 = l2;
   t8 = l1;
-  t9 = necrosis_bootstrap_rite_200(t7, t8);
+  t9 = necrosis_bootstrap_rite_201(t7, t8);
   l3 = t9;
   t10 = necrosis_bootstrap_rite_123(UINT64_C(3));
   l4 = t10;
   t11 = l3;
   t12 = l4;
   t13 = &l1;
-  t14 = necrosis_bootstrap_rite_216(t11, t12, t13);
+  t14 = necrosis_bootstrap_rite_217(t11, t12, t13);
   l5 = t14;
   t15 = necrosis_bootstrap_rite_95();
   l0 = t15;
@@ -13872,7 +14216,7 @@ b4: ;
 b5: ;
   return;
 }
-static void necrosis_bootstrap_rite_220(void) {
+static void necrosis_bootstrap_rite_221(void) {
   uint64_t l0;
   uint64_t l1;
   uint64_t l2;
@@ -14037,9 +14381,9 @@ b3: ;
 b4: ;
   l0 = UINT64_C(0);
   t6 = &l0;
-  necrosis_bootstrap_rite_217(t6);
+  necrosis_bootstrap_rite_218(t6);
   t7 = &l0;
-  t8 = necrosis_bootstrap_rite_195(t7);
+  t8 = necrosis_bootstrap_rite_196(t7);
   l1 = t8;
   goto b5;
 b5: ;
@@ -14049,11 +14393,11 @@ b5: ;
 b6: ;
   t11 = l1;
   t12 = l0;
-  t13 = necrosis_bootstrap_rite_200(t11, t12);
+  t13 = necrosis_bootstrap_rite_201(t11, t12);
   l2 = t13;
   t14 = UINT64_C(0) - UINT64_C(1);
   t15 = l0;
-  t16 = necrosis_bootstrap_rite_198(UINT64_C(1), t14, t15);
+  t16 = necrosis_bootstrap_rite_199(UINT64_C(1), t14, t15);
   l3 = t16;
   t17 = necrosis_bootstrap_rite_123(UINT64_C(3));
   l4 = t17;
@@ -14061,7 +14405,7 @@ b6: ;
   t19 = t18 == UINT64_C(34);
   l5 = t19;
   t20 = &l0;
-  t21 = necrosis_bootstrap_rite_196(t20);
+  t21 = necrosis_bootstrap_rite_197(t20);
   l6 = t21;
   t22 = necrosis_bootstrap_rite_106();
   l7 = t22;
@@ -14097,22 +14441,22 @@ b8: ;
   necrosis_rt_panic(t30);
 b9: ;
   t31 = &l0;
-  t32 = necrosis_bootstrap_rite_196(t31);
+  t32 = necrosis_bootstrap_rite_197(t31);
   l8 = t32;
   t33 = l0;
-  t34 = necrosis_bootstrap_rite_188(UINT64_C(0), t33);
+  t34 = necrosis_bootstrap_rite_189(UINT64_C(0), t33);
   l9 = t34;
   t35 = &l0;
-  t36 = necrosis_bootstrap_rite_196(t35);
+  t36 = necrosis_bootstrap_rite_197(t35);
   l10 = t36;
   t37 = l0;
-  t38 = necrosis_bootstrap_rite_188(UINT64_C(1), t37);
+  t38 = necrosis_bootstrap_rite_189(UINT64_C(1), t37);
   l11 = t38;
   t39 = &l0;
-  t40 = necrosis_bootstrap_rite_196(t39);
+  t40 = necrosis_bootstrap_rite_197(t39);
   l12 = t40;
   t41 = &l0;
-  t42 = necrosis_bootstrap_rite_196(t41);
+  t42 = necrosis_bootstrap_rite_197(t41);
   l1 = t42;
   t43 = l1;
   t44 = t43 == UINT64_C(9);
@@ -14157,7 +14501,7 @@ b12: ;
   necrosis_rt_panic(t55);
 b13: ;
   t56 = &l0;
-  t57 = necrosis_bootstrap_rite_196(t56);
+  t57 = necrosis_bootstrap_rite_197(t56);
   l13 = t57;
   goto b34;
 b14: ;
@@ -14241,7 +14585,7 @@ b22: ;
   necrosis_rt_panic(t84);
 b23: ;
   t85 = &l0;
-  t86 = necrosis_bootstrap_rite_196(t85);
+  t86 = necrosis_bootstrap_rite_197(t85);
   l1 = t86;
   goto b19;
 b24: ;
@@ -14269,14 +14613,14 @@ b24: ;
   necrosis_rt_panic(t95);
 b25: ;
   t96 = &l0;
-  t97 = necrosis_bootstrap_rite_196(t96);
+  t97 = necrosis_bootstrap_rite_197(t96);
   l1 = t97;
   t98 = l1;
   t99 = t98 == UINT64_C(6);
   if (t99) goto b26; else goto b27;
 b26: ;
   t100 = &l0;
-  t101 = necrosis_bootstrap_rite_196(t100);
+  t101 = necrosis_bootstrap_rite_197(t100);
   l1 = t101;
   goto b28;
 b27: ;
@@ -14323,7 +14667,7 @@ b33: ;
   goto b34;
 b34: ;
   t115 = &l0;
-  t116 = necrosis_bootstrap_rite_195(t115);
+  t116 = necrosis_bootstrap_rite_196(t115);
   l1 = t116;
   goto b5;
 b35: ;
@@ -14338,7 +14682,7 @@ b35: ;
 b36: ;
   return;
 }
-static void necrosis_bootstrap_rite_221(void) {
+static void necrosis_bootstrap_rite_222(void) {
   uint64_t l0;
   uint64_t l1;
   uint64_t l2;
@@ -14411,7 +14755,7 @@ b1: ;
   }
   necrosis_rt_panic(t2);
 b2: ;
-  necrosis_bootstrap_rite_218();
+  necrosis_bootstrap_rite_219();
   t3 = necrosis_bootstrap_rite_131();
   t4 = t3 == UINT64_C(0);
   if (t4) goto b3; else goto b4;
@@ -14427,9 +14771,9 @@ b3: ;
 b4: ;
   l0 = UINT64_C(0);
   t6 = &l0;
-  necrosis_bootstrap_rite_217(t6);
+  necrosis_bootstrap_rite_218(t6);
   t7 = &l0;
-  t8 = necrosis_bootstrap_rite_195(t7);
+  t8 = necrosis_bootstrap_rite_196(t7);
   l1 = t8;
   l2 = UINT64_C(0);
   l3 = UINT64_C(0);
@@ -14441,7 +14785,7 @@ b5: ;
 b6: ;
   t11 = l1;
   t12 = l0;
-  t13 = necrosis_bootstrap_rite_200(t11, t12);
+  t13 = necrosis_bootstrap_rite_201(t11, t12);
   l4 = t13;
   t14 = necrosis_bootstrap_rite_123(UINT64_C(3));
   l5 = t14;
@@ -14449,7 +14793,7 @@ b6: ;
   t16 = t15 == UINT64_C(8);
   if (t16) goto b9; else goto b8;
 b7: ;
-  necrosis_bootstrap_rite_219();
+  necrosis_bootstrap_rite_220();
   necrosis_bootstrap_rite_113();
   t46 = necrosis_bootstrap_rite_98();
   t47 = t46 != UINT64_C(0);
@@ -14480,7 +14824,7 @@ b13: ;
 b14: ;
   t24 = UINT64_C(0) - UINT64_C(1);
   t25 = l0;
-  t26 = necrosis_bootstrap_rite_198(UINT64_C(1), t24, t25);
+  t26 = necrosis_bootstrap_rite_199(UINT64_C(1), t24, t25);
   t27 = l0;
   t28 = necrosis_bootstrap_rite_92(t26, t27);
   t29 = t28 == UINT64_C(0);
@@ -14516,18 +14860,18 @@ b18: ;
   t37 = l4;
   t38 = l5;
   t39 = &l0;
-  t40 = necrosis_bootstrap_rite_216(t37, t38, t39);
+  t40 = necrosis_bootstrap_rite_217(t37, t38, t39);
   t41 = t36 + t40;
   l3 = t41;
   t42 = l2;
   t43 = t42 + UINT64_C(1);
   l2 = t43;
   t44 = &l0;
-  t45 = necrosis_bootstrap_rite_195(t44);
+  t45 = necrosis_bootstrap_rite_196(t44);
   l1 = t45;
   goto b5;
 b19: ;
-  necrosis_bootstrap_rite_220();
+  necrosis_bootstrap_rite_221();
   necrosis_bootstrap_rite_132();
   return;
 b20: ;
@@ -14548,7 +14892,7 @@ b20: ;
 }
 int main(int argc, char **argv) {
   necrosis_rt_set_args(argc, argv);
-  necrosis_bootstrap_rite_221();
+  necrosis_bootstrap_rite_222();
   necrosis_rt_check_owners();
   necrosis_rt_check_live();
   return 0;
