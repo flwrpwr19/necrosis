@@ -170,6 +170,28 @@ pub(crate) enum Command {
 
     /// Remove the current project's target directory.
     Clean,
+
+    /// Show, prune, or clear the build cache that all projects share.
+    Cache {
+        #[command(subcommand)]
+        operation: Option<CacheCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CacheCommand {
+    /// Remove the oldest objects over the limit, and what stopped builds left.
+    Prune {
+        /// Say what would be removed, and remove nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove all objects.
+    Clear {
+        /// Remove the downloaded packages too.
+        #[arg(long)]
+        packages: bool,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]

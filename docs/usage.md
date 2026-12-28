@@ -198,6 +198,28 @@ Projects with C code share only the runtime. Older versions kept objects in `tar
 `target/.necrosis-release` and `target/.necrosis-release-llvm`. Those folders
 stay until `necrosis clean`.
 
+The compiled objects may take 10 GB. Set `NECROSIS_CACHE_LIMIT_GB` to a whole
+number for another limit, or to `0` for none. A build looks once a day, and when
+the objects are over the limit, it removes those that were not used for the
+longest time, until 85% of the limit is left. A build with a wrong value uses
+10 GB, and `necrosis cache` reports it.
+
+```sh
+necrosis cache                  # the folder, what is in it, and the limit
+necrosis cache prune            # apply the limit now
+necrosis cache prune --dry-run  # say what that would remove
+necrosis cache clear            # remove all compiled objects
+necrosis cache clear --packages # and the downloaded packages
+```
+
+`prune` also removes what builds and downloads that were stopped more than a
+day ago left behind. The limit does not count packages, and only `clear
+--packages` removes them.
+
+CI can keep the cache folder between runs to build faster. It must be a
+folder that only the user of the builds can write to, because a build links what
+it finds there into the program.
+
 Use `--release --backend llvm` with `build` or `run` to compile native objects
 with Clang's LLVM optimizer. It needs Clang 15 or newer, including Apple Clang
 with opaque pointer support. Set `NECROSIS_CLANG` to select a Clang executable.

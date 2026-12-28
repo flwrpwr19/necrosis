@@ -1,5 +1,6 @@
 //! The build cache that all projects of a user share.
 mod location;
+mod prune;
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, DirBuilder, File};
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tempfile::NamedTempFile;
+
+pub use prune::{clear_packages, limit, package_usage, prune_packages, Amount};
 
 /// An entry that was used is marked as young again, but at most this often.
 const TOUCH_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
@@ -29,6 +32,7 @@ pub fn directory() -> io::Result<Option<PathBuf>> {
 /// then the key, then the content. An entry that is damaged is not there.
 pub struct Store {
     folder: PathBuf,
+    limit: Option<u64>,
 }
 
 impl Store {
@@ -39,16 +43,27 @@ impl Store {
     ///
     /// `NECROSIS_CACHE_DIR` is a relative path.
     pub fn open() -> io::Result<Option<Store>> {
+        // A wrong limit is for `necrosis cache` to report; a build goes on.
+        let limit = limit().unwrap_or(Some(prune::DEFAULT_LIMIT));
         Ok(directory()?
             .map(|folder| folder.join("v1"))
             .filter(|folder| make_folder(folder).is_ok())
-            .map(Store::at))
+            .map(|folder| Store::at(folder).limited(limit)))
     }
 
     /// The store in `folder`, which the first `put` makes if it is missing.
     #[must_use]
     pub fn at(folder: PathBuf) -> Store {
-        Store { folder }
+        Store {
+            folder,
+            limit: Some(prune::DEFAULT_LIMIT),
+        }
+    }
+
+    /// The same store with a limit in bytes, or `None` for no limit.
+    #[must_use]
+    pub fn limited(self, limit: Option<u64>) -> Store {
+        Store { limit, ..self }
     }
 
     /// The content that was put under `key`.
@@ -66,9 +81,10 @@ impl Store {
     }
 
     /// Keeps `content` under `key`. A build does not need this to work, so a
-    /// failure is not reported.
+    /// failure is not reported. Once a day this also prunes the store.
     pub fn put(&self, key: &[u8], content: &[u8]) {
         let _ = self.write(key, content);
+        self.prune_daily();
     }
 
     /// Writes beside the entry and then renames, so that no reader sees half

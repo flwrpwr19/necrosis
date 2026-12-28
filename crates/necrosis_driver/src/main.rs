@@ -103,6 +103,7 @@ fn main() -> ExitCode {
             PackageCommand::Update { project } => cmd::packages(necrosis_pkg::update(&project)),
         },
         Command::Clean => cmd::clean().map(|()| true),
+        Command::Cache { operation } => cmd::cache::run(operation.as_ref()).map(|()| true),
     };
 
     finish(result.map(|success| {
