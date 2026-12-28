@@ -61,6 +61,7 @@ jobs:
           set -o pipefail
           target/release/necrosis build --release compiler
           python3 scripts/speed-benchmark.py | tee "$EVIDENCE/speed.md"
+          python3 scripts/footprint-benchmark.py | tee "$EVIDENCE/footprint.md"
 
       - name: Check physical input-to-pixels capture
         if: always() && !cancelled() && (steps.budgets.outcome == 'success' || steps.budgets.outcome == 'failure')

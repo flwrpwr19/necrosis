@@ -1,5 +1,7 @@
 # Phase 7 native backend comparison
 
+Memory, size, build and start against C and Rust are in [footprint.md](footprint.md).
+
 Measured on an Apple M5 Pro with 24 GB RAM, macOS 27.2.1, Apple Clang
 21.0.0, and Necrosis built with Rust 1.75 in release mode.
 
