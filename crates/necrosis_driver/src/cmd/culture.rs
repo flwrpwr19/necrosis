@@ -115,6 +115,7 @@ fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), Run
         .map(std::path::PathBuf::as_path)
         .collect();
     let directory = tempfile::tempdir()?;
+    let store = necrosis_cache::Store::open()?;
     for (name, module, entry, def) in entries {
         let start = Instant::now();
         let executable = directory.path().join(entry.0.to_string());
@@ -125,6 +126,7 @@ fn collect(args: &CultureArgs, color: bool, suite: &mut Suite) -> Result<(), Run
             necrosis_codegen::Options::default(),
             &bindings,
             &c_sources,
+            store.as_ref(),
         ) {
             Ok(()) => {
                 let mut command = Command::new(&executable);

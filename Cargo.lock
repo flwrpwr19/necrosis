@@ -1364,6 +1364,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "necrosis_cache",
  "necrosis_diags",
  "necrosis_ir",
  "necrosis_resolve",
@@ -1381,6 +1382,7 @@ version = "1.0.0"
 dependencies = [
  "clap",
  "necrosis_borrow",
+ "necrosis_cache",
  "necrosis_check",
  "necrosis_codegen",
  "necrosis_diags",

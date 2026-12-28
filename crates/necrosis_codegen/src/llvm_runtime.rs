@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+
+use necrosis_cache::Store;
 
 use crate::llvm::{clang, invoke, triple};
 use crate::{cache, CodegenError, Target, RUNTIME};
@@ -24,34 +25,23 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    /// Without a `directory` nothing is cached.
-    pub fn new(
-        startup: &str,
-        target: Target,
-        directory: Option<&Path>,
-    ) -> Result<Self, CodegenError> {
-        let cached = |name, compile: &dyn Fn() -> Result<Vec<u8>, CodegenError>| match directory {
-            Some(directory) => cache::llvm_runtime(directory, name, startup, target, compile),
-            None => compile(),
+    pub fn new(startup: &str, target: Target, store: Option<&Store>) -> Result<Self, CodegenError> {
+        let cached = |name, compile: &dyn Fn() -> Result<Vec<u8>, CodegenError>| {
+            cache::llvm_runtime(store, name, startup, target, compile)
         };
-        let attributes = cached("runtime.attributes", &|| {
-            // The newline keeps the entry of a Clang without attributes from being empty.
-            attributes(target).map(|text| format!("{text}\n").into_bytes())
-        })?;
+        let attributes = cached("attributes", &|| attributes(target).map(String::into_bytes))?;
         let (mut bitcode, mut object) = (None, None);
         // A cross build has C headers only in `NECROSIS_TARGET_CC`, which compiles the runtime.
         if target.is_host() {
-            let ir = cached("runtime.ir", &|| {
-                ir(startup, target).map(String::into_bytes)
-            })?;
+            let ir = cached("ir", &|| ir(startup, target).map(String::into_bytes))?;
             let ir = String::from_utf8_lossy(&ir);
             let part = |role| assemble(&share_locals(&ir, role), role, target);
-            bitcode = Some(cached("runtime.bitcode", &|| part(Role::Copy))?);
-            object = Some(cached("runtime.object", &|| part(Role::Runtime))?);
+            bitcode = Some(cached("bitcode", &|| part(Role::Copy))?);
+            object = Some(cached("object", &|| part(Role::Runtime))?);
         }
         Ok(Self {
             copies: Copies {
-                attributes: String::from_utf8_lossy(&attributes).trim().into(),
+                attributes: String::from_utf8_lossy(&attributes).into(),
                 bitcode,
             },
             object,

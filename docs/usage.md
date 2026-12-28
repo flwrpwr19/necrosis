@@ -178,18 +178,27 @@ and Linux x64, `build` uses Cranelift and a system C compiler to create
 an executable under `target/debug`. `run` builds it and returns its exit
 status. Use `--bin NAME` to select a manifest binary. Build or run with
 `--release` to use wrapping signed arithmetic and write the executable to
-`target/release`. Each profile maintains a separate incremental object cache.
+`target/release`.
+
+Native builds keep the compiled object of each tome and of the C runtime, and
+reuse them while nothing that they depend on has changed. All projects of a user
+share these objects. They are in `~/Library/Caches/necrosis` on macOS, and in
+`$XDG_CACHE_HOME/necrosis` or `~/.cache/necrosis` on Linux. Set
+`NECROSIS_CACHE_DIR` to an absolute path to use another folder. A build that
+cannot use the folder compiles everything itself. Projects with C code share only
+the runtime. Older versions kept objects in `target/.necrosis`,
+`target/.necrosis-release` and `target/.necrosis-release-llvm`. Those folders
+stay until `necrosis clean`.
 
 Use `--release --backend llvm` with `build` or `run` to compile native objects
-with Clang's LLVM optimizer. The optional backend uses its own incremental
-object cache. It needs Clang 15 or newer, including Apple Clang with opaque
-pointer support. Set `NECROSIS_CLANG` to select a Clang executable. The system
-C compiler still supplies the linker and compiles the C runtime. Both
-backends use the same release arithmetic and native C ABI.
+with Clang's LLVM optimizer. It needs Clang 15 or newer, including Apple Clang
+with opaque pointer support. Set `NECROSIS_CLANG` to select a Clang executable.
+The system C compiler still supplies the linker and compiles the C runtime.
+Both backends use the same release arithmetic and native C ABI.
 
 Use `--target aarch64-apple-darwin` or `--target x86_64-unknown-linux-gnu`
 to select an ABI explicitly. These builds write to
-`target/<triple>/<profile>/` and keep their object cache under `target/<triple>/`.
+`target/<triple>/<profile>/`.
 For a foreign target, set `NECROSIS_TARGET_CC` to a C compiler driver or
 wrapper with the destination's C headers, libraries, and linker available.
 `build` writes the executable for the destination system. `run` accepts

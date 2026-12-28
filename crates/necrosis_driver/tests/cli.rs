@@ -1,6 +1,10 @@
+mod cache_folder;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use cache_folder::entries;
 
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_necrosis"))
@@ -459,32 +463,38 @@ fn rebuild_reuses_unchanged_tome_objects_and_links_the_changed_tome() {
     .unwrap();
     let worker = root.join("src/worker.nc");
     fs::write(&worker, "expose rite value() -> int { return 6; }").unwrap();
-    let first = run(&root, &["run"]);
-    assert!(first.status.success(), "{}", stderr(&first));
-    assert_eq!(stdout(&first), "6\n");
+    let cache = temp.path().join("cache");
+    let build = |expected: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(&root)
+            .env("NECROSIS_CACHE_DIR", &cache)
+            .arg("run")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output), expected);
+        entries(&cache)
+            .into_iter()
+            .map(|path| (fs::metadata(&path).unwrap().modified().unwrap(), path))
+            .collect::<Vec<_>>()
+    };
+    let first = build("6\n");
+    assert_eq!(first.len(), 3, "two tomes and the runtime");
 
-    let cache = root.join("target/.necrosis/sample");
-    let previous_objects: Vec<_> = fs::read_dir(cache)
-        .unwrap()
-        .map(|file| file.unwrap().path())
-        .filter(|path| path.file_name().unwrap() != "runtime.object")
-        .map(|path| (fs::metadata(&path).unwrap().modified().unwrap(), path))
-        .collect();
-    assert_eq!(previous_objects.len(), 2);
+    // Another tome changes the numbers of the files and the rites, but not their objects.
+    fs::write(root.join("src/aaa.nc"), "rite unrelated() {}").unwrap();
+    let second = build("6\n");
+    assert_eq!(second.len(), 4);
+    assert!(first.iter().all(|entry| second.contains(entry)));
+
     fs::write(
         &worker,
         "rite extra() {} expose rite value() -> int { return 7; }",
     )
     .unwrap();
-    fs::write(root.join("src/aaa.nc"), "rite unrelated() {}").unwrap();
-    let second = run(&root, &["run"]);
-    assert!(second.status.success(), "{}", stderr(&second));
-    assert_eq!(stdout(&second), "7\n");
-    let reused = previous_objects
-        .into_iter()
-        .filter(|(modified, path)| fs::metadata(path).unwrap().modified().unwrap() == *modified)
-        .count();
-    assert_eq!(reused, 1, "the unchanged main tome should keep its object");
+    let third = build("7\n");
+    assert_eq!(third.len(), 5, "only the changed tome gets a new object");
+    assert!(second.iter().all(|entry| third.contains(entry)));
 }
 
 #[test]

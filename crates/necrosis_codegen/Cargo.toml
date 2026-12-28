@@ -12,6 +12,7 @@ cranelift-frontend = "=0.104.3"
 cranelift-module = "=0.104.3"
 cranelift-native = "=0.104.3"
 cranelift-object = "=0.104.3"
+necrosis_cache = { path = "../necrosis_cache" }
 necrosis_ir = { path = "../necrosis_ir" }
 necrosis_resolve = { path = "../necrosis_resolve" }
 necrosis_diags = { path = "../necrosis_diags" }

@@ -50,6 +50,12 @@ impl fmt::Display for Function {
     }
 }
 
+impl fmt::Display for Scalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Tissue(Some(*self)).fmt(f)
+    }
+}
+
 struct Tissue(Option<Scalar>);
 
 impl fmt::Display for Tissue {

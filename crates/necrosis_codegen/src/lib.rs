@@ -19,6 +19,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
 
+use necrosis_cache::Store;
 use necrosis_diags::{FileId, SourceMap};
 use necrosis_ir::{Program, Scalar, VerifyError};
 use necrosis_resolve::SymbolId;
@@ -192,10 +193,10 @@ pub fn emit_executable_with_options(
     destination: &Path,
     options: Options,
 ) -> Result<(), CodegenError> {
-    emit_executable_with_c(program, entry, destination, options, &[], &[])
+    emit_executable_with_c(program, entry, destination, options, &[], &[], None)
 }
 
-/// Build an executable using the previously compiled object for each unchanged tome.
+/// Build an executable using the object that `store` has for each unchanged tome.
 ///
 /// # Errors
 /// Reports invalid MIR, unsupported entry signatures or hosts, and build failures.
@@ -206,14 +207,14 @@ pub fn emit_incremental(
     program: &Program,
     entry: SymbolId,
     destination: &Path,
-    directory: &Path,
+    store: Option<&Store>,
     sources: &SourceMap,
 ) -> Result<(), CodegenError> {
     emit_incremental_with_options(
         program,
         entry,
         destination,
-        directory,
+        store,
         sources,
         Options::default(),
     )
@@ -230,7 +231,7 @@ pub fn emit_incremental_with_options(
     program: &Program,
     entry: SymbolId,
     destination: &Path,
-    directory: &Path,
+    store: Option<&Store>,
     sources: &SourceMap,
     options: Options,
 ) -> Result<(), CodegenError> {
@@ -238,30 +239,27 @@ pub fn emit_incremental_with_options(
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     let (program, entry) = cache::canonicalize(program, entry, sources);
-    fs::create_dir_all(directory)?;
-    let mut runtime = llvm_runtime(options, startup, target, Some(directory))?;
+    let mut runtime = llvm_runtime(options, startup, target, store)?;
     let linked = runtime.as_mut().and_then(|runtime| runtime.object.take());
-    let mut objects = cache::objects(&program, entry, options, directory, |file| {
+    let mut objects = cache::objects(&program, entry, startup, options, store, |tome, file| {
         let copies = runtime.as_ref().map(|runtime| &runtime.copies);
-        emit_object(&program, entry, options, &[], copies, Some(file))
+        emit_object(tome, entry, options, &[], copies, Some(file))
     })?;
     objects.push(match linked {
         Some(object) => object,
-        None => cache::runtime(directory, startup, target, &compiler, || {
-            compile_runtime(directory, startup, target, &compiler)
-        })?,
+        None => c_runtime(store, startup, target, &compiler)?,
     });
-    link(destination, &objects, None, &[], target, &compiler)
+    link(destination, &objects, &[], target, &compiler)
 }
 
 fn llvm_runtime(
     options: Options,
     startup: &str,
     target: Target,
-    directory: Option<&Path>,
+    store: Option<&Store>,
 ) -> Result<Option<Runtime>, CodegenError> {
     (options.backend == Backend::Llvm)
-        .then(|| Runtime::new(startup, target, directory))
+        .then(|| Runtime::new(startup, target, store))
         .transpose()
 }
 
@@ -299,6 +297,7 @@ pub struct CBinding<'a> {
 /// Build an executable linking generated rites and C sources.
 ///
 /// The MIR of an imported rite supplies its signature. Its body is skipped.
+/// Only the runtime comes from `store`.
 ///
 /// # Errors
 /// Reports invalid MIR, unsupported entry or binding signatures, and build failures.
@@ -309,19 +308,21 @@ pub fn emit_executable_with_c(
     options: Options,
     bindings: &[CBinding<'_>],
     sources: &[&Path],
+    store: Option<&Store>,
 ) -> Result<(), CodegenError> {
     let target = options.target()?;
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     verify_bindings(program, entry, bindings)?;
-    let (copies, runtime) = llvm_runtime(options, startup, target, None)?
+    let (copies, runtime) = llvm_runtime(options, startup, target, store)?
         .map(|runtime| (runtime.copies, runtime.object))
         .unzip();
-    let runtime = runtime.flatten();
+    let runtime = match runtime.flatten() {
+        Some(object) => object,
+        None => c_runtime(store, startup, target, &compiler)?,
+    };
     let object = emit_object(program, entry, options, bindings, copies.as_ref(), None)?;
-    let startup = runtime.is_none().then_some(startup);
-    let objects: Vec<_> = std::iter::once(object).chain(runtime).collect();
-    link(destination, &objects, startup, sources, target, &compiler)
+    link(destination, &[object, runtime], sources, target, &compiler)
 }
 
 fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, CodegenError> {
@@ -396,11 +397,10 @@ fn verify_bindings(
     Ok(())
 }
 
-/// Link `objects` with C `sources`, and with the runtime if `startup` has its `main`.
+/// Link `objects`, one of which is the runtime, with C `sources`.
 fn link(
     destination: &Path,
     objects: &[Vec<u8>],
-    startup: Option<&str>,
     sources: &[&Path],
     target: Target,
     compiler: &std::ffi::OsStr,
@@ -414,7 +414,6 @@ fn link(
         .prefix(".necrosis-link-")
         .tempdir_in(parent)?;
     let build_path = fs::canonicalize(build.path())?;
-    let runtime = build_path.join("runtime.c");
     let executable = build_path.join("cyst");
     let mut object_paths = Vec::with_capacity(objects.len());
     for (index, bytes) in objects.iter().enumerate() {
@@ -429,10 +428,6 @@ fn link(
 
     let mut command = Command::new(compiler);
     command.args(object_paths).args(["-std=c11", "-O2"]);
-    if let Some(startup) = startup {
-        fs::write(&runtime, format!("{RUNTIME}\n{startup}"))?;
-        command.arg(&runtime);
-    }
     invoke_c_compiler(command.args(sources).arg("-lm").arg("-o").arg(&executable))?;
     if !target.is_host() {
         validate_executable(&executable, target)?;
@@ -441,13 +436,23 @@ fn link(
     Ok(())
 }
 
-fn compile_runtime(
-    directory: &Path,
+fn c_runtime(
+    store: Option<&Store>,
     startup: &str,
     target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
-    let build = tempfile::tempdir_in(directory)?;
+    cache::runtime(store, startup, target, compiler, || {
+        compile_runtime(startup, target, compiler)
+    })
+}
+
+fn compile_runtime(
+    startup: &str,
+    target: Target,
+    compiler: &std::ffi::OsStr,
+) -> Result<Vec<u8>, CodegenError> {
+    let build = tempfile::tempdir()?;
     let build_path = fs::canonicalize(build.path())?;
     let source = build_path.join("runtime.c");
     let output = build_path.join("runtime.o");

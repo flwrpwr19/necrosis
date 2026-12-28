@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use necrosis_cache::Store;
 use necrosis_codegen::{Backend, CBinding, CLinkage, CodegenError, Options, Target};
 use necrosis_diags::{Lesion, Renderer, Severity, SourceMap, Span};
 use necrosis_ir::Program;
@@ -153,7 +154,7 @@ fn build(
     dump_mir: bool,
     kind: Output,
 ) -> io::Result<Option<Artifact>> {
-    let (options, cache) = native_settings(native)?;
+    let options = native_settings(native)?;
     let link_c = !matches!(kind, Output::Wasm);
     let binary = manifest::load(path, native.bin.as_deref(), link_c)?;
     let settings = Mode::Verify {
@@ -190,6 +191,7 @@ fn build(
             dump_mir.then_some(path),
         );
     }
+    let store = Store::open()?;
     let mut target = root_path(path).join("target");
     if let Some(triple) = native.target {
         target.push(triple.triple());
@@ -197,9 +199,6 @@ fn build(
     let profile = if native.release { "release" } else { "debug" };
     let output = target.join(profile);
     let destination = executable_path(path, binary.name.as_deref(), &output)?;
-    let directory = target
-        .join(cache)
-        .join(destination.file_name().unwrap_or_default());
     let run_directory = matches!(kind, Output::Run)
         .then(|| tempfile::tempdir_in(&output))
         .transpose()?;
@@ -220,7 +219,7 @@ fn build(
             &program,
             entry,
             &executable,
-            &directory,
+            store.as_ref(),
             &sources,
             options,
         )
@@ -232,6 +231,7 @@ fn build(
             options,
             &bindings,
             &c_sources,
+            store.as_ref(),
         )
     };
     if let Err(error) = emission {
@@ -316,24 +316,22 @@ fn emit_wasm(
     }))
 }
 
-fn native_settings(native: &NativeArgs) -> io::Result<(Options, &'static str)> {
-    let (backend, cache) = match (native.backend, native.release) {
-        (Some(NativeBackend::Llvm), true) => (Backend::Llvm, ".necrosis-release-llvm"),
+fn native_settings(native: &NativeArgs) -> io::Result<Options> {
+    let backend = match (native.backend, native.release) {
+        (Some(NativeBackend::Llvm), true) => Backend::Llvm,
         (Some(NativeBackend::Llvm), false) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "--backend llvm requires --release",
             ));
         }
-        (_, true) => (Backend::Cranelift, ".necrosis-release"),
-        (_, false) => (Backend::Cranelift, ".necrosis"),
+        _ => Backend::Cranelift,
     };
-    let options = Options {
+    Ok(Options {
         checked_arithmetic: !native.release,
         backend,
         target: native.target,
-    };
-    Ok((options, cache))
+    })
 }
 
 pub(super) fn definitions(

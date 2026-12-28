@@ -1,11 +1,16 @@
+mod cache_folder;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
+
+use cache_folder::entries;
 
 fn necrosis(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_necrosis"))
         .args(args)
         .current_dir(root)
+        .env("NECROSIS_CACHE_DIR", root.join("cache"))
         .output()
         .unwrap()
 }
@@ -57,14 +62,14 @@ path = "src/default.nc"
         .unwrap();
     assert!(String::from_utf8_lossy(&debug.stderr).contains("E299"));
 
+    let built = entries(&root.join("cache")).len();
+    // Each profile has objects of its own for the two tomes. The runtime serves both.
     assert_success(&necrosis(root, &["build", "--release", "--bin", "other"]));
     let release = necrosis(root, &["run", "--bin", "other", "--release"]);
     assert_success(&release);
     assert_eq!(release.stdout, b"-9223372036854775808\n");
     assert!(root.join("target/release/other").is_file());
-    for cache in ["target/.necrosis/other", "target/.necrosis-release/other"] {
-        assert!(root.join(cache).join("runtime.object").is_file());
-    }
+    assert_eq!(entries(&root.join("cache")).len(), built + 2);
     let debug = Command::new(root.join("target/debug/other"))
         .output()
         .unwrap();

@@ -246,6 +246,7 @@ fn native_rites_call_c_and_c_calls_exported_rites() {
             },
         ],
         &[&source],
+        None,
     )
     .unwrap();
     assert_eq!(Command::new(path).status().unwrap().code(), Some(42));

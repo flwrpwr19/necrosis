@@ -3,6 +3,8 @@
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 
+mod cache_folder;
+
 use std::{fs, process::Command};
 
 #[test]
@@ -124,8 +126,10 @@ fn wrong_architecture_runtime_is_rejected_before_it_reaches_the_cache() {
     ).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
 
+    let cache = root.join("cache");
     let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
         .env("NECROSIS_TARGET_CC", &wrapper)
+        .env("NECROSIS_CACHE_DIR", &cache)
         .current_dir(root)
         .args(["build", "main.nc", "--target", target])
         .output()
@@ -135,9 +139,8 @@ fn wrong_architecture_runtime_is_rejected_before_it_reaches_the_cache() {
         String::from_utf8_lossy(&result.stderr).contains("runtime object"),
         "{result:?}"
     );
-    assert!(!root
-        .join("target")
-        .join(target)
-        .join(".necrosis/main/runtime.object")
-        .exists());
+    for entry in cache_folder::entries(&cache) {
+        let bytes = fs::read(entry).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("wrong target object"));
+    }
 }

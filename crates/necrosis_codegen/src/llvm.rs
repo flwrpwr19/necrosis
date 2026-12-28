@@ -14,7 +14,7 @@ use necrosis_resolve::SymbolId;
 use crate::abi::{symbol, Machine, Visibility, HEADER_SIZE, IMMORTAL_COUNT, STRING_KIND};
 use crate::counting::{Counting, Position};
 use crate::llvm_runtime::Copies;
-use crate::{cache::executable_stamp, CBinding, CLinkage, CodegenError, Options, Target};
+use crate::{cache::tools, CBinding, CLinkage, CodegenError, Options, Target};
 
 mod slots;
 
@@ -37,18 +37,7 @@ pub(crate) fn invoke(command: &mut Command) -> Result<String, CodegenError> {
 pub(crate) fn identity() -> Result<String, CodegenError> {
     let mut command = clang();
     let version = invoke(command.arg("--version"))?;
-    let environment = [
-        "PATH",
-        "SDKROOT",
-        "MACOSX_DEPLOYMENT_TARGET",
-        "DEVELOPER_DIR",
-    ]
-    .map(std::env::var_os);
-    let executable = command.get_program();
-    let stamp = executable_stamp(executable);
-    Ok(format!(
-        "{executable:?} {stamp:?} {environment:?} {version:?}"
-    ))
+    Ok(format!("{} {version:?}", tools(command.get_program())))
 }
 
 pub(crate) const fn triple(target: Target) -> &'static str {

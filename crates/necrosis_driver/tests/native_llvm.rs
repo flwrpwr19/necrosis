@@ -3,6 +3,8 @@
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 
+mod cache_folder;
+
 use std::fs;
 use std::process::Command;
 
@@ -31,8 +33,10 @@ fn llvm_release_links_tomes_and_preserves_wrapping_arithmetic_and_ownership() {
     "#,
     )
     .unwrap();
+    let cache = root.path().join("cache");
     let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
         .current_dir(root.path())
+        .env("NECROSIS_CACHE_DIR", &cache)
         .args(["run", "--release", "--backend", "llvm"])
         .output()
         .unwrap();
@@ -43,7 +47,8 @@ fn llvm_release_links_tomes_and_preserves_wrapping_arithmetic_and_ownership() {
     );
     assert_eq!(output.stdout, "LLVM 🧫\n-9223372036854775808\n".as_bytes());
     assert!(output.stderr.is_empty());
-    assert!(root.path().join("target/.necrosis-release-llvm").is_dir());
+    let entries = cache_folder::entries(&cache).len();
+    assert_eq!(entries, 6, "two tomes and four parts of the runtime");
 }
 
 #[test]
@@ -196,6 +201,17 @@ fn llvm_release_shows_an_edit_in_one_tome() {
         "graft number::number; rite main() { io::println(number(1)); }",
     )
     .unwrap();
+    let cache = root.path().join("cache");
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(root.path())
+            .env("NECROSIS_CACHE_DIR", &cache)
+            .args(["run", "--release", "--backend", "llvm"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
     let mut compiled = Vec::new();
     for number in ["1", "2", "1"] {
         fs::write(
@@ -209,37 +225,29 @@ fn llvm_release_shows_an_edit_in_one_tome() {
             ),
         )
         .unwrap();
-        let printed = release(root.path(), "run").stdout;
+        let printed = run();
         assert_eq!(printed, format!("{number}\n").as_bytes());
-        compiled.push(object_times(&root.path().join("target")));
+        let times: Vec<_> = cache_folder::entries(&cache)
+            .into_iter()
+            .map(|path| (fs::metadata(&path).unwrap().modified().unwrap(), path))
+            .collect();
+        compiled.push(times);
     }
-    // An edit compiles its own tome again, and neither the others nor the runtime.
+    // An edit compiles its own tome again, and neither the others nor the runtime. The text
+    // from before the edit still has its object.
+    let counts: Vec<_> = compiled.iter().map(Vec::len).collect();
+    assert_eq!(counts, [6, 7, 7], "{compiled:?}");
     for times in compiled.windows(2) {
-        let same = times[1].iter().filter(|time| times[0].contains(time));
-        assert_eq!(same.count() + 1, times[1].len(), "{compiled:?}");
-        assert!(times[1].len() > 2, "{compiled:?}");
+        let kept = times[0].iter().all(|entry| times[1].contains(entry));
+        assert!(kept, "{compiled:?}");
     }
     // An edit of a rite that is inlined into another tome shows there too.
     for number in ["3", "4"] {
         let source = format!("expose rite number(n: int) -> int {{ return n * {number}; }}");
         fs::write(src.join("number.nc"), source).unwrap();
-        let printed = release(root.path(), "run").stdout;
+        let printed = run();
         assert_eq!(printed, format!("{number}\n").as_bytes());
     }
-}
-
-fn object_times(directory: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
-    let mut times = Vec::new();
-    for entry in fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            times.extend(object_times(&path));
-        } else if path.extension().is_some_and(|kind| kind == "object") {
-            let time = fs::metadata(&path).unwrap().modified().unwrap();
-            times.push((path, time));
-        }
-    }
-    times
 }
 
 #[test]
