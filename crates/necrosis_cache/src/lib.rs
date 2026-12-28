@@ -111,7 +111,11 @@ fn hash(parts: &[&[u8]]) -> u64 {
 }
 
 /// Makes `folder` and what is missing above it, for its user only.
-fn make_folder(folder: &Path) -> io::Result<()> {
+///
+/// # Errors
+///
+/// The folder is not there and cannot be made.
+pub fn make_folder(folder: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

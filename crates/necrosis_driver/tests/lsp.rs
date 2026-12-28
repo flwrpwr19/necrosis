@@ -1,17 +1,27 @@
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::io::{BufRead, Cursor, Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const URI: &str = "untitled:lesson.nc";
 
 fn exchange(messages: &[Value]) -> Vec<Value> {
+    exchange_in(None, messages)
+}
+
+/// `exchange` with a server that has `cache` as its cache folder.
+fn exchange_in(cache: Option<&Path>, messages: &[Value]) -> Vec<Value> {
     let mut input = Vec::new();
     for message in messages {
         let body = message.to_string();
         write!(input, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+    let mut server = Command::new(env!("CARGO_BIN_EXE_necrosis"));
+    if let Some(cache) = cache {
+        server.env("NECROSIS_CACHE_DIR", cache);
+    }
+    let mut child = server
         .arg("lsp")
         .env("PATH", "")
         .stdin(Stdio::piped())
@@ -319,6 +329,8 @@ fn editor_applies_native_buffers_to_web_and_tests_only_within_the_project() {
 fn editor_loads_locked_runtime_and_dev_packages_without_invoking_git() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let shared = folder.path().canonicalize().unwrap();
     for dir in ["src", "tests"] {
         std::fs::create_dir(root.join(dir)).unwrap();
     }
@@ -337,7 +349,7 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
     let mut lock = String::from("version = 1\n");
     for (name, digit) in [("supply", "a"), ("fixture", "b")] {
         let revision = digit.repeat(40);
-        let cache = root.join("target/necrosis/pkg").join(&revision);
+        let cache = shared.join("pkg").join(&revision);
         std::fs::create_dir_all(cache.join("src")).unwrap();
         std::fs::write(
             cache.join("Necrosis.toml"),
@@ -368,7 +380,7 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
         request(2, "shutdown", &Value::Null),
         notification("exit", &Value::Null),
     ];
-    let initial = exchange(&messages);
+    let initial = exchange_in(Some(&shared), &messages);
     for uri in [&main, &test] {
         assert_eq!(
             diagnostic_history(&initial, uri)[0]["diagnostics"],
@@ -379,28 +391,31 @@ fixture = { git = "https://example.invalid/fixture.git", version = "1" }
     assert_eq!(
         location["uri"],
         format!(
-            "file://{}/target/necrosis/pkg/{}/src/lib.nc",
-            root.display(),
+            "file://{}/pkg/{}/src/lib.nc",
+            shared.display(),
             "a".repeat(40)
         )
     );
     assert_eq!(location["range"]["start"], json!({"line":0,"character":12}));
-    let runtime = exchange(&[
-        request(1, "initialize", &json!({"capabilities":{}})),
-        notification("initialized", &json!({})),
-        open(
-            &main,
-            "graft fixture::answer; rite main() { io::println(answer()); }",
-        ),
-        request(2, "shutdown", &Value::Null),
-        notification("exit", &Value::Null),
-    ]);
+    let runtime = exchange_in(
+        Some(&shared),
+        &[
+            request(1, "initialize", &json!({"capabilities":{}})),
+            notification("initialized", &json!({})),
+            open(
+                &main,
+                "graft fixture::answer; rite main() { io::println(answer()); }",
+            ),
+            request(2, "shutdown", &Value::Null),
+            notification("exit", &Value::Null),
+        ],
+    );
     assert_eq!(
         diagnostic_history(&runtime, &main)[0]["diagnostics"][0]["code"],
         "E101"
     );
-    std::fs::remove_dir_all(root.join("target/necrosis/pkg").join("b".repeat(40))).unwrap();
-    let missing = exchange(&messages);
+    std::fs::remove_dir_all(shared.join("pkg").join("b".repeat(40))).unwrap();
+    let missing = exchange_in(Some(&shared), &messages);
     for report in diagnostic_history(&missing, &main) {
         assert_eq!(report["diagnostics"], json!([]));
     }

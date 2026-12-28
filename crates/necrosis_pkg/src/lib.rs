@@ -3,9 +3,12 @@ mod git;
 mod lock;
 mod manifest;
 mod solver;
+#[cfg(test)]
+mod tests;
 
 use std::fmt::Display;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use lock::Pins;
@@ -27,6 +30,9 @@ fn error(path: &Path, e: impl Display) -> String {
     format!("{}: {e}", path.display())
 }
 
+/// Finds the folder of the cache. Tests name a folder of their own.
+type Find<'a> = &'a dyn Fn() -> io::Result<Option<PathBuf>>;
+
 enum Operation<'a> {
     Resolve {
         dev: bool,
@@ -45,6 +51,7 @@ enum Operation<'a> {
 /// Returns manifest, Git and version-resolution errors.
 pub fn add(root: &Path, source: &str, requirement: Option<&str>) -> Result<Vec<Package>> {
     project(
+        &necrosis_cache::directory,
         root,
         &Operation::Add {
             source,
@@ -58,7 +65,7 @@ pub fn add(root: &Path, source: &str, requirement: Option<&str>) -> Result<Vec<P
 /// # Errors
 /// Returns an error if the dependency is absent or the remaining graph cannot resolve.
 pub fn remove(root: &Path, name: &str) -> Result<Vec<Package>> {
-    project(root, &Operation::Remove(name))
+    project(&necrosis_cache::directory, root, &Operation::Remove(name))
 }
 
 /// Select the newest mutually compatible releases.
@@ -66,7 +73,7 @@ pub fn remove(root: &Path, name: &str) -> Result<Vec<Package>> {
 /// # Errors
 /// Returns manifest, Git and version-resolution errors.
 pub fn update(root: &Path) -> Result<Vec<Package>> {
-    project(root, &Operation::Update)
+    project(&necrosis_cache::directory, root, &Operation::Update)
 }
 
 /// Resolve runtime dependencies, preferring compatible locked revisions.
@@ -74,7 +81,11 @@ pub fn update(root: &Path) -> Result<Vec<Package>> {
 /// # Errors
 /// Returns manifest, Git and version-resolution errors.
 pub fn resolve(root: &Path) -> Result<Vec<Package>> {
-    project(root, &Operation::Resolve { dev: false })
+    project(
+        &necrosis_cache::directory,
+        root,
+        &Operation::Resolve { dev: false },
+    )
 }
 
 /// Resolve the runtime and development dependencies of the root project.
@@ -82,7 +93,11 @@ pub fn resolve(root: &Path) -> Result<Vec<Package>> {
 /// # Errors
 /// Returns manifest, Git and version-resolution errors.
 pub fn resolve_for_tests(root: &Path) -> Result<Vec<Package>> {
-    project(root, &Operation::Resolve { dev: true })
+    project(
+        &necrosis_cache::directory,
+        root,
+        &Operation::Resolve { dev: true },
+    )
 }
 
 /// Read the cached dependency graph for the current manifest and lockfile.
@@ -91,6 +106,10 @@ pub fn resolve_for_tests(root: &Path) -> Result<Vec<Package>> {
 /// # Errors
 /// Reports invalid manifests, incompatible pins, and missing cached packages.
 pub fn resolve_cached(root: &Path, include_dev: bool) -> Result<Vec<Package>> {
+    cached(&necrosis_cache::directory, root, include_dev)
+}
+
+fn cached(find: Find, root: &Path, include_dev: bool) -> Result<Vec<Package>> {
     let root = fs::canonicalize(root).map_err(|e| error(root, e))?;
     let file = root.join("Necrosis.toml");
     if !file.try_exists().map_err(|e| error(&file, e))? {
@@ -108,10 +127,53 @@ pub fn resolve_cached(root: &Path, include_dev: bool) -> Result<Vec<Package>> {
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let cache = root.join("target/necrosis/pkg");
+    let cache = cached_packages(find, &root)?;
     let pins = lock::read(&root.join("Necrosis.lock"), &cache)?;
     let selected = solver::Solver::new(&cache, &pins, true).solve(pending, &Pins::new())?;
     Ok(selected.into_values().collect())
+}
+
+/// The folder of the checkouts for the project in `root`: `pkg` in the cache
+/// that all projects share, which is made if it is missing. Below the project's
+/// `target` if there is no cache folder or it cannot be made or written.
+///
+/// # Errors
+/// `NECROSIS_CACHE_DIR` is a relative path.
+pub fn packages(root: &Path) -> Result<PathBuf> {
+    packages_in(&necrosis_cache::directory, root)
+}
+
+fn packages_in(find: Find, root: &Path) -> Result<PathBuf> {
+    Ok(shared_packages(find)?
+        .filter(|folder| necrosis_cache::make_folder(folder).is_ok() && writable(folder))
+        .unwrap_or_else(|| project_packages(root)))
+}
+
+/// The folder that `packages` gives, found without making one.
+fn cached_packages(find: Find, root: &Path) -> Result<PathBuf> {
+    Ok(shared_packages(find)?
+        .filter(|folder| folder.is_dir() && writable(folder))
+        .unwrap_or_else(|| project_packages(root)))
+}
+
+fn shared_packages(find: Find) -> Result<Option<PathBuf>> {
+    let cache = find().map_err(|e| e.to_string())?;
+    Ok(cache.map(|folder| folder.join("pkg")))
+}
+
+fn project_packages(root: &Path) -> PathBuf {
+    root.join("target/necrosis/pkg")
+}
+
+#[cfg(unix)]
+fn writable(folder: &Path) -> bool {
+    use rustix::fs::{access, Access};
+    access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
+}
+
+#[cfg(not(unix))]
+fn writable(_: &Path) -> bool {
+    true
 }
 
 fn add_entry(doc: &mut DocumentMut, name: &str, source: &str, req: &str) -> Result<()> {
@@ -128,7 +190,7 @@ fn add_entry(doc: &mut DocumentMut, name: &str, source: &str, req: &str) -> Resu
     Ok(())
 }
 
-fn project(root: &Path, op: &Operation) -> Result<Vec<Package>> {
+fn project(find: Find, root: &Path, op: &Operation) -> Result<Vec<Package>> {
     let root = fs::canonicalize(root).map_err(|e| error(root, e))?;
     let file = root.join("Necrosis.toml");
     if matches!(op, Operation::Resolve { .. }) && !file.try_exists().map_err(|e| error(&file, e))? {
@@ -146,9 +208,11 @@ fn project(root: &Path, op: &Operation) -> Result<Vec<Package>> {
             return Ok(Vec::new());
         }
     }
-    let cache = root.join("target/necrosis/pkg");
-    fs::create_dir_all(&cache).map_err(|e| error(&cache, e))?;
-    let _guard = lock::acquire(&cache.join("resolution.lock"))?;
+    // The lock protects the lockfile of this project, so it stays with it.
+    let own = project_packages(&root);
+    fs::create_dir_all(&own).map_err(|e| error(&own, e))?;
+    let _guard = lock::acquire(&own.join("resolution.lock"))?;
+    let cache = packages_in(find, &root)?;
     let mut doc = manifest::read(&file)?;
     manifest::identity(&doc)?;
     let mut default_req = None;

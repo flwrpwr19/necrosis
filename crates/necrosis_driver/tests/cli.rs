@@ -970,6 +970,16 @@ fn web_entry_points_belong_to_the_project() {
         "[dependencies]\nwidgets = { git = '../widgets', version = '1' }\n",
     )
     .unwrap();
+    // A checkout that an earlier run left in a shared cache would hide a failure.
+    let cache = dir.path().join("cache");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(&app)
+            .env("NECROSIS_CACHE_DIR", &cache)
+            .args(args)
+            .output()
+            .unwrap()
+    };
     let source = app.join("src/page.nc");
     let page = "graft widgets::Label; surface Page { Label() }";
     for (main, flags) in [
@@ -980,12 +990,13 @@ fn web_entry_points_belong_to_the_project() {
         fs::write(&source, format!("{page} {main}")).unwrap();
         let mut args = vec!["build", "--web"];
         args.extend_from_slice(flags);
-        let output = run(&app, &args);
+        let output = run(&args);
         assert!(output.status.success(), "{}", stderr(&output));
         let html = fs::read_to_string(app.join("target/web/index.html")).unwrap();
         assert!(html.contains("from widgets"));
     }
-    let output = run(&app, &["build", "--web", "--surface", "Label"]);
+    assert!(cache.join("pkg").is_dir());
+    let output = run(&["build", "--web", "--surface", "Label"]);
     assert!(!output.status.success());
     assert!(stderr(&output).contains("E408"));
 }

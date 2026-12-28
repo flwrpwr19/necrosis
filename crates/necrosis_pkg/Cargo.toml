@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.75"
 
 [dependencies]
+necrosis_cache = { path = "../necrosis_cache" }
 semver = "=1.0.28"
 tempfile = "=3.8.1"
 toml_edit = "=0.22.27"

@@ -47,7 +47,7 @@ For a project with a `Necrosis.toml`, the server checks the relevant native,
 test, or web tomes together. Open buffers supply their unsaved text, including
 new files. An edit updates diagnostics in other open files in the project.
 Closing a file restores its saved contents for analysis. The editor reads
-locked Git packages from the local project cache and includes development
+locked Git packages from the package cache and includes development
 dependencies for test files. If the cache is incomplete, run
 `necrosis check` in the project to refresh it.
 
@@ -82,6 +82,12 @@ the local path. Commit the generated `Necrosis.lock` alongside the manifest.
 The compiler loads exposed declarations through imports such as
 `graft arithmetic::answer;`. Cached revisions work offline. Use
 `[dev-dependencies]` for libraries needed by cultures alone.
+
+All projects of a user share the downloaded packages, so each revision is
+downloaded once. They are in `pkg` in the cache folder, which
+[Run a program](#run-a-program) describes, and their files are read-only. If that
+folder cannot be used, they go to `target/necrosis/pkg` in the project.
+`necrosis clean` removes those, and leaves the shared ones.
 
 ## Run a program
 
@@ -182,11 +188,11 @@ status. Use `--bin NAME` to select a manifest binary. Build or run with
 
 Native builds keep the compiled object of each tome and of the C runtime, and
 reuse them while nothing that they depend on has changed. All projects of a user
-share these objects. They are in `~/Library/Caches/necrosis` on macOS, and in
-`$XDG_CACHE_HOME/necrosis` or `~/.cache/necrosis` on Linux. Set
-`NECROSIS_CACHE_DIR` to an absolute path to use another folder. A build that
-cannot use the folder compiles everything itself. Projects with C code share only
-the runtime. Older versions kept objects in `target/.necrosis`,
+share these objects. The cache folder is `$XDG_CACHE_HOME/necrosis` if that
+variable is set, else `~/Library/Caches/necrosis` on macOS and
+`~/.cache/necrosis` on Linux. Set `NECROSIS_CACHE_DIR` to an absolute path to use
+another folder. A build that cannot use the folder compiles everything itself.
+Projects with C code share only the runtime. Older versions kept objects in `target/.necrosis`,
 `target/.necrosis-release` and `target/.necrosis-release-llvm`. Those folders
 stay until `necrosis clean`.
 

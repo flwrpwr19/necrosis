@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -123,6 +124,36 @@ pub(crate) fn checkout(cache: &Path, source: &str, rev: &str) -> Result<PathBuf>
     }
     run(dir, source, &["checkout", "-q", "--detach", rev])?;
     fs::remove_dir_all(dir.join(".git")).map_err(|e| error(dir, e))?;
-    fs::rename(dir, &path).map_err(|e| error(&path, e))?;
+    // Projects share the checkout, so it is complete and protected before it
+    // gets its name.
+    protect(dir).map_err(|e| error(dir, e))?;
+    if let Err(e) = fs::rename(dir, &path) {
+        // Another process was faster.
+        if !path.is_dir() {
+            return Err(error(&path, e));
+        }
+    }
     Ok(path)
+}
+
+/// Makes the files below `folder` read-only. The folders stay writable for their
+/// user, so that the checkout can be removed.
+fn protect(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    }
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            protect(&path)?;
+        } else {
+            let mut permissions = entry.metadata()?.permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(path, permissions)?;
+        }
+    }
+    Ok(())
 }
