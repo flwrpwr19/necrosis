@@ -1,7 +1,12 @@
-"""Compare peak memory, size and time to start of the programs in benchmarks/ with C and Rust.
+"""Compare the programs in benchmarks/ with C and Rust in all but the time that they run.
 
 Peak memory is the median of three runs. Size is that of a copy after `strip -x`. The time to
 start is that of Hello World, which ran a few times before it is measured.
+
+The time to build is from the source to a linked release build, in a new directory each time. It
+also has a generated program of 400 rites, `large`. The runtime of our own backend is built once
+before and not timed, as C and Rust also come with their libraries built. With LLVM,
+`necrosis build` builds its runtime each time, so that is in its time.
 
 A backend of Necrosis is "ahead" in a program if it is better than both C and Rust, "level" if
 it is within a hundredth of the better one, and "behind" otherwise. A metric is reached if the
@@ -12,6 +17,7 @@ counts the memory of the process that starts a program as the program's own. The
 programs run is in scripts/speed-benchmark.py.
 """
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -22,15 +28,18 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
-from benchmark_programs import NAMES, ROOT, build, machine, output, ratios, system, tools
+from benchmark_programs import NAMES, PROGRAMS, ROOT, build, commands, machine, output, ratios, system, tools
 
 FIGURES = ROOT / "docs/perf/footprint.json"
 HELLO = "hello"
+LARGE = "large"
+LARGE_RITES = 400
 BACKENDS = ["Necrosis", "Necrosis, own backend"]
 MEMORY_RUNS = 3
 START_RUNS = 1001
 # The first runs of a new program take longer, as macOS checks it.
 RUNS_BEFORE = 5
+BUILDS = 5
 
 # Each metric: its name in the figures, its title, its unit, and how many of the measured units
 # that is.
@@ -38,6 +47,7 @@ METRICS = {
     "memory": ("memory_bytes", "Peak memory", "kB", 1024),
     "size": ("size_bytes", "Size of the program", "bytes", 1),
     "start": ("start_milliseconds", "Time to start", "ms", 1),
+    "build": ("build_milliseconds", "Time to build", "ms", 1),
 }
 
 
@@ -89,6 +99,105 @@ def starts(programs, trials):
     return {language: round(statistics.median(times), 3) for language, times in samples.items()}
 
 
+def large(rites):
+    """The same program of many rites in each language, under the ending of its file."""
+    parts = {
+        "nc": ("graft std::collections::Vec;\n", """
+rite step{i}(values: &Vec[int], start: int) -> int {{
+    vessel mut sum = start;
+    for i in 0..values.len() {{
+        if values[i] % {divisor} == 0 {{ sum = sum + values[i] * {factor}; }} else {{ sum = sum - {less}; }}
+    }}
+    return sum % 1000003;
+}}
+""", """
+rite main() {
+    vessel mut values: Vec[int] = Vec::new();
+    for i in 0..100 { values.push(i); }
+    vessel mut sum = 0;
+""", "    sum = step{i}(&values, sum);\n", "    io::println(sum);\n}\n"),
+        "c": ("#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n", """
+static int64_t step{i}(const int64_t *values, size_t count, int64_t start) {{
+    int64_t sum = start;
+    for (size_t i = 0; i < count; i++) {{
+        if (values[i] % {divisor} == 0) {{ sum = sum + values[i] * {factor}; }} else {{ sum = sum - {less}; }}
+    }}
+    return sum % 1000003;
+}}
+""", """
+int main(void) {
+    int64_t values[100];
+    for (int i = 0; i < 100; i++) { values[i] = i; }
+    int64_t sum = 0;
+""", "    sum = step{i}(values, 100, sum);\n", '    printf("%lld\\n", (long long)sum);\n}\n'),
+        "rs": ("", """
+fn step{i}(values: &Vec<i64>, start: i64) -> i64 {{
+    let mut sum = start;
+    for i in 0..values.len() {{
+        if values[i] % {divisor} == 0 {{ sum = sum + values[i] * {factor}; }} else {{ sum = sum - {less}; }}
+    }}
+    return sum % 1000003;
+}}
+""", """
+fn main() {
+    let mut values: Vec<i64> = Vec::new();
+    for i in 0..100 { values.push(i); }
+    let mut sum = 0;
+""", "    sum = step{i}(&values, sum);\n", '    println!("{}", sum);\n}\n'),
+    }
+    return {
+        ending: first
+        + "".join(step.format(i=i, divisor=i % 7 + 2, factor=i + 1, less=i % 11) for i in range(rites))
+        + main + "".join(call.format(i=i) for i in range(rites)) + last
+        for ending, (first, step, main, call, last) in parts.items()
+    }
+
+
+def own_builder(directory):
+    """What builds a program with our own backend, with its runtime ready. It gives the reason if it refuses."""
+    spec = importlib.util.spec_from_file_location("native_backend", ROOT / "scripts/native-backend.py")
+    backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backend)
+    builds = backend.Builds(directory, ROOT / "target/release/necrosis", ROOT / "compiler/target/release/necrosis",
+                            False, backend.MAC, ["own"])
+    return lambda source, output: builds.native([source], output, ["--release"])
+
+
+def timed(command, directory):
+    """The milliseconds that a command takes."""
+    start = perf_counter_ns()
+    done = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+    taken = (perf_counter_ns() - start) / 1e6
+    if done.returncode:
+        raise RuntimeError(f"{done.stdout}{done.stderr}".strip())
+    return taken
+
+
+def build_times(work, name, own, trials, programs=PROGRAMS):
+    """The median time to build a program in each language. The first round does not count."""
+    samples = {}
+    for trial in range(trials + 1):
+        directory = work / f"round-{trial}"
+        directory.mkdir(parents=True)
+        plain = commands(directory, name, programs, strict=False)
+        taken = {}
+        start = perf_counter_ns()
+        refused = own(directory / f"{name}.nc", directory / f"{name}-own-{trial}")
+        taken[BACKENDS[1]] = (perf_counter_ns() - start) / 1e6
+        if refused is not None:
+            raise RuntimeError(f"{BACKENDS[1]}: {refused.strip()}")
+        for language, (command, _) in plain.items():
+            if language != BACKENDS[1]:
+                try:
+                    taken[language] = timed(command, directory)
+                except RuntimeError as reason:
+                    raise RuntimeError(f"{language}: {reason}") from None
+        if trial:
+            for language in plain:
+                samples.setdefault(language, []).append(taken[language])
+    return {language: round(statistics.median(times), 1) for language, times in samples.items()}
+
+
 def verdict(measured, language):
     """Where a backend stands in one program."""
     ratio = measured[language] / min(measured["C"], measured["Rust"])
@@ -99,8 +208,10 @@ def reached(metric, language):
     return all(verdict(measured, language) == "ahead" for measured in metric.values())
 
 
-def table(metric, unit):
-    """The values in Markdown, with each value over C's after it, and where each backend stands."""
+def table(metric, unit, whole=True):
+    """The values in Markdown, with each value over C's after it, and where each backend stands.
+
+    Only a whole run, with every program, can say that a metric is reached."""
     against = ratios(metric)
     languages = list(against)
     rows = ["| Program | " + " | ".join(languages) + " |", "| --- |" + " --: |" * len(languages)]
@@ -115,7 +226,7 @@ def table(metric, unit):
         if language in BACKENDS:
             found = [verdict(measured, language) for measured in metric.values()]
             stands = f"{language}: ahead of both in {found.count('ahead')} of {len(found)} programs, level in {found.count('level')}."
-            rows.append(f"- {stands}" + (" Reached." if reached(metric, language) else ""))
+            rows.append(f"- {stands}" + (" Reached." if whole and reached(metric, language) else ""))
     return "\n".join(rows)
 
 
@@ -132,7 +243,7 @@ def each(measure, name, programs):
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    every = [HELLO, *NAMES]
+    every = [HELLO, *NAMES, LARGE]
     parser.add_argument("names", nargs="*", metavar="NAME", help=f"programs to measure: {', '.join(every)}")
     parser.add_argument("--metric", choices=METRICS, help="measure only this")
     parser.add_argument("--record", metavar="COMMIT", help="write the figures, measured at COMMIT, to docs/perf")
@@ -144,6 +255,8 @@ def main(arguments=None):
         parser.error("--record measures every program and metric")
     if args.metric == "start" and args.names and HELLO not in args.names:
         parser.error(f"the time to start is only that of {HELLO}")
+    if args.metric in ("memory", "size") and args.names == [LARGE]:
+        parser.error(f"{LARGE} is only for the time to build")
     if sys.platform != "darwin":
         sys.exit("this measures only on macOS, as Linux adds the memory of this script to that of a program")
 
@@ -151,10 +264,18 @@ def main(arguments=None):
     figures = {metric: {} for metric in METRICS if args.metric in (None, metric)}
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory).resolve()
-        programs = {name: build(work, name) for name in names}
+        sources = {name: PROGRAMS for name in names}
+        if LARGE in names:
+            sources[LARGE] = work / "sources"
+            sources[LARGE].mkdir()
+            for ending, text in large(LARGE_RITES).items():
+                (sources[LARGE] / f"{LARGE}.{ending}").write_text(text)
+        programs = {name: build(work, name, sources[name]) for name in names}
         for name in names:
             output(name, programs[name])
         for name in names:
+            if name == LARGE:
+                continue
             if "memory" in figures:
                 figures["memory"][name] = each(
                     lambda program: statistics.median(peak_memory(program) for _ in range(MEMORY_RUNS)), name, programs[name])
@@ -165,12 +286,20 @@ def main(arguments=None):
                 figures["start"][HELLO] = starts(programs[HELLO], START_RUNS)
             except RuntimeError as reason:
                 sys.exit(f"{HELLO} in {reason}")
+        if "build" in figures:
+            (work / "own").mkdir()
+            own = own_builder(work / "own")
+            for name in names:
+                try:
+                    figures["build"][name] = build_times(work / f"builds-{name}", name, own, BUILDS, sources[name])
+                except RuntimeError as reason:
+                    sys.exit(f"{name} in {reason}")
     for metric, found in figures.items():
         if found:
             _, title, unit, units = METRICS[metric]
             print(f"### {title}\n")
             print(table({name: {language: value / units for language, value in measured.items()}
-                         for name, measured in found.items()}, unit), end="\n\n")
+                         for name, measured in found.items()}, unit, not args.names or metric == "start"), end="\n\n")
     if args.record:
         FIGURES.write_text(json.dumps({
             "commit": args.record,

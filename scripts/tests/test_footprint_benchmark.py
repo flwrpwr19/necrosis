@@ -38,6 +38,11 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("| `a` | 90 kB (0.90) | 100 kB (1.00) | 120 kB (1.20) |", text)
         self.assertIn("Necrosis: ahead of both in 1 of 2 programs, level in 1.", text)
 
+    def test_only_a_whole_run_says_reached(self):
+        ahead = {"a": among(90, 100, 120)}
+        self.assertIn("Reached", footprint.table(ahead, "kB"))
+        self.assertNotIn("Reached", footprint.table(ahead, "kB", whole=False))
+
 
 @unittest.skipUnless(sys.platform == "darwin", "measures only on macOS")
 class MeasureTest(unittest.TestCase):
@@ -60,6 +65,37 @@ class MeasureTest(unittest.TestCase):
             program.chmod(0o755)
             with self.assertRaisesRegex(RuntimeError, "crash ended with -11"):
                 footprint.peak_memory(program)
+
+
+class BuildTest(unittest.TestCase):
+    def test_the_large_program_grows_with_its_rites(self):
+        texts = footprint.large(400)
+        self.assertEqual(texts["nc"].count("rite step"), 400)
+        self.assertEqual(texts["c"].count("static int64_t step"), 400)
+        self.assertEqual(texts["rs"].count("fn step"), 400)
+
+    def test_each_build_has_a_new_directory(self):
+        seen, folders = [], []
+
+        def own(source, output):
+            seen.append(output)
+
+        def timed(command, directory):
+            folders.append(directory)
+            return 1.0
+
+        with tempfile.TemporaryDirectory() as work, patch.object(footprint, "timed", timed):
+            footprint.build_times(Path(work), "hello", own, 3)
+        self.assertEqual(len({output.parent for output in seen}), 4)
+        self.assertEqual(len({output.name for output in seen}), 4)
+        self.assertEqual(len(folders), 12)
+        self.assertEqual(set(folders), {output.parent for output in seen})
+
+    def test_a_refused_build_is_not_a_fast_one(self):
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "E201"):
+            footprint.build_times(Path(work), "hello", lambda source, output: "E201 0 14 37", 1)
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "no such thing"):
+            footprint.timed([sys.executable, "-c", "raise SystemExit('no such thing')"], Path(work))
 
 
 class OptionsTest(unittest.TestCase):
