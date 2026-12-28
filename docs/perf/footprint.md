@@ -99,9 +99,9 @@ From the source to a linked release program, in a new directory each time, as th
 three builds after one that does not count. `large` is generated: 400 rites with a loop
 each, all called from `main`.
 
-Both backends build the runtime of Necrosis each time, with `necrosis build --release` and
-`scripts/native-backend.py --build`, so that is in their times. C and Rust come with their
-libraries built.
+Both backends build the runtime of Necrosis each time, with
+`necrosis build --release --backend llvm` and `scripts/native-backend.py --release --build`, so
+that is in their times. C and Rust come with their libraries built.
 
 The last column is our own backend with its runtime built before. No command does that yet, so
 it does not count. It shows what keeping the runtime between builds could give: less time than
