@@ -309,7 +309,8 @@ registers through loops. The LLVM backend did not change.
 These were measured at `aac19d5` on 2026-12-28, on an Apple M5 Pro with macOS 27.4 on
 mains power, as the median of 11 runs. A browser and a music player were open, and the
 load average was 3.7 before the run and 5.0 after it. The number after each time is the
-ratio to C.
+ratio to C. Rust was 1.95 here and in the earlier runs, as the programs were built in a
+directory where this repository's 1.75 does not apply. The scripts now always use 1.75.
 
 ```sh
 cargo build --release -p necrosis_driver

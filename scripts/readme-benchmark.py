@@ -17,6 +17,8 @@ from base64 import b64encode
 from pathlib import Path
 from time import perf_counter_ns
 
+from benchmark_programs import rustc
+
 ROOT = Path(__file__).resolve().parents[1]
 FIGURES = ROOT / "docs/perf/readme-benchmark.json"
 CHART = ROOT / "docs/assets/benchmarks.svg"
@@ -55,7 +57,7 @@ def build(work, name):
         "Necrosis, own backend": [sys.executable, ROOT / "scripts/native-backend.py", "--rust", rust, "--release",
                                   "--build", source, work / f"{name}-own"],
         "C": ["cc", "-O3", f"{name}.c", "-o", f"{name}-c"],
-        "Rust": ["rustc", "-C", "opt-level=3", f"{name}.rs", "-o", f"{name}-rust"],
+        "Rust": [rustc(), "-C", "opt-level=3", f"{name}.rs", "-o", f"{name}-rust"],
         "Go": ["go", "build", "-ldflags=-s -w", "-o", f"{name}-go", f"{name}.go"],
         "Swift": ["swiftc", "-O", f"{name}.swift", "-o", f"{name}-swift"],
     }
@@ -96,7 +98,7 @@ def measure(commit):
         start = milliseconds(hello, HELLO, 101)
         slow = {name: fib.pop(name) for name in ("Node.js", "Python")}
         work_times = milliseconds(fib, FIB, 15) | milliseconds(slow, FIB, 3)
-    versions = [["cc", "--version"], ["rustc", "--version"], ["go", "version"], ["swiftc", "--version"],
+    versions = [["cc", "--version"], [rustc(), "--version"], ["go", "version"], ["swiftc", "--version"],
                 ["node", "--version"], ["python3", "--version"]]
     return {
         "commit": commit,

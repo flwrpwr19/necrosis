@@ -1,4 +1,5 @@
 """The programs in benchmarks/, and how each is built in Necrosis, C and Rust."""
+import functools
 import math
 import platform
 import shutil
@@ -10,6 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ROOT / "benchmarks"
 NAMES = ["calls", "sieve", "matrix", "numbers", "words", "points", "maze", "pieces", "trees"]
+
+
+@functools.cache
+def rustc():
+    """The Rust compiler that this repository pins. Plain `rustc` in another directory can be a different version."""
+    sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ROOT, text=True).strip()
+    return Path(sysroot) / "bin/rustc"
 
 
 def commands(work, name, programs=PROGRAMS, strict=True):
@@ -27,7 +35,7 @@ def commands(work, name, programs=PROGRAMS, strict=True):
         "Necrosis, own backend": ([sys.executable, ROOT / "scripts/native-backend.py", "--rust", rust, "--release",
                                    "--build", source, own], own),
         "C": (["cc", "-std=c11", *c_warnings, "-O3", programs / f"{name}.c", "-o", c], c),
-        "Rust": (["rustc", *rust_warnings, "-C", "opt-level=3", programs / f"{name}.rs", "-o", rs], rs),
+        "Rust": ([rustc(), *rust_warnings, "-C", "opt-level=3", programs / f"{name}.rs", "-o", rs], rs),
     }
 
 
@@ -72,4 +80,4 @@ def system():
 
 def tools():
     """The versions of the compilers of C and Rust."""
-    return [subprocess.check_output([tool, "--version"], text=True).splitlines()[0] for tool in ("cc", "rustc")]
+    return [subprocess.check_output([tool, "--version"], text=True).splitlines()[0] for tool in ("cc", rustc())]

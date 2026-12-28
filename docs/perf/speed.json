@@ -4,7 +4,7 @@
   "system": "macOS 27.4",
   "tools": [
     "Apple clang version 21.0.0 (clang-2100.5.3.3)",
-    "rustc 1.75.0 (82e1608df 2023-12-21)"
+    "rustc 1.95.0 (59807616e 2026-04-14)"
   ],
   "trials": 11,
   "milliseconds": {
