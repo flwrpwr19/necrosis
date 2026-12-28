@@ -79,38 +79,77 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(texts["c"].count("static int64_t step"), 400)
         self.assertEqual(texts["rs"].count("fn step"), 400)
 
-    def test_each_build_has_a_new_directory(self):
-        seen, folders = [], []
+    def builds(self, measure, *arguments, taken=lambda command: 1.0):
+        """What `measure` gives, and each command with its directory and cache, in their order."""
+        seen = []
 
-        def own(source, output):
-            seen.append(output)
-
-        def timed(command, directory):
-            folders.append(directory)
-            return 1.0
-
-        with tempfile.TemporaryDirectory() as work, patch.object(footprint, "timed", timed):
-            footprint.build_times(Path(work), "hello", own, 3)
-        self.assertEqual(len({output.parent for output in seen}), 4)
-        self.assertEqual(len({output.name for output in seen}), 4)
-        self.assertEqual(len(folders), 16)
-        self.assertEqual(set(folders), {output.parent for output in seen})
-
-    def test_our_own_backend_is_timed_as_the_command_that_people_run(self):
-        def timed(command, directory):
-            return 500.0 if "--build" in command else 100.0
+        def timed(command, directory, cache):
+            source = next(Path(part) for part in command if Path(part).suffix in (".nc", ".c", ".rs"))
+            seen.append((command, directory, cache, source, source.read_text()))
+            return taken(command)
 
         with tempfile.TemporaryDirectory() as work, patch.object(footprint, "timed", timed):
-            found = footprint.build_times(Path(work), "hello", lambda source, output: None, 1)
-        self.assertEqual(found["Necrosis, own backend"], 500.0)
-        self.assertLess(found[footprint.READY], 100.0)
-        self.assertFalse(footprint.reached({"hello": found}, "Necrosis, own backend"))
+            return measure(Path(work), *arguments), seen
+
+    def test_each_round_has_a_new_directory_and_cache(self):
+        _, seen = self.builds(footprint.build_times, "hello", 3)
+        measured = [build for build in seen if build[3].stem == "hello"]
+        self.assertEqual(len(measured), 16)
+        for column in (1, 2):
+            places = [build[column] for build in measured]
+            self.assertEqual(len(set(places)), 4)
+            for start in range(0, 16, 4):
+                self.assertEqual(len(set(places[start:start + 4])), 1)
+
+    def test_another_program_fills_the_cache_first(self):
+        self.assertNotIn(footprint.FILLER, [footprint.HELLO, *footprint.NAMES, footprint.LARGE])
+        _, seen = self.builds(footprint.build_times, "hello", 1)
+        self.assertEqual(len(seen), 12)
+        for start in (0, 6):
+            filling, measured = seen[start:start + 2], seen[start + 2:start + 6]
+            self.assertEqual([build[0][4] for build in filling], ["llvm", "own"])
+            for build in filling:
+                self.assertEqual(build[3].stem, footprint.FILLER)
+                self.assertEqual(build[4], "rite main() { io::println(1); }\n")
+                self.assertEqual(build[2], measured[0][2])
+            self.assertTrue(all(build[3].stem == "hello" for build in measured))
+
+    def test_what_fills_the_cache_does_not_count(self):
+        def taken(command):
+            return 900.0 if Path(command[-1]).stem == footprint.FILLER else 40.0
+
+        found, _ = self.builds(footprint.build_times, "hello", 3, taken=taken)
+        self.assertEqual(found, dict.fromkeys(["Necrosis", "Necrosis, own backend", "C", "Rust"], 40.0))
+
+    def test_a_first_build_has_an_empty_cache(self):
+        found, seen = self.builds(footprint.first_builds, 3)
+        self.assertEqual(list(found), footprint.BACKENDS)
+        self.assertEqual(len(seen), 8)
+        self.assertEqual(len({build[2] for build in seen}), 8)
+        self.assertEqual({build[3].name for build in seen}, {"hello.nc"})
+
+    def test_a_refused_build_stops_with_the_language(self):
+        def refuse(language, stem):
+            def taken(command):
+                if language in command and Path(command[-1]).stem == stem:
+                    raise RuntimeError("E201")
+                return 1.0
+            return taken
+
+        for stem in ("hello", footprint.FILLER):
+            with self.assertRaisesRegex(RuntimeError, "^Necrosis, own backend: E201"):
+                self.builds(footprint.build_times, "hello", 1, taken=refuse("own", stem))
+        with self.assertRaisesRegex(RuntimeError, "^Necrosis: E201"):
+            self.builds(footprint.first_builds, 1, taken=refuse("llvm", "hello"))
 
     def test_a_refused_build_is_not_a_fast_one(self):
-        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "E201"):
-            footprint.build_times(Path(work), "hello", lambda source, output: "E201 0 14 37", 1)
         with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "no such thing"):
-            footprint.timed([sys.executable, "-c", "raise SystemExit('no such thing')"], Path(work))
+            footprint.timed([sys.executable, "-c", "raise SystemExit('no such thing')"], Path(work), Path(work, "cache"))
+
+    def test_a_timed_command_gets_the_cache(self):
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(RuntimeError, "/some/cache"):
+            footprint.timed([sys.executable, "-c", "import os; raise SystemExit(os.environ['NECROSIS_CACHE_DIR'])"],
+                            Path(work), Path("/some/cache"))
 
 
 class OptionsTest(unittest.TestCase):

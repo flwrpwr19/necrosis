@@ -4,10 +4,10 @@ Peak memory is the median of three runs. Size is that of a copy after `strip -x`
 start is that of Hello World, which ran a few times before it is measured.
 
 The time to build is from the source to a linked release build, in a new directory each time. It
-also has a generated program of 400 rites, `large`. Both commands of Necrosis build its runtime
-each time, so that is in their time, while C and Rust come with their libraries built. A column of
-its own has our own backend with its runtime built before. No command does that yet, so it does
-not count for whether the metric is reached.
+also has a generated program of 400 rites, `large`. C and Rust come with their libraries built, so
+the runtime and the standard library of Necrosis are in its cache before a build is timed. A small
+program that is not measured puts them there. Each round has a new cache, so that nothing of the
+measured program is in it. The first build with an empty cache is below the table.
 
 A backend of Necrosis is "ahead" in a program if it is better than both C and Rust, "level" if
 it is within a hundredth of the better one, and "behind" otherwise. A metric is reached if the
@@ -18,7 +18,6 @@ counts the memory of the process that starts a program as the program's own. The
 programs run is in scripts/speed-benchmark.py.
 """
 import argparse
-import importlib.util
 import json
 import os
 import shutil
@@ -29,14 +28,15 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
-from benchmark_programs import NAMES, PROGRAMS, ROOT, build, commands, machine, output, ratios, system, tools
+from benchmark_programs import NAMES, PROGRAMS, ROOT, build, commands, environment, machine, output, ratios, system, tools
 
 FIGURES = ROOT / "docs/perf/footprint.json"
 HELLO = "hello"
 LARGE = "large"
 LARGE_RITES = 400
 BACKENDS = ["Necrosis", "Necrosis, own backend"]
-READY = "Own backend, runtime ready"
+# Fills the cache before a build is timed.
+FILLER = "filler"
 MEMORY_RUNS = 3
 START_RUNS = 1001
 # The first runs of a new program take longer, as macOS checks it.
@@ -155,49 +155,68 @@ fn main() {
     }
 
 
-def own_builder(directory):
-    """What builds a program with our own backend, with its runtime ready. It gives the reason if it refuses."""
-    spec = importlib.util.spec_from_file_location("native_backend", ROOT / "scripts/native-backend.py")
-    backend = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(backend)
-    builds = backend.Builds(directory, ROOT / "target/release/necrosis", ROOT / "compiler/target/release/necrosis",
-                            False, backend.MAC, ["own"])
-    return lambda source, output: builds.native([source], output, ["--release"])
-
-
-def timed(command, directory):
-    """The milliseconds that a command takes."""
+def timed(command, directory, cache):
+    """The milliseconds that a command takes, with what Necrosis keeps in `cache`."""
+    variables = environment(cache)
     start = perf_counter_ns()
-    done = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+    done = subprocess.run(command, cwd=directory, capture_output=True, text=True, env=variables)
     taken = (perf_counter_ns() - start) / 1e6
     if done.returncode:
         raise RuntimeError(f"{done.stdout}{done.stderr}".strip())
     return taken
 
 
-def build_times(work, name, own, trials, programs=PROGRAMS):
-    """The median time to build a program in each language. The first round does not count."""
+def timed_in(language, command, directory, cache):
+    """As `timed`, but a refused build names the language."""
+    try:
+        return timed(command, directory, cache)
+    except RuntimeError as reason:
+        raise RuntimeError(f"{language}: {reason}") from None
+
+
+def fill(directory, cache):
+    """Build a small program with each backend, so that the runtime and the library are in `cache`."""
+    sources = directory / "sources"
+    sources.mkdir(parents=True)
+    (sources / f"{FILLER}.nc").write_text("rite main() { io::println(1); }\n")
+    found = commands(directory, FILLER, sources)
+    for language in BACKENDS:
+        timed_in(language, found[language][0], directory, cache)
+
+
+def medians(samples):
+    return {language: round(statistics.median(times), 1) for language, times in samples.items()}
+
+
+def build_times(work, name, trials, programs=PROGRAMS):
+    """The median time to build a program in each language. The first round does not count.
+
+    Each round has a cache of its own, as a second build with one would find the program there."""
     samples = {}
+    for trial in range(trials + 1):
+        directory, cache = work / f"round-{trial}", work / f"cache-{trial}"
+        directory.mkdir(parents=True)
+        fill(work / f"before-{trial}", cache)
+        for language, (command, _) in commands(directory, name, programs, strict=False).items():
+            taken = timed_in(language, command, directory, cache)
+            if trial:
+                samples.setdefault(language, []).append(taken)
+    return medians(samples)
+
+
+def first_builds(work, trials):
+    """The median time to build Hello World with an empty cache. The first round does not count."""
+    samples = {language: [] for language in BACKENDS}
     for trial in range(trials + 1):
         directory = work / f"round-{trial}"
         directory.mkdir(parents=True)
-        plain = commands(directory, name, programs, strict=False)
-        taken = {}
-        start = perf_counter_ns()
-        refused = own(directory / f"{name}.nc", directory / f"{name}-own-{trial}")
-        ready = (perf_counter_ns() - start) / 1e6
-        if refused is not None:
-            raise RuntimeError(f"{READY}: {refused.strip()}")
-        for language, (command, _) in plain.items():
-            try:
-                taken[language] = timed(command, directory)
-            except RuntimeError as reason:
-                raise RuntimeError(f"{language}: {reason}") from None
-        taken[READY] = ready
-        if trial:
-            for language in taken:
-                samples.setdefault(language, []).append(taken[language])
-    return {language: round(statistics.median(times), 1) for language, times in samples.items()}
+        found = commands(directory, HELLO)
+        for language in BACKENDS:
+            cache = work / f"cache-{trial}-{BACKENDS.index(language)}"
+            taken = timed_in(language, found[language][0], directory, cache)
+            if trial:
+                samples[language].append(taken)
+    return medians(samples)
 
 
 def against_better(measured, language):
@@ -269,6 +288,7 @@ def main(arguments=None):
         sys.exit("this measures only on macOS, as Linux adds the memory of this script to that of a program")
 
     names = args.names or every
+    first = None
     figures = {metric: {} for metric in METRICS if args.metric in (None, metric)}
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory).resolve()
@@ -295,19 +315,25 @@ def main(arguments=None):
             except RuntimeError as reason:
                 sys.exit(f"{HELLO} in {reason}")
         if "build" in figures:
-            (work / "own").mkdir()
-            own = own_builder(work / "own")
             for name in names:
                 try:
-                    figures["build"][name] = build_times(work / f"builds-{name}", name, own, BUILDS, sources[name])
+                    figures["build"][name] = build_times(work / f"builds-{name}", name, BUILDS, sources[name])
                 except RuntimeError as reason:
                     sys.exit(f"{name} in {reason}")
+            if HELLO in names:
+                try:
+                    first = first_builds(work / "first-builds", BUILDS)
+                except RuntimeError as reason:
+                    sys.exit(f"{HELLO} in {reason}")
     for metric, found in figures.items():
         if found:
             _, title, unit, units = METRICS[metric]
             print(f"### {title}\n")
             print(table({name: {language: value / units for language, value in measured.items()}
                          for name, measured in found.items()}, unit, not args.names or metric == "start"), end="\n\n")
+    if first:
+        print(f"First build of `{HELLO}` with an empty cache: "
+              + ", ".join(f"{language} {taken:.0f} ms" for language, taken in first.items()))
     if args.record:
         FIGURES.write_text(json.dumps({
             "commit": args.record,
@@ -315,6 +341,7 @@ def main(arguments=None):
             "system": system(),
             "tools": tools(),
             **{METRICS[metric][0]: found for metric, found in figures.items()},
+            "first_build_milliseconds": first,
         }, indent=2) + "\n")
 
 
