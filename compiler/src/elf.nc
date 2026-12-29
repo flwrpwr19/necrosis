@@ -32,6 +32,8 @@ fossil UPPER: int = 4294967296;
 /// How to fill a place: the distance to a constant, or to a rite, perhaps by a table.
 fossil DISTANCE: int = 2;
 fossil CALL_DISTANCE: int = 4;
+/// The distance to an entry in the table of addresses.
+fossil ENTRY_DISTANCE: int = 9;
 
 rite section_names() -> Vec[str] {
     // The last one says that the stack has no code.
@@ -136,6 +138,8 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
             more = machine::TEXT_HEADER - 4;
         } else if fixes[row + 1] == machine::TO_STATE {
             kind = DISTANCE;
+        } else if fixes[row + 1] == machine::TO_ENTRY {
+            kind = ENTRY_DISTANCE;
         }
         octets::number(&mut *bytes, (fixes[row + 2] + 1) * UPPER + kind, 8);
         octets::number(&mut *bytes, more, 8);

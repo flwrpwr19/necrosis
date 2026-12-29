@@ -1399,15 +1399,28 @@ rite calls_c(code: &Vec[int]) -> bool {
     return false;
 }
 
+// Give the runtime the address of the variable with C's output stream. The runtime cannot name
+// it, and a program that does not call C must not need it.
+rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
+    vessel name = if processor == machine::X64_LINUX {
+        "stdout"
+    } else {
+        "__stdoutp"
+    };
+    vessel stream = outside(&mut *ids, &mut *others, name);
+    machine::step(&mut *steps, machine::VARIABLE, 0, stream, 0);
+    objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
+}
+
 // What the system starts. The program ends with the lowest byte of the entry's number,
 // or with what the runtime makes of its `Result`. `others` has all names that the rites use.
-rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
+rite main_code(code: &Vec[int], entry: int, processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     vessel result = code[entry + mir::RESULT];
     vessel is_checked = result == tissues::RESULT || can_leak(&*others);
     machine::step(&mut *steps, machine::START, 16, 0, 0);
     objects::call(&mut *steps, &mut *ids, &mut *others, "set_args");
     if calls_c(code) {
-        objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
+        share_streams(processor, &mut *steps, &mut *ids, &mut *others);
     }
     machine::step(&mut *steps, machine::CALL_RITE, code[entry + mir::SYMBOL], 0, 0);
     if result == tissues::NOTHING {
@@ -1487,7 +1500,7 @@ rite resolve(processor: int, words: &mut Vec[int], fixes: &Vec[int], starts: &Ve
             x64::aim(&mut *words, at, starts[target]);
         } else if kind == machine::TO_RITE {
             machine::fix(&mut *left, at, kind, rites[target]);
-        } else if kind == machine::TO_OTHER {
+        } else if kind == machine::TO_OTHER || kind == machine::TO_ENTRY || kind == machine::TO_ENTRY_PLACE {
             machine::fix(&mut *left, at, kind, first + target);
         } else if kind == machine::TO_STATE || kind == machine::TO_STATE_PLACE {
             if labels.len() == state {
@@ -1574,7 +1587,7 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
     if purpose != machine::RUNTIME {
         exposed[0] = words.len();
         vessel mut steps = Vec::new();
-        main_code(code, entry, &mut steps, &mut ids, &mut others);
+        main_code(code, entry, processor, &mut steps, &mut ids, &mut others);
         encode(processor, &steps, &mut words, &mut fixes);
     }
     vessel mut labels = Vec::new();

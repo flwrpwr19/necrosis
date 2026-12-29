@@ -37,8 +37,8 @@ expose fossil ARGUMENT_COUNT: int = 256;
 expose fossil ARGUMENTS: int = 264;
 /// The first of the owners.
 expose fossil OWNERS: int = 272;
-/// Not zero if the program calls C, which has output of its own.
-expose fossil IS_SHARED: int = 280;
+/// The address of the variable with C's output stream if the program calls C, or zero.
+expose fossil STREAM: int = 280;
 /// For a number of four bytes that gets its sign.
 expose fossil SMALL: int = 288;
 /// The last bytes are for a short text that is about to be printed.

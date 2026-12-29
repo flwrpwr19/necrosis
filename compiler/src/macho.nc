@@ -8,6 +8,9 @@ graft octets;
 fossil BRANCH: int = 2;
 fossil PAGE: int = 3;
 fossil PAGE_OFFSET: int = 4;
+// The same for an entry in the table of addresses.
+fossil TABLE_PAGE: int = 5;
+fossil TABLE_PAGE_OFFSET: int = 6;
 
 /// An external symbol, with a multiple of 2^4 as its address: 0400 0001.
 fossil SHARED: int = 67108865;
@@ -125,12 +128,16 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
             kind = PAGE;
         } else if to == machine::TO_TEXT_PLACE || to == machine::TO_STATE_PLACE {
             kind = PAGE_OFFSET;
+        } else if to == machine::TO_ENTRY {
+            kind = TABLE_PAGE;
+        } else if to == machine::TO_ENTRY_PLACE {
+            kind = TABLE_PAGE_OFFSET;
         }
         octets::number(&mut *bytes, fixes[i * machine::FIX] * 4, 4);
         // The symbol, then whether the place counts from itself, its size of four bytes,
         // that it has a symbol, and the kind.
         vessel mut relative = 1;
-        if kind == PAGE_OFFSET {
+        if kind == PAGE_OFFSET || kind == TABLE_PAGE_OFFSET {
             relative = 0;
         }
         octets::number(&mut *bytes, fixes[i * machine::FIX + 2], 3);

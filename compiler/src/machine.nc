@@ -160,6 +160,9 @@ expose fossil BIT_XOR: int = 61;
 expose fossil SHIFT_BY: int = 62;
 expose fossil SHIFT_DOWN_BY: int = 63;
 
+/// The address of a variable that another object or a library has.
+expose fossil VARIABLE: int = 64;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;
@@ -169,6 +172,9 @@ expose fossil TO_TEXT: int = 3;
 expose fossil TO_TEXT_PLACE: int = 4;
 expose fossil TO_STATE: int = 5;
 expose fossil TO_STATE_PLACE: int = 6;
+/// Of an entry in the table that has the addresses of what is in libraries.
+expose fossil TO_ENTRY: int = 7;
+expose fossil TO_ENTRY_PLACE: int = 8;
 
 /// A symbol of an object: what it is, and its place there. Those of the object come
 /// first, then what it gives to others, and then what it needs from them.

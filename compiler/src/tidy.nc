@@ -243,7 +243,7 @@ rite is_plain(what: int) -> bool {
     if what == machine::MOVE || what == machine::CONSTANT || what == machine::LOAD || what == machine::LOAD_BYTE || what == machine::LOAD_FOUR {
         return true;
     }
-    if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::LOAD_ITEM || what == machine::SET {
+    if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::VARIABLE || what == machine::LOAD_ITEM || what == machine::SET {
         return true;
     }
     return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_bits(what) || is_float(what);

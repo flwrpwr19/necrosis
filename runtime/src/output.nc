@@ -22,10 +22,12 @@ fossil WHOLE: int = 1;
 fossil LINES: int = 2;
 /// Each text at once, as there is no memory for a buffer.
 fossil DIRECT: int = 3;
+/// By C's stream, with a buffer of `SHORT` bytes to make a line in.
+fossil SHARED: int = 4;
 
 /// The bytes of the buffer.
 fossil SIZE: int = 65536;
-/// The most bytes of a message that is written together with its newline.
+/// The most bytes of a message, or of a line for C's stream, that is written at once.
 fossil SHORT: int = 512;
 // What asks `poll` whether a file has a place, after the four bytes of the file's number.
 fossil HAS_PLACE: int = 17179869184;
@@ -33,7 +35,7 @@ fossil HAS_PLACE: int = 17179869184;
 fossil MOST: int = 1073741824;
 
 extern "C" rite isatty(file: int) -> int;
-extern "C" rite putchar(byte: int) -> int;
+extern "C" rite fwrite(from: int, size: int, count: int, stream: int) -> int;
 extern "C" rite exit(code: int);
 
 /* ----------------------------------------------------------------- the buffer */
@@ -111,10 +113,10 @@ rite put_in_order(state: int, mode: int, address: int, count: int) {
 
 // Print bytes that need more than a place in the buffer.
 rite put_with_care(state: int, address: int, count: int) {
-    if memory::load(state, memory::IS_SHARED) != 0 {
-        for i in 0..count {
-            putchar(memory::load_byte(address, i));
-        }
+    vessel stream = memory::load(state, memory::STREAM);
+    if stream != 0 {
+        // C code may have given the variable another stream.
+        fwrite(address, 1, count, memory::load(stream, 0));
         return;
     }
     vessel mut mode = memory::load(state, memory::OUT_MODE);
@@ -167,9 +169,16 @@ expose extern "C" rite necrosis_rt_show() {
 }
 
 /// Print through the C library from now on. A program that calls C needs this before its
-/// first output, as C may print too, and the order is that of the calls.
-extern "C" rite necrosis_rt_share_streams() {
-    memory::store(memory::state(), memory::IS_SHARED, 1);
+/// first output, as C may print too, and the order is that of the calls. `stream` is the
+/// address of the variable that has C's output stream.
+extern "C" rite necrosis_rt_share_streams(stream: int) {
+    vessel state = memory::state();
+    memory::store(state, memory::STREAM, stream);
+    vessel buffer = memory::malloc(SHORT);
+    if buffer != 0 {
+        memory::store(state, memory::OUT, buffer);
+        memory::store(state, memory::OUT_MODE, SHARED);
+    }
 }
 
 /* ------------------------------------------------------------------- printing */
@@ -227,7 +236,17 @@ extern "C" rite necrosis_rt_print(text: int) {
 }
 
 extern "C" rite necrosis_rt_print_str(text: int) {
-    put(text + BYTES, memory::load(text, 0));
+    vessel state = memory::state();
+    vessel count = memory::load(text, 0);
+    if memory::load(state, memory::OUT_MODE) == SHARED && count < SHORT {
+        // Two calls of `fwrite` take much longer than a copy and one call.
+        vessel line = memory::load(state, memory::OUT);
+        memory::memcpy(line, text + BYTES, count);
+        memory::store_byte(line, count, NEWLINE);
+        put(line, count + 1);
+        return;
+    }
+    put(text + BYTES, count);
     vessel at = place();
     memory::store_byte(at, 0, NEWLINE);
     put(at, 1);

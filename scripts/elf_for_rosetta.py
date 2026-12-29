@@ -9,10 +9,10 @@ import struct
 
 SHARED = 0xFFF2
 CODE, CONSTANTS, FIXES, SYMBOLS, NAMES = 1, 2, 3, 4, 5
-DISTANCE, CALL_DISTANCE = 2, 4
+DISTANCE, CALL_DISTANCE, ENTRY_DISTANCE = 2, 4, 9
 CALL, JUMP = 0xE8, 0xE9
-# What macOS calls a function of the C library that has another name on Linux.
-MAC_NAMES = {"__poll": "__poll_nocancel", "__write": "__write_nocancel"}
+# What macOS calls something of the C library that has another name on Linux.
+MAC_NAMES = {"__poll": "__poll_nocancel", "__write": "__write_nocancel", "stdout": "__stdoutp"}
 # `EAGAIN` has another number on each system, and the program knows that of Linux. So it gets
 # the address of a copy, with this number changed. The program only reads it.
 ERROR_NUMBER = """
@@ -70,9 +70,14 @@ def assembly(elf):
                 instructions[place - 1] = (place + 4, f"{'callq' if code[place - 1] == CALL else 'jmp'} {name}")
             else:
                 prefix, load, field = code[place - 3:place]
-                assert kind == DISTANCE and prefix in (0x48, 0x4C) and load == 0x8D and field & 0xC7 == 5
+                assert prefix in (0x48, 0x4C) and field & 0xC7 == 5
                 register = REGISTERS[(prefix & 4) * 2 + (field >> 3)]
-                instructions[place - 3] = (place + 4, f"leaq {name}+{addend + 4}(%rip), %{register}")
+                if kind == ENTRY_DISTANCE:
+                    assert load == 0x8B and addend == -4
+                    instructions[place - 3] = (place + 4, f"movq {name}@GOTPCREL(%rip), %{register}")
+                else:
+                    assert kind == DISTANCE and load == 0x8D
+                    instructions[place - 3] = (place + 4, f"leaq {name}+{addend + 4}(%rip), %{register}")
         at = 0
         for stop in sorted({*marks, *instructions, len(code)}):
             for start in range(at, stop, 32):

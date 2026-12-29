@@ -128,6 +128,12 @@ def order():
         b"one\nc 2\nthree\n",
         c_source='#include <stdint.h>\n#include <stdio.h>\nvoid shout(int64_t n) { printf("c %d\\n", (int)n); }\n',
     )
+    # Lines around the 512 bytes that are written at once.
+    yield Case("order-long-lines-with-c", program("""vessel mut long = "x"; for _ in 0..9 { long = long ++ long; }
+for less in 0..3 { match long.slice(0, 510 + less) { Some(line) => io::println(line), None => io::println("none"), } shout(less); }""",
+                                                  'extern "C" rite shout(n: int);\n'),
+               b"".join(b"x" * (510 + less) + b"\n(%d)" % less for less in range(3)),
+               c_source='#include <stdint.h>\n#include <stdio.h>\nvoid shout(int64_t n) { printf("(%d)", (int)n); }\n')
     rites = """extern "C" rite take_char() -> int;
 rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), } }
 """
@@ -138,6 +144,15 @@ rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => i
         b"one\nc 2\n",
         code=5,
         c_source='#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\nvoid leave(int64_t n) { printf("c %d\\n", (int)n); exit(5); }\n',
+    )
+    # Zero bytes, texts without any, and what is longer than a buffer, all between C's own.
+    yield Case(
+        "order-texts-with-c",
+        program("""io::print("a\\0b"); shout(1); io::print(""); shout(2); io::println("\\0"); shout(3); io::println("");
+io::print("\\0\\0"); io::println(-7); io::println('\\0'); shout(4); io::println(true); io::println(1.5); shout(5);
+vessel mut long = "x\\0"; for _ in 0..17 { long = long ++ long; } io::print(long); shout(6);""", 'extern "C" rite shout(n: int);\n'),
+        b"a\0b(1)(2)\0\n(3)\n\0\0-7\n\0\n(4)true\n1.5\n(5)" + b"x\0" * (1 << 17) + b"(6)",
+        c_source='#include <stdint.h>\n#include <stdio.h>\nvoid shout(int64_t n) { printf("(%d)", (int)n); }\n',
     )
     yield Case(
         "order-input-with-c",
@@ -160,6 +175,9 @@ def names():
                    b"42\n", b"lesion: it broke\n", 1, c_source=source)
         yield Case(f"names-write-{kind}-message", program(f'io::println({name}(21));\nio::eprintln("careful");\nio::println(1);', more),
                    b"42\n1\n", b"careful\n", c_source=source)
+    # The runtime prints without this one, too.
+    yield Case("names-putchar-helper", program('io::println(twice(21));\nio::println("end");', declared.replace("write", "twice")), b"42\nend\n",
+               c_source="#include <stdint.h>\nint putchar(int value) { return value * 2; }\nint64_t twice(int64_t value) { return putchar((int)value); }\n")
     # A program may still use the one of the system.
     yield Case("names-write-of-system", program("io::println(write(1, 0, 0));", 'extern "C" rite write(file: int, address: int, count: int) -> int;\n'),
                b"0\n")

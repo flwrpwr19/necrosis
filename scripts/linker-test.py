@@ -920,7 +920,7 @@ def names(options, directory):
 
 # What our Hello World has after `strip -x`. The one in C has 33,464 bytes, and that stays the
 # goal. Ours is larger as the runtime in Necrosis asks the system for more names than C's did,
-# such as `isatty` and `putchar`, and each one takes a place in the tables of the program.
+# such as `isatty` and `malloc`, and each one takes a place in the tables of the program.
 SMALLEST = 33_720
 
 

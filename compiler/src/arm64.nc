@@ -416,6 +416,11 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             words.push(PAGE + target);
             machine::fix(&mut *fixes, words.len(), machine::TO_STATE_PLACE, 0);
             based(&mut *words, ADD_AMOUNT, target, target, 0);
+        } else if what == machine::VARIABLE {
+            machine::fix(&mut *fixes, words.len(), machine::TO_ENTRY, steps[row + 2]);
+            words.push(PAGE + target);
+            machine::fix(&mut *fixes, words.len(), machine::TO_ENTRY_PLACE, steps[row + 2]);
+            access(&mut *words, LOAD, target, target, 0);
         } else if what == machine::LOAD_PASSED {
             // The frame of the caller starts after the two registers that are saved.
             access(&mut *words, LOAD, target, FRAME, 16 + steps[row + 2] * 8);

@@ -226,9 +226,9 @@ rite item(words: &mut Vec[int], code: int, register: int, base: int, index: int)
     }
 }
 
-// The address of a symbol, as a place that counts from the next instruction.
-rite address(words: &mut Vec[int], fixes: &mut Vec[int], target: int, kind: int, symbol: int) {
-    start_code(&mut *words, ADDRESS, target, 0);
+// Take the address of a symbol, or load from it. Its place counts from the next instruction.
+rite at_symbol(words: &mut Vec[int], fixes: &mut Vec[int], code: int, target: int, kind: int, symbol: int) {
+    start_code(&mut *words, code, target, 0);
     words.push(target % 8 * 8 + RBP);
     machine::fix(&mut *fixes, words.len(), kind, symbol);
     number(&mut *words, 0, 4);
@@ -600,9 +600,11 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
         } else if what == machine::ADDRESS {
             access(&mut *words, ADDRESS, target, first, third);
         } else if what == machine::TEXT {
-            address(&mut *words, &mut *fixes, target, machine::TO_TEXT, second);
+            at_symbol(&mut *words, &mut *fixes, ADDRESS, target, machine::TO_TEXT, second);
         } else if what == machine::STATE {
-            address(&mut *words, &mut *fixes, target, machine::TO_STATE, 0);
+            at_symbol(&mut *words, &mut *fixes, ADDRESS, target, machine::TO_STATE, 0);
+        } else if what == machine::VARIABLE {
+            at_symbol(&mut *words, &mut *fixes, LOAD, target, machine::TO_ENTRY, second);
         } else if what == machine::LOAD_PASSED {
             access(&mut *words, LOAD, target, RSP, above + second * 8);
         } else if what == machine::ADD {
