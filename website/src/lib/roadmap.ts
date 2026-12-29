@@ -6,7 +6,7 @@ function rows(heading: string, columns: number) {
   const section = roadmap.slice(sectionStart + 3).split(/^## /m, 1)[0];
   const table = section.split('\n').filter((line) => line.startsWith('|'));
   const data = table.slice(2).map((line) =>
-    line.slice(1, -1).split('|').map((cell) => cell.trim().replace(/[`*]/g, '')),
+    line.slice(1, -1).split('|').map((cell) => plainMarkdown(cell).replace(/\*/g, '')),
   );
   if (!data.length || data.some((row) => row.length !== columns)) {
     throw new Error(`Unexpected roadmap table: ${heading}`);
