@@ -273,8 +273,8 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [x] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference.
   - The book has 27 chapters: 16 on the language, 8 on user interfaces, and 3 for reference. Their text compiles from Necrosis surfaces. The site build runs or compiles the samples, compares each result with a stored expectation, and checks every link inside the site.
   - The generated standard-library reference leaves out methods and widgets. The library chapter covers them.
-- [ ] **6.6a Whole site in Necrosis.** Build the rest of the website with the web backend. Astro still supplies the homepage, contents, specification and roadmap pages, the navigation, and the frames around code samples.
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
+- [ ] **6.8 Whole site in Necrosis.** Build the rest of the website with the web backend. Astro still supplies the homepage, contents, specification and roadmap pages, the navigation, and the frames around code samples.
 
 The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Phase 5 baseline. The native compiler conformance suite runs 133 programs under both debug and release profiles. Each run checks the executable’s output. Additional profile tests exercise overflow, zero divisors, named binaries, and linking C sources.
 
@@ -321,6 +321,7 @@ Start the dependency audit during Phase 3. Run the standard-library port, compil
 | Front-end parity | Finish the Necrosis front end and standard-library port. Prototype non-Rust replacements for the remaining backend and platform bridges. | The new front end matches the bootstrap corpus. Replacement prototypes cover native code generation, web output, and the desktop showcase. |
 | Self-hosting | Self-host the compiler. Use the Necrosis-built compiler to rebuild itself and make it the default release path. | Two successive compiler generations pass the conformance corpus and emit equivalent normalized MIR and release artifacts. Audit any Rust libraries still used by the self-hosted build. |
 | Build and dependency cutover | Switch release builds to the replacement backend and platform stack. Remove Rust from active tooling, packaging, and CI. | A clean CI runner builds and tests the toolchain and showcases for the supported native and web targets without installing Rust or Cargo. Verify the full dependency and link manifests. |
+| **Agent support** | Make Necrosis easy for coding agents, as soon as the compiler builds programs without a C compiler. The section on agent support lists the work. | A fresh agent with only `necrosis.md` installs the toolchain and completes a fixed set of tasks. |
 | **Compiler memory budget** | **Build a RAM-efficient self-hosted toolchain.** Bound parallel work and caches, release pass-local memory promptly, and provide a low-memory build mode. | Compare peak combined RSS of the driver, compiler, linker, and children against pinned Cargo and rustc on paired workloads with matching outputs, optimization, debug settings, and worker counts. The self-hosted toolchain must use less peak RAM on every reference clean and incremental build, with a target of half the Rust baseline on the largest reference build. Record elapsed time and the margin below Rust, and prove the full reference build completes under a published low-memory cap without swap. Set explicit per-workload budgets from the measured Rust baseline before retiring Rust. |
 | **Rust retirement** | **Retire Rust.** Remove the Rust bootstrap from the active tree and ship the first release with no Rust requirement or Rust-built components. | Build from audited non-Rust bootstrap sources on clean runners, without opaque seed binaries or cached Rust artifacts. Verify the compiler, CLI, standard library, runtime, native UI and web builds, editor tooling, and release pipeline. The source and binary dependency manifests account for all shipped components. |
 
@@ -366,6 +367,18 @@ as the seed for a new machine.
 Surfaces and design tokens follow.
 
 The first replacement candidates are the native backend in Necrosis, a direct WebAssembly emitter, Necrosis implementations of layout and incremental queries, and non-Rust graphics and text libraries behind platform interfaces. Verify each candidate against the existing compatibility, accessibility, and performance checks on available hardware before making it the default. The clean-room bootstrap target is a small, audited C seed compiler that can build the first Necrosis compiler from source. Test the seed on every supported build host before removing the Rust bootstrap.
+
+### Agent support
+
+Starts when our own backend, runtime and linker replace the C compiler on macOS and Linux, so that the installation steps are short and stay the same. People use the same commands and messages.
+
+- [ ] **`necrosis.md`.** One file for agents, in the repository and at a fixed address on the website: install and check the toolchain, start a project, the build, test and format loop, the syntax that differs from other languages, common mistakes with their corrections, and what does not build yet. The site build runs its commands and samples, as it does for the book.
+- [ ] **Install without questions.** One command per platform that asks nothing, checks what it downloads, and can run twice. It needs the release downloads of Phase 6.
+- [ ] **Reports for programs.** `--json` for `check`, `build`, `run`, `test` and `autopsy`: code, file, position, message, and a correction where one is known. Fixed exit statuses, documented. Today only `test --junit` writes a report for programs.
+- [ ] **`necrosis explain E904`.** The cause of a lesion, a small program that has it, and the corrected program, without a network.
+- [ ] **Documentation as text.** Each book chapter and the standard-library reference as Markdown, an index at `llms.txt`, and the same text from the command line for the installed version.
+- [ ] **New projects are ready.** `necrosis new` writes a short `AGENTS.md` that names the commands and points to the installed documentation.
+- [ ] **Measure it.** A fixed set of tasks, given to a fresh agent that has only `necrosis.md`: record how many it completes, and its attempts and tokens per task. Repeat it for each release, and correct the language, messages or text where agents fail.
 
 ## Phase 9 — Windows x64
 
