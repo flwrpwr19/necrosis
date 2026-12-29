@@ -22,7 +22,9 @@ fossil HEADER: int = 32;
 fossil UNIT: int = 16;
 /// The least size for a region with little memory: the largest page that is a small block.
 expose fossil SMALL_PAGE: int = 224;
-// The highest multiple of 16 that is still a number when a page has its header.
+// The highest multiple of 16 that is still a number when a page has its header. A size above
+// this, or below -15, is too large here. C asks the system for it and says that the
+// allocation failed. No program can ask for such a size.
 fossil MOST: int = 9223372036854775760;
 
 /// Make a region that has no page yet.
@@ -68,9 +70,10 @@ expose extern "C" rite necrosis_rt_region_take(region: int, size: int) -> int {
     return take_page(region, bytes);
 }
 
-/// Give back all memory of a region.
+/// Give back all memory of a region, which is empty then and can be used again.
 expose extern "C" rite necrosis_rt_region_give(region: int) {
     vessel mut page = memory::load(region, PAGES);
+    memory::store(region, PAGES, 0);
     while page != 0 {
         vessel next = memory::load(page, NEXT);
         blocks::necrosis_rt_block_give(page, HEADER + memory::load(page, CAPACITY));

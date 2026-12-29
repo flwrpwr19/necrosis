@@ -14,9 +14,11 @@ fossil BYTES: int = 8;
 
 // The longest text whose block has a class: `blocks::LARGEST` without the header and `AROUND`.
 fossil LONGEST: int = 231;
-// The header of a text with one reference, without its class.
+// The header of a text with one reference, without its class: 1 for the reference, and
+// `values::TEXT_KIND`, which is 1 as well, times 2^32, where the kind starts.
 fossil NEW: int = 4294967297;
-// What makes a length the bytes of its block, rounded up to whole units by the division.
+// What makes a length the bytes of its block, rounded up to whole units by the division. This
+// is `blocks::HEADER + AROUND + blocks::UNIT - 1`.
 fossil ROUND_UP: int = 40;
 
 // A new text, when no block waits for it.

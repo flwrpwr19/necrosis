@@ -1964,6 +1964,26 @@ static void check_region_page(void) {
     necrosis_rt_region_give(address_of(&region));
 }
 
+/* A region that gave its memory back has none, so it can give again, and take again. */
+static void check_region_again(void) {
+    TestRegion region = {0, 128};
+    necrosis_rt_region_take(address_of(&region), 100);
+    necrosis_rt_region_take(address_of(&region), 1000);
+    necrosis_rt_region_give(address_of(&region));
+    expect(region.pages == 0 && region.least == 128, "regions", "a region keeps a page that it gave back");
+    if (region.pages) {
+        return; /* The rest would use memory that is gone. */
+    }
+    necrosis_rt_region_give(address_of(&region));
+    unsigned char *first = (unsigned char *)(uintptr_t)necrosis_rt_region_take(address_of(&region), 100);
+    unsigned char *other = (unsigned char *)(uintptr_t)necrosis_rt_block_take(160);
+    memset(first, 1, 100);
+    memset(other, 2, 160);
+    expect(first[0] == 1 && first[99] == 1, "regions", "a region gives memory that is not its own");
+    necrosis_rt_block_give(address_of(other), 160);
+    necrosis_rt_region_give(address_of(&region));
+}
+
 static void fill_region(void) {
     TestRegion region = {0, 224};
     for (int i = 0; i < REGION_COUNT; i++) {
@@ -1987,6 +2007,7 @@ static void check_regions(void) {
         check_region(least[i], 1);
     }
     check_region_page();
+    check_region_again();
     TestRegion empty = {0, 256};
     necrosis_rt_region_give(address_of(&empty));
     expect(ends_with(take_region_too_large, "lesion: native allocation is too large"), "regions", "a size that is too large has another end");
