@@ -18,7 +18,7 @@ fossil ERRORS: int = 2;
 // How the output is written, which is zero before the first text.
 /// When the buffer has no place for the next text, and at the end.
 fossil WHOLE: int = 1;
-/// After each text with the end of a line too, for a terminal.
+/// After each end of a line too, for a terminal.
 fossil LINES: int = 2;
 /// Each text at once, as there is no memory for a buffer.
 fossil DIRECT: int = 3;
@@ -27,17 +27,41 @@ fossil DIRECT: int = 3;
 fossil SIZE: int = 65536;
 /// The most bytes of a message that is written together with its newline.
 fossil SHORT: int = 512;
+// What asks `poll` whether a file has a place, after the four bytes of the file's number.
+fossil HAS_PLACE: int = 17179869184;
 /// The system refuses to write 2^31 bytes or more at once.
 fossil MOST: int = 1073741824;
 
 extern "C" rite isatty(file: int) -> int;
 extern "C" rite putchar(byte: int) -> int;
-extern "C" rite write(file: int, address: int, count: int) -> int;
 extern "C" rite exit(code: int);
 
 /* ----------------------------------------------------------------- the buffer */
 
-// Nobody hears of an error, as in C. Only one that goes away by itself does not end this.
+// Wait until a file that does not block has a place. False if there is no way to wait.
+rite wait_for_place(file: int) -> bool {
+    vessel asked = memory::state() + memory::SMALL;
+    vessel mut found = -1;
+    while found < 0 {
+        memory::store(asked, 0, file + HAS_PLACE);
+        found = system::poll(asked, 1, -1);
+        if found < 0 && system::error_number() != system::INTERRUPTED {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether to write again after an error.
+rite goes_on(file: int) -> bool {
+    vessel number = system::error_number();
+    if number == system::FULL {
+        return wait_for_place(file);
+    }
+    return number == system::INTERRUPTED;
+}
+
+// Nobody hears of an error, as in C. Only one that goes away does not end this.
 rite write_all(file: int, address: int, count: int) {
     vessel mut at = address;
     vessel mut left = count;
@@ -46,11 +70,11 @@ rite write_all(file: int, address: int, count: int) {
         if most > MOST {
             most = MOST;
         }
-        vessel written = write(file, at, most);
+        vessel written = system::write(file, at, most);
         if written > 0 {
             at = at + written;
             left = left - written;
-        } else if written == 0 || system::error_number() != system::INTERRUPTED {
+        } else if written == 0 || !goes_on(file) {
             return;
         }
     }
@@ -70,6 +94,21 @@ rite start(state: int) -> int {
     return mode;
 }
 
+// Print bytes after those in the buffer, and through it if they fit.
+rite put_in_order(state: int, mode: int, address: int, count: int) {
+    vessel mut used = memory::load(state, memory::OUT_USED);
+    if used + count > SIZE {
+        necrosis_rt_flush();
+        used = 0;
+    }
+    if mode == DIRECT || count > SIZE {
+        write_all(OUTPUT, address, count);
+        return;
+    }
+    memory::memcpy(memory::load(state, memory::OUT) + used, address, count);
+    memory::store(state, memory::OUT_USED, used + count);
+}
+
 // Print bytes that need more than a place in the buffer.
 rite put_with_care(state: int, address: int, count: int) {
     if memory::load(state, memory::IS_SHARED) != 0 {
@@ -82,20 +121,19 @@ rite put_with_care(state: int, address: int, count: int) {
     if mode == 0 {
         mode = start(state);
     }
-    vessel mut used = memory::load(state, memory::OUT_USED);
-    if used + count > SIZE {
-        necrosis_rt_flush();
-        used = 0;
+    vessel mut shown = 0;
+    if mode == LINES {
+        // What follows the last newline waits, as in C.
+        shown = count;
+        while shown > 0 && memory::load_byte(address, shown - 1) != NEWLINE {
+            shown = shown - 1;
+        }
+        if shown > 0 {
+            put_in_order(state, mode, address, shown);
+            necrosis_rt_flush();
+        }
     }
-    if mode == DIRECT || count > SIZE {
-        write_all(OUTPUT, address, count);
-        return;
-    }
-    memory::memcpy(memory::load(state, memory::OUT) + used, address, count);
-    memory::store(state, memory::OUT_USED, used + count);
-    if mode == LINES && memory::memchr(address, NEWLINE, count) != 0 {
-        necrosis_rt_flush();
-    }
+    put_in_order(state, mode, address + shown, count - shown);
 }
 
 /// Print these bytes.

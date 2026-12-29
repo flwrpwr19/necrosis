@@ -398,11 +398,16 @@ mod tests {
 
     #[test]
     fn each_target_has_the_tome_for_its_system() {
-        for (target, address) in TARGETS.into_iter().zip(["__error", "__errno_location"]) {
+        for (target, names) in TARGETS.into_iter().zip([
+            ["__error", "__poll_nocancel", "__write_nocancel"],
+            ["__errno_location", "__poll", "__write"],
+        ]) {
             let tomes = runtime_tomes(target);
             assert_eq!(tomes.len(), COMMON_TOMES.len() + 1);
             let system = tomes.iter().find(|tome| tome.module == "system").unwrap();
-            assert!(system.text.contains(&format!("rite {address}()")));
+            for name in names {
+                assert!(system.text.contains(&format!("rite {name}(")));
+            }
         }
     }
 

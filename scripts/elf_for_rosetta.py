@@ -12,7 +12,26 @@ CODE, CONSTANTS, FIXES, SYMBOLS, NAMES = 1, 2, 3, 4, 5
 DISTANCE, CALL_DISTANCE = 2, 4
 CALL, JUMP = 0xE8, 0xE9
 # What macOS calls a function of the C library that has another name on Linux.
-MAC_NAMES = {"__errno_location": "__error"}
+MAC_NAMES = {"__poll": "__poll_nocancel", "__write": "__write_nocancel"}
+# `EAGAIN` has another number on each system, and the program knows that of Linux. So it gets
+# the address of a copy, with this number changed. The program only reads it.
+ERROR_NUMBER = """
+.text
+___errno_location:
+pushq %rbp
+movq %rsp, %rbp
+callq ___error
+movl (%rax), %ecx
+cmpl $35, %ecx
+jne 1f
+movl $11, %ecx
+1:
+leaq error_number(%rip), %rax
+movl %ecx, (%rax)
+popq %rbp
+retq
+.zerofill __DATA,__bss,error_number,4,2
+"""
 REGISTERS = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
 
 
@@ -63,4 +82,5 @@ def assembly(elf):
             if stop in instructions:
                 at, text = instructions[stop]
                 lines.append(text)
-    return "\n".join(lines) + "\n"
+    needs_number = any(name == "___errno_location" for name, *_ in symbols)
+    return "\n".join(lines) + "\n" + ERROR_NUMBER * needs_number

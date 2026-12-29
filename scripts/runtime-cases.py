@@ -14,6 +14,7 @@ import importlib.util
 import os
 import platform
 import pty
+import resource
 import select
 import subprocess
 import sys
@@ -41,7 +42,8 @@ class Case:
     args: tuple = ()
     env: dict = field(default_factory=dict)
     # "pipe", "file", "terminal" (output only), "typed" (input and output), "messages" (output
-    # and standard error), "closed" or "full".
+    # and standard error), "closed" or "full". For "slow" and "late", output and standard error
+    # are pipes that do not block. The reader takes a little at a time, or starts after a second.
     output: str = "pipe"
     # What a terminal must show before the program gets any input.
     shown_first: bytes = b""
@@ -129,6 +131,14 @@ def order():
     rites = """extern "C" rite take_char() -> int;
 rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), } }
 """
+    # C ends the program, and its `exit` writes what both sides have printed.
+    yield Case(
+        "order-exit-in-c",
+        program('io::println("one");\nleave(2);\nio::println("three");', 'extern "C" rite leave(n: int);\n'),
+        b"one\nc 2\n",
+        code=5,
+        c_source='#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\nvoid leave(int64_t n) { printf("c %d\\n", (int)n); exit(5); }\n',
+    )
     yield Case(
         "order-input-with-c",
         program("line();\nio::println(take_char());\nline();", rites),
@@ -136,6 +146,23 @@ rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => i
         stdin=b"ab\ncd\n",
         c_source="#include <stdint.h>\n#include <stdio.h>\nint64_t take_char(void) { return getchar(); }\n",
     )
+
+
+def names():
+    """C code with functions that have the names of the system's, which the runtime must not call."""
+    declared = 'extern "C" rite write(value: int) -> int;\n'
+    rite = "#include <stdint.h>\nint64_t write(int64_t value) { return value * 2; }\n"
+    # The rite that the program calls is another one, and it calls the function.
+    helper = "#include <stdint.h>\nint64_t write(int64_t value) { return value * 2; }\nint64_t twice(int64_t value) { return write(value); }\n"
+    for kind, name, more, source in (("rite", "write", declared, rite),
+                                     ("helper", "twice", declared.replace("write", "twice"), helper)):
+        yield Case(f"names-write-{kind}-panic", program(f'io::println({name}(21));\npanic("it broke");', more),
+                   b"42\n", b"lesion: it broke\n", 1, c_source=source)
+        yield Case(f"names-write-{kind}-message", program(f'io::println({name}(21));\nio::eprintln("careful");\nio::println(1);', more),
+                   b"42\n1\n", b"careful\n", c_source=source)
+    # A program may still use the one of the system.
+    yield Case("names-write-of-system", program("io::println(write(1, 0, 0));", 'extern "C" rite write(file: int, address: int, count: int) -> int;\n'),
+               b"0\n")
 
 
 def printing():
@@ -172,6 +199,18 @@ def terminal():
     # A line that waits for more output comes after the message.
     yield Case("terminal-line-at-once", program('io::println("one");\nio::eprintln("two");\nio::println("three");'),
                b"one\ntwo\nthree\n", output="messages")
+    # Only what follows the last newline waits.
+    yield Case("terminal-newline-inside", program('io::print("a\\nb\\nc"); io::eprintln("two"); io::print("d\\n"); io::eprintln("three");'),
+               b"a\nb\ntwo\ncd\nthree\n", output="messages")
+
+
+def waiting():
+    """Pipes that do not block, and get full."""
+    lines = "".join(f"{i}\n" for i in range(60000)).encode()
+    for output in ("slow", "late"):
+        yield Case(f"waiting-output-{output}", program("for i in 0..60000 { io::println(i); }"), lines, output=output)
+        yield Case(f"waiting-message-{output}", program('vessel mut long = "x"; for _ in 0..18 { long = long ++ long; } panic(long);'),
+                   b"", b"lesion: " + b"x" * (1 << 18) + b"\n", 1, output=output)
 
 
 def reading():
@@ -455,7 +494,7 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, printing, terminal, reading, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, names, printing, terminal, waiting, reading, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):
@@ -508,6 +547,47 @@ def on_terminal(command, case, folder, env):
     return shown, errors, child.returncode
 
 
+def without_blocking(command, case, folder, env):
+    """Run with pipes that do not block. Gives stdout, stderr and the exit code."""
+    pipes = [os.pipe(), os.pipe()]
+    for _, end in pipes:
+        os.set_blocking(end, False)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    child = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=pipes[0][1], stderr=pipes[1][1])
+    for _, end in pipes:
+        os.close(end)
+    if case.output == "late":
+        time.sleep(1)
+    found = {start: b"" for start, _ in pipes}
+    still = set(found)
+    deadline = time.monotonic() + LIMIT
+    try:
+        while still:
+            for start in select.select(list(still), [], [], max(0, deadline - time.monotonic()))[0]:
+                some = os.read(start, 4096 if case.output == "slow" else 65536)
+                found[start] += some
+                if not some:
+                    still.remove(start)
+            if case.output == "slow":
+                time.sleep(0.0005)
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(command, LIMIT)
+        code = child.wait(LIMIT)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        for start in found:
+            os.close(start)
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    busy = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+    errors = found[pipes[1][0]]
+    # One that asks again and again works for the whole second.
+    if case.output == "late" and busy > 0.5:
+        errors += b"(works while it waits)"
+    return found[pipes[0][0]], errors, code
+
+
 def run_one(path, case, folder, env):
     for name, data in case.files.items():
         if data is None:
@@ -519,6 +599,8 @@ def run_one(path, case, folder, env):
     command = [str(path), *case.args]
     if case.output in ("terminal", "typed", "messages"):
         return on_terminal(command, case, folder, env)
+    if case.output in ("slow", "late"):
+        return without_blocking(command, case, folder, env)
     options = {"cwd": folder, "env": env, "input": case.stdin, "timeout": LIMIT}
     if case.output == "file":
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as errors:
