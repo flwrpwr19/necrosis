@@ -21,8 +21,10 @@ fossil SMALL_PAGE: int = 4096;
 /// The end of the largest program. All distances in it fit in `adrp`, and all places in a
 /// pointer and in four bytes.
 fossil LARGEST: int = 2147483648;
-/// The bytes in a line of the processor's cache for code. Where a loop is in its line can change
-/// its speed by a fifth, so each rite starts a line, and the code before it has no say in that.
+/// Where each part with code starts, at a multiple of this. A small loop took about a fifth
+/// longer at two of the 16 places in 64 bytes, measured on one processor (M5 Pro), so the code
+/// before a rite has no say in its place. A part from a section that is aligned above 4 keeps its
+/// remainder, and one that the code before it runs on into stays right after that.
 fossil LINE: int = 64;
 /// How far a branch goes, in either direction.
 fossil FARTHEST: int = 134217728;
@@ -181,7 +183,8 @@ rite count_of(numbers: &Vec[int]) -> int {
 }
 
 // Whether the processor never goes on to the next instruction after this one. A call at the
-// end of a rite does not come back.
+// end of a rite does not come back, so a part is taken to end there even if the call would
+// return to a label right after it.
 rite is_end(word: int) -> bool {
     // `b` and `bl`, `br`, `blr` and `ret`, `brk`, and `udf`.
     return word >> 26 == 5 || word >> 26 == 37 || word & 4294966303 == 3592355840 || word & 4294966303 == 3594452992 || word & 4294966303 == 3596550144 || word & 4292870175 == 3558866944 || word < 65536;
@@ -276,6 +279,12 @@ rite stays_inside(word: int, at: int, size: int) -> bool {
     } else if word >> 24 == 84 || word >> 25 & 63 == 26 {
         // `b.cond` and `bc.cond`, `cbz` and `cbnz`.
         to = at + distance_in(word, 5, 19) * 4;
+    } else if word >> 25 & 63 == 58 {
+        // `cbgt` and the others that compare and branch.
+        to = at + distance_in(word, 5, 9) * 4;
+    } else if word & 4290773023 == 1426063391 || word & 4290773023 == 4085252127 {
+        // `retaasppc` and `retabsppc`, `autiasppc` and `autibsppc`, whose place is before them.
+        to = at - (word >> 5 & 65535) * 4;
     } else if word >> 25 & 63 == 27 {
         // `tbz` and `tbnz`.
         to = at + distance_in(word, 5, 14) * 4;

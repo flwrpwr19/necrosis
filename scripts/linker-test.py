@@ -1053,7 +1053,7 @@ def runs_on(options, directory):
         check(behaviour(program, [], ""), (code, "", ""), f"what {name} does")
 
 
-# The bytes in a line of the processor's cache for code.
+# Where the linker starts each rite, at a multiple of this.
 LINE = 64
 
 
@@ -1074,6 +1074,18 @@ def lines(options, directory):
     code = [".p2align 4", "_g:", "nop", "ret", "_main:", "b _g"]
     found = places(linked(options, directory / "distance", [assembled(directory, "distance", code)]))
     check((found["_g"] % LINE, found["_main"] % LINE), (0, 8), "the places in aligned code")
+    # The same with the alignment of a line and more, where `_f` is dropped.
+    for power in (6, 7, 8):
+        size = 1 << power
+        code = [f".p2align {power}", "_f:", "nop", "ret", "_main:", "b _g", "_g:", "ret"]
+        found = places(linked(options, directory / f"alone{power}", [assembled(directory, f"alone{power}", code)]))
+        check(("_f" in found, found["_main"] % size, found["_g"] % size), (False, 8, 12), f"the places in code aligned to {size}")
+        # `_main` runs on into `_h`, which jumps to `_g`.
+        code = [f".p2align {power}", "_f:", "nop", "ret", "_main:", "cbz wzr, 1f", "bl _h", "1: mov w0, #0", "_h:", "mov w0, #5", "b _g", "_g:", "ret"]
+        path = linked(options, directory / f"on{power}", [assembled(directory, f"on{power}", code)])
+        found = places(path)
+        check(("_f" in found, found["_main"] % size, found["_h"] - found["_main"], found["_g"] % size), (False, 8, 12, 28), f"the places of code aligned to {size} that runs on")
+        check(behaviour(path, [], ""), (5, "", ""), f"what code aligned to {size} does")
 
 
 @test
@@ -1089,7 +1101,13 @@ def hidden(options, directory):
         "address": "adr x0, Lx", "odd_address": ".inst 0x70000060", "page": ".inst 0x90000000",
         "load": "ldr w0, Lx", "load_long": "ldr x0, Lx", "load_signed": "ldrsw x0, Lx", "prefetch": "prfm pldl1keep, Lx",
         "load_single": "ldr s0, Lx", "load_double": "ldr d0, Lx", "load_quad": "ldr q0, Lx",
+        # `cbgt` and `cbge`, `cbbgt` and `cbhgt`, and `cbgt` and `cbne` with a number. Not every
+        # assembler knows them.
+        "compare": ".inst 0x74010080", "compare_long": ".inst 0xf4210080", "compare_byte": ".inst 0x74018080", "compare_half": ".inst 0x7401c080",
+        "compare_number": ".inst 0x75028080", "compare_number_long": ".inst 0xf5c08080",
     }
+    # `retaasppc`, `retabsppc`, `autiasppc` and `autibsppc` only have places before them.
+    signed = {"return_a": "0x5500003f", "return_b": "0x5520003f", "check_a": "0xf380003f", "check_b": "0xf3a0003f"}
     refused = {name: ["_main:", use, *after] for name, use in uses.items()}
     refused |= {
         # Right at the end of its part, and right before the start.
@@ -1101,7 +1119,9 @@ def hidden(options, directory):
         "kept": ["_main:", "cbz wzr, Lx", "bl _f", "ret", "_f:", "mov w0, #5", "Lx: ret"],
         # The instruction before it has a relocation, and the one after it.
         "between": ["_main:", "bl _g", "cbz w0, Lx", "bl _g", *after, "_g:", "ret"],
+        "compare_before": ["_f:", "mov w0, #5", "Lx: ret", "_main:", ".inst 0x74013fe0", "ret"],
     }
+    refused |= {name: ["_f:", "mov w0, #5", "Lx: ret", "_main:", f".inst {word}", "ret"] for name, word in signed.items()}
     wrong = []
     for name, lines in refused.items():
         path = assembled(directory, name, lines)
@@ -1129,6 +1149,9 @@ def hidden(options, directory):
         "loads_forth": (["_main:", *loads, *values, *dropped], 42),
         "loads_back": ([*dropped, ".p2align 4", "_main:", "b Lstart", *values, "Lstart:", *loads, "_h:", "ret"], 42),
     }
+    # Not every processor has these, so they do not run. Each has its place in the part.
+    newer = [".inst 0x7401ffe0", ".inst 0x75028060", *(f".inst {word}" for word in signed.values())]
+    accepted["newer"] = ([*dropped, "_main:", "mov w0, #6", "ret", "nop", *newer, "ret", "_h:", "ret"], 6)
     for name, (lines, result) in accepted.items():
         path = assembled(directory, name, lines)
         check(behaviour(linked(options, directory / name, [path]), [], ""), (result, "", ""), f"what {name} does")
