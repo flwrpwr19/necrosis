@@ -571,7 +571,7 @@ def common(options, directory):
     found, _ = objects(options, directory / "state", TEXTS)
     rows = reach(program, found)
     states = [part for part in kept_parts(rows, found) if (0, "_necrosis_state") in part[6]]
-    check([part[1:7] for part in states], [(5, 0, 208, 16, 0, [(0, "_necrosis_state")])], "the state")
+    check([part[1:7] for part in states], [(5, 0, 320, 16, 0, [(0, "_necrosis_state")])], "the state")
     held = [symbol for symbol, name in enumerate(rows["name"]) if name == "_necrosis_state"]
     check(len(held) > 1, True, "that more than one object has the state")
     check(len({rows["target"][symbol][0] for symbol in held}), 1, "the symbols that the state means")
