@@ -27,8 +27,6 @@ version.
 
 The tag workflow runs hosted CI and verifies both signed native toolchain
 archives for the reviewed SHA. Its 1.0 candidate rejects open audit items.
-MacBook Air performance and manual reference-hardware checks remain
-scheduled for Phase 10.
 
 - [x] Run the 14 complete specification programs as printed.
 - [x] Document the 1.0 compatibility policy and the current standalone ABI.

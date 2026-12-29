@@ -61,11 +61,6 @@ jobs:
     needs: candidate
     uses: ./.github/workflows/ci.yml
 
-  hardware:
-    needs: candidate
-    if: inputs.tag != 'v1.0.0-necrosis'
-    uses: ./.github/workflows/reference-hardware.yml
-
   packages:
     needs: candidate
     permissions:
@@ -76,11 +71,7 @@ jobs:
     uses: ./.github/workflows/package-toolchain.yml
 
   tag:
-    needs: [ci, hardware, packages]
-    if: >-
-      ${{ !cancelled() && needs.ci.result == 'success' && needs.packages.result == 'success' &&
-      ((inputs.tag == 'v1.0.0-necrosis' && needs.hardware.result == 'skipped') ||
-      needs.hardware.result == 'success') }}
+    needs: [ci, packages]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

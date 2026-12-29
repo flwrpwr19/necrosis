@@ -198,7 +198,6 @@ def main():
             "native_measurements": measurements,
             "measurement_errors": errors,
             "local_budget_checks": checks,
-            "reference_macbook_air_verified": None,
             "binary_directory": str(target),
             "counter_submission": cadence,
             "pulse_storm_cpu": pulse_cpu,

@@ -128,7 +128,7 @@ uploads the archive and signature bundle together.
 Download both files from the workflow run’s Artifacts section. Packaging
 is smoke-tested on macOS 15 and Ubuntu 24.04.
 The qualified-release workflow also requires both packages before it creates
-a tag. See the [qualification procedure](perf/phase5.md#reference-hardware-ci).
+a tag. See the [release procedure](perf/phase5.md#release-tags).
 
 Verify a downloaded archive and bundle with the GitHub CLI. Set
 `REVIEWED_SHA` to the full SHA you intend to use.

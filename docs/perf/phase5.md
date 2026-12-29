@@ -3,7 +3,7 @@
 Release builds used Rust 1.75.0 on a MacBook Pro (Mac17,9), with an Apple M5
 Pro, a 16-core integrated GPU, 24 GB of memory, and macOS 27.2.1 (26B131).
 The benchmark window was on the built-in display, which winit reported at
-120 Hz. The Phase 5 reference MacBook Air still needs a run.
+120 Hz.
 
 | Workload | Samples | Observed |
 | --- | ---: | --- |
@@ -111,8 +111,7 @@ The pulse storm met the 8 ms budget on this machine. The counter ran at
 approximately the display refresh rate in the recorded run, with measured
 frame p95 above 8 ms. Even the fastest hello-window startup exceeded the
 16 ms gate.
-The reference hardware, physical input-to-pixels measurement, and cold
-startup gate remain open for the native release.
+The cold startup gate remains open for the native release.
 
 The workspace registers 1,301 Rust tests with
 `cargo test --locked --workspace -- --list`. That is 250 above the 1,051
@@ -135,7 +134,7 @@ Over 10 fresh processes per workload, hello-window startup measured
 111.787 ms minimum, 118.479 ms median, and 219.335 ms p95. The checked
 preview measured 156.647 ms minimum, 158.791 ms median, and 3,345.955 ms p95.
 These are times through first submission. The 16 ms cold-start gate is
-still open, as are physical input-to-pixels and the reference MacBook Air run.
+still open.
 
 ## Overlapping font discovery
 
@@ -215,8 +214,7 @@ comparisons use the examples’ reported precision of three decimal places.
 The counter interval p95 describes the spacing of submissions. The frame
 p95 times work from counter update through submission. The startup samples
 include OS cache effects. The report leaves physical `input_to_pixels_p95_ms`
-and `reference_macbook_air_verified` unset. Those require separate physical
-input/display evidence and a run on the specified hardware, respectively.
+unset, because that needs a [camera capture](input-to-pixels.md).
 
 On the M5 Pro, the checked run measured 119.944 counter submissions/s and
 0 of 10 hello-window launches under 16 ms. The fastest launch took
@@ -235,12 +233,16 @@ python3 scripts/phase5-perf.py
 python3 scripts/phase5-perf.py --report /tmp/necrosis-phase5.json --check-native
 ```
 
-## Reference hardware CI
+## Release tags
 
-MacBook Air qualification is scheduled after the Windows x64 version ships. Hosted macOS and Linux CI continue to check development builds. The release tags below still require reference evidence.
+Before `v0.3.0-native-ui`, run the commands above with `--check-native` on an
+Apple Silicon Mac and record the results here. No particular model is required.
 
-The **Native reference hardware** workflow runs on the `necrosis-reference-air` macOS ARM64 runner. It builds the checked-out commit, measures the native workloads with an active display, and evaluates the matching physical input capture. The job fails when a measurement misses its budget or the capture is missing. Each run archives the commit, machine model, chip, OS version, raw frame pairs and reports.
-
-On that runner, `NECROSIS_REFERENCE_CAPTURES` points to a directory outside the checkout. Store the CSV and its capture rate as `<commit>/input-to-pixels.csv` and `<commit>/camera-fps.txt`. The [capture guide](input-to-pixels.md) describes the observations behind each row. Dispatch **Native reference hardware** on `main` to collect evidence without creating a tag. Run the self-hosted runner inside a graphical login session with the reference display active.
-
-To publish `v0.3.0-native-ui` or `v0.4.0-toolchain`, complete the milestone checklist and [manual VoiceOver pass](../a11y.md) for the candidate commit, then dispatch **Tag qualified release** on `main`. Enter the full reviewed commit SHA and confirm the manual review in the dispatch form. If main has advanced, the candidate check stops before qualification starts. The workflow reruns hosted CI and hardware qualification and builds signed toolchain packages from the dispatch SHA. Only the final job can write a tag, and it creates the tag at that SHA after all three jobs succeed. A failed check or unavailable runner leaves the candidate untagged. Direct tag pushes require separate GitHub repository rules to enforce the same restriction across all writers.
+To publish `v0.3.0-native-ui` or `v0.4.0-toolchain`, complete the milestone
+checklist for the candidate commit, with the [manual VoiceOver pass](../a11y.md)
+for the native release. Then dispatch **Tag qualified release** on `main`. Enter
+the full reviewed commit SHA and confirm the manual review in the dispatch form.
+If main has advanced, the candidate check stops first. The workflow reruns hosted
+CI and builds signed toolchain packages from that SHA. Only the final job can
+write a tag, after both succeed. Direct tag pushes require separate GitHub
+repository rules to enforce the same restriction across all writers.

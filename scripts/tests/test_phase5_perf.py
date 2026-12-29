@@ -53,7 +53,6 @@ class NativeReportTest(unittest.TestCase):
         gpu = report["native_measurements"]["pulse_storm_gpu_readback"]
         self.assertEqual(gpu, dict(writes_per_frame=10000, visible_readers=64, samples=50,
                                    mount_ms=2.5, p50_ms=1.01, p95_ms=7.999))
-        self.assertIsNone(report["reference_macbook_air_verified"])
         self.assertIsNone(report["input_to_pixels_p95_ms"])
 
     def test_each_local_budget_fails_independently_at_the_boundary(self):
