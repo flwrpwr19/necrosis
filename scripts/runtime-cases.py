@@ -361,8 +361,6 @@ rite take(line: ~Queue[str]) {
     io::println(line.len());
 }
 """, "one\ntwo\n1\n")
-    # An option of a text is made, moved and dropped, but not read: from `*` of such an owner
-    # our backend takes the runtime's object for the text itself, and prints other bytes.
     yield owner("option", """vessel mut value = make();
 take(value);
 vessel mut other = make();
@@ -375,6 +373,32 @@ io::println("done");""", """rite make() -> ~Option[int] { vessel made: ~Option[i
 rite take(value: ~Option[int]) { match *value { Some(found) => io::println(found), None => io::println("none"), } }
 rite keep(text: ~Option[str]) {}
 """, "7\nnone\ndone\n")
+    # In an owner, an option of these has an object of its own, and elsewhere it is the value
+    # itself. `kept` outlives the owner that it is from.
+    for kind, tissue, value, show in (
+        ("str", "str", 't ++ "xt"', "io::println(found);"),
+        ("record", "Count", 'Count { value: 42, name: t ++ "xt" }', "io::println(found.name);"),
+        ("result", "Result[str, str]", 'Err(t ++ "xt")', "match found { Ok(_) => io::println(\"ok\"), Err(why) => io::println(why), }"),
+    ):
+        yield owner(f"option-{kind}", """vessel mut value = make("te");
+match *value { Some(found) => show(found), None => io::println("none"), }
+match *value { Some(found) => show(found), None => io::println("none"), }
+vessel mut kept = *value;
+take(back(value));
+take(kept);
+value = make("ne");
+*value = None;
+match *value { Some(found) => show(found), None => io::println("none"), }
+match *value { Some(found) => show(found), None => io::println("none"), }
+kept = *value;
+take(back(value));
+take(kept);""", f"""tissue Count {{ value: int, name: str, }}
+derive Copy for Count;
+rite make(t: str) -> ~Option[{tissue}] {{ vessel made: ~Option[{tissue}] = ~Some({value}); return made; }}
+rite back(value: ~Option[{tissue}]) -> Option[{tissue}] {{ return *value; }}
+rite show(found: {tissue}) {{ {show} }}
+rite take(value: Option[{tissue}]) {{ match value {{ Some(found) => show(found), None => io::println("none"), }} }}
+""", "text\n" * 4 + "none\n" * 4)
     yield owner("result", """vessel mut value = make();
 take(value);
 vessel mut other = make();

@@ -1064,7 +1064,12 @@ rite instruction(texts: &Vec[str], code: &Vec[int], frame: &frames::Frame, slots
     } else if operation == mir::READ_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 0, first);
         machine::step(&mut *steps, machine::LOAD, 0, 0, 0);
-        objects::call(&mut *steps, &mut *ids, &mut *others, supply::reader(lifetimes::owned_tissue(code, first)));
+        vessel tissue_kind = lifetimes::owned_tissue(code, first);
+        if tissue_kind == tissues::OPTION {
+            objects::read_owned(frame, &mut *steps, &mut *ids, &mut *others);
+        } else {
+            objects::call(&mut *steps, &mut *ids, &mut *others, supply::reader(tissue_kind));
+        }
     } else if operation == mir::DROP_OWNED {
         owner_address(code, frame, &*slots, &mut *steps, 1, first);
         machine::step(&mut *steps, machine::LOAD, 0, 1, 0);

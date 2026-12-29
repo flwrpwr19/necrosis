@@ -1,10 +1,10 @@
 // Options and records, which the code reads and makes itself.
 //
 // The runtime says how they look in memory. An option of a text, a record or a result is
-// that value itself. Every other option is an object with a tag and what it holds, and a
-// record has the number of its fields, and then each as a tag and what it holds. The tissues
-// are checked long before, so that only a payload with another tag needs the runtime, which
-// ends the program.
+// that value itself, except in an owner. Every other option is an object with a tag and what
+// it holds, and a record has the number of its fields, and then each as a tag and what it
+// holds. The tissues are checked long before, so that only a payload with another tag needs
+// the runtime, which ends the program.
 
 graft std::collections::Map;
 graft std::collections::Vec;
@@ -142,6 +142,33 @@ expose rite read(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps
         share(frame, &mut *steps, &mut *ids, &mut *others, tissue_kind);
     }
     return target;
+}
+
+/// Read the option of the owner in the first register. There, one of a text, a record or a
+/// result has an object too, so that what this holds is the option outside of the owner.
+expose rite read_owned(frame: &frames::Frame, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
+    machine::step(&mut *steps, machine::STORE, 0, machine::SP, frame.spare);
+    call(&mut *steps, &mut *ids, &mut *others, "owner_payload");
+    machine::step(&mut *steps, machine::LOAD, 2, machine::RESULT, TAG);
+    vessel mut direct = Vec::new();
+    for tissue_kind in tissues::STR..tissues::RESULT + 1 {
+        vessel tag = supply::tag(tissue_kind);
+        if is_direct(tag) {
+            machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, 2, tag);
+            direct.push(machine::jump(&mut *steps, machine::JUMP_IF, machine::IS_EQ, 0));
+        }
+    }
+    machine::step(&mut *steps, machine::LOAD, 0, machine::SP, frame.spare);
+    call(&mut *steps, &mut *ids, &mut *others, supply::reader(tissues::OPTION));
+    vessel done = machine::jump(&mut *steps, machine::JUMP, 0, 0);
+    vessel is_value = machine::here(&*steps);
+    for i in 0..direct.len() {
+        machine::aim(&mut *steps, direct[i], is_value);
+    }
+    machine::step(&mut *steps, machine::LOAD, machine::RESULT, machine::RESULT, BITS);
+    share(frame, &mut *steps, &mut *ids, &mut *others, tissues::OPTION);
+    vessel after = machine::here(&*steps);
+    machine::aim(&mut *steps, done, after);
 }
 
 /* ---------------------------------------------------------------- new objects */
