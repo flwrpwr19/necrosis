@@ -91,7 +91,12 @@ rite link_objects(arguments: &Vec[str]) -> Result[int, str] {
     vessel mut objects = Vec::new();
     vessel mut ends = Vec::new();
     for i in 2..arguments.len() {
-        io::read_bytes(arguments[i], &mut objects)?;
+        match io::read_bytes(arguments[i], &mut objects) {
+            Ok(_) => {},
+            Err(reason) => {
+                return Err(fmt::format("{}: {}", arguments[i], reason));
+            },
+        }
         ends.push(objects.len());
     }
     vessel mut out = Vec::new();

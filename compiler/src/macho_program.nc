@@ -207,6 +207,38 @@ rite place_parts(parts: &Vec[int], kept: &Vec[int], sections: &mut Vec[int], pla
     return Ok(0);
 }
 
+// Whether the processor never goes on to the next instruction after this one. A call at the
+// end of a rite does not come back.
+rite is_end(word: int) -> bool {
+    // `b` and `bl`, `br`, `blr` and `ret`, `brk`, and `udf`.
+    return word >> 26 == 5 || word >> 26 == 37 || word & 4294966303 == 3592355840 || word & 4294966303 == 3594452992 || word & 4294966303 == 3596550144 || word & 4292870175 == 3558866944 || word < 65536;
+}
+
+// Code that goes on after its end needs the code that came next in its object. It is an
+// error if that is not right after it in the program.
+rite check_ends(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], kept: &Vec[int], places: &Vec[int]) -> Result[int, str] {
+    for i in 0..kept.len() {
+        vessel row = kept[i] * macho_read::PART;
+        vessel size = parts[row + macho_read::SIZE];
+        vessel end = parts[row + macho_read::START] + size;
+        if parts[row + macho_read::ROOM] != macho_read::CODE || size == 0 || is_end(four(bytes, end - 4)) {
+            continue;
+        }
+        vessel next = row + macho_read::PART;
+        if next < parts.len() && parts[next + macho_read::ROOM] == macho_read::CODE && parts[next + macho_read::SIZE] != 0 && parts[next + macho_read::FILE] == parts[row + macho_read::FILE] && parts[next + macho_read::START] == end && places[kept[i] + 1] == places[kept[i]] + size {
+            continue;
+        }
+        for symbol in 0..names.len() {
+            // Not a name that only the assembler needs.
+            if symbols[symbol * macho_read::SYMBOL + macho_read::SYMBOL_PART] == kept[i] && lexer::byte(&names[symbol], 0) != 108 {
+                return Err(fmt::format("the code of {}, which runs on into code that is not after it", names[symbol]));
+            }
+        }
+        return Err("code that runs on into code that is not after it");
+    }
+    return Ok(0);
+}
+
 // Give the sections from one to another their places after this one, and return the end.
 rite place_sections(sections: &mut Vec[int], first: int, last: int, start: int) -> int {
     vessel mut end = start;
@@ -821,6 +853,7 @@ expose rite write(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names:
     sections[TABLE * SECTION + ALIGNMENT] = SLOT_SIZE;
     vessel mut places = Vec::new();
     place_parts(parts, kept, &mut sections, &mut places)?;
+    check_ends(bytes, parts, symbols, names, kept, &places)?;
     vessel segments = place_segments(&mut sections);
     if segments.tables > LARGEST || segments.pointers_size / PAGE >= NO_POINTERS {
         return Err("a program that is too large");

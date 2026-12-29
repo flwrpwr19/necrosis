@@ -963,6 +963,86 @@ def known(options, directory):
     return f"{len(used & listed)} of {len(listed)} names are used"
 
 
+def assembled(directory, name, lines, word=None):
+    """An object with this code, whose rites can move. With `word`, a pair, the first of these
+    words in it becomes the second."""
+    path = directory / f"{name}.o"
+    source = [".build_version macos, 12, 0", ".text", ".globl _main", ".p2align 2", *lines, ".subsections_via_symbols"]
+    run(["cc", "-x", "assembler", "-c", "-", "-o", path], input="\n".join(source) + "\n")
+    if word:
+        before, after = (struct.pack("<I", value) for value in word)
+        data = path.read_bytes()
+        section = sections_of(path)["__TEXT,__text"]
+        start, size = int(section["offset"]), int(section["size"], 16)
+        code = data[start:start + size]
+        check(code.count(before), 1, f"how often {name} has the word {word[0]:#x}")
+        path.write_bytes(data[:start] + code.replace(before, after) + data[start + size:])
+    return path
+
+
+CONSTANT = [".section __TEXT,__const", ".p2align 3", ".long 7", "_number: .quad 7"]
+
+
+@test
+def runs_on(options, directory):
+    """Code that goes on after its end needs the code that came next in its object."""
+    ends = ["_g:", "ret"]
+    unused = ["_f:", "mov w0, #5", *ends]
+    # In all of these, nothing uses `_f`, unless `_main` does.
+    refused = {
+        "plain": ["_main:", "mov w0, #0", *unused],
+        "nop": ["_main:", "ret", "nop", *unused],
+        "conditional": ["_main:", "ret", "1: mov w0, #3", "cbz w0, 1b", *unused],
+        "equal": ["_main:", "ret", "1: mov w0, #3", "b.eq 1b", *unused],
+        "last": ["_f:", "ret", "_main:", "mov w0, #0"],
+        "last_symbol": ["_main:", "mov w0, #0", "_end:"],
+        "other_section": ["_main:", "mov w0, #0", *CONSTANT],
+        "used": ["_main:", "b _h", *unused, "_h:", "mov w0, #0", "_unused:", "ret"],
+    }
+    for name, lines in refused.items():
+        path = assembled(directory, name, lines)
+        done = subprocess.run([options.compiler, "link", directory / name, path], capture_output=True, text=True, timeout=60)
+        culprit = "_h" if name == "used" else "_main"
+        check((done.returncode, f"the code of {culprit}, which runs on" in done.stderr), (3, True), f"that {name} is refused, with {done.stderr!r}")
+    # The next one is there, or nothing goes on. The exit code shows that the right code ran.
+    accepted = {
+        "kept": (["_main:", "cbz wzr, 1f", "bl _f", "1: mov w0, #0", "_f:", "mov w0, #5", "ret"], 5),
+        "jump": (["_main:", "b _g", "_f:", "ret", "_g:", "mov w0, #7", "ret"], 7),
+        "register": (["_main:", "mov w0, #8", "br x30", *unused], 8),
+        "trap": (["_main:", "mov w0, #9", "ret", "brk #1", *unused], 9),
+        "zeros": (["_main:", "mov w0, #10", "ret", ".long 0", *unused], 10),
+        "call": (["_main:", "mov w0, #11", "ret", "bl _g", *unused], 11),
+        "call_register": (["_main:", "mov w0, #12", "ret", "blr x8", *unused], 12),
+    }
+    for name, (lines, code) in accepted.items():
+        path = assembled(directory, name, lines)
+        program = linked(options, directory / name, [path])
+        check(behaviour(program, [], ""), (code, "", ""), f"what {name} does")
+
+
+def signature_at(path):
+    """Where the signature of a program is, which is how many bytes are before it."""
+    found = re.search(r"cmd LC_CODE_SIGNATURE\s+cmdsize 16\s+dataoff (\d+)", run(["otool", "-l", path]))
+    return int(found.group(1))
+
+
+@test
+def whole_pages(options, directory):
+    """A program that is exactly some pages long before its signature, by the length of its names."""
+    def program(more):
+        names = [f"f{number}_" + "x" * (more // 5 + (number < more % 5)) for number in range(5)]
+        source = "".join(f"int {name}(void) {{ return {number}; }}\n" for number, name in enumerate(names))
+        source += "int main(void) { return " + " + ".join(f"{name}()" for name in names) + "; }"
+        return linked(options, directory / "program", [compiled(directory, "main", source)])
+
+    more = -signature_at(program(0)) % 4096
+    path = program(more)
+    check((more > 0, signature_at(path) % 4096), (True, 0), "the bytes before the signature after whole pages")
+    run(["codesign", "--verify", "--strict", path])
+    check(behaviour(path, [], ""), (10, "", ""), "what it does")
+    return f"{signature_at(path)} bytes"
+
+
 @test
 def refused(options, directory):
     output = directory / "output"
@@ -971,6 +1051,11 @@ def refused(options, directory):
     old = compiled(directory, "old", "int main(void) { return 0; }", "-mmacosx-version-min=11.0")
     far = compiled(directory, "far", "#include <string.h>\nvoid *const pointer = (char *)memcpy - 8;"
                    "int main(void) { return *(void *const volatile *)&pointer != 0; }")
+    unfit = assembled(directory, "unfit", ["_main:", "bl _g", "ret", "_g:", "ret"], (0x94000000, 0xD503201F))
+    unfit_page = assembled(directory, "unfit_page", ["_main:", "adrp x0, _number@PAGE", "ret", *CONSTANT], (0x90000000, 0xD503201F))
+    misaligned = assembled(directory, "misaligned", ["_main:", "adrp x0, _number@PAGE", "ldr x0, [x0, _number@PAGEOFF]", "ret", *CONSTANT])
+    beyond = assembled(directory, "beyond", ["_main:", "adrp x0, _number@PAGE+100", "ret", *CONSTANT])
+    no_code = assembled(directory, "no_code", ["_main:", "bl _number", "ret", *CONSTANT])
     missing = directory / "missing.o"
 
     def link(*paths):
@@ -978,7 +1063,12 @@ def refused(options, directory):
         return done.returncode, done.stderr
 
     cases = (([nowhere], 3, "_nowhere"), ([old], 3, "macOS 12"), ([far], 3, "_memcpy"), ([main, main], 3, "_main"),
-             ([Path(__file__)], 3, "no object"), ([missing], 1, ""), ([], 2, "usage"))
+             ([Path(__file__)], 3, "no object"), ([main, missing], 1, "missing.o: "), ([], 2, "usage"),
+             ([unfit], 3, f"the instruction {0xD503201F}, which does not fit its relocation to _g"),
+             ([unfit_page], 3, f"the instruction {0xD503201F}, which does not fit its relocation to _number"),
+             ([misaligned], 3, f"the instruction {0xF9400000}, which does not fit its relocation to _number"),
+             ([beyond], 3, "an address outside of _number"),
+             ([no_code], 3, "a jump to _number, which is no code"))
     for before in (None, b"what was there"):
         if before is not None:
             output.write_bytes(before)
