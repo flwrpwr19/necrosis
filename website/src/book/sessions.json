@@ -1,0 +1,169 @@
+{
+  "install": [
+    "git clone https://github.com/flwrpwr19/necrosis.git",
+    "cd necrosis",
+    "cargo build --locked --release -p necrosis_driver",
+    "export PATH=\"$PWD/target/release:$PATH\"",
+    "necrosis check website/src/examples/hello.nc"
+  ],
+  "new": [
+    { "run": "necrosis new clinic" },
+    { "run": "cd clinic" },
+    { "run": "find . -type f | sort" },
+    { "run": "necrosis run" }
+  ],
+  "exit": [
+    { "copy": "exit.nc" },
+    { "run": "necrosis run exit.nc", "fails": true }
+  ],
+  "files": [
+    { "copy": "files.nc" },
+    { "run": "printf 'femur and rib' > note.txt" },
+    { "run": "necrosis run files.nc -- note.txt loud.txt" },
+    { "run": "cat loud.txt; echo" },
+    { "run": "necrosis run files.nc", "fails": true }
+  ],
+  "input": [
+    { "copy": "input.nc" },
+    { "run": "printf 'Femur\\nshelf 2\\ntray 7' | necrosis run input.nc" }
+  ],
+  "shelves": [
+    { "copy": "shelves" },
+    { "run": "cd shelves" },
+    { "run": "necrosis run" },
+    { "run": "necrosis test" }
+  ],
+  "private": [
+    { "copy": "private" },
+    { "run": "cd private", "hidden": true },
+    { "run": "necrosis check", "fails": true }
+  ],
+  "cultures": [
+    { "copy": "cultures.nc" },
+    { "run": "necrosis test cultures.nc", "fails": true },
+    { "run": "necrosis test --list cultures.nc" },
+    { "run": "necrosis test --filter twice cultures.nc" }
+  ],
+  "specimens": [
+    { "copy": "specimens" },
+    { "run": "cd specimens" },
+    { "run": "necrosis run -- intake.txt" },
+    { "run": "necrosis run -- damaged.txt", "fails": true },
+    { "run": "necrosis test" }
+  ],
+  "packages": [
+    { "copy": "arithmetic" },
+    { "copy": "totals" },
+    { "run": "cd arithmetic" },
+    { "run": "git init -q" },
+    { "run": "git add ." },
+    { "run": "git commit -q -m 'First version'" },
+    { "run": "git tag v1.2.0" },
+    { "run": "cd ../totals" },
+    { "run": "necrosis add ../arithmetic --version '^1.2'" },
+    { "run": "cat Necrosis.toml" },
+    { "run": "necrosis run" }
+  ],
+  "bridge": [
+    { "copy": "bridge" },
+    { "run": "cd bridge" },
+    { "run": "necrosis run" }
+  ],
+  "signs": [
+    { "copy": "signs" },
+    { "run": "cd signs" },
+    { "run": "necrosis build --web" }
+  ],
+  "greeting": [
+    { "copy": "greeting.nc" },
+    { "run": "necrosis build --web greeting.nc" }
+  ],
+  "strict": [
+    { "copy": "unclear.nc" },
+    { "run": "necrosis autopsy --strict unclear.nc 2> report.txt", "fails": true }
+  ],
+  "clean-lint": [
+    { "copy": "components.nc" },
+    { "run": "necrosis autopsy --strict components.nc" }
+  ],
+  "wasm": [
+    { "copy": "filter.nc" },
+    { "copy": "filter.mjs" },
+    { "run": "necrosis build --wasm filter.nc" },
+    { "run": "node filter.mjs" }
+  ],
+  "native-gui": [
+    { "copy": "greeting.nc" },
+    { "run": "necrosis build greeting.nc", "fails": true }
+  ],
+  "fmt": [
+    { "copy": "rites.nc" },
+    { "run": "necrosis fmt --check rites.nc" }
+  ],
+  "preview-greeting": ["necrosis preview --web greeting.nc"],
+  "watch": [
+    "necrosis watch --web greeting.nc                  # serve and reload, open nothing",
+    "necrosis preview --web greeting.nc                # the same, and open the browser",
+    "necrosis preview --web --no-open --port 0 greeting.nc  # print the address only"
+  ],
+  "native": [
+    "cargo build --locked --release -p necrosis_driver --features native-preview",
+    "necrosis preview --native website/src/examples/book-counter.nc --surface Counter --pulse model.count=3",
+    "necrosis preview --native --web website/src/examples/book-counter.nc --surface Counter"
+  ],
+  "autopsy": ["necrosis autopsy --strict"],
+  "own": [
+    "necrosis build --release compiler",
+    "export NECROSIS_OWN_COMPILER=\"$PWD/compiler/target/release/necrosis\"",
+    "necrosis run --backend own hello.nc"
+  ],
+  "backends": [
+    "necrosis build                          # Cranelift, checked arithmetic",
+    "necrosis build --release                # Cranelift, wrapping arithmetic",
+    "necrosis build --release --backend llvm # Clang optimizes the program",
+    "necrosis build --backend own            # the compiler written in Necrosis"
+  ],
+  "cross": ["NECROSIS_TARGET_CC=/path/to/linux-x64-cc necrosis build --release --target x86_64-unknown-linux-gnu"],
+  "check": [
+    "necrosis check                 # the project in this folder",
+    "necrosis check hello.nc        # one file",
+    "necrosis check --syntax-only   # the parser only",
+    "necrosis check --reactivity    # which surfaces each pulse updates"
+  ],
+  "run": [
+    "necrosis run",
+    "necrosis run hello.nc",
+    "necrosis run --bin importer -- intake.txt   # one of several binaries, with an argument"
+  ],
+  "test": [
+    "necrosis test",
+    "necrosis test --list",
+    "necrosis test --lib                          # leave out tests/",
+    "necrosis test --filter main::mismatch --exact",
+    "necrosis test --fixtures samples             # each culture gets a copy of samples/",
+    "necrosis test --timings --junit target/cultures.xml"
+  ],
+  "tidy": [
+    "necrosis fmt            # rewrite the files",
+    "necrosis fmt --check    # list the files to rewrite and fail",
+    "necrosis doc --open     # target/doc/index.html",
+    "necrosis doc std        # the bundled library"
+  ],
+  "dependencies": [
+    "necrosis add gh:OWNER/REPO --version '^1.2'",
+    "necrosis update",
+    "necrosis remove arithmetic"
+  ],
+  "cache": [
+    "necrosis clean                   # remove target/ of this project",
+    "necrosis cache                   # the shared folder, its size, and the limit",
+    "necrosis cache prune --dry-run   # what the limit would remove",
+    "necrosis cache prune",
+    "necrosis cache clear             # all compiled objects",
+    "necrosis cache clear --packages  # and the downloaded packages"
+  ],
+  "mir": [
+    "necrosis mir hello.nc > hello.mir",
+    "necrosis mir --verify hello.mir"
+  ]
+}

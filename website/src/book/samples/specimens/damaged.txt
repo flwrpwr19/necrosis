@@ -1,0 +1,2 @@
+liver, 1500
+rib, heavy

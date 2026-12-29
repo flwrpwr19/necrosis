@@ -1,0 +1,33 @@
+---
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+---
+<button class="copy" type="button" data-copy={text}>Copy</button>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+    let reset: number | undefined;
+    button.addEventListener('click', async () => {
+      const status = button.closest('figure')?.querySelector('[role="status"]');
+      try {
+        const content = button.dataset.copy;
+        if (content === undefined) return;
+        await navigator.clipboard.writeText(content);
+        button.textContent = 'Copied';
+        button.dataset.copied = '';
+        if (status) status.textContent = 'Copied to clipboard.';
+      } catch {
+        button.textContent = 'Select code';
+        if (status) status.textContent = 'Clipboard unavailable. Select and copy the code.';
+        button.closest('figure')?.querySelector('pre')?.focus();
+      }
+      window.clearTimeout(reset);
+      reset = window.setTimeout(() => {
+        button.textContent = 'Copy';
+        delete button.dataset.copied;
+      }, 1700);
+    });
+  });
+</script>

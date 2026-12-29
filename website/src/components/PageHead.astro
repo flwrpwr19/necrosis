@@ -5,10 +5,12 @@ interface Props {
   title: string;
   /** Which level of the vault shows behind the title. */
   level: 'ceiling' | 'tank' | 'floor';
+  /** A lower head, for the pages of a longer text. */
+  compact?: boolean;
 }
-const { title, level } = Astro.props;
+const { title, level, compact = false } = Astro.props;
 ---
-<header class:list={['page-head', level]}>
+<header class:list={['page-head', level, compact && 'compact']}>
   <img src={vault.src} width={vault.width} height={vault.height} alt="" />
   <div class="wrap">
     <h1>{title}</h1>

@@ -1,32 +1,29 @@
 ---
-import chapters from '../../../target/book-chapters.json';
-import Site from '../../layouts/Site.astro';
-import LiveSurface from '../../components/LiveSurface.astro';
 import PageHead from '../../components/PageHead.astro';
-import Sample from '../../components/Sample.astro';
-import language from '../../examples/book-cultures.nc?raw';
-import capacity from '../../examples/book-capacity.nc?raw';
-import counter from '../../examples/book-counter.nc?raw';
-
-// The compiled chapter opens with the page title, which PageHead displays.
-const opening = /^\s*<h1>([^<]+)<\/h1>([^]*)$/.exec(chapters.Borrow);
-if (!opening) throw new Error('The first book chapter must open with its title');
-const [, title, borrow] = opening;
+import Site from '../../layouts/Site.astro';
+import { chapters, parts } from '../../lib/book';
+import { sitePath } from '../../lib/paths';
 ---
-<Site title="Language and UI tour · Necrosis" current="docs">
-  <PageHead title={title} level="ceiling" />
-  <article class="wrap prose">
-    <Fragment set:html={borrow} />
-    <Sample name="book-cultures.nc" source={language} />
-    <Sample name="Terminal" source="necrosis test book-cultures.nc" output="culture: 1 passed, 0 lesions" />
-    <Fragment set:html={chapters.Counter} />
-    <LiveSurface program="counter" title="Interactive sample counter" />
-    <Sample name="book-counter.nc" source={counter} />
-    <Sample name="Try your own edits" source={'necrosis preview --web book-counter.nc\nnecrosis build --web book-counter.nc'} />
-    <Fragment set:html={chapters.Capacity} />
-    <LiveSurface program="capacity" title="Interactive specimen tray" />
-    <details><summary>Read the tray source</summary><Sample name="book-capacity.nc" source={capacity} /></details>
-    <Fragment set:html={chapters.Reference} />
-    <Sample name="Generate the reference locally" source="necrosis doc std" />
-  </article>
+<Site title="The Necrosis book" current="docs" description="Learn Necrosis from the first program to a project with tests, packages and a user interface.">
+  <PageHead title="The Necrosis book" level="ceiling">
+    <p>Learn the language, then build a user interface with it. You should know how to program in some other language.</p>
+  </PageHead>
+  <div class="wrap prose book-contents">
+    <p><a href={sitePath(`docs/book/${chapters[0].slug}.html`)}>Start with the installation</a>, or pick a chapter. Our build compiles and runs the samples, and prints their real output below them.</p>
+    {parts.map((part) => (
+      <section>
+        <h2>{part.title}</h2>
+        <ul>
+          {part.chapters.map(({ slug, title, summary }) => (
+            <li><a href={sitePath(`docs/book/${slug}.html`)}>{title}</a><span set:html={summary} /></li>
+          ))}
+        </ul>
+      </section>
+    ))}
+    <h2>More</h2>
+    <ul>
+      <li><a href={sitePath('book/std/index.html')}>Generated library reference</a><span>Signatures and source comments of the standard library.</span></li>
+      <li><a href={sitePath('docs/specification.html')}>Specification</a><span>The rules of the language in full.</span></li>
+    </ul>
+  </div>
 </Site>

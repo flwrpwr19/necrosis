@@ -1,0 +1,5 @@
+[
+  { "title": "The language", "chapters": ["install", "values", "rites", "control-flow", "records", "patterns", "errors", "ownership", "collections", "text", "grafts", "tomes", "cultures", "program", "packages", "c"] },
+  { "title": "User interfaces", "chapters": ["surfaces", "state", "tokens", "layout", "components", "motion", "accessibility", "targets"] },
+  { "title": "Reference", "chapters": ["library", "commands", "limits"] }
+]

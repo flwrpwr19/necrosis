@@ -353,7 +353,7 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
 .prose li::marker { color: var(--secondary); }
 .prose a { color: var(--accent); }
 .prose code:not(pre code) { background: var(--raised); padding: .12em .32em; color: var(--ink); }
-.prose :is(p, li) code { display: inline-block; max-width: 100%; padding-block: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.prose :is(p, li) code { -webkit-box-decoration-break: clone; box-decoration-break: clone; padding-block: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .prose .sample, .prose .live-surface { margin-block: 1.75rem; }
 .prose pre:not(.sample pre) { margin-block: 1.75rem; padding: 1.25rem; background: var(--panel) !important; border: 1px solid var(--line); font-size: .9rem; line-height: 1.65; overflow: auto; }
 .prose table { display: block; overflow-x: auto; border-collapse: collapse; font-size: .95rem; margin-block: 1.75rem; }
@@ -363,6 +363,29 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
 .prose hr { border: 0; border-top: 1px solid var(--line); margin-block: 3.5rem; }
 .prose .live-surface { border: 1px solid var(--line); height: 23rem; }
 .prose .live-surface.capacity { height: 27rem; }
+
+/* The book */
+.page-head.compact { min-height: clamp(14rem, 22vw, 18rem); padding-block: 6rem 2rem; }
+.page-head.compact h1 { max-width: 20ch; font-size: clamp(2.2rem, 5vw, 3.75rem); }
+.book-contents ul { padding: 0; list-style: none; }
+.book-contents li { max-width: none; padding-block: .8rem; border-top: 1px solid var(--line); }
+.book-contents li + li { margin-top: 0; }
+.book-contents li a { display: block; width: fit-content; font-size: 1.125rem; font-weight: 600; }
+.book-toc nav > p:not(:first-child), .book-toc details > p { margin-top: 1.4rem; }
+.toc li ul { margin-block: .2rem .5rem; padding-left: .9rem; }
+.toc li ul a { padding-block: .3rem; font-size: .86rem; }
+.prose > a { display: block; width: fit-content; margin-block: 1.1rem; }
+.sample-output.block { display: block; }
+.sample-output.block samp { display: block; margin-top: .4rem; overflow-x: auto; white-space: pre; line-height: 1.6; }
+.sample-output.block samp:focus-visible { outline-offset: 2px; }
+.session .command { color: var(--ink); }
+.session .command::before { content: "$ "; color: var(--accent); }
+.session .printed { color: var(--muted); }
+.prose .live-page { height: 16rem; color-scheme: light dark; background: Canvas; }
+.book-pages { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 4.5rem; padding-top: 1.75rem; border-top: 1px solid var(--line); }
+.book-pages a { font-weight: 600; }
+.book-pages a span { display: block; color: var(--muted); font-size: .9rem; font-weight: 400; }
+.book-pages [rel="next"] { grid-column: 2; text-align: right; }
 
 /* Roadmap. The shaft beside the list is filled down to each phase reached. */
 .roadmap { padding-block: clamp(1.5rem, 4vw, 3rem) var(--section); }

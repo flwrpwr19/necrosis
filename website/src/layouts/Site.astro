@@ -6,7 +6,11 @@ import faviconPng from '../../assets/favicon-32.png';
 import logo from '../../assets/logo.svg';
 import { sitePath } from '../lib/paths';
 
-const { title, current = '' } = Astro.props;
+const {
+  title,
+  current = '',
+  description = 'Necrosis is a statically typed programming language for desktop apps and websites.',
+} = Astro.props;
 ---
 <!doctype html>
 <html lang="en">
@@ -14,7 +18,7 @@ const { title, current = '' } = Astro.props;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#100e16" />
-    <meta name="description" content="Necrosis is a statically typed programming language for desktop apps and websites." />
+    <meta name="description" content={description} />
     <title>{title}</title>
     <link rel="icon" href={faviconPng.src} type="image/png" sizes="32x32" />
     <link rel="icon" href={favicon.src} type="image/svg+xml" sizes="any" />

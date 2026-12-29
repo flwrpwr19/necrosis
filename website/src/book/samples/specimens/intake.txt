@@ -1,0 +1,5 @@
+# organ, grams
+liver, 1500
+rib, 30
+liver, 1420
+heart, 310

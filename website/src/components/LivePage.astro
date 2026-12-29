@@ -1,0 +1,29 @@
+---
+// Embeds a page as the compiler wrote it. Ours are only the font, because the
+// programs in the book leave it to the browser, and the message with the height
+// of the page, because a sandboxed frame cannot be measured from outside.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+interface Props {
+  program: string;
+  title: string;
+}
+const { program, title } = Astro.props;
+const page = readFileSync(resolve(`target/public/book/${program}.html`), 'utf8');
+const themed = page.replace('</head>', () => `<style>body { font-family: ui-sans-serif, system-ui, sans-serif; }</style>
+<script>
+  new ResizeObserver(() => {
+    parent.postMessage({ necrosisHeight: Math.ceil(document.documentElement.getBoundingClientRect().height) }, '*');
+  }).observe(document.documentElement);
+</script></head>`);
+if (themed === page) throw new Error(`Compiled page ${program}.html has no head element`);
+---
+<script is:inline>
+  window.necrosisFrames ??= addEventListener('message', ({ source, data }) => {
+    if (typeof data?.necrosisHeight !== 'number') return;
+    const frame = [...document.querySelectorAll('.live-page')].find(({ contentWindow }) => contentWindow === source);
+    if (frame) frame.style.height = `${data.necrosisHeight + frame.offsetHeight - frame.clientHeight}px`;
+  }) ?? true;
+</script>
+<iframe class:list={['live-surface', 'live-page', program]} title={title} srcdoc={themed} loading="lazy" sandbox="allow-scripts"></iframe>

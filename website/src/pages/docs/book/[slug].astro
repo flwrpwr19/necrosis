@@ -1,0 +1,69 @@
+---
+import BookFigure from '../../../components/BookFigure.astro';
+import PageHead from '../../../components/PageHead.astro';
+import Site from '../../../layouts/Site.astro';
+import { chapters, parts } from '../../../lib/book';
+import { sitePath } from '../../../lib/paths';
+
+export function getStaticPaths() {
+  return chapters.map((chapter, index) => ({
+    params: { slug: chapter.slug },
+    props: { chapter, previous: chapters[index - 1], next: chapters[index + 1] },
+  }));
+}
+
+const { chapter, previous, next } = Astro.props;
+const address = (slug: string) => sitePath(`docs/book/${slug}.html`);
+const headings = chapter.content.flatMap(({ html = '' }) => [...html.matchAll(/<h2 id="([^"]+)">([^]*?)<\/h2>/g)]
+  .map(([, id, text]) => ({ id, text: text.replace(/<\/?code>/g, '') })));
+---
+<Site title={`${chapter.title} · The Necrosis book`} current="docs" description={chapter.summary}>
+  <PageHead title={chapter.title} level="ceiling" compact>
+    <p set:html={chapter.summary} />
+  </PageHead>
+  <div class="wrap doc-shell">
+    <aside class="toc book-toc">
+      <nav aria-label="Chapters">
+        {parts.map((part) => (
+          <>
+            <p>{part.title}</p>
+            <ul>
+              {part.chapters.map(({ slug, title }) => (
+                <li>
+                  <a href={address(slug)} aria-current={slug === chapter.slug ? 'page' : undefined}>{title}</a>
+                  {slug === chapter.slug && headings.length > 0 && (
+                    <ul>{headings.map(({ id, text }) => <li><a href={`#${id}`} set:html={text} /></li>)}</ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        ))}
+      </nav>
+      <details>
+        <summary>Chapters</summary>
+        {parts.map((part) => (
+          <>
+            <p>{part.title}</p>
+            <ul>{part.chapters.map(({ slug, title }) => <li><a href={address(slug)} aria-current={slug === chapter.slug ? 'page' : undefined}>{title}</a></li>)}</ul>
+          </>
+        ))}
+      </details>
+    </aside>
+    <script is:inline>
+      // Late chapters stand below the edge of the list.
+      {
+        const list = document.querySelector('.book-toc');
+        const current = list.querySelector('nav [aria-current]');
+        list.scrollTop = current.getBoundingClientRect().top - list.getBoundingClientRect().top - 80;
+      }
+    </script>
+    <article class="prose">
+      {chapter.content.map(({ html, figure }) => figure ? <BookFigure figure={figure} /> : <Fragment set:html={html} />)}
+      <nav class="book-pages" aria-label="Next and previous chapter">
+        {previous && <a rel="prev" href={address(previous.slug)}><span>Previous</span>{previous.title}</a>}
+        {next && <a rel="next" href={address(next.slug)}><span>Next</span>{next.title}</a>}
+      </nav>
+    </article>
+  </div>
+</Site>

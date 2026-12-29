@@ -11,3 +11,8 @@ culture counted_twice {
     assert_eq(double_count(&batch), 6);
     assert_eq(batch.samples, 3);
 }
+
+culture empty_batch {
+    vessel batch = Batch { samples: 0 };
+    assert_eq(double_count(&batch), 1);
+}

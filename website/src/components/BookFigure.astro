@@ -1,0 +1,17 @@
+---
+import type { Figure } from '../lib/book';
+import LivePage from './LivePage.astro';
+import LiveSurface from './LiveSurface.astro';
+import Sample from './Sample.astro';
+import Session from './Session.astro';
+
+interface Props {
+  figure: Figure;
+}
+const { figure } = Astro.props;
+const { program, source = '', title, output, steps } = figure;
+const label = figure.kind === 'refused' ? 'Compiler' : figure.command;
+---
+{(program === 'counter' || program === 'capacity') && <LiveSurface program={program} title={`${title}, running`} />}
+{program && program !== 'counter' && program !== 'capacity' && <LivePage program={program} title={`${title}, running`} />}
+{steps ? <Session name={title} steps={steps} /> : <Sample name={title} source={source} output={output} outputLabel={label} />}
