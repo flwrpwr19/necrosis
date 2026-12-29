@@ -62,7 +62,7 @@ rite refuse(rows: &Vec[int], span: int, what: str) -> Result[void, str] {
 
 // C cannot have a rite of this name, because the program or its runtime needs that name.
 rite is_reserved(name: str) -> bool {
-    vessel known = "main atexit calloc close creat exit fclose ferror fopen fmod fprintf fputc fputs fread free fwrite getchar getenv isatty malloc memchr memcmp memcpy memmove memset open printf putc putchar puts read realloc snprintf stderr stdin stdout strerror strlen write".split(" ");
+    vessel known = "main atexit calloc clearerr close creat exit fclose ferror fopen fmod fprintf fputc fputs fread free fwrite getchar getenv isatty malloc memchr memcmp memcpy memmove memset open printf putc putchar puts read realloc snprintf stderr stdin stdout strerror strlen write".split(" ");
     for i in 0..known.len() {
         if known[i] == name {
             return true;
@@ -1399,16 +1399,18 @@ rite calls_c(code: &Vec[int]) -> bool {
     return false;
 }
 
-// Give the runtime the address of the variable with C's output stream. The runtime cannot name
-// it, and a program that does not call C must not need it.
+// Give the runtime the addresses of the variables with C's output and input streams. The runtime
+// cannot name them, and a program that does not call C must not need them.
 rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
-    vessel name = if processor == machine::X64_LINUX {
-        "stdout"
+    vessel streams = if processor == machine::X64_LINUX {
+        "stdout stdin".split(" ")
     } else {
-        "__stdoutp"
+        "__stdoutp __stdinp".split(" ")
     };
-    vessel stream = outside(&mut *ids, &mut *others, name);
-    machine::step(&mut *steps, machine::VARIABLE, 0, stream, 0);
+    for i in 0..streams.len() {
+        vessel stream = outside(&mut *ids, &mut *others, streams[i]);
+        machine::step(&mut *steps, machine::VARIABLE, i, stream, 0);
+    }
     objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
 }
 

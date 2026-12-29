@@ -55,3 +55,12 @@ expose extern "C" rite necrosis_rt_new_text(length: int) -> int {
     }
     return text_from_chunk(length);
 }
+
+/// A text of a block from the C library, which has a place for the header, one for the length,
+/// and the bytes. The block belongs to the text now, or it goes away.
+expose rite text_from_block(block: int, length: int) -> int {
+    vessel text = blocks::object_from_block(block, length + AROUND, values::TEXT_KIND);
+    memory::store(text, 0, length);
+    memory::store_byte(text + length, BYTES, 0);
+    return text;
+}

@@ -118,6 +118,8 @@ void necrosis_rt_eprint_str(const void *text);
 void necrosis_rt_flush(void);
 _Noreturn void necrosis_rt_exit(int64_t code);
 const void *necrosis_rt_read_line(void);
+const void *necrosis_rt_read_all(void);
+const void *necrosis_rt_result_str(const void *result);
 void necrosis_rt_memory_lesion(int64_t number);
 int64_t necrosis_rt_add(int64_t left, int64_t right);
 int64_t necrosis_rt_sub(int64_t left, int64_t right);
@@ -143,8 +145,9 @@ int64_t test_early_constant(int64_t n, int64_t other);
 void test_early_nothing(int64_t address, int64_t n);
 int64_t test_times(int64_t value, int64_t which);
 int64_t test_times_busy(int64_t value);
+int64_t test_is_utf8(int64_t address, int64_t count);
 /* The memory that the runtime has of its own. */
-enum { STATE_SIZE = 320, STATE_MALLOC = 160, STATE_OUT_MODE = 224 };
+enum { STATE_SIZE = 320, STATE_MALLOC = 160, STATE_OUT_MODE = 224, STATE_ARGUMENT_COUNT = 256, STATE_ARGUMENTS = 264 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
 
 /* The kind of a value that holds no others. */
@@ -1706,6 +1709,163 @@ static void check_slow_reader(int64_t mode, const char *expected, size_t length)
     free(found);
 }
 
+/* Reads lines, and at last the rest, from a pipe that gets a few bytes at a time, while
+ * signals interrupt each read that waits. The runtime in C loses a part of a line here. */
+static void check_slow_writer(void) {
+    enum { LINES_READ = 300, REST = 3000 };
+    int ends[2];
+    int input = dup(STDIN_FILENO);
+    fflush(stdout);
+    if (input < 0 || pipe(ends)) {
+        expect(0, "input", "there is no pipe");
+        return;
+    }
+    char *given = malloc(LINES_READ * 100 + REST);
+    size_t length = 0;
+    const char *words = letters(60);
+    for (int i = 0; i < LINES_READ; i++) {
+        length += (size_t)snprintf(given + length, 100, "%d %.*s\n", i, i % 60, words + 8);
+    }
+    necrosis_rt_release(words);
+    size_t lines = length;
+    for (int i = 0; i < REST; i++) {
+        given[length++] = (char)('a' + i % 26);
+    }
+    pid_t child = fork();
+    if (child == 0) {
+        close(ends[0]);
+        for (size_t at = 0; at < length;) {
+            usleep(700);
+            size_t most = 1 + at % 97;
+            ssize_t some = write(ends[1], given + at, most < length - at ? most : length - at);
+            at += some > 0 ? (size_t)some : 0;
+        }
+        _exit(0);
+    }
+    dup2(ends[0], STDIN_FILENO);
+    close(ends[0]);
+    close(ends[1]);
+    struct sigaction action = {.sa_handler = on_alarm}, before;
+    sigaction(SIGALRM, &action, &before);
+    struct itimerval often = {{0, 300}, {0, 300}}, never = {{0, 0}, {0, 0}};
+    setitimer(ITIMER_REAL, &often, NULL);
+    size_t at = 0;
+    int is_same = 1;
+    for (int i = 0; is_same && i <= LINES_READ; i++) {
+        const void *read = i < LINES_READ ? necrosis_rt_read_line() : necrosis_rt_read_all();
+        is_same = necrosis_rt_result_is_ok(read) == 1;
+        if (is_same) {
+            const char *found = necrosis_rt_result_str(read);
+            size_t count = (size_t)*(const int64_t *)(const void *)found;
+            is_same = count <= length - at && !memcmp(found + 8, given + at, count) && (i == LINES_READ || found[7 + count] == '\n');
+            at += count;
+            is_same = is_same && (at == lines) == (i == LINES_READ - 1);
+        }
+        necrosis_rt_release(read);
+    }
+    setitimer(ITIMER_REAL, &never, NULL);
+    sigaction(SIGALRM, &before, NULL);
+    expect(is_same && at == length, "input", "a signal changes what is read");
+    dup2(input, STDIN_FILENO);
+    close(input);
+    if (!is_same) {
+        kill(child, SIGKILL);
+    }
+    waitpid(child, NULL, 0);
+    free(given);
+}
+
+/* `valid_utf8` of the runtime in C, which defines what a text is. */
+static int valid_utf8(const unsigned char *data, size_t length) {
+    size_t i = 0;
+    while (i < length) {
+        unsigned char byte = data[i++];
+        if (byte < 0x80) {
+            continue;
+        }
+        if (byte < 0xC2 || byte > 0xF4) {
+            return 0;
+        }
+        size_t tails = byte < 0xE0 ? 1 : byte < 0xF0 ? 2 : 3;
+        if (length - i < tails) {
+            return 0;
+        }
+        unsigned char next = data[i];
+        if ((byte == 0xE0 && next < 0xA0) || (byte == 0xED && next >= 0xA0)
+            || (byte == 0xF0 && next < 0x90) || (byte == 0xF4 && next >= 0x90)) {
+            return 0;
+        }
+        for (size_t j = 0; j < tails; ++j) {
+            if ((data[i++] & 0xC0) != 0x80) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Whether both say the same, for the bytes alone and after `before` letters. */
+static int is_same_utf8(const unsigned char *data, size_t length, size_t before) {
+    unsigned char *all = malloc(before + length + 1);
+    memset(all, 'x', before);
+    memcpy(all + before, data, length);
+    /* What follows would continue a character. */
+    all[before + length] = 0x80;
+    int is_same = test_is_utf8(address_of(all), (int64_t)(before + length)) == valid_utf8(all, before + length);
+    free(all);
+    return is_same;
+}
+
+static void check_utf8(void) {
+    int differ = 0;
+    unsigned char data[32];
+    for (int first = 0; first < 256; first++) {
+        data[0] = (unsigned char)first;
+        differ += !is_same_utf8(data, 1, 0);
+        for (int second = 0; second < 256; second++) {
+            data[1] = (unsigned char)second;
+            differ += !is_same_utf8(data, 2, 0);
+            /* Each start of a character of three or four, with tails at the edges. */
+            static const unsigned char tails[] = {0x00, 0x7F, 0x80, 0xBF, 0xC0, 0xFF};
+            for (size_t i = 0; first >= 0xC0 && i < sizeof tails * sizeof tails; i++) {
+                data[2] = tails[i % sizeof tails];
+                data[3] = tails[i / sizeof tails];
+                differ += !is_same_utf8(data, 3, 0) + !is_same_utf8(data, 4, 0);
+            }
+        }
+    }
+    expect(!differ, "utf8", "a short text is valid in only one runtime");
+    differ = 0;
+    uint64_t state = 1;
+    for (int i = 0; i < 1000000; i++) {
+        uint64_t random = random_key(&state) >> 16;
+        memcpy(data, &random, 4);
+        /* Random bytes are seldom valid, so half of them get the marks of a character. */
+        if (i % 4 >= 2) {
+            data[0] = (unsigned char)(0xE0 | data[0] % 0x18);
+            for (int j = 1; j < 4; j++) {
+                data[j] = (unsigned char)(0x80 | data[j] % 0x40);
+            }
+        }
+        differ += !is_same_utf8(data, 3 + (size_t)(i % 2), 0);
+    }
+    expect(!differ, "utf8", "a random text is valid in only one runtime");
+    differ = 0;
+    /* One byte that is wrong, or a character, at each place around the steps of eight. */
+    static const char *const parts[] = {"\x80", "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80", "\xf0\x9f\x98", "\xff"};
+    for (size_t before = 0; before < 40; before++) {
+        for (size_t after = 0; after < 20; after++) {
+            for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+                size_t length = strlen(parts[i]);
+                memcpy(data, parts[i], length);
+                memset(data + length, 'y', after);
+                differ += !is_same_utf8(data, length + after, before);
+            }
+        }
+    }
+    expect(!differ, "utf8", "letters around a character change it");
+}
+
 static void check_output(void) {
     char *expected = malloc(OUTPUT_MOST);
     size_t length = expected_output(expected);
@@ -2465,6 +2625,23 @@ static void find_value(void) {
     necrosis_rt_check_live();
 }
 
+/* Give or take the variable that asks for leaks. The runtime in C asks the C library, and ours
+ * looks behind the arguments, so that it gets a list of its own here. */
+static void tell_leaks(const char *value) {
+    static char own[64];
+    static char *with[] = {"program", NULL, "N", "NECROSIS_DEBUG_LEAK=1", "NECROSIS_DEBUG_LEAKSX=1", own, "LAST=1", NULL};
+    static char *without[] = {"program", "NECROSIS_DEBUG_LEAKS=1", NULL, "NECROSIS_DEBUG_LEAK=1", "NECROSIS_DEBUG_LEAKSX=1", "XNECROSIS_DEBUG_LEAKS=1", NULL};
+    if (value) {
+        setenv("NECROSIS_DEBUG_LEAKS", value, 1);
+        snprintf(own, sizeof own, "NECROSIS_DEBUG_LEAKS=%s", value);
+    } else {
+        unsetenv("NECROSIS_DEBUG_LEAKS");
+    }
+    /* The number of arguments is an `int` of C, whose upper half can be anything. */
+    necrosis_state[STATE_ARGUMENT_COUNT / 8] = (value ? 1 : 2) + ((int64_t)7 << 32);
+    necrosis_state[STATE_ARGUMENTS / 8] = address_of(value ? with : without);
+}
+
 /* `check_owners` sees whether there are owners, in whatever order they go. */
 static void check_leaks(void) {
     static const char owners_left[] = "lesion: native owners survived scope cleanup";
@@ -2476,21 +2653,21 @@ static void check_leaks(void) {
             some[j] = necrosis_rt_own_bits((uint64_t)j);
         }
         for (int j = 0; j < 3; j++) {
-            unsetenv("NECROSIS_DEBUG_LEAKS");
+            tell_leaks(NULL);
             necrosis_rt_check_owners();
             expect(necrosis_rt_read_owned_bits(some[orders[i][j]]) == (uint64_t)orders[i][j], "leaks", "an owner has something else");
             if (i == 0 || j == 2) {
-                setenv("NECROSIS_DEBUG_LEAKS", "", 1);
+                tell_leaks("");
                 expect(ends_with(find_owner, owners_left), "leaks", "an owner that is left is not found");
             }
             necrosis_rt_drop_owned(some[orders[i][j]]);
         }
-        setenv("NECROSIS_DEBUG_LEAKS", "1", 1);
+        tell_leaks("1");
         necrosis_rt_check_owners();
     }
     const void *kept = necrosis_rt_option_wrap(INT, 1);
     expect(ends_with(find_value, values_left), "leaks", "a value that is left is not found");
-    unsetenv("NECROSIS_DEBUG_LEAKS");
+    tell_leaks(NULL);
     necrosis_rt_check_live();
     necrosis_rt_release(kept);
 }
@@ -2565,7 +2742,7 @@ static int run(void (*const *checks)(void), size_t count) {
     if (failures) {
         return 1;
     }
-    setenv("NECROSIS_DEBUG_LEAKS", "1", 1);
+    tell_leaks("1");
     necrosis_rt_check_owners();
     necrosis_rt_check_live();
     printf("memory: %zu checks\n", count);
@@ -2578,7 +2755,7 @@ static int check(void) {
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_floats, check_output, check_messages,
+        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_floats, check_output, check_messages, check_slow_writer, check_utf8,
         check_regions, check_owners, check_leaks,
     };
     return run(checks, sizeof checks / sizeof *checks);

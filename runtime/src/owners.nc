@@ -34,12 +34,11 @@ fossil NUMBER_SIZE: int = 8;
 // The most bytes of a text that has an owner around it.
 fossil MOST_TEXT: int = 9223372036854775750;
 
-extern "C" rite getenv(name: int) -> int;
-
-// The name of the variable NECROSIS_DEBUG_LEAKS as numbers, with a zero at its end.
+// The start of the variable NECROSIS_DEBUG_LEAKS as numbers. The last two share bytes.
 fossil NAME: int = 6001419578595558734;
 fossil NAME_MIDDLE: int = 5503195701179663455;
-fossil NAME_END: int = 1397440837;
+fossil NAME_END: int = 4418958403088179015; // "G_LEAKS="
+fossil NAME_SIZE: int = 21;
 
 /* -------------------------------------------------------------------- list */
 
@@ -102,11 +101,25 @@ expose extern "C" rite necrosis_rt_clean_up(slots: int, counted: int, owned: int
 
 // Whether the program is to say what it leaves behind.
 rite tells_leaks() -> bool {
-    vessel name = memory::state() + memory::SCRATCH;
-    memory::store(name, 0, NAME);
-    memory::store(name, 8, NAME_MIDDLE);
-    memory::store(name, 16, NAME_END);
-    return getenv(name) != 0;
+    vessel state = memory::state();
+    vessel arguments = memory::load(state, memory::ARGUMENTS);
+    if arguments == 0 {
+        return false;
+    }
+    // The variables are after the arguments and a zero, and another zero ends them.
+    vessel count = memory::signed(memory::load(state, memory::ARGUMENT_COUNT));
+    vessel mut place = arguments + (count + 1) * 8;
+    vessel mut variable = memory::load(place, 0);
+    while variable != 0 {
+        // Each part that is the same has no zero, so that the next eight bytes are there too.
+        // The system has more than eight bytes after the start of the last variable.
+        if memory::load(variable, 0) == NAME && memory::load(variable, 8) == NAME_MIDDLE && memory::load(variable, NAME_SIZE - 8) == NAME_END {
+            return true;
+        }
+        place = place + 8;
+        variable = memory::load(place, 0);
+    }
+    return false;
 }
 
 /// End the program with a lesion if there are owners.

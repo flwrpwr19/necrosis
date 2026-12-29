@@ -66,6 +66,7 @@ RUNTIME_ACCESS = (ROOT / "runtime/access.c").read_text()
 # memory need the last text.
 MEMORY_TOMES = {
     "blocks": """
+graft memory;
 expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
 expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
 expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
@@ -76,6 +77,12 @@ expose fossil UNIT: int = 16;
 expose fossil LARGEST: int = 256;
 expose fossil HEADER: int = 16;
 expose fossil CLASSES: int = 281474976710656;
+expose rite object_from_block(block: int, size: int, kind: int) -> int {
+    vessel object = necrosis_rt_object_new(size, kind);
+    memory::memcpy(object, block + HEADER, size);
+    memory::free(block);
+    return object;
+}
 """,
     "counts": """
 expose extern "C" rite necrosis_rt_retain(value: int);
@@ -136,10 +143,8 @@ own_bits own_str own_record own_option own_result own_vector own_map own_queue
 read_owned_bits read_owned_str read_owned_record read_owned_option read_owned_result
 read_owned_vector read_owned_map read_owned_queue
 new_owned_vector new_owned_map new_owned_queue owned_vector_push
+set_args args read_line read_all read_to_string write read_bytes write_bytes result_status
 """.split()
-
-# The rites of the C runtime that `access.c` has its own versions of, which call those.
-WRAPPED_RITES = ("read_all", "read_line")
 
 # What the programs find in the folder `files`, which is where they run.
 FILES = {"bytes": bytes(range(256)) * 300, "empty": b""}
@@ -3489,7 +3494,7 @@ class Builds:
         missing = [name for name in OUR_RITES if name not in ours]
         if missing:
             sys.exit(f"still in C: {' '.join(missing)}")
-        renamed = ["-Dexit=necrosis_rt_c_exit", *(f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in (*ours, *WRAPPED_RITES))]
+        renamed = ["-Dexit=necrosis_rt_c_exit", *(f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours)]
         source = self.directory / f"runtime-{memory}.c"
         source.write_text(self.c_runtime + (C_MEMORY_ACCESS if memory == "c" else ""))
         built = source.with_suffix(".o")
@@ -3617,7 +3622,8 @@ class Builds:
     def memory(self):
         """Whether the memory of the runtime does what it must. Prints what it finds, and its speed."""
         operations = self.directory / "memory-operations.o"
-        refused = self.object([MEMORY_RITES.with_suffix(".nc")], operations, ["--runtime"])
+        tomes = [MEMORY_RITES.with_suffix(".nc"), *(RUNTIME_TOMES / f"{name}.nc" for name in ("memory", "scalars"))]
+        refused = self.object(tomes, operations, ["--runtime"])
         if refused is not None:
             print(f"the operations on memory are refused: {refused.strip()}")
             return False

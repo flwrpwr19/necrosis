@@ -1,4 +1,7 @@
-// The operations on memory of the runtime, for `native-memory-rites.c` to check.
+// The operations on memory of the runtime, and a rite that C cannot call, for
+// `native-memory-rites.c` to check.
+
+graft scalars;
 
 extern "C" rite load_four(address: int, distance: int) -> int;
 extern "C" rite store_four(address: int, distance: int, value: int);
@@ -130,4 +133,11 @@ extern "C" rite test_early_nothing(address: int, n: int) {
     }
     store_four(address, 0, n);
     test_early_nothing(address + 4, n - 1);
+}
+
+extern "C" rite test_is_utf8(address: int, count: int) -> int {
+    if scalars::is_utf8(address, count) {
+        return 1;
+    }
+    return 0;
 }

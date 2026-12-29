@@ -11,8 +11,6 @@ expose fossil INVALID: int = 22;
 expose fossil FULL: int = 35;
 /// `EILSEQ` in C.
 expose fossil NOT_TEXT: int = 92;
-/// `EOVERFLOW` in C.
-expose fossil TOO_LARGE: int = 84;
 
 // The address of `errno` in C.
 extern "C" rite __error() -> int;
@@ -22,10 +20,18 @@ expose rite error_number() -> int {
     return memory::load_four(__error(), 0);
 }
 
-// `write` and `poll` under names that C code cannot take. A function `write` in the C code
-// of a program would else get what the runtime writes.
+// Functions of the system under names that C code cannot take. A function `write` in the C
+// code of a program would else get what the runtime writes.
 extern "C" rite __write_nocancel(file: int, address: int, count: int) -> int;
 extern "C" rite __poll_nocancel(files: int, count: int, time: int) -> int;
+extern "C" rite __read_nocancel(file: int, address: int, count: int) -> int;
+extern "C" rite __open_nocancel(path: int, flags: int, mode: int) -> int;
+extern "C" rite __close_nocancel(file: int) -> int;
+
+// `O_WRONLY`, `O_CREAT` and `O_TRUNC` in C.
+fossil TO_WRITE: int = 1537;
+// Everybody may read and write a new file, but for what the user's mask takes away.
+fossil MODE: int = 438;
 
 /// Write bytes to a file. Gives how many it took, or less than zero after an error.
 expose rite write(file: int, address: int, count: int) -> int {
@@ -35,4 +41,25 @@ expose rite write(file: int, address: int, count: int) -> int {
 /// Wait for what these files are asked for, without an end if the time is less than zero.
 expose rite poll(files: int, count: int, time: int) -> int {
     return memory::signed(__poll_nocancel(files, count, time));
+}
+
+/// Read bytes from a file. Gives how many there were, or less than zero after an error.
+expose rite read(file: int, address: int, count: int) -> int {
+    return __read_nocancel(file, address, count);
+}
+
+/// Open a file to read it. Gives its number, or less than zero after an error. The path ends
+/// with a zero.
+expose rite open(path: int) -> int {
+    return memory::signed(__open_nocancel(path, 0, 0));
+}
+
+/// Make a file, or an empty one of one that is there, to write to. The same goes for the rest.
+expose rite create(path: int) -> int {
+    return memory::signed(__open_nocancel(path, TO_WRITE, MODE));
+}
+
+/// Gives less than zero after an error.
+expose rite close(file: int) -> int {
+    return memory::signed(__close_nocancel(file));
 }

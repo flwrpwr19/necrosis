@@ -66,3 +66,72 @@ expose rite write(at: int, scalar: int) -> int {
     memory::store_byte(at, 0, mark + rest);
     return at + count;
 }
+
+// The first byte that is no character of its own, and the last one that goes on with one.
+fossil WIDE: int = 128;
+fossil LAST_TAIL: int = 191;
+
+/// Whether these bytes are valid UTF-8, which has one way to write each character.
+expose rite is_utf8(address: int, count: int) -> bool {
+    vessel end = address + count;
+    vessel mut at = address;
+    // Where the bytes start that are known to be characters of their own.
+    vessel mut start = address;
+    while at < end {
+        vessel first = memory::load_byte(at, 0);
+        if first < WIDE {
+            at = at + 1;
+            // Many of these after each other are often followed by more.
+            if at - start >= 8 {
+                while end - at >= 8 && memory::load_byte(at, 0) < WIDE && memory::load_byte(at, 1) < WIDE && memory::load_byte(at, 2) < WIDE && memory::load_byte(at, 3) < WIDE && memory::load_byte(at, 4) < WIDE && memory::load_byte(at, 5) < WIDE && memory::load_byte(at, 6) < WIDE && memory::load_byte(at, 7) < WIDE {
+                    at = at + 8;
+                }
+                start = at;
+            }
+        } else if first < 224 {
+            // 192 and 193 would start characters that need one byte.
+            if first < 194 || end - at < 2 {
+                return false;
+            }
+            vessel second = memory::load_byte(at, 1);
+            if second < WIDE || second > LAST_TAIL {
+                return false;
+            }
+            at = at + 2;
+            start = at;
+        } else if first < 240 {
+            if end - at < 3 {
+                return false;
+            }
+            vessel second = memory::load_byte(at, 1);
+            vessel third = memory::load_byte(at, 2);
+            if second < WIDE || second > LAST_TAIL || third < WIDE || third > LAST_TAIL {
+                return false;
+            }
+            // Characters that need two bytes, and those that UTF-16 has for pairs.
+            if first == 224 && second < 160 || first == 237 && second >= 160 {
+                return false;
+            }
+            at = at + 3;
+            start = at;
+        } else {
+            // What starts with 245 or more is past the last character.
+            if first > 244 || end - at < 4 {
+                return false;
+            }
+            vessel second = memory::load_byte(at, 1);
+            vessel third = memory::load_byte(at, 2);
+            vessel fourth = memory::load_byte(at, 3);
+            if second < WIDE || second > LAST_TAIL || third < WIDE || third > LAST_TAIL || fourth < WIDE || fourth > LAST_TAIL {
+                return false;
+            }
+            // Characters that need three bytes, and those past the last one.
+            if first == 240 && second < 144 || first == 244 && second >= 144 {
+                return false;
+            }
+            at = at + 4;
+            start = at;
+        }
+    }
+    return true;
+}

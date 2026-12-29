@@ -54,17 +54,17 @@ rite wait_for_place(file: int) -> bool {
     return true;
 }
 
-// Whether to write again after an error.
-rite goes_on(file: int) -> bool {
-    vessel number = system::error_number();
+// Whether to write again after this error.
+rite goes_on(file: int, number: int) -> bool {
     if number == system::FULL {
         return wait_for_place(file);
     }
     return number == system::INTERRUPTED;
 }
 
-// Nobody hears of an error, as in C. Only one that goes away does not end this.
-rite write_all(file: int, address: int, count: int) {
+/// Write bytes to a file. Gives zero, or the number of the error that ended this, which is
+/// never one that goes away. Nobody hears of an error of the output, as in C.
+expose rite write_all(file: int, address: int, count: int) -> int {
     vessel mut at = address;
     vessel mut left = count;
     while left > 0 {
@@ -76,10 +76,17 @@ rite write_all(file: int, address: int, count: int) {
         if written > 0 {
             at = at + written;
             left = left - written;
-        } else if written == 0 || !goes_on(file) {
-            return;
+        } else {
+            vessel mut number = system::INPUT_OUTPUT;
+            if written < 0 {
+                number = system::error_number();
+            }
+            if !goes_on(file, number) {
+                return number;
+            }
         }
     }
+    return 0;
 }
 
 // Find out how the output is written.
@@ -162,18 +169,19 @@ expose extern "C" rite necrosis_rt_flush() {
 
 /// Write what waits in the buffer if a terminal shows it. The runtime calls this before it
 /// reads input, so that a question is there before its answer.
-expose extern "C" rite necrosis_rt_show() {
+expose rite show() {
     if memory::load(memory::state(), memory::OUT_MODE) == LINES {
         necrosis_rt_flush();
     }
 }
 
 /// Print through the C library from now on. A program that calls C needs this before its
-/// first output, as C may print too, and the order is that of the calls. `stream` is the
-/// address of the variable that has C's output stream.
-extern "C" rite necrosis_rt_share_streams(stream: int) {
+/// first output, as C may print too, and the order is that of the calls. The same goes for
+/// what both read. These are the addresses of the variables that have C's streams.
+extern "C" rite necrosis_rt_share_streams(written: int, read: int) {
     vessel state = memory::state();
-    memory::store(state, memory::STREAM, stream);
+    memory::store(state, memory::STREAM, written);
+    memory::store(state, memory::IN, read);
     vessel buffer = memory::malloc(SHORT);
     if buffer != 0 {
         memory::store(state, memory::OUT, buffer);

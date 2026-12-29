@@ -30,7 +30,7 @@ macro_rules! tomes {
 /// The tomes of the runtime that are the same for each target.
 const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "floats" "lesions" "maps" "memory" "objects" "output" "owners" "queues"
+    "blocks" "buffers" "counts" "files" "floats" "lesions" "maps" "memory" "objects" "output" "owners" "queues"
     "regions" "scalars" "texts" "unicode" "values" "vectors"
 );
 
@@ -46,10 +46,6 @@ const LIBRARY: &[Tome<'_>] = tomes!(
 
 /// The tomes whose rites the C runtime leaves out with `NECROSIS_OWN_MEMORY`.
 const MEMORY_TOMES: [&str; 2] = ["blocks", "counts"];
-
-/// The rites of the C runtime that `access.c` has its own versions of, which call those. Its
-/// `exit` gets another name for that too.
-const WRAPPED_RITES: [&str; 2] = ["read_all", "read_line"];
 
 /// Where a tome belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +200,7 @@ fn fingerprint(parts: &[&str]) -> u64 {
 fn c_runtime_object(c_compiler: &OsStr, target: Target) -> Result<Vec<u8>, CodegenError> {
     let mut flags = vec!["-DNECROSIS_OWN_MEMORY".to_owned()];
     flags.push("-Dexit=necrosis_rt_c_exit".to_owned());
-    let renamed = replaced_rites(target).chain(WRAPPED_RITES);
+    let renamed = replaced_rites(target);
     flags.extend(renamed.map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")));
     crate::compile_runtime(ACCESS, &flags, target, c_compiler)
 }
@@ -399,8 +395,22 @@ mod tests {
     #[test]
     fn each_target_has_the_tome_for_its_system() {
         for (target, names) in TARGETS.into_iter().zip([
-            ["__error", "__poll_nocancel", "__write_nocancel"],
-            ["__errno_location", "__poll", "__write"],
+            [
+                "__error",
+                "__poll_nocancel",
+                "__write_nocancel",
+                "__read_nocancel",
+                "__open_nocancel",
+                "__close_nocancel",
+            ],
+            [
+                "__errno_location",
+                "__poll",
+                "__write",
+                "__read",
+                "__open",
+                "__close",
+            ],
         ]) {
             let tomes = runtime_tomes(target);
             assert_eq!(tomes.len(), COMMON_TOMES.len() + 1);

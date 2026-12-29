@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,6 +52,14 @@ class Case:
     # The files in the folder that the program starts in. None makes a folder.
     files: dict = field(default_factory=dict)
     unreadable: tuple = ()
+    # The file or folder of these that is the input, "closed" for none, or nothing for `stdin`.
+    input: str = ""
+    # What arrives one after another, with a pause before each: as the input, or in the pipe
+    # with a name that `fed` gives.
+    pieces: tuple = ()
+    fed: str = ""
+    # The most bytes that a file gets, if it is not zero.
+    most_bytes: int = 0
     # Why there is no program, without the place.
     refused: str = ""
 
@@ -120,6 +129,19 @@ def ends():
                    lines, b"lesion: division by zero\n", 1, output=output)
 
 
+TAKE_CHAR = "#include <stdint.h>\n#include <stdio.h>\nint64_t take_char(void) { return getchar(); }\n"
+# Each of these writes the number of bytes, then the bytes.
+READ_RITES = """rite show(found: Result[str, str]) {
+    match found {
+        Ok(text) => { io::print(fmt::format("{}:", text.len())); io::print(text); },
+        Err(why) => io::println(why),
+    }
+}
+rite line() { show(io::read_line()); }
+rite all() { show(io::read_all()); }
+"""
+
+
 def order():
     yield Case(
         "order-output-with-c",
@@ -158,8 +180,34 @@ vessel mut long = "x\\0"; for _ in 0..17 { long = long ++ long; } io::print(long
         program("line();\nio::println(take_char());\nline();", rites),
         b"ab\n99\nd\n",
         stdin=b"ab\ncd\n",
-        c_source="#include <stdint.h>\n#include <stdio.h>\nint64_t take_char(void) { return getchar(); }\n",
+        c_source=TAKE_CHAR,
     )
+    # C has read ahead, and its bytes come first. Then nobody has any left.
+    yield Case("order-all-input-with-c", program("io::println(take_char());\nall();\nall();\nline();\nio::println(take_char());",
+                                                 READ_RITES + 'extern "C" rite take_char() -> int;\n'),
+               b"97\n100004:b\n" + b"x" * 100000 + b"\n\0" + b"0:0:-1\n", stdin=b"ab\n" + b"x" * 100000 + b"\n\0", c_source=TAKE_CHAR)
+    for name, more, shown in (("closed", {"input": "closed"}, "Bad file descriptor"),
+                              ("folder", {"input": "folder", "files": {"folder": None}}, "Is a directory")):
+        yield Case(f"order-input-{name}-with-c", program("line();\nall();\nio::println(take_char());",
+                                                         READ_RITES + 'extern "C" rite take_char() -> int;\n'),
+                   f"{shown}\n{shown}\n-1\n".encode(), c_source=TAKE_CHAR, **more)
+    # The C library asks this one whether it is a terminal, which leaves an error behind.
+    yield Case("order-input-none-with-c", program("line();\nall();", READ_RITES + 'extern "C" rite take_char() -> int;\n'),
+               b"0:0:", c_source=TAKE_CHAR, input="/dev/null")
+    # A signal comes while each of the reads waits, and the C library does not start it again.
+    yield Case("order-signals-with-c", program("start_signals();\nline();\nline();\nall();", READ_RITES + 'extern "C" rite start_signals();\n'),
+               b"4:abc\n2:d\n4:e\nfg", pieces=(b"ab", b"c\nd", b"\ne", b"\nf", b"g"),
+               c_source="""#include <signal.h>
+#include <stddef.h>
+#include <sys/time.h>
+static void on_alarm(int number) { (void)number; }
+void start_signals(void) {
+    struct sigaction action = {.sa_handler = on_alarm};
+    sigaction(SIGALRM, &action, NULL);
+    struct itimerval often = {{0, 5000}, {0, 5000}};
+    setitimer(ITIMER_REAL, &often, NULL);
+}
+""")
 
 
 def names():
@@ -174,6 +222,16 @@ def names():
                    b"42\n", b"lesion: it broke\n", 1, c_source=source)
         yield Case(f"names-write-{kind}-message", program(f'io::println({name}(21));\nio::eprintln("careful");\nio::println(1);', more),
                    b"42\n1\n", b"careful\n", c_source=source)
+    # The same for everything that reads and writes files, and this C code spoils them all.
+    declares = 'extern "C" rite NAME(value: int) -> int;\n'
+    spoiled = "#include <stdint.h>\n" + "".join(f"int64_t {name}(int64_t value) {{ return value * 2; }}\n" for name in ("read", "open", "close", "creat"))
+    uses = """io::println(NAME(21)); line(); all();
+put("made", "text"); text("made");
+vessel mut values: Vec[int] = Vec::new(); bytes("made", &mut values); put_bytes("made", &values); text("none"); io::println(NAME(4));"""
+    for name in ("read", "open", "close", "creat", "helper"):
+        source = spoiled + ("int64_t helper(int64_t value) { return creat(close(open(read(value)))) / 8; }\n" if name == "helper" else "")
+        yield Case(f"names-{name}", program(uses.replace("NAME", name), READ_RITES + FILE_RITES + declares.replace("NAME", name)),
+                   b"42\n3:ab\n2:cdwritten\n4\n4\nwritten\nNo such file or directory\n8\n", stdin=b"ab\ncd", c_source=source)
     # The runtime prints without this one, too.
     yield Case("names-putchar-helper", program('io::println(twice(21));\nio::println("end");', declared.replace("write", "twice")), b"42\nend\n",
                c_source="#include <stdint.h>\nint putchar(int value) { return value * 2; }\nint64_t twice(int64_t value) { return putchar((int)value); }\n")
@@ -242,6 +300,17 @@ def terminal():
     # A line that waits for more output comes after the message.
     yield Case("terminal-line-at-once", program('io::println("one");\nio::eprintln("two");\nio::println("three");'),
                b"one\ntwo\nthree\n", output="messages")
+    # The end that is typed is one for good, whatever comes after it.
+    ended = "line();\nline();\nline();\nall();"
+    yield Case("terminal-end-of-line-input", program('io::print("? ");\n' + ended, READ_RITES), b"? 2:a\n0:0:0:",
+               stdin=b"a\n\x04b\n", output="typed", shown_first=b"? ")
+    yield Case("terminal-end-of-all-input", program('io::print("? ");\nall();\nline();\nall();', READ_RITES), b"? 5:a\nbc\n0:0:",
+               stdin=b"a\nbc\n\x04d\n\x04", output="typed", shown_first=b"? ")
+    # A question before each answer, also if the input is no terminal.
+    asks = 'io::print("1? "); line(); io::print("2? "); line(); io::print("3? "); all();'
+    for output in ("terminal", "typed"):
+        yield Case(f"terminal-questions-{output}", program(asks, READ_RITES), b"1? 2:a\n2? 2:b\n3? 2:c\n",
+                   stdin=b"a\nb\nc\n" + b"\x04" * (output == "typed"), output=output, shown_first=b"1? ")
     # Only what follows the last newline waits.
     yield Case("terminal-newline-inside", program('io::print("a\\nb\\nc"); io::eprintln("two"); io::print("d\\n"); io::eprintln("three");'),
                b"a\nb\ntwo\ncd\nthree\n", output="messages")
@@ -293,6 +362,33 @@ rite all() {
 """)
     yield Case("read-all-after-line", rest, b"6:first\n12:second\nthird0:0:", stdin=b"first\nsecond\nthird")
     yield Case("read-all-not-utf8", rest, b"2:a\nstandard input is not valid UTF-8\n0:0:", stdin=b"a\n\xff")
+    # Lines that end around the end of the buffer, and characters that are on both sides of it.
+    for size in (65534, 65535, 65536, 65537, 131071, 131072):
+        given = b"x" * (size - 1) + b"\nab\n"
+        yield Case(f"read-line-of-{size}", lines, b"%d:" % size + given[:size] + b"3:ab\n0:", stdin=given)
+        yield Case(f"read-all-of-{size}", rest, b"2:a\n%d:" % size + given[:size] + b"0:0:", stdin=b"a\n" + given[:size])
+    for less in range(1, 5):
+        wide = b"x" * (65536 - less) + "😀é".encode() + b"\n"
+        yield Case(f"read-line-wide-{less}", lines, b"%d:" % len(wide) + wide + b"3:ab\n0:", stdin=wide + b"ab\n")
+        yield Case(f"read-all-wide-{less}", rest, b"3:ab\n%d:" % len(wide) + wide + b"0:0:", stdin=b"ab\n" + wide)
+        # The rest of the line is gone too.
+        yield Case(f"read-line-wide-wrong-{less}", lines, f"{BAD_BYTES}\n3:ab\n0:".encode(),
+                   stdin=b"x" * (65536 - less) + b"\xf0\x9f\x98\n" + b"ab\n")
+    two = program("line();\nline();\nall();\nall();", READ_RITES)
+    yield Case("read-pieces", two, "3:ab\n3:é\n9:x\r\n😀\0\0".encode() + b"0:",
+               pieces=(b"a", b"b", b"\n\xc3", b"\xa9\n", b"x\r", b"\n\xf0\x9f", b"\x98\x80\0\0"))
+    # The file gets longer after its end was read, which nobody hears of.
+    longer = 'match io::write("given", "a\\nb\\nc\\n") { Ok(_) => io::print("longer "), Err(why) => io::println(why), }'
+    for kind in ("line", "all"):
+        yield Case(f"read-longer-after-{kind}", program(f"line();\n{kind}();\n{longer}\nline();\nall();", READ_RITES),
+                   b"2:a\n0:longer 0:0:", files={"given": b"a\n"}, input="given")
+    # The file gets longer before that, so the rest belongs to it.
+    yield Case("read-longer-before-end", program(f"line();\n{longer}\nall();\nline();", READ_RITES),
+               b"2:a\nlonger 4:b\nc\n0:", files={"given": b"a\n"}, input="given")
+    for name, more, shown in (("closed", {"input": "closed"}, "Bad file descriptor"),
+                              ("folder", {"input": "folder", "files": {"folder": None}}, "Is a directory")):
+        yield Case(f"read-{name}", program("line();\nall();\nline();", READ_RITES), f"{shown}\n".encode() * 3, **more)
+    yield Case("read-none", program("line();\nall();", READ_RITES), b"0:0:", input="/dev/null")
 
 
 FILE_RITES = """rite text(path: str) {
@@ -384,6 +480,46 @@ put("made", "");
 text("made");
 put_bytes("bytes", &values);
 text("bytes");""", b"0\n0\nwritten\n0\nwritten\n0\n", files={"empty": b""})
+    yield file_case("path-empty", """text("");
+vessel mut values: Vec[int] = Vec::new();
+bytes("", &mut values);
+put("", "x");
+put_bytes("", &values);""", (missing * 4).encode())
+    yield file_case("path-long", 'vessel mut long = "x"; for _ in 0..11 { long = long ++ long; } text(long); put(long, "x"); text("é/ü");',
+                    f"File name too long\nFile name too long\n{missing}".encode())
+    # A large text has a zero at its end too. The variable has macOS fill new memory.
+    yield file_case("path-from-file", """match io::read_to_string("path") {
+    Ok(path) => text(path),
+    Err(why) => io::println(why),
+}""", b"5\n", files={"path": b"./" * 200 + b"found", "found": b"found"}, env={"MallocScribble": "1"})
+    yield file_case("path-not-ascii", """put("é ü", "x"); text("é ü");""", b"written\n1\n")
+    # A file that has no place for all of it keeps the first part.
+    yield file_case("too-large", """vessel mut long = "x"; for _ in 0..17 { long = long ++ long; }
+put("made", long); text("made");
+vessel mut values: Vec[int] = Vec::new(); for _ in 0..5000 { values.push(7); }
+put_bytes("bytes", &values); text("bytes"); put("small", "x");""", b"File too large\n4096\nFile too large\n4096\nwritten\n",
+                    most_bytes=4096)
+    # All may read and write a new file, unless the mask of the user says otherwise.
+    yield Case("file-mode", program("""set_mask(0); put("open", "x"); io::println(mode(0)); set_mask(18); put("made", "x"); io::println(mode(1));
+vessel values: Vec[int] = Vec::new(); put_bytes("bytes", &values); io::println(mode(2)); put("open", "y"); io::println(mode(0));""",
+                                    FILE_RITES + 'extern "C" rite set_mask(mask: int);\nextern "C" rite mode(file: int) -> int;\n'),
+               b"written\n438\nwritten\n420\nwritten\n420\nwritten\n438\n",
+               c_source="""#include <stdint.h>
+#include <sys/stat.h>
+void set_mask(int64_t mask) { umask((mode_t)mask); }
+int64_t mode(int64_t file) { struct stat found; return stat(((const char *[]){"open", "made", "bytes"})[file], &found) ? -1 : found.st_mode & 0777; }
+""")
+    # A pipe with a name gives the file in pieces, the last one with half a character.
+    fed = (b"a" * 5000, b"\xc3", b"\xa9" + b"b" * 70000, b"c")
+    yield file_case("pieces", 'text("pipe");', b"75003\n", pieces=fed, fed="pipe")
+    yield file_case("pieces-not-utf8", 'text("pipe");', b"file is not valid UTF-8\n", pieces=(*fed, b"\xc3"), fed="pipe")
+    yield file_case("pieces-bytes", """vessel mut values: Vec[int] = Vec::new(); values.push(-5);
+bytes("pipe", &mut values); io::println(values[0]); io::println(values[5001]); io::println(values[75003]);""", b"75004\n-5\n195\n99\n",
+                    pieces=fed, fed="pipe")
+    # Around the size of the memory for the first read.
+    sizes = (65535, 65536, 65537, 131072)
+    yield file_case("sizes", "".join(f'text("{size}"); vessel mut of_{size}: Vec[int] = Vec::new(); bytes("{size}", &mut of_{size});\n' for size in sizes),
+                    "".join(f"{size}\n{size}\n" for size in sizes).encode(), files={str(size): b"x" * size for size in sizes})
     size = 5 * (1 << 20)
     # The sum of the bytes shows that they are the ones that were written.
     total = sum(i % 251 for i in range(size))
@@ -657,6 +793,17 @@ def without_blocking(command, case, folder, env):
     return found[pipes[0][0]], errors, code
 
 
+def feed(place, pieces):
+    """Write these one after another to an open file or a pipe with a name."""
+    try:
+        with os.fdopen(place, "wb", 0) if isinstance(place, int) else open(place, "wb", 0) as file:
+            for piece in pieces:
+                time.sleep(0.03)
+                file.write(piece)
+    except BrokenPipeError:
+        pass
+
+
 def run_one(path, case, folder, env):
     for name, data in case.files.items():
         if data is None:
@@ -683,7 +830,34 @@ def run_one(path, case, folder, env):
         return b"", done.stderr, done.returncode
     if case.output == "closed":
         command = ["/bin/sh", "-c", 'exec "$0" "$@" >&-', *command]
-    done = subprocess.run(command, capture_output=True, **options)
+    if case.most_bytes:
+        # Without the signal, which would end the program. Shells count in blocks of different sizes.
+        limits = ("import os, resource, signal, sys; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); "
+                  f"resource.setrlimit(resource.RLIMIT_FSIZE, ({case.most_bytes}, {case.most_bytes})); os.execv(sys.argv[1], sys.argv[1:])")
+        command = [sys.executable, "-c", limits, *command]
+    if case.input == "closed":
+        command = ["/bin/sh", "-c", 'exec "$0" "$@" <&-', *command]
+    elif case.input:
+        options["stdin"] = os.open(folder / case.input, os.O_RDONLY)
+        del options["input"]
+    feeder = None
+    if case.pieces:
+        if case.fed:
+            place = folder / case.fed
+            os.mkfifo(place)
+        else:
+            options["stdin"], place = os.pipe()
+            del options["input"]
+            os.set_inheritable(place, False)
+        feeder = threading.Thread(target=feed, args=(place, case.pieces), daemon=True)
+        feeder.start()
+    try:
+        done = subprocess.run(command, capture_output=True, **options)
+    finally:
+        if "stdin" in options:
+            os.close(options["stdin"])
+    if feeder:
+        feeder.join(LIMIT)
     return done.stdout, done.stderr, done.returncode
 
 

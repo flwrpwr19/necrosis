@@ -30,7 +30,8 @@ expose fossil FLOATS: int = 168;
 expose fossil OUT: int = 208;
 expose fossil OUT_USED: int = 216;
 expose fossil OUT_MODE: int = 224;
-/// The buffer of the input, and where the bytes that are still to be read start and end.
+/// The buffer of the input, and where the bytes that are still to be read start and end. If
+/// the program calls C, the first is the address of the variable with C's input stream.
 expose fossil IN: int = 232;
 expose fossil IN_FROM: int = 240;
 expose fossil IN_END: int = 248;
@@ -54,8 +55,9 @@ expose rite signed(value: int) -> int {
     return load_four(state, SMALL);
 }
 
-// The C library has these. The first one gives zero if there is no memory.
+// The C library has these. The first two give zero if there is no memory.
 expose extern "C" rite malloc(size: int) -> int;
+expose extern "C" rite realloc(address: int, size: int) -> int;
 expose extern "C" rite free(address: int);
 // The first one copies bytes to an address from another, and the second one finds a byte,
 // or gives zero.

@@ -745,6 +745,7 @@ fn runtime_symbol(name: &str) -> bool {
             name,
             "atexit"
                 | "calloc"
+                | "clearerr"
                 | "close"
                 | "creat"
                 | "exit"

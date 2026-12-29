@@ -155,6 +155,7 @@ fn rejects_a_return_with_the_wrong_tissue() {
 #[test]
 fn a_rite_cannot_take_the_name_of_a_system_rite_that_the_runtime_calls() {
     for name in [
+        "clearerr",
         "close",
         "creat",
         "getchar",

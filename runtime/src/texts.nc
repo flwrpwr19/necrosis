@@ -261,7 +261,7 @@ extern "C" rite necrosis_rt_str_parse(text: int) -> int {
     return values::necrosis_rt_option_wrap(values::INT, value);
 }
 
-extern "C" rite necrosis_rt_display_int(value: int) -> int {
+expose extern "C" rite necrosis_rt_display_int(value: int) -> int {
     vessel mut rest = value;
     vessel mut length = 2;
     if value > 0 {

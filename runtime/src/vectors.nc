@@ -125,6 +125,21 @@ expose extern "C" rite necrosis_rt_vec_len(vector: int) -> int {
     return memory::load(vector, LENGTH);
 }
 
+/// Make a vector longer by so many values. Gives the address of the first, and all of them
+/// are still to be written.
+expose rite extend(vector: int, count: int) -> int {
+    vessel length = memory::load(vector, LENGTH);
+    vessel capacity = memory::load(vector, CAPACITY);
+    vessel total = length + count;
+    if total > capacity {
+        vessel resized = blocks::necrosis_rt_block_resize(memory::load(vector, VALUES), capacity * 8, total * 8);
+        memory::store(vector, VALUES, resized);
+        memory::store(vector, CAPACITY, total);
+    }
+    memory::store(vector, LENGTH, total);
+    return memory::load(vector, VALUES) + length * 8;
+}
+
 // End the program, as the last step of a rite that then needs nothing on the stack.
 rite refuse_index() -> int {
     lesions::necrosis_rt_memory_lesion(lesions::INDEX_OUT_OF_BOUNDS);

@@ -34,8 +34,6 @@ expose fossil CLASSES: int = 281474976710656;
 // The highest number without the bytes of a header.
 fossil MOST: int = 9223372036854775791;
 
-extern "C" rite realloc(address: int, size: int) -> int;
-
 rite from_library(size: int) -> int {
     vessel address = memory::malloc(size);
     if address == 0 {
@@ -110,7 +108,7 @@ expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int
     // The C library can often extend a large block where it is. For a new size of zero it
     // may give no block, and a negative one is a lesion of its own.
     if address != 0 && new > 0 && class_of(old) == 0 && class_of(new) == 0 {
-        vessel resized = realloc(address, new);
+        vessel resized = memory::realloc(address, new);
         if resized == 0 {
             lesions::necrosis_rt_memory_lesion(lesions::FAILED);
         }
@@ -156,4 +154,25 @@ expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int {
         }
     }
     return object_from_chunk(size, kind);
+}
+
+/// A value of a block from the C library, which has a place for the header before the bytes.
+/// The block belongs to the value now, or it goes away.
+expose rite object_from_block(block: int, size: int, kind: int) -> int {
+    vessel bytes = size + HEADER;
+    if class_of(bytes) != 0 {
+        vessel object = necrosis_rt_object_new(size, kind);
+        memory::memcpy(object, block + HEADER, size);
+        memory::free(block);
+        return object;
+    }
+    // The block may have more bytes than it needs. If it cannot get smaller, it stays.
+    vessel mut header = memory::realloc(block, bytes);
+    if header == 0 {
+        header = block;
+    }
+    vessel state = memory::state();
+    memory::store(state, LIVE, memory::load(state, LIVE) + 1);
+    memory::store(header, 0, 1 + kind * KINDS);
+    return header + HEADER;
 }
