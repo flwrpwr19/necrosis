@@ -11,6 +11,8 @@ SHARED = 0xFFF2
 CODE, CONSTANTS, FIXES, SYMBOLS, NAMES = 1, 2, 3, 4, 5
 DISTANCE, CALL_DISTANCE = 2, 4
 CALL, JUMP = 0xE8, 0xE9
+# What macOS calls a function of the C library that has another name on Linux.
+MAC_NAMES = {"__errno_location": "__error"}
 REGISTERS = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
 
 
@@ -27,6 +29,7 @@ def assembly(elf):
     lines = []
     for name, info, _, section, place, size in struct.iter_unpack("<IBBHQQ", content(SYMBOLS)):
         text = names[name:names.index(0, name)].decode()
+        text = MAC_NAMES.get(text, text)
         # The linker of macOS drops names with this letter.
         symbols.append((("L_" if section == CONSTANTS else "_") + text, info >> 4, section, place))
         if section == SHARED:

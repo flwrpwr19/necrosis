@@ -4,6 +4,7 @@
 // Its memory is part of a chunk, and it waits in the list of its class to be used again.
 // Class zero is for the others, which come from the C library.
 
+graft lesions;
 graft memory;
 
 // The places in the runtime's own memory. It starts with the first free block of each
@@ -33,24 +34,14 @@ fossil CLASSES: int = 281474976710656;
 // The highest number without the bytes of a header.
 fossil MOST: int = 9223372036854775791;
 
-fossil FAILED: int = 0;
-fossil TOO_LARGE: int = 1;
-/// The lesions of collections, as the C part of the runtime counts them.
-expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
-expose fossil VECTOR_TOO_LARGE: int = 10;
-expose fossil MAP_TOO_LARGE: int = 11;
-expose fossil QUEUE_TOO_LARGE: int = 12;
-
 extern "C" rite malloc(size: int) -> int;
 extern "C" rite free(address: int);
 extern "C" rite realloc(address: int, size: int) -> int;
-/// End the program with one of the lesions of memory.
-expose extern "C" rite necrosis_rt_memory_lesion(number: int);
 
 rite from_library(size: int) -> int {
     vessel address = malloc(size);
     if address == 0 {
-        necrosis_rt_memory_lesion(FAILED);
+        lesions::necrosis_rt_memory_lesion(lesions::FAILED);
     }
     return address;
 }
@@ -98,7 +89,7 @@ expose rite give(address: int, class: int) {
 /// A block without a header.
 expose extern "C" rite necrosis_rt_block_take(size: int) -> int {
     if size < 0 {
-        necrosis_rt_memory_lesion(TOO_LARGE);
+        lesions::necrosis_rt_memory_lesion(lesions::TOO_LARGE);
     }
     return take(class_of(size), size);
 }
@@ -118,7 +109,7 @@ expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int
     if address != 0 && new > 0 && class_of(old) == 0 && class_of(new) == 0 {
         vessel resized = realloc(address, new);
         if resized == 0 {
-            necrosis_rt_memory_lesion(FAILED);
+            lesions::necrosis_rt_memory_lesion(lesions::FAILED);
         }
         return resized;
     }
@@ -133,7 +124,7 @@ expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int
 // A new value, when no block that waits is right for it.
 rite object_from_chunk(size: int, kind: int) -> int {
     if size < 0 || size > MOST {
-        necrosis_rt_memory_lesion(TOO_LARGE);
+        lesions::necrosis_rt_memory_lesion(lesions::TOO_LARGE);
     }
     vessel bytes = size + HEADER;
     vessel class = class_of(bytes);

@@ -17,11 +17,37 @@ expose extern "C" rite load_four(address: int, distance: int) -> int;
 /// Store the lowest four bytes of a number.
 expose extern "C" rite store_four(address: int, distance: int, value: int);
 
-/// The address of the runtime's own memory: 208 bytes that start as zeros.
+/// The address of the runtime's own memory: 320 bytes that start as zeros.
 expose extern "C" rite state() -> int;
 
 /// The upper 64 bits of the product of two numbers without signs.
 expose extern "C" rite high(left: int, right: int) -> int;
+
+// The places in the runtime's own memory after those of `blocks` and `values`.
+/// The buffer of the output, how many bytes of it are used, and how the output is written.
+expose fossil OUT: int = 208;
+expose fossil OUT_USED: int = 216;
+expose fossil OUT_MODE: int = 224;
+/// The buffer of the input, and where the bytes that are still to be read start and end.
+expose fossil IN: int = 232;
+expose fossil IN_FROM: int = 240;
+expose fossil IN_END: int = 248;
+/// The arguments of the program.
+expose fossil ARGUMENT_COUNT: int = 256;
+expose fossil ARGUMENTS: int = 264;
+/// The first of the owners.
+expose fossil OWNERS: int = 272;
+/// Not zero if the program calls C, which has output of its own.
+expose fossil IS_SHARED: int = 280;
+/// For a number of four bytes that gets its sign.
+expose fossil SMALL: int = 288;
+
+/// An `int` of C as a number. Only the lowest four bytes of such a result are certain.
+expose rite signed(value: int) -> int {
+    vessel state = state();
+    store_four(state, SMALL, value);
+    return load_four(state, SMALL);
+}
 
 // The C library has these. The first one copies bytes to an address from another, and
 // the second one finds a byte, or gives zero.

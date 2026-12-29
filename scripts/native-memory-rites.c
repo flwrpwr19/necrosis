@@ -4,7 +4,9 @@
  * `check` prints a line for each failure, and `speed` one for each kind of work.
  * `collections` is the part of `check` that the whole runtime in C passes too. */
 
+#include <fcntl.h>
 #include <inttypes.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +78,13 @@ void necrosis_rt_print_int(int64_t value);
 void necrosis_rt_print_float(uint64_t bits);
 void necrosis_rt_print_str(const void *text);
 const void *necrosis_rt_read_line(void);
+void necrosis_rt_memory_lesion(int64_t number);
+int64_t necrosis_rt_add(int64_t left, int64_t right);
+int64_t necrosis_rt_sub(int64_t left, int64_t right);
+int64_t necrosis_rt_mul(int64_t left, int64_t right);
+int64_t necrosis_rt_div(int64_t left, int64_t right);
+int64_t necrosis_rt_rem(int64_t left, int64_t right);
+int64_t necrosis_rt_div_wrapping(int64_t left, int64_t right);
 
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
@@ -95,7 +104,7 @@ void test_early_nothing(int64_t address, int64_t n);
 int64_t test_times(int64_t value, int64_t which);
 int64_t test_times_busy(int64_t value);
 /* The memory that the runtime has of its own. */
-enum { STATE_SIZE = 208, STATE_MALLOC = 160 };
+enum { STATE_SIZE = 320, STATE_MALLOC = 160 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
 
 /* The kind of a value that holds no others. */
@@ -1100,6 +1109,171 @@ static void check_collection_lesions(void) {
     }
 }
 
+static int64_t lesion_number;
+
+static void end_with_number(void) { necrosis_rt_memory_lesion(lesion_number); }
+
+static void check_memory_lesions(void) {
+    static const char *const messages[] = {
+        "lesion: native allocation failed",
+        "lesion: native allocation is too large",
+        "lesion: invalid record size",
+        "lesion: record field index is out of bounds",
+        "lesion: record field is already initialized",
+        "lesion: record field tissue does not match",
+        "lesion: accessed an absent Option payload",
+        "lesion: invalid native Option payload",
+        "lesion: invalid native Result payload",
+        "lesion: index out of bounds",
+        "lesion: vector is too large",
+        "lesion: map is too large",
+        "lesion: queue is too large",
+    };
+    for (size_t i = 0; i < sizeof messages / sizeof *messages; i++) {
+        lesion_number = (int64_t)i;
+        expect(ends_with(end_with_number, messages[i]), "memory-lesions", messages[i]);
+    }
+}
+
+static const char OVERFLOW[] = "lesion E299: arithmetic overflow", BY_ZERO[] = "lesion: division by zero";
+
+/* The lesion that two numbers must end with, or null and the result. */
+static const char *wanted_sum(int64_t left, int64_t right, int64_t *result) {
+    return __builtin_add_overflow(left, right, result) ? OVERFLOW : NULL;
+}
+
+static const char *wanted_difference(int64_t left, int64_t right, int64_t *result) {
+    return __builtin_sub_overflow(left, right, result) ? OVERFLOW : NULL;
+}
+
+static const char *wanted_product(int64_t left, int64_t right, int64_t *result) {
+    return __builtin_mul_overflow(left, right, result) ? OVERFLOW : NULL;
+}
+
+static const char *wanted_wrapped(int64_t left, int64_t right, int64_t *result) {
+    if (!right) {
+        return BY_ZERO;
+    }
+    *result = left == INT64_MIN && right == -1 ? INT64_MIN : left / right;
+    return NULL;
+}
+
+static const char *wanted_quotient(int64_t left, int64_t right, int64_t *result) {
+    return left == INT64_MIN && right == -1 ? OVERFLOW : wanted_wrapped(left, right, result);
+}
+
+static const char *wanted_rest(int64_t left, int64_t right, int64_t *result) {
+    if (!right) {
+        return BY_ZERO;
+    }
+    *result = right == -1 ? 0 : left % right;
+    return NULL;
+}
+
+static const struct {
+    const char *name;
+    int64_t (*calculate)(int64_t left, int64_t right);
+    const char *(*wanted)(int64_t left, int64_t right, int64_t *result);
+} operations[] = {
+    {"add", necrosis_rt_add, wanted_sum},
+    {"sub", necrosis_rt_sub, wanted_difference},
+    {"mul", necrosis_rt_mul, wanted_product},
+    {"div", necrosis_rt_div, wanted_quotient},
+    {"rem", necrosis_rt_rem, wanted_rest},
+    {"div_wrapping", necrosis_rt_div_wrapping, wanted_wrapped},
+};
+enum { OPERATIONS = sizeof operations / sizeof *operations };
+
+static int operation;
+static int64_t left_number, right_number;
+static volatile int64_t answer;
+
+static void calculate(void) { answer = operations[operation].calculate(left_number, right_number); }
+
+static jmp_buf caught;
+static int catches;
+
+/* Takes the place of the one in the C library, so that lesions can also come back here.
+ * There are too many for a process each. */
+_Noreturn void exit(int code) {
+    if (catches && code == 1) {
+        _longjmp(caught, 1);
+    }
+    fflush(NULL);
+    _exit(code);
+}
+
+/* Whether the calculation ends with a lesion. */
+static int is_refused(void) {
+    if (_setjmp(caught)) {
+        catches = 0;
+        return 1;
+    }
+    catches = 1;
+    calculate();
+    catches = 0;
+    return 0;
+}
+
+/* The second number of a pair: any one, or one whose sum, difference or product with the
+ * first is next to the last that fits. */
+static int64_t partner(int64_t left, uint64_t random, int way) {
+    uint64_t limit = random >> 63 ? (uint64_t)INT64_MIN : (uint64_t)INT64_MAX;
+    uint64_t near = (random >> 32) % 3 - 1;
+    switch (way) {
+    case 0:
+        return (int64_t)(limit - (uint64_t)left + near);
+    case 1:
+        return (int64_t)((uint64_t)left - limit + near);
+    case 2:
+        return (int64_t)((uint64_t)(left && left != -1 ? (int64_t)limit / left : 0) + near);
+    default:
+        return (int64_t)random >> (random >> 32) % 64;
+    }
+}
+
+static void check_arithmetic(void) {
+    static const int64_t edges[] = {INT64_MIN, INT64_MAX, 0, 1, -1};
+    enum { EDGES = sizeof edges / sizeof *edges, PAIRS = 1000000 };
+    int64_t result;
+    for (int i = 0; i < EDGES * EDGES; i++) {
+        left_number = edges[i / EDGES];
+        right_number = edges[i % EDGES];
+        for (operation = 0; operation < OPERATIONS; operation++) {
+            const char *lesion = operations[operation].wanted(left_number, right_number, &result);
+            if (lesion) {
+                expect(ends_with(calculate, lesion), operations[operation].name, lesion);
+            } else {
+                calculate();
+                expect(answer == result, operations[operation].name, "another result at the edges");
+            }
+        }
+    }
+    /* Nobody reads the lesions of the many pairs. */
+    int errors = dup(STDERR_FILENO), nowhere = open("/dev/null", O_WRONLY);
+    if (errors < 0 || nowhere < 0 || dup2(nowhere, STDERR_FILENO) < 0) {
+        expect(0, "arithmetic", "there is no place for the lesions");
+        return;
+    }
+    int wrong[OPERATIONS] = {0};
+    uint64_t state = 1;
+    for (int i = 0; i < PAIRS; i++) {
+        uint64_t random = random_key(&state);
+        left_number = (int64_t)random >> (random >> 32) % 64;
+        right_number = partner(left_number, random_key(&state), i % 4);
+        for (operation = 0; operation < OPERATIONS; operation++) {
+            const char *lesion = operations[operation].wanted(left_number, right_number, &result);
+            wrong[operation] += is_refused() ? !lesion : lesion || answer != result;
+        }
+    }
+    dup2(errors, STDERR_FILENO);
+    close(errors);
+    close(nowhere);
+    for (int i = 0; i < OPERATIONS; i++) {
+        expect(!wrong[i], operations[i].name, "another end or result for a random pair");
+    }
+}
+
 /* Values and the counts that they must have. Each has some references from here, and one
  * from every value that holds it. */
 enum { NODES = 256, STEPS = 200000 };
@@ -1422,7 +1596,7 @@ static int check(void) {
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_changed_maps, check_high, check_early,
+        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }
@@ -1431,6 +1605,7 @@ static int check_whole_c(void) {
     static void (*const checks[])(void) = {
         check_vectors, check_read_bytes, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
+        check_memory_lesions, check_arithmetic,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }

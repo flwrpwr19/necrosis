@@ -183,7 +183,7 @@ expose fossil MISSING: int = 3;
 expose fossil ZEROED: int = 4;
 
 /// How much memory the runtime has of its own.
-expose fossil STATE_SIZE: int = 208;
+expose fossil STATE_SIZE: int = 320;
 
 /// How many bytes a text has before its value.
 expose fossil TEXT_HEADER: int = 16;

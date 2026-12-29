@@ -14,6 +14,7 @@
 graft blocks;
 graft buffers;
 graft counts;
+graft lesions;
 graft memory;
 graft texts;
 graft values;
@@ -216,7 +217,7 @@ rite rebuild(map: int, next: int) -> int {
 rite grow(map: int) {
     vessel capacity = memory::load(map, CAPACITY);
     if capacity > MOST {
-        blocks::necrosis_rt_memory_lesion(blocks::MAP_TOO_LARGE);
+        lesions::necrosis_rt_memory_lesion(lesions::MAP_TOO_LARGE);
     }
     vessel mut next = FIRST_CAPACITY;
     if capacity != 0 {

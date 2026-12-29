@@ -45,6 +45,8 @@ LINUX = "x86_64-unknown-linux-gnu"
 # The targets whose programs a system can run, with its own first.
 TARGETS = {("Darwin", "arm64"): (MAC, LINUX), ("Linux", "x86_64"): (LINUX,)}
 MODES = ([], ["--release"])
+# The tome of the runtime for each system. The others graft it as `system`.
+SYSTEM_TOMES = {MAC: "system_macos", LINUX: "system_linux"}
 # Prints the C runtime, which the bootstrap compiler keeps as lines of text.
 RUNTIME_WRITER = r"""
 #include <stdio.h>
@@ -67,12 +69,7 @@ expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
 expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
 expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
 expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int) -> int;
-expose extern "C" rite necrosis_rt_memory_lesion(number: int);
 expose fossil LARGEST: int = 256;
-expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
-expose fossil VECTOR_TOO_LARGE: int = 10;
-expose fossil MAP_TOO_LARGE: int = 11;
-expose fossil QUEUE_TOO_LARGE: int = 12;
 """,
     "counts": """
 expose extern "C" rite necrosis_rt_retain(value: int);
@@ -97,9 +94,10 @@ int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new) {
 void necrosis_rt_retain_tagged(int64_t tag, int64_t bits) { retain_payload(tag, (uint64_t)bits); }
 void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag, (uint64_t)bits); }
 """
-# The rites on collections that must be in Necrosis. The program would work with those in C
-# too, so that nothing else sees that one is missing.
-COLLECTION_RITES = """
+# The rites that must be in Necrosis. The program would work with those in C too, so that
+# nothing else sees that one is missing.
+OUR_RITES = """
+memory_lesion panic add sub mul div rem div_wrapping assert_eq assert_eq_str
 vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
@@ -3443,14 +3441,16 @@ class Builds:
 
     def runtime(self, memory):
         """What to link for a runtime whose memory is in C or our own."""
-        tomes = sorted(RUNTIME_TOMES.glob("*.nc"))
+        tomes = [tome for tome in sorted(RUNTIME_TOMES.glob("*.nc")) if tome.stem not in SYSTEM_TOMES.values()]
+        system = RUNTIME_TOMES / f"{SYSTEM_TOMES[self.target]}.nc"
+        tomes += save(self.directory / f"{memory}-system", {"system": system.read_text()})
         if memory == "c":
             tomes = [tome for tome in tomes if tome.stem not in MEMORY_TOMES]
             tomes += save(self.directory / "c-memory", MEMORY_TOMES)
         # The C runtime has no other version of the rites on memory.
         ours = [name for tome in tomes if tome.stem not in MEMORY_TOMES
                 for name in re.findall(r'^(?:expose )?extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
-        missing = [name for name in COLLECTION_RITES if name not in ours]
+        missing = [name for name in OUR_RITES if name not in ours]
         if missing:
             sys.exit(f"still in C: {' '.join(missing)}")
         renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
@@ -3600,7 +3600,7 @@ class Builds:
                 subprocess.run([program, "speed"], check=True)
         # The whole runtime in C, without a tome, has collections of its own.
         source = self.directory / "runtime-whole-c.c"
-        source.write_text(self.c_runtime + C_MEMORY_ACCESS + "_Alignas(8) char necrosis_state[208];\n")
+        source.write_text(self.c_runtime + C_MEMORY_ACCESS + "_Alignas(8) char necrosis_state[320];\n")
         program = self.directory / "memory-rites-whole-c"
         subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, source, "-lm", "-o", program], check=True)
         ended = subprocess.run([program, "collections"], env=environment, timeout=600).returncode

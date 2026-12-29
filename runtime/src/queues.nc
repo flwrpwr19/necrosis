@@ -7,6 +7,7 @@
 
 graft blocks;
 graft buffers;
+graft lesions;
 graft memory;
 graft values;
 
@@ -41,7 +42,7 @@ expose extern "C" rite necrosis_rt_queue_new(tag: int) -> int {
 rite grow_and_push(queue: int, value: int) {
     vessel capacity = memory::load(queue, CAPACITY);
     if capacity > MOST {
-        blocks::necrosis_rt_memory_lesion(blocks::QUEUE_TOO_LARGE);
+        lesions::necrosis_rt_memory_lesion(lesions::QUEUE_TOO_LARGE);
     }
     vessel mut next = FIRST_CAPACITY;
     if capacity != 0 {

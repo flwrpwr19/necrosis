@@ -27,11 +27,15 @@ macro_rules! tomes {
     };
 }
 
-const RUNTIME_TOMES: &[Tome<'_>] = tomes!(
+/// The tomes of the runtime that are the same for each target.
+const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "maps" "memory" "objects" "queues" "scalars" "texts" "unicode"
-    "values" "vectors"
+    "blocks" "buffers" "counts" "lesions" "maps" "memory" "objects" "queues" "scalars" "texts"
+    "unicode" "values" "vectors"
 );
+
+/// The tomes for one target each, with the names of their files. See `runtime_tomes`.
+const SYSTEM_TOMES: &[Tome<'_>] = tomes!(Tome, "runtime/src", "system_linux" "system_macos");
 
 /// The standard library for the runtime. A project may have tomes in the place of some, so
 /// those of the program would not do.
@@ -153,10 +157,27 @@ fn linked_program(
     Ok(built)
 }
 
+/// The tomes of the runtime for a target. The one for the system has the same name in each.
+fn runtime_tomes(target: Target) -> Vec<Tome<'static>> {
+    let file = match target {
+        Target::LinuxX64 => "system_linux",
+        Target::MacosArm64 => "system_macos",
+    };
+    let system = SYSTEM_TOMES
+        .iter()
+        .filter(|tome| tome.module == file)
+        .map(|tome| Tome {
+            module: "system",
+            ..*tome
+        });
+    COMMON_TOMES.iter().copied().chain(system).collect()
+}
+
 /// Stands for the sources of the runtime. Our compiler knows how the runtime lays out its
 /// values, so it holds this too, as `RUNTIME_SOURCES`, and refuses to work for another one.
+/// The tomes of every system are in it, as one compiler makes programs for all of them.
 fn runtime_sources() -> String {
-    let mut tomes = RUNTIME_TOMES.to_vec();
+    let mut tomes = [COMMON_TOMES, SYSTEM_TOMES].concat();
     tomes.sort_unstable_by_key(|tome| tome.module);
     let tomes = tomes.iter().flat_map(|tome| [tome.module, tome.text]);
     let parts: Vec<_> = tomes.chain([RUNTIME, ACCESS]).collect();
@@ -178,14 +199,16 @@ fn fingerprint(parts: &[&str]) -> u64 {
 
 fn c_runtime_object(c_compiler: &OsStr, target: Target) -> Result<Vec<u8>, CodegenError> {
     let mut flags = vec!["-DNECROSIS_OWN_MEMORY".to_owned()];
-    flags.extend(replaced_rites().map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")));
+    flags.extend(
+        replaced_rites(target).map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")),
+    );
     crate::compile_runtime(ACCESS, &flags, target, c_compiler)
 }
 
 /// The rites of the C runtime that the tomes have too. Those in C get other names.
-fn replaced_rites() -> impl Iterator<Item = &'static str> {
-    RUNTIME_TOMES
-        .iter()
+fn replaced_rites(target: Target) -> impl Iterator<Item = &'static str> {
+    runtime_tomes(target)
+        .into_iter()
         .filter(|tome| !MEMORY_TOMES.contains(&tome.module))
         .flat_map(|tome| tome.text.lines())
         .filter_map(|line| {
@@ -199,7 +222,7 @@ fn replaced_rites() -> impl Iterator<Item = &'static str> {
 }
 
 fn runtime_object(compiler: &Path, target: Target) -> Result<Vec<u8>, CodegenError> {
-    let tomes = [RUNTIME_TOMES, LIBRARY].concat();
+    let tomes = [&runtime_tomes(target), LIBRARY].concat();
     match compile(compiler, &tomes, Some("--runtime"), target, None)? {
         Compiled::Object(object) => Ok(object),
         Compiled::Program => unreachable!("nothing asked for a program"),
@@ -341,10 +364,12 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        fingerprint, refusal, replaced_rites, runtime_sources, Tome, LIBRARY, MEMORY_TOMES,
-        RUNTIME_TOMES,
+        fingerprint, refusal, replaced_rites, runtime_sources, runtime_tomes, Tome, COMMON_TOMES,
+        LIBRARY, MEMORY_TOMES, SYSTEM_TOMES,
     };
-    use crate::CodegenError;
+    use crate::{CodegenError, Target};
+
+    const TARGETS: [Target; 2] = [Target::MacosArm64, Target::LinuxX64];
 
     fn assert_holds(tomes: &[Tome<'_>], folder: &str, others: &[&str]) {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -361,9 +386,20 @@ mod tests {
 
     #[test]
     fn the_driver_holds_every_tome_of_the_runtime() {
-        assert_holds(RUNTIME_TOMES, "runtime/src", &[]);
+        let tomes = [COMMON_TOMES, SYSTEM_TOMES].concat();
+        assert_holds(&tomes, "runtime/src", &[]);
         // Nothing gets this one without a graft of it.
         assert_holds(LIBRARY, "crates/necrosis_driver/stdlib", &["anatomy"]);
+    }
+
+    #[test]
+    fn each_target_has_the_tome_for_its_system() {
+        for (target, address) in TARGETS.into_iter().zip(["__error", "__errno_location"]) {
+            let tomes = runtime_tomes(target);
+            assert_eq!(tomes.len(), COMMON_TOMES.len() + 1);
+            let system = tomes.iter().find(|tome| tome.module == "system").unwrap();
+            assert!(system.text.contains(&format!("rite {address}()")));
+        }
     }
 
     #[test]
@@ -393,24 +429,27 @@ mod tests {
 
     #[test]
     fn rites_that_the_tomes_define_get_other_names_in_c() {
-        let names: Vec<_> = replaced_rites().collect();
-        let unique: BTreeSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), names.len());
-        assert!(names.contains(&"vec_push"));
-        // This one is only declared in the tomes, and that one is on memory.
-        assert!(!names.contains(&"region_take"));
-        assert!(!names.contains(&"block_take"));
-        let defined = |is_memory: bool| {
-            RUNTIME_TOMES
-                .iter()
-                .filter(|tome| MEMORY_TOMES.contains(&tome.module) == is_memory)
-                .flat_map(|tome| tome.text.lines())
-                .filter(|line| line.contains("extern \"C\" rite necrosis_rt_"))
-                .filter(|line| !line.ends_with(';'))
-                .count()
-        };
-        assert_eq!(names.len(), defined(false));
-        assert!(defined(true) > 0);
+        for target in TARGETS {
+            let names: Vec<_> = replaced_rites(target).collect();
+            let unique: BTreeSet<_> = names.iter().collect();
+            assert_eq!(unique.len(), names.len());
+            assert!(names.contains(&"vec_push"));
+            assert!(names.contains(&"memory_lesion"));
+            // This one is only declared in the tomes, and that one is on memory.
+            assert!(!names.contains(&"region_take"));
+            assert!(!names.contains(&"block_take"));
+            let defined = |is_memory: bool| {
+                runtime_tomes(target)
+                    .iter()
+                    .filter(|tome| MEMORY_TOMES.contains(&tome.module) == is_memory)
+                    .flat_map(|tome| tome.text.lines())
+                    .filter(|line| line.contains("extern \"C\" rite necrosis_rt_"))
+                    .filter(|line| !line.ends_with(';'))
+                    .count()
+            };
+            assert_eq!(names.len(), defined(false));
+            assert!(defined(true) > 0);
+        }
     }
 
     #[test]

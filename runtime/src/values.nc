@@ -9,6 +9,7 @@
 
 graft blocks;
 graft counts;
+graft lesions;
 graft memory;
 
 /// The tags of what a value holds. An option without anything has zero, and a field that
@@ -43,19 +44,10 @@ fossil NONE_HEADER: int = 176;
 fossil NONE: int = 192;
 fossil NONE_START: int = 15032385536;
 
-// The lesions, as the C part of the runtime counts them.
-fossil RECORD_SIZE: int = 2;
-fossil FIELD_INDEX: int = 3;
-fossil FIELD_IS_SET: int = 4;
-fossil FIELD_TAG: int = 5;
-fossil OPTION_IS_NONE: int = 6;
-fossil OPTION_TAG: int = 7;
-fossil RESULT_TAG: int = 8;
-
 // End the program. There is a result so that this can be the last step of a rite, which
 // then needs nothing on the stack.
 rite refuse(lesion: int) -> int {
-    blocks::necrosis_rt_memory_lesion(lesion);
+    lesions::necrosis_rt_memory_lesion(lesion);
     return 0;
 }
 
@@ -100,7 +92,7 @@ rite direct_payload(value: int, kind: int, tag: int) -> int {
     if kind == TEXT_KIND && tag == TEXT || kind == RECORD_KIND && tag == RECORD || kind == RESULT_KIND && tag == RESULT {
         return value;
     }
-    return refuse(OPTION_TAG);
+    return refuse(lesions::OPTION_TAG);
 }
 
 expose extern "C" rite necrosis_rt_option_payload(option: int, tag: int) -> int {
@@ -110,12 +102,12 @@ expose extern "C" rite necrosis_rt_option_payload(option: int, tag: int) -> int 
     }
     vessel found = memory::load(option, TAG);
     if found == 0 {
-        return refuse(OPTION_IS_NONE);
+        return refuse(lesions::OPTION_IS_NONE);
     }
     if found == tag {
         return memory::load(option, BITS);
     }
-    return refuse(OPTION_TAG);
+    return refuse(lesions::OPTION_TAG);
 }
 
 expose extern "C" rite necrosis_rt_option_int(option: int) -> int {
@@ -149,7 +141,7 @@ expose extern "C" rite necrosis_rt_result_payload(result: int, tag: int) -> int 
     if memory::load(result, TAG) == tag {
         return memory::load(result, BITS);
     }
-    return refuse(RESULT_TAG);
+    return refuse(lesions::RESULT_TAG);
 }
 
 expose extern "C" rite necrosis_rt_result_int(result: int) -> int {
@@ -167,7 +159,7 @@ expose extern "C" rite necrosis_rt_result_error(result: int) -> int {
 /// A record with this many fields, which are not set yet.
 expose extern "C" rite necrosis_rt_record_new(count: int) -> int {
     if count < 0 || count > MOST_FIELDS {
-        return refuse(RECORD_SIZE);
+        return refuse(lesions::RECORD_SIZE);
     }
     vessel record = blocks::necrosis_rt_object_new(FIELDS + count * PAIR, RECORD_KIND);
     memory::store(record, LENGTH, count);
@@ -189,10 +181,10 @@ expose extern "C" rite necrosis_rt_record_set(record: int, index: int, tag: int,
             memory::store(field, BITS, bits);
             return;
         }
-        blocks::necrosis_rt_memory_lesion(FIELD_IS_SET);
+        lesions::necrosis_rt_memory_lesion(lesions::FIELD_IS_SET);
         return;
     }
-    blocks::necrosis_rt_memory_lesion(FIELD_INDEX);
+    lesions::necrosis_rt_memory_lesion(lesions::FIELD_INDEX);
 }
 
 expose extern "C" rite necrosis_rt_record_get(record: int, index: int, tag: int) -> int {
@@ -201,7 +193,7 @@ expose extern "C" rite necrosis_rt_record_get(record: int, index: int, tag: int)
         if memory::load(field, TAG) == tag {
             return memory::load(field, BITS);
         }
-        return refuse(FIELD_TAG);
+        return refuse(lesions::FIELD_TAG);
     }
-    return refuse(FIELD_INDEX);
+    return refuse(lesions::FIELD_INDEX);
 }

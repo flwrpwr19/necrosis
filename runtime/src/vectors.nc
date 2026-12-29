@@ -5,6 +5,7 @@
 
 graft blocks;
 graft counts;
+graft lesions;
 graft memory;
 graft values;
 
@@ -34,7 +35,7 @@ expose extern "C" rite necrosis_rt_vec_new(tag: int) -> int {
 rite grow_and_push(vector: int, value: int) {
     vessel capacity = memory::load(vector, CAPACITY);
     if capacity > MOST {
-        blocks::necrosis_rt_memory_lesion(blocks::VECTOR_TOO_LARGE);
+        lesions::necrosis_rt_memory_lesion(lesions::VECTOR_TOO_LARGE);
     }
     vessel previous = memory::load(vector, VALUES);
     vessel mut next = FIRST_CAPACITY;
@@ -82,7 +83,7 @@ expose extern "C" rite necrosis_rt_vec_len(vector: int) -> int {
 
 // End the program, as the last step of a rite that then needs nothing on the stack.
 rite refuse_index() -> int {
-    blocks::necrosis_rt_memory_lesion(blocks::INDEX_OUT_OF_BOUNDS);
+    lesions::necrosis_rt_memory_lesion(lesions::INDEX_OUT_OF_BOUNDS);
     return 0;
 }
 
@@ -122,7 +123,7 @@ expose extern "C" rite necrosis_rt_vec_set(vector: int, index: int, value: int) 
             return;
         }
     }
-    blocks::necrosis_rt_memory_lesion(blocks::INDEX_OUT_OF_BOUNDS);
+    lesions::necrosis_rt_memory_lesion(lesions::INDEX_OUT_OF_BOUNDS);
 }
 
 /// Whether there is a value at an index. It is then at the address `bits`, without an option.
