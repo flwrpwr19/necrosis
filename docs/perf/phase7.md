@@ -142,8 +142,8 @@ runtime. This was so before too.
 
 Measured on 2026-12-25 at `d445569`, on an Apple M5 Pro with macOS 27.3.1 on
 battery, as the median of 11 runs. The number after each time is the ratio to C.
-`speed.json` now has those of `aac19d5`,
-in [Cheaper calls and loops](#cheaper-calls-and-loops). On battery everything takes about 1.6
+`speed.json` now has those of `fe591a3`,
+in [Our own linker](#our-own-linker). On battery everything takes about 1.6
 times as long as on mains power, so compare ratios with earlier figures, and not
 times.
 
@@ -387,3 +387,50 @@ Some rites that still use stack now run out of it earlier. Of six rites tried on
 target, one got worse on ARM64 and two on x64. A rite that loops over a `&mut Vec` and then calls
 itself reached about 74,000 calls on ARM64, where it reached about 103,000 before, and
 about 87,000 on x64, where it reached about 129,000. The cause is not known yet.
+
+### Our own linker
+
+On macOS our own backend now links its programs itself. LLVM's programs are still linked by
+`clang`.
+
+These were measured at `fe591a3` on 2026-12-29, on an Apple M5 Pro with macOS 27.4 on mains
+power, as the median of 3 runs and not of 11 as before. A browser and a music player were open,
+and the load average was 4.8 before the run and 4.0 after it. The number after each time is the
+ratio to C. Rust is 1.75 here and was 1.95 in the section before, so its figures do not compare.
+
+```sh
+cargo build --release -p necrosis_driver
+target/release/necrosis build --release compiler
+python3 scripts/speed-benchmark.py --trials 3 --record fe591a3
+```
+
+| Program | Necrosis | Necrosis, own backend | C | Rust |
+| --- | --: | --: | --: | --: |
+| `calls` | 396 ms (0.99) | 306 ms (0.77) | 399 ms (1.00) | 407 ms (1.02) |
+| `sieve` | 128 ms (1.03) | 134 ms (1.08) | 124 ms (1.00) | 129 ms (1.04) |
+| `matrix` | 18 ms (1.03) | 20 ms (1.14) | 18 ms (1.00) | 18 ms (1.02) |
+| `numbers` | 45 ms (0.78) | 54 ms (0.94) | 58 ms (1.00) | 80 ms (1.38) |
+| `words` | 17 ms (1.12) | 25 ms (1.70) | 15 ms (1.00) | 19 ms (1.26) |
+| `points` | 85 ms (1.00) | 87 ms (1.03) | 84 ms (1.00) | 85 ms (1.00) |
+| `maze` | 16 ms (1.52) | 18 ms (1.68) | 11 ms (1.00) | 13 ms (1.25) |
+| `pieces` | 124 ms (0.52) | 191 ms (0.80) | 237 ms (1.00) | 144 ms (0.61) |
+| `trees` | 140 ms (0.87) | 149 ms (0.92) | 161 ms (1.00) | 173 ms (1.08) |
+| **All** | **0.95** | **1.08** | **1.00** | **1.05** |
+
+No program was to get more than 5% worse against C than at `aac19d5`. With our own backend none
+did: `maze` got worse most, by 3.2%.
+
+**Missed:** with LLVM, `numbers` went from 0.74 to 0.78 times as long as C, which is 5.8% worse.
+Our linker has no part in it, because `clang` links these programs. C took 60.3 ms before and
+57.9 ms now, and Necrosis 44.5 and 45.2 ms. In 41 rounds in turns it took 0.75 times as long as
+C, 2.2% worse than before.
+
+`maze` with LLVM took 1.52 times as long as C, over the limit of 1.5 for each program. It took
+1.45 in the run at `f9ab92b` and 1.46 at `aac19d5`. `clang` links it too. The cause of the
+difference was not looked for.
+
+**Where a rite starts.** A first run at `f9ab92b` had `calls` with our own backend at 0.99 times
+as long as C, 20% worse than before. Our linker and `cc` gave the same instructions, at other
+addresses. The same code placed at each of the 16 offsets in 64 bytes took 302 to 314 ms at 14 of
+them, 360 ms at offset 12 and 378 ms at offset 16, which was ours. The linker now starts each
+rite at a multiple of 64 bytes. That made Hello World no larger, and the compiler 4% larger.
