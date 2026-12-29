@@ -1,11 +1,12 @@
 // The Necrosis compiler, written in Necrosis. It writes its stages as text, in the
-// format of `necrosis dump`, and native code.
+// format of `necrosis dump`, and native code. It also links programs.
 
 graft std::collections::Vec;
 graft std::env;
 graft std::fmt;
 graft std::io;
 graft dump;
+graft link;
 graft machine;
 graft symbols;
 graft typing;
@@ -84,6 +85,27 @@ rite is_stage(name: str) -> bool {
     return name == "tokens" || name == "tree" || name == "symbols" || name == "types" || name == "ownership" || name == "mir";
 }
 
+// Link the objects after `link OUTPUT` to a program. The output is written last, so that
+// it stays as it is if the objects cannot be linked. The exit code is 3 then.
+rite link_objects(arguments: &Vec[str]) -> Result[int, str] {
+    vessel mut objects = Vec::new();
+    vessel mut ends = Vec::new();
+    for i in 2..arguments.len() {
+        io::read_bytes(arguments[i], &mut objects)?;
+        ends.push(objects.len());
+    }
+    vessel mut out = Vec::new();
+    match link::program(&objects, &ends, &mut out) {
+        Ok(_) => {},
+        Err(reason) => {
+            io::eprintln("cannot link: " ++ reason);
+            return Ok(3);
+        },
+    }
+    io::write_bytes(arguments[1], &out)?;
+    return Ok(0);
+}
+
 // Runs the command, and returns the exit code.
 rite run(arguments: &Vec[str]) -> Result[int, str] {
     match native_options(arguments) {
@@ -97,9 +119,13 @@ rite run(arguments: &Vec[str]) -> Result[int, str] {
         },
         None => {},
     }
+    if arguments.len() >= 3 && arguments[0] == "link" {
+        return link_objects(arguments);
+    }
     if arguments.len() < 2 || !is_stage(arguments[0]) {
         io::eprintln("usage: necrosis tokens|tree|symbols|types|ownership|mir FILE...");
         io::eprintln("       necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET] [--fits RUNTIME]");
+        io::eprintln("       necrosis link OUTPUT OBJECT...");
         io::eprintln("targets: aarch64-apple-darwin x86_64-unknown-linux-gnu");
         return Ok(2);
     }

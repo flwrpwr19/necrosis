@@ -361,7 +361,7 @@ rite read_section(bytes: &Vec[int], start: int, limit: int, at: int, title: str,
             return Err(fmt::format("the section {}, which is cut off", title));
         }
     }
-    if room == CODE && size != 0 && (power < 2 || address % 4 != 0) {
+    if room == CODE && size != 0 && (power < 2 || address % 4 != 0 || size % 4 != 0) {
         return Err(fmt::format("the section {} with instructions between words", title));
     }
     sections.push(address);

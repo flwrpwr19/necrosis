@@ -716,6 +716,240 @@ def strange(options, directory):
         check(isinstance(reason, str) and expected in reason, True, f"that {name} is refused for {expected}, with {reason!r}")
 
 
+@test
+def versions(options, directory):
+    """The version of a program is the greatest of all objects, in any order, and so is that of the kit."""
+    program = probe(directory, ["macho_read", "reach"], REACHED)
+    main = compiled(directory, "main", CALLS_ALL, "-mmacosx-version-min=11.0")
+    shared = compiled(directory, "shared", "int shared(void) { return 1; }", "-mmacosx-version-min=13.0")
+    data = bytearray(main.read_bytes())
+    at = 32
+    while struct.unpack_from("<I", data, at)[0] != 50:
+        at += struct.unpack_from("<I", data, at + 4)[0]
+    field(data, at + 16, 99 << 16)
+    main.write_bytes(data)
+    for paths in ((main, shared), (shared, main)):
+        check(reach(program, paths)["versions"], [[13 << 16, 99 << 16]], f"the versions of {[path.stem for path in paths]}")
+
+
+@test
+def cut_code(options, directory):
+    program = probe(directory, ["macho_read", "reach"], REACHED)
+    path = compiled(directory, "main", "int main(void) { return 0; }")
+    data = bytearray(path.read_bytes())
+    [size] = struct.unpack_from("<Q", data, 32 + 72 + 40)
+    for less in (1, 2, 3):
+        field(data, 32 + 72 + 40, size - less, 8)
+        path.write_bytes(data)
+        check(reach(program, [path]), "the section __TEXT,__text with instructions between words",
+              f"for code that is {less} bytes shorter")
+
+
+# Has arguments, input, a map and a lesion.
+WORDS = """
+graft std::collections::Map;
+graft std::env;
+graft std::fmt;
+graft std::io;
+
+rite main() -> Result[void, str] {
+    vessel arguments = env::args();
+    vessel text = io::read_all()?;
+    vessel mut lengths = Map::new();
+    for word in text.trim().split(" ") {
+        lengths.insert(word.uppercase(), word.len());
+    }
+    for i in 0..arguments.len() {
+        match lengths.get(arguments[i]) {
+            Some(length) => io::println(fmt::format("{} has {} of {}", arguments[i], *length, lengths.len())),
+            None => io::println("no " ++ arguments[i]),
+        }
+    }
+    io::eprintln(arguments[arguments.len()]);
+    return Ok(());
+}
+"""
+RITES = 3000
+
+
+def many_rites():
+    """A program with many rites, of which each calls the next."""
+    lines = ["graft std::io;"]
+    for number in range(RITES):
+        lines.append(f"rite step_{number}(n: int) -> int {{\n    if n < 0 {{\n        return {number};\n    }}\n"
+                     f"    return step_{number + 1}(n * 3 % 1000) + {number};\n}}")
+    lines.append(f"rite step_{RITES}(n: int) -> int {{\n    return n;\n}}")
+    lines.append("rite main() {\n    io::println(step_0(7));\n}")
+    return "\n\n".join(lines) + "\n"
+
+
+# Pointers on more than two pages, to places in constants and to system names, and zeroed
+# bytes with a large alignment.
+PLACES = 6000
+PIECES = """
+#include <stdio.h>
+#include <string.h>
+static const int values[%d] = { %s };
+static const int *const table[] = { %s };
+static unsigned long (*const measures[])(const char *) = { strlen, strlen };
+static _Alignas(4096) int zeroed[3000];
+int shared[5];
+int main(int count, char **words) {
+    long sum = 0;
+    for (int i = 0; i < %d; ++i) {
+        zeroed[i %% 3000] += *table[i] * count;
+        sum += zeroed[i / 2] + i;
+    }
+    shared[count %% 5] = count;
+    printf("%%ld %%d %%lu %%lu %%s\\n", sum, shared[count %% 5], (unsigned long)zeroed %% 4096,
+           measures[count %% 2](words[count - 1]), memchr("some text", 't', 9) ? "found" : "missing");
+    return 3;
+}
+""" % (PLACES, ", ".join(str(place * 7 % 1000) for place in range(PLACES)),
+       ", ".join(f"values + {place}" for place in range(PLACES)), PLACES)
+
+
+def linked(options, output, paths):
+    """Link objects with our linker. The driver makes a program executable, and here we do."""
+    run([options.compiler, "link", output, *paths])
+    output.chmod(0o755)
+    return output
+
+
+def programs(options, directory):
+    """Objects of some programs, by a name, with the arguments and the input for a run."""
+    for title, source, mode, arguments, given in (
+            ("hello", HELLO, [], [], ""), ("hello_release", HELLO, ["--release"], [], ""),
+            ("words", WORDS, [], ["TWO", "four", "THREE"], "one two three two\n"),
+            ("words_release", WORDS, ["--release"], ["TWO"], "two\n"),
+            ("rites", many_rites(), [], [], "")):
+        found, _ = objects(options, directory / title, source, *mode)
+        yield title, found, arguments, given
+    folder = directory / "pieces"
+    folder.mkdir()
+    for flag in ("-O0", "-O2"):
+        yield "pieces" + flag, [compiled(folder, "pieces" + flag, PIECES, "-fcommon", flag)], ["some", "words"], ""
+
+
+def behaviour(path, arguments, given):
+    done = subprocess.run([path, *arguments], input=given, capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout, done.stderr
+
+
+@test
+def links(options, directory):
+    codes = {}
+    for title, paths, arguments, given in programs(options, directory):
+        ours = linked(options, directory / f"{title}-ours", paths)
+        theirs = directory / f"{title}-theirs"
+        run(["cc", *paths, "-lm", "-o", theirs])
+        expected = behaviour(theirs, arguments, given)
+        check(behaviour(ours, arguments, given), expected, f"what {title} does")
+        codes[title] = expected[0]
+        if title == "rites":
+            size = int(sections_of(ours)["__TEXT,__text"]["size"], 16)
+            check(size > 16384, True, f"that {size} bytes of code are more than a page")
+            check(sum("_necrosis_rite_" in name for found in code_symbols(ours).values() for name in found) >= RITES, True,
+                  "that all rites have a symbol")
+        elif title == "words":
+            check("index out of bounds" in expected[2], True, "that words has a lesion")
+    check((codes["hello"], codes["words"] != 0, codes["pieces-O2"]), (0, True, 3), "the exit codes")
+
+
+@test
+def accepted(options, directory):
+    for title, paths, arguments, given in programs(options, directory):
+        path = linked(options, directory / f"{title}-ours", paths)
+        before = behaviour(path, arguments, given)
+        run(["codesign", "--verify", "--strict", path])
+        run(["dyld_info", "-validate_only", path])
+        check("_main" in run(["nm", path]), True, f"that {title} has a symbol for main")
+        run(["otool", "-l", path])
+        signed = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True, timeout=60)
+        check("(adhoc,linker-signed)" in signed.stderr, True, f"the signature of {title}, {signed.stderr!r}")
+
+        stripped = directory / f"{title}-stripped"
+        shutil.copy(path, stripped)
+        run(["strip", "-x", stripped])
+        run(["codesign", "--verify", "--strict", stripped])
+        check(behaviour(stripped, arguments, given), before, f"what {title} does after strip")
+
+
+# What Hello World in C has after `strip -x`.
+SMALLEST = 33_464
+
+
+@test
+def small(options, directory):
+    sizes = []
+    for mode in ([], ["--release"]):
+        folder = directory / ("release" if mode else "debug")
+        found, _ = objects(options, folder, HELLO, *mode)
+        path = linked(options, folder / "ours", found)
+        run(["strip", "-x", path])
+        sizes.append(path.stat().st_size)
+    check(max(sizes) <= SMALLEST, True, f"that {sizes} bytes are at most {SMALLEST}")
+    return f"{max(sizes)} bytes"
+
+
+def uuid(path):
+    return re.search(r"uuid (\S+)", run(["otool", "-l", path])).group(1)
+
+
+@test
+def same(options, directory):
+    hello, _ = objects(options, directory / "hello", HELLO)
+    other, _ = objects(options, directory / "other", HELLO.replace("World", "There"))
+    first = linked(options, directory / "first", hello)
+    second = linked(options, directory / "second", hello)
+    third = linked(options, directory / "third", other)
+    check(first.read_bytes() == second.read_bytes(), True, "that two links give the same bytes")
+    check(uuid(first) != uuid(third), True, "that another program has another UUID")
+
+
+@test
+def known(options, directory):
+    """Our list has every system name that the runtime uses."""
+    text = (ROOT / "compiler/src/link.nc").read_text()
+    listed = {"_" + name for name in re.search(r'SYSTEM_NAMES: str = "([^"]*)"', text).group(1).split(" ")}
+    found, _ = objects(options, directory / "hello", HELLO)
+    runtime = found[1:]
+    defined = {line.split()[-1] for path in runtime for line in run(["nm", "-gU", path]).splitlines() if line}
+    used = {name for path in runtime for name in run(["nm", "-u", path]).split()}
+    check(sorted(used - defined - listed - {"_necrosis_state"}), [], "the names that are not in the list")
+    return f"{len(used & listed)} of {len(listed)} names are used"
+
+
+@test
+def refused(options, directory):
+    output = directory / "output"
+    main = compiled(directory, "main", "int main(void) { return 0; }")
+    nowhere = compiled(directory, "nowhere", "int nowhere(void); int main(void) { return nowhere(); }")
+    old = compiled(directory, "old", "int main(void) { return 0; }", "-mmacosx-version-min=11.0")
+    far = compiled(directory, "far", "#include <string.h>\nvoid *const pointer = (char *)memcpy - 8;"
+                   "int main(void) { return *(void *const volatile *)&pointer != 0; }")
+    missing = directory / "missing.o"
+
+    def link(*paths):
+        done = subprocess.run([options.compiler, "link", output, *paths], capture_output=True, text=True, timeout=60)
+        return done.returncode, done.stderr
+
+    cases = (([nowhere], 3, "_nowhere"), ([old], 3, "macOS 12"), ([far], 3, "_memcpy"), ([main, main], 3, "_main"),
+             ([Path(__file__)], 3, "no object"), ([missing], 1, ""), ([], 2, "usage"))
+    for before in (None, b"what was there"):
+        if before is not None:
+            output.write_bytes(before)
+        for paths, code, reason in cases:
+            names = [path.name for path in paths]
+            found, said = link(*paths)
+            check(found, code, f"the exit code for {names}, with {said!r}")
+            check(reason in said and said != "", True, f"that {reason!r} is the reason for {names}, with {said!r}")
+            check(output.read_bytes() if output.exists() else None, before, f"the output after {names}")
+    check(link(main), (0, ""), "a program that needs nothing")
+    output.chmod(0o755)
+    check(behaviour(output, [], ""), (0, "", ""), "what it does")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler/target/release/necrosis")
