@@ -270,8 +270,10 @@ The workspace gate passed on pinned and stable Rust with 849 tests on each toolc
 - [ ] **6.5 Gates in CI.** Hosted CI fails when compiled programs exceed their speed and size limits against C, and a failure blocks release tags. The native UI's frame time and startup are measured on an available Mac and gate only the native release (5.11).
   - Hosted CI builds the benchmark programs in every language and compares what they print. It does not enforce the limits yet.
   - A [camera capture guide](docs/perf/input-to-pixels.md) and CSV analyzer calculate physical input-to-pixels p95 and a frame-quantization upper bound from observed input and display frames. Use it when a high-speed camera is available; no release requires it. The tag workflow requires hosted CI, both signed packages, and confirmation of manual review for the candidate SHA.
-- [ ] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference. Copy reviewed with stop-slop. Site itself built with the web backend (dogfood).
-  - The website builds the language tour’s culture, interactive counter and tray lessons from their displayed source, and the bundled standard-library reference. The book headings, prose, and reference link compile from Necrosis chapter surfaces. Astro supplies navigation, code samples, and the frames around the interactive lessons.
+- [x] **6.6 Docs site + book.** Pathology site: language tour, UI guide, std reference.
+  - The book has 27 chapters: 16 on the language, 8 on user interfaces, and 3 for reference. Their text compiles from Necrosis surfaces. The site build runs or compiles the samples, compares each result with a stored expectation, and checks every link inside the site.
+  - The generated standard-library reference leaves out methods and widgets. The library chapter covers them.
+- [ ] **6.6a Whole site in Necrosis.** Build the rest of the website with the web backend. Astro still supplies the homepage, contents, specification and roadmap pages, the navigation, and the frames around code samples.
 - [ ] **6.7 Gate.** tag `v0.4.0-toolchain`; full review loop; `necrosis-dev` skill refresh.
 
 The Phase 6 workspace suite reached 1,507 passing tests, up from 1,301 at the Phase 5 baseline. The native compiler conformance suite runs 133 programs under both debug and release profiles. Each run checks the executable’s output. Additional profile tests exercise overflow, zero divisors, named binaries, and linking C sources.
