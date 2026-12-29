@@ -309,9 +309,8 @@ const void *necrosis_rt_display_int(int64_t value) {
 }
 
 const void *necrosis_rt_display_float(uint64_t bits) {
-    char bytes[32];
-    snprintf(bytes, sizeof(bytes), "%.17g", float_from_bits(bits));
-    return string_copy(bytes);
+    char bytes[FLOAT_TEXT];
+    return string_copy(write_float(bytes, bits));
 }
 
 const void *necrosis_rt_display_char(uint64_t value) {

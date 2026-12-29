@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -26,6 +27,8 @@ void necrosis_rt_block_give(int64_t address, int64_t size);
 int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new);
 
 const void *necrosis_rt_display_int(int64_t value);
+const void *necrosis_rt_display_float(uint64_t bits);
+uint64_t necrosis_rt_float_rem(uint64_t left, uint64_t right);
 const void *necrosis_rt_option_none(void);
 const void *necrosis_rt_option_wrap(int64_t tag, uint64_t bits);
 int64_t necrosis_rt_option_is_some(const void *option);
@@ -1144,19 +1147,19 @@ static void check_memory_lesions(void) {
     }
 }
 
-static const char OVERFLOW[] = "lesion E299: arithmetic overflow", BY_ZERO[] = "lesion: division by zero";
+static const char TOO_LARGE[] = "lesion E299: arithmetic overflow", BY_ZERO[] = "lesion: division by zero";
 
 /* The lesion that two numbers must end with, or null and the result. */
 static const char *wanted_sum(int64_t left, int64_t right, int64_t *result) {
-    return __builtin_add_overflow(left, right, result) ? OVERFLOW : NULL;
+    return __builtin_add_overflow(left, right, result) ? TOO_LARGE : NULL;
 }
 
 static const char *wanted_difference(int64_t left, int64_t right, int64_t *result) {
-    return __builtin_sub_overflow(left, right, result) ? OVERFLOW : NULL;
+    return __builtin_sub_overflow(left, right, result) ? TOO_LARGE : NULL;
 }
 
 static const char *wanted_product(int64_t left, int64_t right, int64_t *result) {
-    return __builtin_mul_overflow(left, right, result) ? OVERFLOW : NULL;
+    return __builtin_mul_overflow(left, right, result) ? TOO_LARGE : NULL;
 }
 
 static const char *wanted_wrapped(int64_t left, int64_t right, int64_t *result) {
@@ -1168,7 +1171,7 @@ static const char *wanted_wrapped(int64_t left, int64_t right, int64_t *result) 
 }
 
 static const char *wanted_quotient(int64_t left, int64_t right, int64_t *result) {
-    return left == INT64_MIN && right == -1 ? OVERFLOW : wanted_wrapped(left, right, result);
+    return left == INT64_MIN && right == -1 ? TOO_LARGE : wanted_wrapped(left, right, result);
 }
 
 static const char *wanted_rest(int64_t left, int64_t right, int64_t *result) {
@@ -1713,6 +1716,127 @@ static void check_messages(void) {
     close(ends[1]);
 }
 
+enum { FLOAT_TURNS = 1000000, FLOAT_FAILURES = 5 };
+static const uint64_t SIGN = UINT64_C(1) << 63, INFINITE = UINT64_C(0x7ff) << 52;
+static uint64_t float_seed;
+static int float_failures;
+
+static double float_of(uint64_t bits) {
+    double value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static uint64_t bits_of(double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+/* The lowest bits of a key repeat soon, and the upper half does not. */
+static uint64_t random_bits(uint64_t *state) {
+    uint64_t upper = random_key(state) >> 32;
+    return upper << 32 | random_key(state) >> 32;
+}
+
+/* Counts each failure, and prints the first ones. */
+static void float_failure(const char *what, uint64_t left, uint64_t right, const char *found, const char *expected) {
+    failures++;
+    if (float_failures++ < FLOAT_FAILURES) {
+        printf("floats: %s of %016" PRIx64 " and %016" PRIx64 " is %s and not %s (NECROSIS_FLOAT_SEED=%" PRIu64 ")\n",
+               what, left, right, found, expected, float_seed);
+    }
+}
+
+/* C's own text is the measure, but a NaN never shows its sign. */
+static void check_float_text(uint64_t bits) {
+    char expected[64];
+    double value = float_of(bits);
+    int length = snprintf(expected, sizeof expected, isnan(value) ? "nan" : "%.17g", value);
+    const char *text = necrosis_rt_display_float(bits);
+    int64_t found;
+    memcpy(&found, text, sizeof found);
+    if (found != length || memcmp(text + 8, expected, (size_t)length)) {
+        char shown[64];
+        snprintf(shown, sizeof shown, "%.*s", found < 0 || found > 40 ? 40 : (int)found, text + 8);
+        float_failure("the text", bits, 0, shown, expected);
+    }
+    necrosis_rt_release(text);
+}
+
+/* A number and both of its neighbors, with either sign. */
+static void check_float_texts(double value) {
+    for (uint64_t next = bits_of(value) - (value != 0); next <= bits_of(value) + 1; next++) {
+        check_float_text(next);
+        check_float_text(next | SIGN);
+    }
+}
+
+/* The bits are the same too, so that a zero has the right sign. */
+static void check_float_rem(uint64_t left, uint64_t right) {
+    double expected = fmod(float_of(left), float_of(right));
+    uint64_t found = necrosis_rt_float_rem(left, right);
+    if (isnan(expected) ? !isnan(float_of(found)) : found != bits_of(expected)) {
+        char shown[40], wanted[40];
+        snprintf(shown, sizeof shown, "%a", float_of(found));
+        snprintf(wanted, sizeof wanted, "%a", expected);
+        float_failure("the remainder", left, right, shown, wanted);
+    }
+}
+
+static void check_floats(void) {
+    static const uint64_t edges[] = {
+        0, 1, 2, (UINT64_C(1) << 52) - 1, UINT64_C(1) << 52, (UINT64_C(1) << 52) + 1, /* the least ones */
+        UINT64_C(0x3fb999999999999a), UINT64_C(0x3fefffffffffffff), UINT64_C(0x3ff0000000000000), UINT64_C(0x3ff8000000000000),
+        UINT64_C(0x4000000000000000), UINT64_C(0x4008000000000000), UINT64_C(0x433fffffffffffff), UINT64_C(0x4340000000000000),
+        UINT64_C(0x7feffffffffffffe), UINT64_C(0x7fefffffffffffff), /* the greatest one */
+        UINT64_C(0x7ff0000000000000), UINT64_C(0x7ff0000000000001), UINT64_C(0x7ff8000000000000), UINT64_C(0x7fffffffffffffff),
+    };
+    enum { EDGES = sizeof edges / sizeof *edges };
+    const char *given = getenv("NECROSIS_FLOAT_SEED");
+    float_seed = given ? strtoull(given, NULL, 10) : (uint64_t)time(NULL);
+    uint64_t state = float_seed;
+    float_failures = 0;
+    for (int i = 0; i < EDGES * EDGES * 4; i++) {
+        uint64_t left = edges[i / 4 / EDGES] | (i & 1 ? SIGN : 0);
+        uint64_t right = edges[i / 4 % EDGES] | (i & 2 ? SIGN : 0);
+        check_float_text(left);
+        check_float_rem(left, right);
+    }
+    for (int power = -1074; power < 1024; power++) {
+        check_float_texts(ldexp(1, power));
+    }
+    for (int power = -324; power <= 308; power++) {
+        char number[16];
+        snprintf(number, sizeof number, "1e%d", power);
+        check_float_texts(strtod(number, NULL));
+    }
+    for (int i = 0; i < FLOAT_TURNS; i++) {
+        check_float_text(random_bits(&state));
+    }
+    /* Numbers of the usual size. Many have 18 digits with a five at the end, which is
+     * just between two texts, and those with few bits have short texts. */
+    for (int i = 0; i < FLOAT_TURNS; i++) {
+        uint64_t whole = random_bits(&state) >> (i % 4 ? 11 : 11 + random_bits(&state) % 53);
+        int power = i % 2 ? -(int)(random_bits(&state) % 6) : (int)(random_bits(&state) % 140) - 100;
+        check_float_text(bits_of(ldexp((double)whole, power)));
+    }
+    for (int i = 0; i < FLOAT_TURNS; i++) {
+        uint64_t left = random_bits(&state), right = random_bits(&state);
+        uint64_t exponent = (left & ~SIGN) >> 52, less = random_bits(&state) % 40;
+        if (i % 2) {
+            /* Exponents near each other, and mantissas with few bits, so that zeros come out. */
+            exponent = exponent + 2 > less ? (exponent + 2 - less) & 0x7ff : 0;
+            right = (right & ~INFINITE) | exponent << 52;
+        }
+        if (i % 8 == 1) {
+            left &= ~((UINT64_C(1) << 48) - 1);
+            right &= ~((UINT64_C(1) << 50) - 1);
+        }
+        check_float_rem(left, right);
+    }
+}
+
 static int run(void (*const *checks)(void), size_t count) {
     for (size_t i = 0; i < count; i++) {
         checks[i]();
@@ -1732,7 +1856,7 @@ static int check(void) {
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_output, check_messages,
+        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_floats, check_output, check_messages,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }
@@ -1741,7 +1865,7 @@ static int check_whole_c(void) {
     static void (*const checks[])(void) = {
         check_vectors, check_read_bytes, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
-        check_memory_lesions, check_arithmetic,
+        check_memory_lesions, check_arithmetic, check_floats,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }
@@ -1865,10 +1989,23 @@ static void print_int(void) {
 }
 
 static void print_float(void) {
-    double value = 0.1 + 0.2;
-    uint64_t found;
-    memcpy(&found, &value, sizeof found);
-    necrosis_rt_print_float(found);
+    necrosis_rt_print_float(bits_of(0.1 + 0.2));
+}
+
+static void print_whole_float(void) {
+    necrosis_rt_print_float(bits_of(1234567));
+}
+
+static void print_large_float(void) {
+    necrosis_rt_print_float(bits_of(1e300));
+}
+
+static void print_small_float(void) {
+    necrosis_rt_print_float(bits_of(1e-300));
+}
+
+static void rest_of_floats(void) {
+    sink = necrosis_rt_float_rem(bits_of(10.25), bits_of(3));
 }
 
 static void print_text(void) {
@@ -1964,6 +2101,7 @@ static int speed(void) {
     row("new record of 4, released", 5000000, new_record);
     row("field of a record", 20000000, read_field);
     row("chain of 100 options, released", 50000, new_chain);
+    row("remainder of floats", 10000000, rest_of_floats);
     fill_collections();
     row("read by index", 20000000, read_index);
     row("set by index", 20000000, set_index);
@@ -1976,6 +2114,9 @@ static int speed(void) {
     row("queue push and pop", 10000000, queue_push_and_pop);
     print_row("print int", print_int);
     print_row("print float", print_float);
+    print_row("print float, whole", print_whole_float);
+    print_row("print float, 1e300", print_large_float);
+    print_row("print float, 1e-300", print_small_float);
     print_row("print text", print_text);
     row("owned record", 5000000, new_owned_record);
     read_row("read line");

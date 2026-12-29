@@ -73,7 +73,7 @@ expose extern "C" rite necrosis_rt_memory_lesion(number: int) {
 }
 
 /// End the program with a message of its own, which is the address of a text.
-extern "C" rite necrosis_rt_panic(message: int) {
+expose extern "C" rite necrosis_rt_panic(message: int) {
     vessel start = memory::state() + memory::SCRATCH;
     memory::store(start, 0, START);
     output::complain(start, START_SIZE, message);

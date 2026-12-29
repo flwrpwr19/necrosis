@@ -30,7 +30,7 @@ macro_rules! tomes {
 /// The tomes of the runtime that are the same for each target.
 const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "lesions" "maps" "memory" "objects" "output" "queues" "scalars"
+    "blocks" "buffers" "counts" "floats" "lesions" "maps" "memory" "objects" "output" "queues" "scalars"
     "texts" "unicode" "values" "vectors"
 );
 
@@ -49,7 +49,7 @@ const MEMORY_TOMES: [&str; 2] = ["blocks", "counts"];
 
 /// The rites of the C runtime that `access.c` has its own versions of, which call those. Its
 /// `exit` gets another name for that too.
-const WRAPPED_RITES: [&str; 3] = ["print_float", "read_all", "read_line"];
+const WRAPPED_RITES: [&str; 2] = ["read_all", "read_line"];
 
 /// Where a tome belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

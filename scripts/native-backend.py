@@ -103,8 +103,9 @@ _Noreturn void necrosis_rt_exit(int64_t code) { exit((int)code); }
 # The rites that must be in Necrosis. The program would work with those in C too, so that
 # nothing else sees that one is missing.
 OUR_RITES = """
-memory_lesion panic add sub mul div rem div_wrapping assert_eq assert_eq_str
-flush exit share_streams print_int print_bool print_char print_str print eprint_str
+memory_lesion panic add sub mul div rem div_wrapping assert_eq assert_eq_str assert_eq_float
+flush exit share_streams print_int print_float print_bool print_char print_str print eprint_str
+display_float float_rem
 vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
@@ -113,7 +114,7 @@ vec_find vec_take map_find queue_first queue_take
 """.split()
 
 # The rites of the C runtime that `access.c` has its own versions of, which call those.
-WRAPPED_RITES = ("print_float", "read_all", "read_line")
+WRAPPED_RITES = ("read_all", "read_line")
 
 # What the programs find in the folder `files`, which is where they run.
 FILES = {"bytes": bytes(range(256)) * 300, "empty": b""}

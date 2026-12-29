@@ -64,15 +64,28 @@ uint64_t necrosis_rt_float_rem(uint64_t left, uint64_t right) {
     return float_to_bits(fmod(float_from_bits(left), float_from_bits(right)));
 }
 
+enum { FLOAT_TEXT = 32 };
+
+/* Some C libraries write the sign of a NaN and others do not, so it never shows here. */
+static const char *write_float(char bytes[FLOAT_TEXT], uint64_t bits) {
+    double value = float_from_bits(bits);
+    if (isnan(value)) {
+        return "nan";
+    }
+    snprintf(bytes, FLOAT_TEXT, "%.17g", value);
+    return bytes;
+}
+
 void necrosis_rt_print_float(uint64_t bits) {
-    printf("%.17g\n", float_from_bits(bits));
+    char bytes[FLOAT_TEXT];
+    puts(write_float(bytes, bits));
 }
 
 void necrosis_rt_assert_eq_float(uint64_t actual, uint64_t expected) {
     if (float_from_bits(actual) != float_from_bits(expected)) {
-        char message[128];
-        snprintf(message, sizeof(message), "lesion: assert_eq failed (got %.17g, expected %.17g)",
-                 float_from_bits(actual), float_from_bits(expected));
+        char message[128], got[FLOAT_TEXT], wanted[FLOAT_TEXT];
+        snprintf(message, sizeof(message), "lesion: assert_eq failed (got %s, expected %s)",
+                 write_float(got, actual), write_float(wanted, expected));
         necrosis_rt_lesion_exit(message);
     }
 }

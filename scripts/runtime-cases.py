@@ -6,8 +6,7 @@ does, so that the runtime in Necrosis can be held to the same.
 
 `native-backend.py --part cases` runs the same cases.
 
-No case writes a NaN: Linux writes its sign (`-nan`) and macOS does not, and the runtime in
-Necrosis is to change that."""
+A NaN is `nan` everywhere, whatever its sign. The C library of Linux would write the sign."""
 
 import argparse
 import importlib.util
@@ -206,6 +205,32 @@ io::println(0.1 + 0.2); io::println(-1.5);""".replace("LOWEST", LOWEST).replace(
     yield Case("print-name-taken", GRAFTS + """extern "C" rite write(file: int, address: int, count: int) -> int { return count; }
 rite main() { io::println(write(1, 2, 3)); }
 """, refused="native code does not support `write` as the name of this rite in C")
+
+
+def floats():
+    # The sign of `0.0 / 0.0` depends on the processor, so both signs are always here.
+    rites = "rite f(value: float) -> float { return value; }\nrite nan() -> float { return f(0.0) / f(0.0); }\n"
+    # `fmt::format` takes no float, so printing and a failed `assert_eq` are all that shows one.
+    yield Case("float-nan", program("io::println(nan()); io::println(-nan());\n"
+                                    "io::println(f(1.0) % f(0.0)); io::println(-(f(1.0) % f(0.0)));", rites), b"nan\n" * 4)
+    for name, values, shown in (
+        ("nan", "nan(), nan()", "got nan, expected nan"),
+        ("nan-signs", "-nan(), nan()", "got nan, expected nan"),
+        ("nan-left", "-nan(), 0.5", "got nan, expected 0.5"),
+        ("nan-right", "f(-0.0), -nan()", "got -0, expected nan"),
+        ("infinite", "f(1.0) / f(0.0), f(-1.0) / f(0.0)", "got inf, expected -inf"),
+        ("long", "f(-1.0) / f(3000000000000.0), f(-2.0) / f(3000000000000.0)",
+         "got -3.3333333333333334e-13, expected -6.6666666666666669e-13"),
+    ):
+        yield before(f"float-assert-{name}", f"assert_eq({values});", f"lesion: assert_eq failed ({shown})\n".encode(), rites)
+    yield Case("float-assert-zeros", program('assert_eq(f(0.0), f(-0.0)); assert_eq(f(1.5), 1.5); io::println("equal");', rites), b"equal\n")
+    # The least size without an exponent and the largest one, and those next to them.
+    yield Case("float-texts", program("".join(f'io::println(f({value})); io::println(f(-{value}));\n' for value in (
+        "0.0", "0.0001", "0.00001", "99999999999999984.0", "100000000000000000.0", "1234567.0", "0.1")), rites),
+               "".join(f"{text}\n-{text}\n" for text in (
+                   "0", "0.0001", "1.0000000000000001e-05", "99999999999999984", "1e+17", "1234567", "0.10000000000000001")).encode())
+    yield Case("float-rest", program("io::println(f(-7.5) % f(2.0)); io::println(f(7.5) % f(-2.0)); io::println(f(-4.0) % f(2.0));\n"
+                                     "io::println(f(1.5) % (f(1.0) / f(0.0)));", rites), b"-1.5\n1.5\n-0\n1.5\n")
 
 
 def terminal():
@@ -512,7 +537,7 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, names, printing, terminal, waiting, reading, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, names, printing, floats, terminal, waiting, reading, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):
