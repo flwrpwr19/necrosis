@@ -214,6 +214,17 @@ rite is_end(word: int) -> bool {
     return word >> 26 == 5 || word >> 26 == 37 || word & 4294966303 == 3592355840 || word & 4294966303 == 3594452992 || word & 4294966303 == 3596550144 || word & 4292870175 == 3558866944 || word < 65536;
 }
 
+// What to call the code of a part in an error.
+rite code_of(symbols: &Vec[int], names: &Vec[str], part: int) -> str {
+    for symbol in 0..names.len() {
+        // Not a name that only the assembler needs.
+        if symbols[symbol * macho_read::SYMBOL + macho_read::SYMBOL_PART] == part && lexer::byte(&names[symbol], 0) != 108 {
+            return fmt::format("the code of {}", names[symbol]);
+        }
+    }
+    return "code";
+}
+
 // Code that goes on after its end needs the code that came next in its object. It is an
 // error if that is not right after it in the program.
 rite check_ends(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], kept: &Vec[int], places: &Vec[int]) -> Result[int, str] {
@@ -228,13 +239,76 @@ rite check_ends(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &
         if next < parts.len() && parts[next + macho_read::ROOM] == macho_read::CODE && parts[next + macho_read::SIZE] != 0 && parts[next + macho_read::FILE] == parts[row + macho_read::FILE] && parts[next + macho_read::START] == end && places[kept[i] + 1] == places[kept[i]] + size {
             continue;
         }
-        for symbol in 0..names.len() {
-            // Not a name that only the assembler needs.
-            if symbols[symbol * macho_read::SYMBOL + macho_read::SYMBOL_PART] == kept[i] && lexer::byte(&names[symbol], 0) != 108 {
-                return Err(fmt::format("the code of {}, which runs on into code that is not after it", names[symbol]));
-            }
+        return Err(fmt::format("{}, which runs on into code that is not after it", code_of(symbols, names, kept[i])));
+    }
+    return Ok(0);
+}
+
+// The distance in these bits of an instruction, which can be negative.
+rite distance_in(word: int, first: int, count: int) -> int {
+    vessel distance = word >> first & (1 << count) - 1;
+    if distance >> count - 1 == 1 {
+        return distance - (1 << count);
+    }
+    return distance;
+}
+
+// Whether an instruction at `at` in a part of this size uses no place outside of the part.
+rite stays_inside(word: int, at: int, size: int) -> bool {
+    vessel mut to = at;
+    vessel mut length = 1;
+    if word >> 26 & 31 == 5 {
+        // `b` and `bl`.
+        to = at + distance_in(word, 0, 26) * 4;
+    } else if word >> 24 == 84 || word >> 25 & 63 == 26 {
+        // `b.cond` and `bc.cond`, `cbz` and `cbnz`.
+        to = at + distance_in(word, 5, 19) * 4;
+    } else if word >> 25 & 63 == 27 {
+        // `tbz` and `tbnz`.
+        to = at + distance_in(word, 5, 14) * 4;
+    } else if word >> 24 & 31 == 16 {
+        // `adrp`, which needs the page of its place, and `adr`.
+        if word >> 31 == 1 {
+            return false;
         }
-        return Err("code that runs on into code that is not after it");
+        to = at + distance_in(word, 5, 19) * 4 + (word >> 29 & 3);
+    } else if word >> 24 & 59 == 24 {
+        // `ldr`, `ldrsw` and `prfm` with a distance. Only a vector register has 16 bytes.
+        to = at + distance_in(word, 5, 19) * 4;
+        length = 4;
+        if word >> 26 & 1 == 1 {
+            length = 4 << (word >> 30);
+        } else if word >> 30 == 1 {
+            length = 8;
+        }
+    }
+    return to >= 0 && to + length <= size;
+}
+
+// An instruction can only use a place in another part if a relocation says so, as the parts
+// move. Data in the code can look like such an instruction, which is an error too.
+rite check_places(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], fixes: &Vec[int], kept: &Vec[int]) -> Result[int, str] {
+    for i in 0..kept.len() {
+        vessel row = kept[i] * macho_read::PART;
+        if parts[row + macho_read::ROOM] != macho_read::CODE {
+            continue;
+        }
+        vessel start = parts[row + macho_read::START];
+        vessel size = parts[row + macho_read::SIZE];
+        vessel mut fix = parts[row + macho_read::FIRST_FIX];
+        vessel last = fix + parts[row + macho_read::FIX_COUNT];
+        // Instructions are at multiples of 4.
+        vessel mut at = 0 - parts[row + macho_read::REMAINDER] & 3;
+        while at + 4 <= size {
+            while fix < last && fixes[fix * macho_read::FIX + macho_read::FIX_OFFSET] < at {
+                fix = fix + 1;
+            }
+            vessel is_fixed = fix < last && fixes[fix * macho_read::FIX + macho_read::FIX_OFFSET] == at;
+            if !is_fixed && !stays_inside(four(bytes, start + at), at, size) {
+                return Err(fmt::format("{}, which uses a place outside of it without a relocation", code_of(symbols, names, kept[i])));
+            }
+            at = at + 4;
+        }
     }
     return Ok(0);
 }
@@ -854,6 +928,7 @@ expose rite write(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names:
     vessel mut places = Vec::new();
     place_parts(parts, kept, &mut sections, &mut places)?;
     check_ends(bytes, parts, symbols, names, kept, &places)?;
+    check_places(bytes, parts, symbols, names, fixes, kept)?;
     vessel segments = place_segments(&mut sections);
     if segments.tables > LARGEST || segments.pointers_size / PAGE >= NO_POINTERS {
         return Err("a program that is too large");

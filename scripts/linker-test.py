@@ -1020,6 +1020,65 @@ def runs_on(options, directory):
         check(behaviour(program, [], ""), (code, "", ""), f"what {name} does")
 
 
+@test
+def hidden(options, directory):
+    """The assembler gives no relocation to a jump to a label of its own, even if that is in
+    another part. The linker cannot see where such a jump goes after the parts move."""
+    # `_f` is dropped, and `Lx` with it.
+    after = ["ret", "_f:", "mov w0, #5", "ret", ".p2align 4", "Lx: ret", ".long 0, 0, 0"]
+    uses = {
+        "b": "b Lx", "bl": "bl Lx", "equal": "b.eq Lx", "consistent": ".inst 0x54000090",
+        "zero": "cbz w0, Lx", "zero_long": "cbz x0, Lx", "not_zero": "cbnz w0, Lx", "not_zero_long": "cbnz x0, Lx",
+        "bit": "tbz w0, #3, Lx", "bit_long": "tbz x0, #40, Lx", "not_bit": "tbnz w0, #3, Lx", "not_bit_long": "tbnz x0, #40, Lx",
+        "address": "adr x0, Lx", "odd_address": ".inst 0x70000060", "page": ".inst 0x90000000",
+        "load": "ldr w0, Lx", "load_long": "ldr x0, Lx", "load_signed": "ldrsw x0, Lx", "prefetch": "prfm pldl1keep, Lx",
+        "load_single": "ldr s0, Lx", "load_double": "ldr d0, Lx", "load_quad": "ldr q0, Lx",
+    }
+    refused = {name: ["_main:", use, *after] for name, use in uses.items()}
+    refused |= {
+        # Right at the end of its part, and right before the start.
+        "at_end": ["_main:", "cbz w0, Lx", "ret", "Lx:", "_f:", "ret"],
+        "before": ["_f:", "mov w0, #5", "Lx: ret", "_main:", "cbz w0, Lx", "ret"],
+        # The first half of what it loads is in its part.
+        "half": ["_main:", "ldr x0, Lx", "ret", "Lx: .long 1", "_f:", "ret"],
+        # The same place in the program as in the object, but the linker need not know.
+        "kept": ["_main:", "cbz wzr, Lx", "bl _f", "ret", "_f:", "mov w0, #5", "Lx: ret"],
+        # The instruction before it has a relocation, and the one after it.
+        "between": ["_main:", "bl _g", "cbz w0, Lx", "bl _g", *after, "_g:", "ret"],
+    }
+    wrong = []
+    for name, lines in refused.items():
+        path = assembled(directory, name, lines)
+        done = subprocess.run([options.compiler, "link", directory / name, path], capture_output=True, text=True, timeout=60)
+        if (done.returncode, "the code of _main, which uses a place outside of it without a relocation" in done.stderr) != (3, True):
+            wrong.append((name, done.returncode, done.stderr))
+    check(wrong, [], "what is not refused for this reason")
+
+    # Within the part, forwards and backwards, `_f` is dropped too. Each wrong turn stops.
+    dropped = ["_f:", "ret"]
+    jumps = ["b {}", "cmp w9, #1; b.eq {}", "cbz wzr, {}", "cbz xzr, {}", "cbnz w9, {}", "cbnz x9, {}",
+             "tbz w9, #3, {}", "tbz x9, #40, {}", "tbnz w9, #0, {}", "adr x10, {}; br x10", "bl {}"]
+    code = ["_main:", "mov x11, x30", "mov x9, #1"]
+    for number, jump in enumerate(jumps):
+        code += [f"b Lstart{number}", "brk #1", f"Lback{number}: b Ldone{number}", "brk #1",
+                 f"Lstart{number}:", *jump.format(f"Lforth{number}").split("; "), "brk #1",
+                 f"Lforth{number}:", *jump.format(f"Lback{number}").split("; "), "brk #1", f"Ldone{number}:"]
+    code += ["mov w0, #6", "ret x11"]
+    # The last bytes of the part are the last that these load.
+    values = [".p2align 4", "Lvalue: .long 7, 0, 0, 0"]
+    loads = ["ldr w0, Lvalue", "ldr x1, Lvalue", "ldrsw x2, Lvalue", "prfm pldl1keep, Lvalue", "ldr s0, Lvalue", "ldr d1, Lvalue", "ldr q2, Lvalue",
+             "add w0, w0, w1", "add w0, w0, w2", *(f"fmov w1, s{number}\nadd w0, w0, w1" for number in range(3)), "ret"]
+    accepted = {
+        "jumps": ([*dropped, *code, "_h:", "ret"], 6),
+        "loads_forth": (["_main:", *loads, *values, *dropped], 42),
+        "loads_back": ([*dropped, ".p2align 4", "_main:", "b Lstart", *values, "Lstart:", *loads, "_h:", "ret"], 42),
+    }
+    for name, (lines, result) in accepted.items():
+        path = assembled(directory, name, lines)
+        check(behaviour(linked(options, directory / name, [path]), [], ""), (result, "", ""), f"what {name} does")
+    return f"{len(refused)} programs refused"
+
+
 def signature_at(path):
     """Where the signature of a program is, which is how many bytes are before it."""
     found = re.search(r"cmd LC_CODE_SIGNATURE\s+cmdsize 16\s+dataoff (\d+)", run(["otool", "-l", path]))
