@@ -119,6 +119,11 @@ debug and release mode: their output, lesions, exit codes and leaks. It also let
 compiler rebuild itself and compares the two object files. CI runs it on macOS with
 ARM64 and on Linux with x64.
 
+On macOS with ARM64, our own linker makes the programs, and the script fails for one that
+it refuses. The compiler then also links itself, to the same program each time. `cc` links
+the programs with C sources, and with `--linker cc` all of them. The output counts what
+each has linked.
+
 On a Mac with ARM64, `--target x86_64-unknown-linux-gnu` compares the code for x64: the
 script moves it into programs for macOS, which Rosetta runs. `--sanitize` uses a runtime
 that finds uses of released memory. `--part` compares only some of the programs, so

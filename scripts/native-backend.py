@@ -6,6 +6,11 @@ the machine code, and random ones, and none of them may leak. The compiler and t
 reader must also build themselves: the compiler that the backend makes has to write the
 same objects as the one that made it.
 
+On macOS with ARM64, our own linker makes the programs, and one that it refuses is a
+failure. The C compiler still links the programs with C sources and those of `memory`,
+which are in C. `--linker cc` has it link all of them. The output counts what each has
+linked.
+
 The part of the runtime that is in Necrosis takes the place of the same rites in C.
 
 Programs for Linux on x64 also run on a Mac: they become programs for macOS on x64, for
@@ -13,6 +18,7 @@ Rosetta to run.
 """
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import decimal
 import os
@@ -99,6 +105,9 @@ map_new map_insert map_get map_len set_insert set_contains
 queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
 vec_find vec_take map_find queue_first queue_take
 """.split()
+
+# What the programs find in the folder `files`, which is where they run.
+FILES = {"bytes": bytes(range(256)) * 300, "empty": b""}
 
 LOWEST = "(-9223372036854775807 - 1)"
 HIGHEST = "9223372036854775807"
@@ -1244,6 +1253,28 @@ rite main() {
 """
 
 
+# An ordinary file, with a zero byte and every other, an empty one, and one that is not there.
+READS_BYTES = """graft std::collections::Vec;
+graft std::io;
+rite read(path: str, bytes: &mut Vec[int]) {
+    vessel before = bytes.len();
+    match io::read_bytes(path, &mut *bytes) { Ok(_) => io::println("read"), Err(text) => io::println(text), }
+    vessel mut sum = 0;
+    for i in 0..bytes.len() { sum = (sum * 31 + bytes[i]) % 1000003; }
+    io::println(bytes.len() - before);
+    io::println(sum);
+}
+rite main() {
+    vessel mut bytes = Vec::new();
+    bytes.push(7);
+    read("empty", &mut bytes);
+    read("missing", &mut bytes);
+    read("bytes", &mut bytes);
+    for i in 0..258 { io::println(bytes[i]); }
+    read("missing", &mut bytes);
+    read("empty", &mut bytes);
+}"""
+
 # Rites that call themselves last, or nearly.
 LAST_CALLS = """rite sum(n: int) -> int {
     if n == 0 { return 0; }
@@ -1912,6 +1943,7 @@ def written():
     cases["divided"] = divided()
     cases["repeated"] = REPEATED
     cases["bits"] = BITS
+    cases["reads-bytes"] = READS_BYTES
     for name, (count, first, index) in {"mask": (7, 0, "i & 7"), "wide": (20, 0, "i & 9223372036854775807"), "negative": (20, -9, "i & -1")}.items():
         cases[f"bits-lesion-{name}"] = SHORT.replace("COUNT", str(count)).replace("FROM", str(first)).replace("INDEX", index)
     # The first of two equal divisions ends the program. The second comes too late for that, or
@@ -3345,8 +3377,11 @@ class Writer:
 
 
 class Builds:
-    def __init__(self, directory, rust, compiler, sanitize, target, memories):
+    def __init__(self, directory, rust, compiler, sanitize, target, memories, linker):
         self.directory = directory
+        self.linker = linker
+        # The linker of each program since the last count. Several threads add to it.
+        self.linked_by = []
         self.rust = rust.resolve()
         self.compiler = compiler.resolve()
         self.target = target
@@ -3354,6 +3389,10 @@ class Builds:
         self.sanitize = sanitize
         # Without the second flag, small blocks stay in the runtime and nothing sees their release.
         self.flags = (["-fsanitize=address", "-DNECROSIS_DEBUG_ALLOC"] if sanitize else []) + (["-arch", "x86_64"] if self.moves else [])
+        self.files = directory / "files"
+        self.files.mkdir()
+        for name, data in FILES.items():
+            (self.files / name).write_bytes(data)
         writer = directory / "writer.c"
         writer.write_text(RUNTIME_WRITER % RUNTIME)
         subprocess.run(["cc", writer, "-o", directory / "writer"], check=True)
@@ -3411,14 +3450,41 @@ class Builds:
     def native(self, sources, output, mode, compiler=None, c_sources=()):
         """Why there is no program, or None. Its object file is next to it.
 
-        The first runtime makes the program, and each other one a program of its own."""
+        The first runtime makes the program, and each other one a program of its own. The C
+        compiler links if there are C sources, or if it was chosen."""
         found = output.with_suffix(".o")
         refused = self.object(sources, found, mode, compiler)
-        if refused is None:
-            moved = self.movable(found)
-            for program, runtime in zip(self.programs(output), self.runtimes.values()):
-                subprocess.run(["cc", *self.flags, moved, *c_sources, *runtime, "-lm", "-o", program], check=True)
-        return refused
+        if refused is not None:
+            return refused
+        moved = self.movable(found)
+        # As the driver does it.
+        dropping = ["-Wl,-dead_strip"] if self.target == MAC else []
+        for program, runtime in zip(self.programs(output), self.runtimes.values()):
+            if self.linker == "own" and not c_sources:
+                refused = self.link(program, [found, *runtime], compiler)
+                if refused is not None:
+                    return refused
+                self.linked_by.append("our linker")
+            else:
+                subprocess.run(["cc", *self.flags, *dropping, moved, *c_sources, *runtime, "-lm", "-o", program], check=True)
+                self.linked_by.append("cc")
+        return None
+
+    def link(self, program, objects, compiler=None):
+        """Why our linker makes no program of these objects, or None."""
+        # Always a new file: macOS ends a program whose file was written again after a start.
+        program.unlink(missing_ok=True)
+        linked = subprocess.run([compiler or self.compiler, "link", program, *objects], capture_output=True, text=True, timeout=600)
+        if linked.returncode:
+            return f"our linker ended with {linked.returncode}: {linked.stderr or linked.stdout}"
+        program.chmod(0o755)
+        return None
+
+    def count_linked(self):
+        """How many programs each linker has made since the last call, as text."""
+        counts = Counter(self.linked_by)
+        self.linked_by.clear()
+        return ", ".join(f"{counts[linker]} linked by {linker}" for linker in ("our linker", "cc"))
 
     def programs(self, output):
         return [output, *(output.with_name(f"{output.name}-{memory}") for memory in list(self.runtimes)[1:])]
@@ -3466,6 +3532,8 @@ class Builds:
                 found.append(f"{name} ({label}) is refused: {refused.strip()}")
             elif first.with_suffix(".o").read_bytes() != second.with_suffix(".o").read_bytes():
                 found.append(f"{name} ({label}) is not the same from the compiler that the backend makes")
+            elif self.linker == "own" and not c_sources and first.read_bytes() != second.read_bytes():
+                found.append(f"{name} ({label}) is not the same program from the linker that the backend makes")
         return found
 
     def memory(self):
@@ -3658,7 +3726,7 @@ class Builds:
                 if release != debug:
                     differences.append(f"{source.stem}: it has {release} loops, and {debug} in debug mode")
             expected, *found = (
-                subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL, cwd=self.files,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})
                 for path in (self.reference(source, mode), *self.programs(program))
             )
@@ -3703,6 +3771,9 @@ def main():
     parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
     parser.add_argument("--memory", choices=("own", "c"), help="the language of the runtime's memory; both with --sanitize, or else our own")
     parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
+    parser.add_argument("--linker", choices=("own", "cc"),
+                        help="what links the programs without C sources: our own linker, the default for macOS without "
+                             "--sanitize, or the C compiler, which always links those with C sources")
     parser.add_argument("--part", choices=("golden", "written", "random", "others", "memory"), help="run only this part")
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
@@ -3711,11 +3782,15 @@ def main():
     target = arguments.target or (targets[0] if targets else None)
     if target not in targets:
         sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
+    can_link = target == MAC and not arguments.sanitize
+    if arguments.linker == "own" and not can_link:
+        parser.error(f"--linker own is only for {MAC}, and without --sanitize")
+    linker = arguments.linker or ("own" if can_link else "cc")
 
     with tempfile.TemporaryDirectory(prefix="necrosis-native-") as name:
         directory = Path(name)
         memories = [arguments.memory] if arguments.memory else ["own", "c"] if arguments.sanitize else ["own"]
-        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target, memories)
+        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target, memories, linker)
         if arguments.build:
             source, output = (path.resolve() for path in arguments.build)
             sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]
@@ -3744,7 +3819,7 @@ def main():
                     for difference in differences:
                         matched = False
                         print(difference)
-                print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode")
+                print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode, {builds.count_linked()}")
         if target == MAC and arguments.part in (None, "written") and not builds.tests_turns():
             matched = False
             print("a loop that writes a few items ahead may take two at a time")
@@ -3762,18 +3837,18 @@ def main():
             if printed != expected:
                 matched = False
                 print(f"{path.stem}: printed {printed!r}, not {expected!r}")
-        print(f"with C: {len(WITH_C)} programs")
+        print(f"with C: {len(WITH_C)} programs, {builds.count_linked()}")
         for problem in builds.leak_checks():
             matched = False
             print(problem)
-        print(f"checks for leaks: {len(CANNOT_LEAK) + len(CAN_LEAK) + 1} programs")
+        print(f"checks for leaks: {len(CANNOT_LEAK) + len(CAN_LEAK) + 1} programs, {builds.count_linked()}")
         problems = builds.rebuild("compiler", "compiler/src")
         if not problems:
             problems = builds.rebuild("reader", "bootstrap/src", ["-I", ROOT / "bootstrap/src", ROOT / "bootstrap/src/stream.c"])
         for problem in problems:
             matched = False
             print(problem)
-        print("rebuilt: the compiler and the MIR reader")
+        print(f"rebuilt: the compiler and the MIR reader, {builds.count_linked()}")
         sources = save(directory / "refused", {name: text for name, (text, _) in REFUSED.items()})
         for path, (_, reason) in zip(sources, REFUSED.values()):
             refused = builds.native([path], directory / f"refused-{path.stem}", [])
