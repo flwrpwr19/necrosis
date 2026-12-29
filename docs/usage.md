@@ -236,18 +236,19 @@ of the runtime that is in C. The runtime comes from the shared cache, and the
 program is compiled each time. This backend builds only for the computer that it
 runs on.
 
-On macOS, this compiler also links the program and signs it for this computer, so
-that a build needs the C compiler only when the runtime is not in the cache. The C
+On macOS, this compiler also links the program and signs it for this computer. Such a
+build needs the C compiler only for the runtime, when that is not in the cache. The C
 compiler still links:
 
 - every program on Linux
 - a project with C sources
-- a program with something that our linker does not know, for example when `CC` adds a
-  sanitizer or is set to a macOS before 12, or when a rite in C is one of the system
-  that our linker has no entry for
+- every program when `CC` is set and not empty, as it may add options for the linker
+- a program with something that our linker does not know, for example a rite in C that
+  is one of the system and that our linker has no entry for, or a runtime for a macOS
+  before 12
 
-The program does the same either way, and is not compiled a second time. If a build
-fails, the program from the build before stays as it was.
+The program is not compiled a second time for that. If a build fails, the program from
+the build before stays as it was.
 
 A program for macOS has only the rites and C functions that something in it uses. Mark
 a C function that is found only by its name, with `dlsym`, with

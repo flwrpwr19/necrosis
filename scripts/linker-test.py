@@ -145,22 +145,6 @@ for argument in "$@"; do
 done
 exec cc "$@"
 """
-# Our compiler, but it refuses to link, so that the driver has the C compiler link.
-REFUSER = """#!/bin/sh
-left=$# asked=
-while [ "$left" -gt 0 ]; do
-    left=$((left - 1))
-    if [ "$1" = --link ]; then
-        asked=yes left=$((left - 1))
-        shift
-    else
-        set -- "$@" "$1"
-    fi
-    shift
-done
-"$COMPILER" "$@" || exit
-[ -z "$asked" ] || exit 3
-"""
 
 
 def objects(options, directory, source, *mode):
@@ -171,12 +155,9 @@ def objects(options, directory, source, *mode):
     keeper = directory / "keeper"
     keeper.write_text(KEEPER)
     keeper.chmod(0o700)
-    refuser = directory / "refuser"
-    refuser.write_text(REFUSER)
-    refuser.chmod(0o700)
     (directory / "program.nc").write_text(source)
     environment = {**os.environ, "CC": str(keeper), "KEPT": str(kept),
-                   "COMPILER": str(options.compiler), "NECROSIS_OWN_COMPILER": str(refuser),
+                   "NECROSIS_OWN_COMPILER": str(options.compiler),
                    "NECROSIS_CACHE_DIR": str(directory / "cache")}
     run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=directory, env=environment)
     found = sorted(kept.iterdir())
@@ -963,6 +944,8 @@ def driver(options, directory):
         theirs = built.read_bytes()
         environment = {**os.environ, "NECROSIS_OWN_COMPILER": str(options.compiler),
                        "NECROSIS_CACHE_DIR": str(folder / "cache")}
+        # With one, the C compiler links.
+        environment.pop("CC", None)
         run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=folder, env=environment)
         ours = linked(options, folder / "ours", found)
         check(built.read_bytes() == theirs, False, "that the C compiler gives the same program")
@@ -1159,9 +1142,12 @@ def refused(options, directory):
     no_code = assembled(directory, "no_code", ["_main:", "bl _number", "ret", *CONSTANT])
     missing = directory / "missing.o"
 
-    def link(*paths):
+    def link_to(output, *paths):
         done = subprocess.run([options.compiler, "link", output, *paths], capture_output=True, text=True, timeout=60)
         return done.returncode, done.stderr
+
+    def link(*paths):
+        return link_to(output, *paths)
 
     cases = (([nowhere], 3, "_nowhere"), ([old], 3, "macOS 12"), ([far], 3, "_memcpy"), ([main, main], 3, "_main"),
              ([Path(__file__)], 3, "no object"), ([main, missing], 1, "missing.o: "), ([], 2, "usage"),
@@ -1179,6 +1165,11 @@ def refused(options, directory):
             check(found, code, f"the exit code for {names}, with {said!r}")
             check(reason in said and said != "", True, f"that {reason!r} is the reason for {names}, with {said!r}")
             check(output.read_bytes() if output.exists() else None, before, f"the output after {names}")
+    # No file can be made in the place of a folder.
+    for paths, code in (([main], 4), ([main, main], 3)):
+        found, said = link_to(directory, *paths)
+        check(found, code, f"the exit code for a folder as the output, with {said!r}")
+        check(said != "", True, "that there is a reason")
     check(link(main), (0, ""), "a program that needs nothing")
     output.chmod(0o755)
     check(behaviour(output, [], ""), (0, "", ""), "what it does")

@@ -19,6 +19,9 @@ fossil RUNTIME_SOURCES: str = "0c9c63987cdc0be1";
 /// The exit code when objects have something that our linker does not know.
 fossil NOT_LINKED: int = 3;
 
+/// The exit code when the output cannot be written.
+fossil NOT_WRITTEN: int = 4;
+
 /// What native code is for.
 tissue Options {
     processor: int,
@@ -113,19 +116,31 @@ rite read_objects(paths: &Vec[str], first: int, objects: &mut Vec[int], ends: &m
     return Ok(());
 }
 
-// Link these objects to a program at `output`, and return whether that can be done. If not,
-// `output` stays as it is.
-rite link_to(output: str, objects: &Vec[int], ends: &Vec[int]) -> Result[bool, str] {
-    vessel mut out = Vec::new();
-    match link::program(objects, ends, &mut out) {
-        Ok(_) => {},
+// Write the file at `output`, and return the exit code.
+rite write_output(output: str, bytes: &Vec[int]) -> int {
+    match io::write_bytes(output, bytes) {
+        Ok(_) => {
+            return 0;
+        },
         Err(reason) => {
-            io::eprintln("cannot link: " ++ reason);
-            return Ok(false);
+            io::eprintln(reason);
+            return NOT_WRITTEN;
         },
     }
-    io::write_bytes(output, &out)?;
-    return Ok(true);
+}
+
+// Link these objects to a program at `output`, and return the exit code. The error says why
+// they cannot be linked, and then `output` stays as it is.
+rite link_to(output: str, objects: &Vec[int], ends: &Vec[int]) -> Result[int, str] {
+    vessel mut out = Vec::new();
+    link::program(objects, ends, &mut out)?;
+    return Ok(write_output(output, &out));
+}
+
+// Say why objects cannot be linked, and return the exit code for that.
+rite not_linked(reason: str) -> int {
+    io::eprintln("cannot link: " ++ reason);
+    return NOT_LINKED;
 }
 
 // Link the objects after `link OUTPUT`, and return the exit code.
@@ -133,10 +148,14 @@ rite link_objects(arguments: &Vec[str]) -> Result[int, str] {
     vessel mut objects = Vec::new();
     vessel mut ends = Vec::new();
     read_objects(arguments, 2, &mut objects, &mut ends)?;
-    if link_to(arguments[1], &objects, &ends)? {
-        return Ok(0);
+    match link_to(arguments[1], &objects, &ends) {
+        Ok(code) => {
+            return Ok(code);
+        },
+        Err(reason) => {
+            return Ok(not_linked(reason));
+        },
     }
-    return Ok(NOT_LINKED);
 }
 
 // Write the object of the project after `native`, or the program that it is linked to, and
@@ -145,22 +164,28 @@ rite write_native(manifest: str, output: str, options: &Options, links: &Vec[str
     vessel mut objects = Vec::new();
     typing::write(manifest, "native", &mut objects, options.processor, options.purpose)?;
     if links.len() == 0 {
-        io::write_bytes(output, &objects)?;
-        return Ok(0);
+        return Ok(write_output(output, &objects));
     }
     vessel size = objects.len();
     vessel mut ends = Vec::new();
     ends.push(size);
     read_objects(links, 0, &mut objects, &mut ends)?;
-    if link_to(output, &objects, &ends)? {
-        return Ok(0);
+    match link_to(output, &objects, &ends) {
+        Ok(code) => {
+            return Ok(code);
+        },
+        Err(reason) => {
+            vessel mut object = Vec::new();
+            for i in 0..size {
+                object.push(objects[i]);
+            }
+            vessel code = write_output(output, &object);
+            if code != 0 {
+                return Ok(code);
+            }
+            return Ok(not_linked(reason));
+        },
     }
-    vessel mut object = Vec::new();
-    for i in 0..size {
-        object.push(objects[i]);
-    }
-    io::write_bytes(output, &object)?;
-    return Ok(NOT_LINKED);
 }
 
 // Runs the command, and returns the exit code.

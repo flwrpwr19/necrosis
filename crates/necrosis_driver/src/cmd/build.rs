@@ -335,7 +335,9 @@ impl OwnProgram<'_> {
         );
         match emission {
             // There is nothing wrong with the program.
-            Err(error @ CodegenError::Compiler { .. }) => Err(io::Error::other(error)),
+            Err(error @ (CodegenError::Compiler { .. } | CodegenError::Io(_))) => {
+                Err(io::Error::other(error))
+            }
             Err(CodegenError::Refused {
                 place: (tome, start, end),
                 reason,

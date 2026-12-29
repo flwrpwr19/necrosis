@@ -515,9 +515,14 @@ fn compile_runtime(
     Ok(object)
 }
 
+/// The C compiler that `CC` names, if it is set and not empty.
+fn chosen_c_compiler() -> Option<std::ffi::OsString> {
+    std::env::var_os("CC").filter(|compiler| !compiler.is_empty())
+}
+
 fn c_compiler(target: Target) -> Result<std::ffi::OsString, CodegenError> {
     if target.is_host() {
-        return Ok(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+        return Ok(chosen_c_compiler().unwrap_or_else(|| "cc".into()));
     }
     std::env::var_os("NECROSIS_TARGET_CC")
         .filter(|compiler| !compiler.is_empty())

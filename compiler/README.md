@@ -62,8 +62,12 @@ The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-li
 A program still needs the runtime, which is in C and partly in Necrosis. The driver keeps
 its two objects in the shared cache. On macOS it names them with `--link`, and `OUTPUT` is
 then the finished program. If our linker does not know something in the objects, `OUTPUT`
-is the object of the project, the reason is on stderr, and the exit code is 3. The driver
-then has the C compiler link, as it always does on Linux and for a project with C sources:
+is the object of the project, the reason is on stderr, and the exit code is 3. If `OUTPUT`
+cannot be written, also by `link`, the reason is on stderr and the exit code is 4. The file
+may then have a part of its bytes.
+
+After exit code 3 the driver has the C compiler link, as it always does on Linux, for a
+project with C sources and where `CC` is set:
 
 ```sh
 export NECROSIS_OWN_COMPILER="$PWD/compiler/target/release/necrosis"

@@ -6,6 +6,7 @@
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -97,7 +98,11 @@ pub fn emit(
     })?;
     let runtime = [c_runtime, runtime];
     let mode = release.then_some("--release");
-    let built = if target == Target::MacosArm64 && c_sources.is_empty() {
+    // A `CC` that is set may add something to the program when it links.
+    let is_linked_by_us = target == Target::MacosArm64
+        && c_sources.is_empty()
+        && crate::chosen_c_compiler().is_none();
+    let built = if is_linked_by_us {
         linked_program(compiler, tomes, mode, target, &runtime, destination)?
     } else {
         compile(compiler, tomes, mode, target, None)?
@@ -138,6 +143,7 @@ fn linked_program(
     options.write(true).create_new(true).open(&program)?;
     let link = Link {
         program: &program,
+        destination,
         objects: &objects,
     };
     let built = compile(compiler, tomes, mode, target, Some(&link))?;
@@ -204,9 +210,11 @@ fn runtime_object(compiler: &Path, target: Target) -> Result<Vec<u8>, CodegenErr
     }
 }
 
-/// What our compiler needs to link a program: the file for it, and the other objects.
+/// What our compiler needs to link a program: the file for it, and the other objects. The
+/// file gets to `destination` later, which is the name that the user knows.
 struct Link<'a> {
     program: &'a Path,
+    destination: &'a Path,
     objects: &'a [PathBuf],
 }
 
@@ -263,6 +271,11 @@ fn compile(
     if output.status.code() == Some(2) {
         let problem = format!("it does not fit this `necrosis`: {said}");
         return Err(unusable(compiler, problem));
+    }
+    if output.status.code() == Some(4) {
+        let path = link.map_or(written.as_path(), |link| link.destination);
+        let problem = format!("cannot write {}: {said}", path.display());
+        return Err(io::Error::other(problem).into());
     }
     // It has written the object of the program, as it cannot link that with the others.
     let is_unlinked = link.is_some() && output.status.code() == Some(3);
