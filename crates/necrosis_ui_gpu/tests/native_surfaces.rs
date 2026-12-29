@@ -668,6 +668,32 @@ callback_arithmetic_failures! {
 }
 
 #[test]
+fn bit_operators_keep_the_sign_and_use_six_bits_of_a_count() {
+    for (expression, left, right, expected) in [
+        ("left & right", -13, 6, 2),
+        ("left | right", -13, 6, -9),
+        ("left ^ right", -13, 6, -11),
+        ("left << right", -13, 2, -52),
+        ("left >> right", -13, 2, -4),
+        ("left << right", 1, 63, i64::MIN),
+        ("left << right", -13, 64, -13),
+        ("left >> right", -13, 64, -13),
+        ("left << right", -13, 66, -52),
+        ("left >> right", -13, 66, -4),
+        ("left << right", -13, -1, i64::MIN),
+        ("left >> right", -13, -1, -1),
+    ] {
+        let (view, success) = run_callback(&format!("result = {expression};"), left, right);
+        assert!(success, "{expression} with {left} and {right}");
+        assert_eq!(
+            view.pulse("result"),
+            Some(&PulseValue::Int(expected)),
+            "{expression} with {left} and {right}"
+        );
+    }
+}
+
+#[test]
 fn false_and_skips_a_failing_right_operand() {
     let (view, success) = run_callback("if left == 0 && left / right > 0 { marker = 1; }", 1, 0);
     assert!(success);

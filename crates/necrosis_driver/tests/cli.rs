@@ -1452,6 +1452,42 @@ fn web_islands_emit_computed_pulse_text() {
 }
 
 #[test]
+fn web_folds_bit_operators_with_negative_values_and_large_counts() {
+    let cases = [
+        ("-13 & 6", "2"),
+        ("-13 | 6", "-9"),
+        ("-13 ^ 6", "-11"),
+        ("-13 << 2", "-52"),
+        ("-13 >> 2", "-4"),
+        ("1 << 63", "-9223372036854775808"),
+        ("-13 << 64", "-13"),
+        ("-13 >> 64", "-13"),
+        ("-13 << 66", "-52"),
+        ("-13 >> 66", "-4"),
+        ("-13 << -1", "-9223372036854775808"),
+        ("-13 >> -1", "-1"),
+    ];
+    let mut source = String::from("surface Page {\n");
+    for (number, (expression, _)) in cases.iter().enumerate() {
+        source.push_str(&format!(
+            "vessel v{number} = {expression}; Text(\"case{number}={{v{number}}};\")\n"
+        ));
+    }
+    source.push('}');
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("page.nc"), source).unwrap();
+    let output = run(dir.path(), &["build", "--web", "page.nc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = fs::read_to_string(dir.path().join("target/web/index.html")).unwrap();
+    for (number, (expression, expected)) in cases.iter().enumerate() {
+        assert!(
+            html.contains(&format!("case{number}={expected};")),
+            "{expression}: {html}"
+        );
+    }
+}
+
+#[test]
 fn web_islands_do_not_silently_keep_a_reactive_widget_argument_static() {
     let dir = tempfile::tempdir().unwrap();
     let source = include_str!("../../necrosis_syntax/tests/cases/positive/counter.nc").replace(

@@ -384,6 +384,45 @@ rite main() {
 }
 """
 
+# Indexes that have a mask only at first, or only on one way. The first call stays in the
+# vector, and the second one leaves it after some turns, where only the check stops it.
+UNMASKED = {
+    "changed": """graft std::collections::Vec;
+rite sum(v: &Vec[int], more: int) -> int {
+    vessel mut total = 0;
+    for i in 0..40 {
+        vessel mut at = i & 7;
+        at = at + more;
+        total = total + v[at] + v[i & 7];
+        if i & 3 == 0 { io::println(total); }
+    }
+    return total;
+}
+""",
+    "one-way": """graft std::collections::Vec;
+rite place(i: int, last: int) -> int {
+    if i > last { return i; }
+    return i & 7;
+}
+rite sum(v: &Vec[int], last: int) -> int {
+    vessel mut total = 0;
+    for i in 0..40 {
+        vessel at = place(i, last);
+        total = total + v[at] + v[i & 7];
+        if i & 3 == 0 { io::println(total); }
+    }
+    return total;
+}
+""",
+}
+UNMASKED_MAIN = """rite main() {
+    vessel mut v = Vec::new();
+    for i in 0..8 { v.push(i * i + 1); }
+    io::println(sum(&v, INSIDE));
+    io::println(sum(&v, OUTSIDE));
+}
+"""
+
 
 # Options and records of numbers that stay in one rite. Some outlive a turn of a loop, where
 # a copy must keep its own fields.
@@ -1946,6 +1985,8 @@ def written():
     cases["reads-bytes"] = READS_BYTES
     for name, (count, first, index) in {"mask": (7, 0, "i & 7"), "wide": (20, 0, "i & 9223372036854775807"), "negative": (20, -9, "i & -1")}.items():
         cases[f"bits-lesion-{name}"] = SHORT.replace("COUNT", str(count)).replace("FROM", str(first)).replace("INDEX", index)
+    for name, (inside, outside) in {"changed": (0, 3), "one-way": (40, 20)}.items():
+        cases[f"bits-lesion-{name}"] = UNMASKED[name] + UNMASKED_MAIN.replace("INSIDE", str(inside)).replace("OUTSIDE", str(outside))
     # The first of two equal divisions ends the program. The second comes too late for that, or
     # is no longer equal, or only one way gets to the first.
     for name, text in {
