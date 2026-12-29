@@ -21,6 +21,9 @@ fossil SMALL_PAGE: int = 4096;
 /// The end of the largest program. All distances in it fit in `adrp`, and all places in a
 /// pointer and in four bytes.
 fossil LARGEST: int = 2147483648;
+/// The bytes in a line of the processor's cache for code. Where a loop is in its line can change
+/// its speed by a fifth, so each rite starts a line, and the code before it has no say in that.
+fossil LINE: int = 64;
 /// How far a branch goes, in either direction.
 fossil FARTHEST: int = 134217728;
 
@@ -177,16 +180,33 @@ rite count_of(numbers: &Vec[int]) -> int {
     return count;
 }
 
+// Whether the processor never goes on to the next instruction after this one. A call at the
+// end of a rite does not come back.
+rite is_end(word: int) -> bool {
+    // `b` and `bl`, `br`, `blr` and `ret`, `brk`, and `udf`.
+    return word >> 26 == 5 || word >> 26 == 37 || word & 4294966303 == 3592355840 || word & 4294966303 == 3594452992 || word & 4294966303 == 3596550144 || word & 4292870175 == 3558866944 || word < 65536;
+}
+
+// Whether the code of this part goes on after its end.
+rite goes_on(bytes: &Vec[int], parts: &Vec[int], row: int) -> bool {
+    vessel size = parts[row + macho_read::SIZE];
+    return parts[row + macho_read::ROOM] == macho_read::CODE && size != 0 && !is_end(four(bytes, parts[row + macho_read::START] + size - 4));
+}
+
 // Give each part a place in its section, and each section its size and alignment. `places`
 // has a number for each part, or `NONE` if it is not kept.
-rite place_parts(parts: &Vec[int], kept: &Vec[int], sections: &mut Vec[int], places: &mut Vec[int]) -> Result[int, str] {
+rite place_parts(bytes: &Vec[int], parts: &Vec[int], kept: &Vec[int], sections: &mut Vec[int], places: &mut Vec[int]) -> Result[int, str] {
     for _ in 0..parts.len() / macho_read::PART {
         places.push(NONE);
     }
     for i in 0..kept.len() {
         vessel row = kept[i] * macho_read::PART;
         vessel section = section_of(parts[row + macho_read::ROOM]) * SECTION;
-        vessel alignment = parts[row + macho_read::ALIGNMENT];
+        vessel mut alignment = parts[row + macho_read::ALIGNMENT];
+        // Code that the part before it goes on into has to stay right after that.
+        if section == CODE * SECTION && alignment < LINE && (kept[i] == 0 || places[kept[i] - 1] == NONE || !goes_on(bytes, parts, row - macho_read::PART)) {
+            alignment = LINE;
+        }
         vessel size = sections[section + SIZE];
         // The next place with the remainder that the part had in its object.
         vessel place = size + (parts[row + macho_read::REMAINDER] - size & alignment - 1);
@@ -207,13 +227,6 @@ rite place_parts(parts: &Vec[int], kept: &Vec[int], sections: &mut Vec[int], pla
     return Ok(0);
 }
 
-// Whether the processor never goes on to the next instruction after this one. A call at the
-// end of a rite does not come back.
-rite is_end(word: int) -> bool {
-    // `b` and `bl`, `br`, `blr` and `ret`, `brk`, and `udf`.
-    return word >> 26 == 5 || word >> 26 == 37 || word & 4294966303 == 3592355840 || word & 4294966303 == 3594452992 || word & 4294966303 == 3596550144 || word & 4292870175 == 3558866944 || word < 65536;
-}
-
 // What to call the code of a part in an error.
 rite code_of(symbols: &Vec[int], names: &Vec[str], part: int) -> str {
     for symbol in 0..names.len() {
@@ -230,11 +243,11 @@ rite code_of(symbols: &Vec[int], names: &Vec[str], part: int) -> str {
 rite check_ends(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], kept: &Vec[int], places: &Vec[int]) -> Result[int, str] {
     for i in 0..kept.len() {
         vessel row = kept[i] * macho_read::PART;
-        vessel size = parts[row + macho_read::SIZE];
-        vessel end = parts[row + macho_read::START] + size;
-        if parts[row + macho_read::ROOM] != macho_read::CODE || size == 0 || is_end(four(bytes, end - 4)) {
+        if !goes_on(bytes, parts, row) {
             continue;
         }
+        vessel size = parts[row + macho_read::SIZE];
+        vessel end = parts[row + macho_read::START] + size;
         vessel next = row + macho_read::PART;
         if next < parts.len() && parts[next + macho_read::ROOM] == macho_read::CODE && parts[next + macho_read::SIZE] != 0 && parts[next + macho_read::FILE] == parts[row + macho_read::FILE] && parts[next + macho_read::START] == end && places[kept[i] + 1] == places[kept[i]] + size {
             continue;
@@ -926,7 +939,7 @@ expose rite write(bytes: &Vec[int], parts: &Vec[int], symbols: &Vec[int], names:
     sections[TABLE * SECTION + SIZE] = count_of(&slots) * SLOT_SIZE;
     sections[TABLE * SECTION + ALIGNMENT] = SLOT_SIZE;
     vessel mut places = Vec::new();
-    place_parts(parts, kept, &mut sections, &mut places)?;
+    place_parts(bytes, parts, kept, &mut sections, &mut places)?;
     check_ends(bytes, parts, symbols, names, kept, &places)?;
     check_places(bytes, parts, symbols, names, fixes, kept)?;
     vessel segments = place_segments(&mut sections);

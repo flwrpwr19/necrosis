@@ -1053,6 +1053,29 @@ def runs_on(options, directory):
         check(behaviour(program, [], ""), (code, "", ""), f"what {name} does")
 
 
+# The bytes in a line of the processor's cache for code.
+LINE = 64
+
+
+@test
+def lines(options, directory):
+    """Each rite starts a line, so that its speed does not depend on the code before it."""
+    def places(path):
+        return {name: place for place, found in code_symbols(path).items() for name in found}
+
+    for title, paths, _, _ in programs(options, directory):
+        found = places(linked(options, directory / f"{title}-ours", paths))
+        check([name for name, place in found.items() if place % LINE], [], f"the names in {title} inside of a line")
+    # What `_main` runs on into has to come right after it.
+    code = ["_main:", "cbz wzr, 1f", "bl _f", "1: mov w0, #0", "_f:", "mov w0, #5", "ret", "_g:", "ret"]
+    found = places(linked(options, directory / "on", [assembled(directory, "on", code)]))
+    check((found["_main"] % LINE, found["_f"] - found["_main"]), (0, 12), "the places of code that runs on")
+    # A part keeps the distance from its alignment, if it had one.
+    code = [".p2align 4", "_g:", "nop", "ret", "_main:", "b _g"]
+    found = places(linked(options, directory / "distance", [assembled(directory, "distance", code)]))
+    check((found["_g"] % LINE, found["_main"] % LINE), (0, 8), "the places in aligned code")
+
+
 @test
 def hidden(options, directory):
     """The assembler gives no relocation to a jump to a label of its own, even if that is in
