@@ -1,6 +1,6 @@
 # Necrosis website
 
-Run these commands from `website/` with Node 22.12 or newer, the repository Rust toolchain, and a system C compiler. The build runs the book’s culture, compiles the chapter text and interactive lessons, and generates the standard library reference.
+Run these commands from `website/` with Node 22.12 or newer, the repository Rust toolchain, and a system C compiler. The build compiles the book, runs its samples, generates the standard library reference, and checks that the links in `dist/` resolve.
 
 ```sh
 npm ci
@@ -19,6 +19,32 @@ The specification and roadmap use the Markdown sources at the repository root.
 The homepage and quickstart display a runnable Necrosis program from `src/examples/hello.nc`. From the repository root, `cargo run --locked -p necrosis_driver -- run website/src/examples/hello.nc` prints its output.
 
 The ownership section shows `moved.nc` and `borrowed.nc` with their recorded compiler output. `moved.nc` is meant to fail with `E301`. The reactive section embeds the compiled counter that `prebuild` writes to `target/public/book/`. If a compiler change alters either program's output, update `src/components/Ownership.astro`.
+
+## The book
+
+`scripts/build-book.mjs` builds the book from `src/book/` and stops at the first problem.
+
+- `contents.json` lists the parts and their chapters in reading order.
+- `chapters/NAME.nc` is a surface called `Chapter`. The web backend compiles its text. It opens with a level 1 heading and a paragraph without backticks; after that, backticks mark code.
+- `samples/` holds the programs that the chapters show. `necrosis fmt --check` covers them all.
+- `sessions.json` lists the commands of the terminal sessions. The build runs them in an empty folder.
+
+A link such as `Link("values.nc", href: "#run-values")` puts a sample in its place. The word after `#` says what the build does with the file:
+
+| Link | The build |
+| --- | --- |
+| `#run-` | runs the program and shows its output |
+| `#fails-` | runs it and expects a failure |
+| `#refused-` | compiles a file from `samples/refused/` and expects an error |
+| `#lint-` | shows the warnings of `necrosis autopsy` |
+| `#web-` | compiles the surface, checks it with `autopsy --strict`, and shows the live page |
+| `#file-` | shows a file that a session or project uses |
+| `#session-` | runs the commands and shows them with their output |
+| `#commands-` | shows commands, and compares their names and options with `--help` |
+
+The build also stops when a sample or a chapter is not used, when `library.nc` misses an item that the standard library exposes, and when a program that should fail starts to work. In the last case the compiler has improved: update the chapter.
+
+`npm run build` ends with `scripts/check-links.mjs`, which looks up the links, files and anchors in `dist/`.
 
 ## Local animation lab
 

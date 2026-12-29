@@ -9,6 +9,7 @@
     "dev": "astro dev",
     "dev:lab": "cd lab && astro dev --host 127.0.0.1 --port 4322",
     "build": "astro build",
+    "postbuild": "node scripts/check-links.mjs",
     "preview": "astro preview"
   },
   "engines": {
