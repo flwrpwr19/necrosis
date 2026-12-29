@@ -52,7 +52,7 @@ fossil QUEUE_CAPACITY: int = 16;
 fossil QUEUE_VALUES: int = 24;
 /// The rites of the runtime that make no object or owner and keep none. Only add one here if
 /// its code shows that.
-fossil HARMLESS: str = "set_args print_int print_bool print_float print_char print_str print eprint_str add sub mul div rem float_rem str_len str_equal str_compare assert_eq assert_eq_float assert_eq_str panic";
+fossil HARMLESS: str = "set_args share_streams flush print_int print_bool print_float print_char print_str print eprint_str add sub mul div rem float_rem str_len str_equal str_compare assert_eq assert_eq_float assert_eq_str panic";
 
 /* ---------------------------------------------------------------- what fits */
 
@@ -62,7 +62,7 @@ rite refuse(rows: &Vec[int], span: int, what: str) -> Result[void, str] {
 
 // C cannot have a rite of this name, because the program or its runtime needs that name.
 rite is_reserved(name: str) -> bool {
-    vessel known = "main atexit calloc exit fclose ferror fopen fmod fprintf fputc fputs fread free fwrite getchar getenv malloc memchr memcmp memcpy memmove memset printf putc putchar puts realloc snprintf stderr stdin stdout strerror strlen".split(" ");
+    vessel known = "main atexit calloc close creat exit fclose ferror fopen fmod fprintf fputc fputs fread free fwrite getchar getenv isatty malloc memchr memcmp memcpy memmove memset open printf putc putchar puts read realloc snprintf stderr stdin stdout strerror strlen write".split(" ");
     for i in 0..known.len() {
         if known[i] == name {
             return true;
@@ -1387,6 +1387,18 @@ rite can_leak(others: &Vec[str]) -> bool {
     return false;
 }
 
+// Whether a rite of the program is in C.
+rite calls_c(code: &Vec[int]) -> bool {
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        if is_external(code, function) {
+            return true;
+        }
+        function = code[function + mir::NEXT];
+    }
+    return false;
+}
+
 // What the system starts. The program ends with the lowest byte of the entry's number,
 // or with what the runtime makes of its `Result`. `others` has all names that the rites use.
 rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
@@ -1394,6 +1406,9 @@ rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[
     vessel is_checked = result == tissues::RESULT || can_leak(&*others);
     machine::step(&mut *steps, machine::START, 16, 0, 0);
     objects::call(&mut *steps, &mut *ids, &mut *others, "set_args");
+    if calls_c(code) {
+        objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
+    }
     machine::step(&mut *steps, machine::CALL_RITE, code[entry + mir::SYMBOL], 0, 0);
     if result == tissues::NOTHING {
         machine::step(&mut *steps, machine::CONSTANT, machine::RESULT, 0, 0);
@@ -1414,6 +1429,7 @@ rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[
     if is_checked {
         objects::call(&mut *steps, &mut *ids, &mut *others, "check_live");
     }
+    objects::call(&mut *steps, &mut *ids, &mut *others, "flush");
     machine::step(&mut *steps, machine::LOAD_BYTE, machine::RESULT, machine::SP, 0);
     machine::step(&mut *steps, machine::LEAVE, 16, 0, 0);
 }

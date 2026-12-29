@@ -100,7 +100,7 @@ the compiler builds itself this way.
 
 [`runtime/`](../runtime/src) has the part of the runtime that is in Necrosis: memory,
 collections, joining, comparing, cutting, splitting and reading texts, their upper case,
-writing numbers, and lesions. Floats, files and printing are still in C. `--runtime`
+writing numbers, printing, and lesions. Floats, files and input are still in C. `--runtime`
 compiles it: the rites `load`, `store`, `load_byte` and `store_byte` are then single
 instructions on an address, rites may have the names of the runtime, there is no `main`,
 and arithmetic wraps. No other project has these.

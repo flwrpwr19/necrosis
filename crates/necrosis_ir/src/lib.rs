@@ -739,12 +739,14 @@ pub fn valid_c_export_name(name: &str) -> bool {
 }
 
 fn runtime_symbol(name: &str) -> bool {
-    // Includes libc entry points used by runtime.c and by the C optimizer.
+    // Includes libc entry points used by both runtimes and by the C optimizer.
     name.starts_with('_')
         || matches!(
             name,
             "atexit"
                 | "calloc"
+                | "close"
+                | "creat"
                 | "exit"
                 | "fclose"
                 | "ferror"
@@ -758,16 +760,19 @@ fn runtime_symbol(name: &str) -> bool {
                 | "fwrite"
                 | "getchar"
                 | "getenv"
+                | "isatty"
                 | "malloc"
                 | "memchr"
                 | "memcmp"
                 | "memcpy"
                 | "memmove"
                 | "memset"
+                | "open"
                 | "printf"
                 | "putc"
                 | "putchar"
                 | "puts"
+                | "read"
                 | "realloc"
                 | "snprintf"
                 | "stderr"
@@ -775,5 +780,6 @@ fn runtime_symbol(name: &str) -> bool {
                 | "stdout"
                 | "strerror"
                 | "strlen"
+                | "write"
         )
 }

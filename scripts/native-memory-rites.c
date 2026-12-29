@@ -7,10 +7,13 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -76,7 +79,13 @@ void *necrosis_rt_own_record(const void *record);
 void necrosis_rt_drop_owned(void *owner);
 void necrosis_rt_print_int(int64_t value);
 void necrosis_rt_print_float(uint64_t bits);
+void necrosis_rt_print_bool(int64_t value);
+void necrosis_rt_print_char(int64_t value);
 void necrosis_rt_print_str(const void *text);
+void necrosis_rt_print(const void *text);
+void necrosis_rt_eprint_str(const void *text);
+void necrosis_rt_flush(void);
+_Noreturn void necrosis_rt_exit(int64_t code);
 const void *necrosis_rt_read_line(void);
 void necrosis_rt_memory_lesion(int64_t number);
 int64_t necrosis_rt_add(int64_t left, int64_t right);
@@ -104,7 +113,7 @@ void test_early_nothing(int64_t address, int64_t n);
 int64_t test_times(int64_t value, int64_t which);
 int64_t test_times_busy(int64_t value);
 /* The memory that the runtime has of its own. */
-enum { STATE_SIZE = 320, STATE_MALLOC = 160 };
+enum { STATE_SIZE = 320, STATE_MALLOC = 160, STATE_OUT_MODE = 224 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
 
 /* The kind of a value that holds no others. */
@@ -1577,6 +1586,133 @@ static void check_early(void) {
     expect(test_early_constant(0, 9) == 9 + 10 + 11 - 7, "early", "another constant");
 }
 
+/* A text of this many bytes, which are letters. */
+static const char *letters(int64_t length) {
+    char *made = (char *)(uintptr_t)necrosis_rt_new_text(length);
+    for (int64_t i = 0; i < length; i++) {
+        made[8 + i] = (char)('a' + i % 23);
+    }
+    return made;
+}
+
+/* The runtime has no memory for a buffer, and writes each text at once. */
+enum { WITHOUT_BUFFER = 3 };
+/* The turns make about 1 MB, and one of them has a text that is larger than the buffer. */
+enum { OUTPUT_TURNS = 9000, OUTPUT_LARGE = 200000, OUTPUT_MOST = 1 << 21 };
+
+static int64_t output_number(int turn) {
+    return turn % 100 ? (turn % 2 ? -1 : 1) * INT64_C(123456789012) * turn : turn % 200 ? INT64_MIN : INT64_MAX;
+}
+
+static void print_output(void) {
+    for (int turn = 0; turn < OUTPUT_TURNS; turn++) {
+        const char *line = letters(turn == OUTPUT_TURNS / 2 ? OUTPUT_LARGE : turn % 90);
+        necrosis_rt_print_int(output_number(turn));
+        necrosis_rt_print_str(line);
+        necrosis_rt_print(line);
+        necrosis_rt_print_bool(turn % 3 == 0);
+        necrosis_rt_print_char(turn % 2 ? 0x20ac : 'c');
+        necrosis_rt_release(line);
+    }
+}
+
+/* What `print_output` has to write, and how many bytes that are. */
+static size_t expected_output(char *found) {
+    size_t length = 0;
+    for (int turn = 0; turn < OUTPUT_TURNS; turn++) {
+        const char *line = letters(turn == OUTPUT_TURNS / 2 ? OUTPUT_LARGE : turn % 90);
+        int count = turn == OUTPUT_TURNS / 2 ? OUTPUT_LARGE : turn % 90;
+        length += (size_t)snprintf(found + length, OUTPUT_MOST - length, "%" PRId64 "\n%.*s\n%.*s%s\n%s\n", output_number(turn),
+                                   count, line + 8, count, line + 8, turn % 3 ? "false" : "true", turn % 2 ? "\u20ac" : "c");
+        necrosis_rt_release(line);
+    }
+    return length;
+}
+
+static void on_alarm(int number) {
+    (void)number;
+}
+
+/* Prints into a pipe whose reader is slow, while signals interrupt each write that waits. */
+static void check_slow_reader(int64_t mode, const char *expected, size_t length) {
+    int ends[2];
+    fflush(stdout);
+    if (pipe(ends)) {
+        expect(0, "output", "there is no pipe");
+        return;
+    }
+    pid_t child = fork();
+    if (child == 0) {
+        dup2(ends[1], STDOUT_FILENO);
+        close(ends[0]);
+        close(ends[1]);
+        struct sigaction action = {.sa_handler = on_alarm};
+        sigaction(SIGALRM, &action, NULL);
+        struct itimerval often = {{0, 300}, {0, 300}};
+        setitimer(ITIMER_REAL, &often, NULL);
+        necrosis_state[STATE_OUT_MODE / 8] = mode;
+        print_output();
+        necrosis_rt_exit(7);
+    }
+    close(ends[1]);
+    char *found = malloc(OUTPUT_MOST);
+    size_t count = 0;
+    ssize_t some = 1;
+    for (int turn = 0; some > 0 && count < OUTPUT_MOST; turn++) {
+        if (turn % 1000 == 0) {
+            usleep(1000);
+        }
+        size_t most = (size_t)(1 + turn % 13);
+        some = read(ends[0], found + count, most < OUTPUT_MOST - count ? most : OUTPUT_MOST - count);
+        count += some > 0 ? (size_t)some : 0;
+    }
+    close(ends[0]);
+    int status = 0;
+    waitpid(child, &status, 0);
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 7, "output", "the program has another end");
+    expect(count == length, "output", "a slow reader gets another number of bytes");
+    expect(count == length && !memcmp(found, expected, length), "output", "a slow reader gets other bytes");
+    free(found);
+}
+
+static void check_output(void) {
+    char *expected = malloc(OUTPUT_MOST);
+    size_t length = expected_output(expected);
+    expect(length > 1000000 && length < OUTPUT_MOST, "output", "the test has another size");
+    check_slow_reader(0, expected, length);
+    check_slow_reader(WITHOUT_BUFFER, expected, length);
+    free(expected);
+}
+
+/* Each write to a socket for packets is a packet, so a reader sees how a message is cut. */
+static void check_messages(void) {
+    static const int64_t lengths[] = {0, 1, 510, 511, 512, 1000};
+    int ends[2];
+    int errors = dup(STDERR_FILENO);
+    if (errors < 0 || socketpair(AF_UNIX, SOCK_DGRAM, 0, ends)) {
+        expect(0, "messages", "there is no socket");
+        return;
+    }
+    dup2(ends[1], STDERR_FILENO);
+    for (size_t i = 0; i < sizeof lengths / sizeof *lengths; i++) {
+        const char *message = letters(lengths[i]);
+        necrosis_rt_eprint_str(message);
+        char found[1100];
+        ssize_t first = recv(ends[0], found, sizeof found, MSG_DONTWAIT);
+        if (lengths[i] < 512) {
+            expect(first == lengths[i] + 1, "messages", "a short one is not written at once");
+        } else {
+            expect(first == lengths[i] && recv(ends[0], found + first, 100, MSG_DONTWAIT) == 1, "messages", "a long one is cut elsewhere");
+        }
+        expect(!memcmp(found, message + 8, (size_t)lengths[i]) && found[lengths[i]] == '\n', "messages", "another message");
+        necrosis_rt_release(message);
+    }
+    dup2(errors, STDERR_FILENO);
+    close(errors);
+    close(ends[0]);
+    close(ends[1]);
+}
+
 static int run(void (*const *checks)(void), size_t count) {
     for (size_t i = 0; i < count; i++) {
         checks[i]();
@@ -1596,7 +1732,7 @@ static int check(void) {
         check_edges, check_untouched, check_too_large, check_none, check_direct_options, check_results, check_empty_record,
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
-        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic,
+        check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_output, check_messages,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }
@@ -1754,14 +1890,17 @@ static void read_line(void) {
     necrosis_rt_release(necrosis_rt_read_line());
 }
 
-/* Inlined, so that no call is timed that is not the runtime's. */
-static inline __attribute__((always_inline)) double best_of(int64_t turns, void (*work)(void)) {
+static void nothing(void) {}
+
+/* Inlined, so that no call is timed that is not the runtime's. `finish` ends each round. */
+static inline __attribute__((always_inline)) double best_of(int64_t turns, void (*work)(void), void (*finish)(void)) {
     double best = 1e18;
     for (int round = 0; round < ROUNDS; round++) {
         double start = now();
         for (int64_t i = 0; i < turns; i++) {
             work();
         }
+        finish();
         double each = (now() - start) / (double)turns;
         best = each < best ? each : best;
     }
@@ -1769,20 +1908,21 @@ static inline __attribute__((always_inline)) double best_of(int64_t turns, void 
 }
 
 static inline __attribute__((always_inline)) void row(const char *name, int64_t turns, void (*work)(void)) {
-    printf("%-34s %8.2f ns\n", name, best_of(turns, work));
+    printf("%-34s %8.2f ns\n", name, best_of(turns, work, nothing));
 }
 
-/* A row whose work prints, to a file. The result goes where the other rows go. */
+/* A row whose work prints, to a file. The result goes where the other rows go. Each round
+ * writes the buffer too, as that is a part of the work. */
 static inline __attribute__((always_inline)) void print_row(const char *name, void (*work)(void)) {
     fflush(stdout);
+    necrosis_rt_flush();
     int out = dup(STDOUT_FILENO);
     FILE *file = tmpfile();
     if (out < 0 || !file || dup2(fileno(file), STDOUT_FILENO) < 0) {
         perror(name);
         exit(1);
     }
-    double best = best_of(LINE_TURNS, work);
-    fflush(stdout);
+    double best = best_of(LINE_TURNS, work, necrosis_rt_flush);
     dup2(out, STDOUT_FILENO);
     close(out);
     fclose(file);

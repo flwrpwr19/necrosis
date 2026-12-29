@@ -94,16 +94,26 @@ int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new) {
 void necrosis_rt_retain_tagged(int64_t tag, int64_t bits) { retain_payload(tag, (uint64_t)bits); }
 void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag, (uint64_t)bits); }
 """
+# What the checks of memory need of the tomes when the whole runtime is in C.
+WHOLE_C_ACCESS = """
+_Alignas(8) char necrosis_state[320];
+void necrosis_rt_flush(void) { fflush(stdout); }
+_Noreturn void necrosis_rt_exit(int64_t code) { exit((int)code); }
+"""
 # The rites that must be in Necrosis. The program would work with those in C too, so that
 # nothing else sees that one is missing.
 OUR_RITES = """
 memory_lesion panic add sub mul div rem div_wrapping assert_eq assert_eq_str
+flush exit share_streams print_int print_bool print_char print_str print eprint_str
 vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
 vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
 queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
 vec_find vec_take map_find queue_first queue_take
 """.split()
+
+# The rites of the C runtime that `access.c` has its own versions of, which call those.
+WRAPPED_RITES = ("print_float", "read_all", "read_line")
 
 # What the programs find in the folder `files`, which is where they run.
 FILES = {"bytes": bytes(range(256)) * 300, "empty": b""}
@@ -3453,7 +3463,7 @@ class Builds:
         missing = [name for name in OUR_RITES if name not in ours]
         if missing:
             sys.exit(f"still in C: {' '.join(missing)}")
-        renamed = [f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours]
+        renamed = ["-Dexit=necrosis_rt_c_exit", *(f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in (*ours, *WRAPPED_RITES))]
         source = self.directory / f"runtime-{memory}.c"
         source.write_text(self.c_runtime + (C_MEMORY_ACCESS if memory == "c" else ""))
         built = source.with_suffix(".o")
@@ -3600,7 +3610,7 @@ class Builds:
                 subprocess.run([program, "speed"], check=True)
         # The whole runtime in C, without a tome, has collections of its own.
         source = self.directory / "runtime-whole-c.c"
-        source.write_text(self.c_runtime + C_MEMORY_ACCESS + "_Alignas(8) char necrosis_state[320];\n")
+        source.write_text(self.c_runtime + C_MEMORY_ACCESS + WHOLE_C_ACCESS)
         program = self.directory / "memory-rites-whole-c"
         subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, source, "-lm", "-o", program], check=True)
         ended = subprocess.run([program, "collections"], env=environment, timeout=600).returncode

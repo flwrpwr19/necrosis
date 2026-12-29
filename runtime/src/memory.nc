@@ -41,6 +41,9 @@ expose fossil OWNERS: int = 272;
 expose fossil IS_SHARED: int = 280;
 /// For a number of four bytes that gets its sign.
 expose fossil SMALL: int = 288;
+/// The last bytes are for a short text that is about to be printed.
+expose fossil SCRATCH: int = 296;
+expose fossil SCRATCH_SIZE: int = 24;
 
 /// An `int` of C as a number. Only the lowest four bytes of such a result are certain.
 expose rite signed(value: int) -> int {
@@ -49,7 +52,10 @@ expose rite signed(value: int) -> int {
     return load_four(state, SMALL);
 }
 
-// The C library has these. The first one copies bytes to an address from another, and
-// the second one finds a byte, or gives zero.
+// The C library has these. The first one gives zero if there is no memory.
+expose extern "C" rite malloc(size: int) -> int;
+expose extern "C" rite free(address: int);
+// The first one copies bytes to an address from another, and the second one finds a byte,
+// or gives zero.
 expose extern "C" rite memcpy(to: int, from: int, count: int) -> int;
 expose extern "C" rite memchr(address: int, byte: int, count: int) -> int;

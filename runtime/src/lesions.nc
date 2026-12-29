@@ -3,7 +3,7 @@
 // Only code that ends the program has texts here, as a new one takes memory.
 
 graft memory;
-graft objects;
+graft output;
 graft std::fmt;
 graft std::io;
 
@@ -25,19 +25,17 @@ expose fossil QUEUE_TOO_LARGE: int = 12;
 fossil LEAST: int = -9223372036854775808;
 
 fossil BYTES: int = 8;
-// The eight bytes of "lesion: " as a number.
+// "lesion: " as a number, and its bytes.
 fossil START: int = 2322289982652507500;
+fossil START_SIZE: int = 8;
 
-// End the program, after everything that has to happen before that.
-extern "C" rite necrosis_rt_exit(code: int);
-extern "C" rite necrosis_rt_eprint_str(text: int);
 // Zero if these bytes are the same. The rite for that in `texts` needs this tome itself.
 extern "C" rite memcmp(left: int, right: int, count: int) -> int;
 
 /// End the program with this message.
 expose rite stop(message: str) {
     io::eprintln(message);
-    necrosis_rt_exit(1);
+    output::necrosis_rt_exit(1);
 }
 
 rite message_of(number: int) -> str {
@@ -76,12 +74,10 @@ expose extern "C" rite necrosis_rt_memory_lesion(number: int) {
 
 /// End the program with a message of its own, which is the address of a text.
 extern "C" rite necrosis_rt_panic(message: int) {
-    vessel length = memory::load(message, 0);
-    vessel text = objects::necrosis_rt_new_text(BYTES + length);
-    memory::store(text, BYTES, START);
-    memory::memcpy(text + BYTES + BYTES, message + BYTES, length);
-    necrosis_rt_eprint_str(text);
-    necrosis_rt_exit(1);
+    vessel start = memory::state() + memory::SCRATCH;
+    memory::store(start, 0, START);
+    output::complain(start, START_SIZE, message);
+    output::necrosis_rt_exit(1);
 }
 
 /* --------------------------------------------------------------- arithmetic */

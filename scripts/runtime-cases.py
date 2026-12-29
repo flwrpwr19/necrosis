@@ -40,7 +40,8 @@ class Case:
     stdin: bytes = b""
     args: tuple = ()
     env: dict = field(default_factory=dict)
-    # "pipe", "file", "terminal" (output only), "typed" (input and output), "closed" or "full".
+    # "pipe", "file", "terminal" (output only), "typed" (input and output), "messages" (output
+    # and standard error), "closed" or "full".
     output: str = "pipe"
     # What a terminal must show before the program gets any input.
     shown_first: bytes = b""
@@ -49,6 +50,8 @@ class Case:
     # The files in the folder that the program starts in. None makes a folder.
     files: dict = field(default_factory=dict)
     unreadable: tuple = ()
+    # Why there is no program, without the place.
+    refused: str = ""
 
 
 GRAFTS = """graft std::io;
@@ -83,6 +86,10 @@ def ends():
     yield Case("end-err", f'{GRAFTS}rite main() -> Result[void, str] {{ io::println("before"); return Err("bad"); }}\n',
                b"before\n", b"lesion: bad\n", 1)
     yield before("end-panic", 'panic("it broke");', b"lesion: it broke\n")
+    yield before("end-panic-empty", 'panic("");', b"lesion: \n")
+    yield before("end-panic-nul", 'panic("a\\0b");', b"lesion: a\0b\n")
+    yield before("end-panic-long", 'vessel mut long = "x"; for _ in 0..12 { long = long ++ long; } panic(long);',
+                 b"lesion: " + b"x" * 4096 + b"\n")
     for name, operation in (("divide", "/"), ("rest", "%")):
         yield before(f"end-{name}-by-zero", f"io::println(n(1) {operation} n(0));", b"lesion: division by zero\n")
     for name, expression in (
@@ -100,6 +107,9 @@ def ends():
         ("char", "'a', 'b'", "got 97, expected 98"),
         ("float", "0.1 + 0.2, 0.5", "got 0.30000000000000004, expected 0.5"),
         ("str", '"a" ++ "b", "ac"', "strings differ"),
+        ("str-shorter", '"a" ++ "b", "abc"', "strings differ"),
+        ("str-longer", '"ab" ++ "c", "ab"', "strings differ"),
+        ("str-empty", '"a" ++ "b", ""', "strings differ"),
     ):
         yield before(f"end-assert-{name}", f"assert_eq({values});", f"lesion: assert_eq failed ({shown})\n".encode())
     lines = "".join(f"{i}\n" for i in range(100000)).encode()
@@ -128,12 +138,40 @@ rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => i
     )
 
 
+def printing():
+    # Everything that has a rite of its own to print it, with and without the end of a line.
+    yield Case("print-kinds", program("""io::println(n(0)); io::println(n(-7)); io::println(n(1234567890));
+io::println(LOWEST); io::println(HIGHEST);
+io::println(n(1) == 1); io::println(n(1) == 2);
+io::println('a'); io::println('\\0'); io::println('é'); io::println('€'); io::println('😀');
+io::println(""); io::print(""); io::print("a\\nb"); io::print("\\0"); io::println("é");
+io::println(0.1 + 0.2); io::println(-1.5);""".replace("LOWEST", LOWEST).replace("HIGHEST", HIGHEST), NUMBER),
+               ("0\n-7\n1234567890\n-9223372036854775808\n9223372036854775807\ntrue\nfalse\n"
+                "a\n\0\né\n€\n😀\n\na\nb\0é\n0.30000000000000004\n-1.5\n").encode())
+    # Around the size of the buffer, with a text that is larger than all of it.
+    sizes = (65535, 1, 65536, 2, 65537, 200000, 3)
+    yield Case("print-large", program("".join(f"show({size});\n" for size in sizes), """rite show(size: int) {
+    vessel mut line = "x";
+    while line.len() * 2 <= size { line = line ++ line; }
+    match line.slice(0, size - line.len()) { Some(rest) => io::print(line ++ rest), None => io::print("none"), }
+    io::println(size);
+}
+"""), b"".join(b"x" * size + f"{size}\n".encode() for size in sizes))
+    # The runtime calls `write` of the system, and this rite must not take its place.
+    yield Case("print-name-taken", GRAFTS + """extern "C" rite write(file: int, address: int, count: int) -> int { return count; }
+rite main() { io::println(write(1, 2, 3)); }
+""", refused="native code does not support `write` as the name of this rite in C")
+
+
 def terminal():
     echo = 'match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), }'
     yield Case("terminal-line-before-input", program('io::println("ready");\n' + echo),
                b"ready\nlei\n", stdin=b"lei\n", output="terminal", shown_first=b"ready\n")
     yield Case("terminal-prompt", program('io::print("name? ");\n' + echo),
                b"name? lei\n", stdin=b"lei\n", output="typed", shown_first=b"name? ")
+    # A line that waits for more output comes after the message.
+    yield Case("terminal-line-at-once", program('io::println("one");\nio::eprintln("two");\nio::println("three");'),
+               b"one\ntwo\nthree\n", output="messages")
 
 
 def reading():
@@ -417,11 +455,11 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, terminal, reading, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, printing, terminal, reading, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):
-    """Run with a terminal as output, and as input if the case types. Gives stdout, stderr and the exit code."""
+    """Run with a terminal as output, and as input or standard error if the case says so. Gives stdout, stderr and the exit code."""
     master, slave = pty.openpty()
     # Without these, the terminal changes the bytes and writes the input back.
     modes = termios.tcgetattr(slave)
@@ -430,7 +468,7 @@ def on_terminal(command, case, folder, env):
     termios.tcsetattr(slave, termios.TCSANOW, modes)
     typed = case.output == "typed"
     child = subprocess.Popen(command, cwd=folder, env=env, stdin=slave if typed else subprocess.PIPE,
-                             stdout=slave, stderr=subprocess.PIPE)
+                             stdout=slave, stderr=slave if case.output == "messages" else subprocess.PIPE)
     shown = b""
 
     def read(wait):
@@ -458,7 +496,7 @@ def on_terminal(command, case, folder, env):
         # The slave stays open until here, as macOS drops unread output when it closes.
         while read(0.1):
             pass
-        errors = child.stderr.read()
+        errors = child.stderr.read() if child.stderr else b""
     finally:
         if child.poll() is None:
             child.kill()
@@ -479,7 +517,7 @@ def run_one(path, case, folder, env):
     for name in case.unreadable:
         (folder / name).chmod(0)
     command = [str(path), *case.args]
-    if case.output in ("terminal", "typed"):
+    if case.output in ("terminal", "typed", "messages"):
         return on_terminal(command, case, folder, env)
     options = {"cwd": folder, "env": env, "input": case.stdin, "timeout": LIMIT}
     if case.output == "file":
@@ -543,6 +581,10 @@ def run(builds, only=None):
                 output = directory / stem
                 built[key] = (builds.native([source], output, mode, c_sources=c_sources), builds.programs(output))
             refused, programs = built[key]
+            if case.refused:
+                if refused is None or not refused.strip().endswith(f": {case.refused}"):
+                    problems.append(f"{label}: is {'not refused' if refused is None else f'refused: {refused.strip()}'}")
+                continue
             if refused is not None:
                 problems.append(f"{label}: is refused: {refused.strip()}")
                 continue

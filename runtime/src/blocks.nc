@@ -34,12 +34,10 @@ fossil CLASSES: int = 281474976710656;
 // The highest number without the bytes of a header.
 fossil MOST: int = 9223372036854775791;
 
-extern "C" rite malloc(size: int) -> int;
-extern "C" rite free(address: int);
 extern "C" rite realloc(address: int, size: int) -> int;
 
 rite from_library(size: int) -> int {
-    vessel address = malloc(size);
+    vessel address = memory::malloc(size);
     if address == 0 {
         lesions::necrosis_rt_memory_lesion(lesions::FAILED);
     }
@@ -78,7 +76,7 @@ rite take(class: int, size: int) -> int {
 /// Give back a block of this class.
 expose rite give(address: int, class: int) {
     if class == 0 {
-        free(address);
+        memory::free(address);
         return;
     }
     vessel list = memory::state() + class * 8;

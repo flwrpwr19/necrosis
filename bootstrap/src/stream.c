@@ -1002,11 +1002,11 @@ static bool valid_c_name(const char *name) {
 
 int64_t bootstrap_valid_export_name(void) {
     static const char *const runtime_names[] = {
-        "atexit", "calloc", "exit", "fclose", "ferror", "fmod", "fprintf",
+        "atexit", "calloc", "close", "creat", "exit", "fclose", "ferror", "fmod", "fprintf",
         "fopen", "fputc", "fputs", "fread", "free", "fwrite", "getchar", "getenv",
-        "malloc", "memchr", "memcmp", "memcpy", "memmove", "memset", "printf",
-        "putc", "putchar", "puts", "realloc", "snprintf", "stderr", "stdin",
-        "stdout", "strerror", "strlen"
+        "isatty", "malloc", "memchr", "memcmp", "memcpy", "memmove", "memset", "open", "printf",
+        "putc", "putchar", "puts", "read", "realloc", "snprintf", "stderr", "stdin",
+        "stdout", "strerror", "strlen", "write"
     };
     const char *name = field(1);
     if (!valid_c_name(name) || *name == '_') return 0;

@@ -30,8 +30,8 @@ macro_rules! tomes {
 /// The tomes of the runtime that are the same for each target.
 const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "lesions" "maps" "memory" "objects" "queues" "scalars" "texts"
-    "unicode" "values" "vectors"
+    "blocks" "buffers" "counts" "lesions" "maps" "memory" "objects" "output" "queues" "scalars"
+    "texts" "unicode" "values" "vectors"
 );
 
 /// The tomes for one target each, with the names of their files. See `runtime_tomes`.
@@ -46,6 +46,10 @@ const LIBRARY: &[Tome<'_>] = tomes!(
 
 /// The tomes whose rites the C runtime leaves out with `NECROSIS_OWN_MEMORY`.
 const MEMORY_TOMES: [&str; 2] = ["blocks", "counts"];
+
+/// The rites of the C runtime that `access.c` has its own versions of, which call those. Its
+/// `exit` gets another name for that too.
+const WRAPPED_RITES: [&str; 3] = ["print_float", "read_all", "read_line"];
 
 /// Where a tome belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,9 +203,9 @@ fn fingerprint(parts: &[&str]) -> u64 {
 
 fn c_runtime_object(c_compiler: &OsStr, target: Target) -> Result<Vec<u8>, CodegenError> {
     let mut flags = vec!["-DNECROSIS_OWN_MEMORY".to_owned()];
-    flags.extend(
-        replaced_rites(target).map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")),
-    );
+    flags.push("-Dexit=necrosis_rt_c_exit".to_owned());
+    let renamed = replaced_rites(target).chain(WRAPPED_RITES);
+    flags.extend(renamed.map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")));
     crate::compile_runtime(ACCESS, &flags, target, c_compiler)
 }
 

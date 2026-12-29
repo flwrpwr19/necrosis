@@ -1,6 +1,9 @@
 use necrosis_check::verify;
 use necrosis_diags::FileId;
-use necrosis_ir::{lower, BlockId, Callee, InstructionKind, LocalId, Program, Terminator, Value};
+use necrosis_ir::{
+    lower, valid_c_export_name, BlockId, Callee, InstructionKind, LocalId, Program, Terminator,
+    Value,
+};
 use necrosis_resolve::{query::Database, Module, SymbolId};
 
 fn mir(source: &str) -> Program {
@@ -147,4 +150,23 @@ fn rejects_a_return_with_the_wrong_tissue() {
         .unwrap_err()
         .message
         .contains("return value"));
+}
+
+#[test]
+fn a_rite_cannot_take_the_name_of_a_system_rite_that_the_runtime_calls() {
+    for name in [
+        "close",
+        "creat",
+        "getchar",
+        "isatty",
+        "open",
+        "read",
+        "strerror",
+        "write",
+        "__error",
+        "__errno_location",
+    ] {
+        assert!(!valid_c_export_name(name), "{name} is free");
+    }
+    assert!(valid_c_export_name("write_all"));
 }

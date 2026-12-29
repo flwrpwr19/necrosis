@@ -1,0 +1,231 @@
+// What the program prints, the messages on standard error, and its end.
+//
+// The output waits in a buffer, whose places are in the runtime's own memory.
+
+graft memory;
+graft scalars;
+graft system;
+
+fossil BYTES: int = 8;
+fossil NEWLINE: int = 10;
+fossil MINUS: int = 45;
+fossil DIGIT: int = 48;
+
+/// The files that each program starts with.
+fossil OUTPUT: int = 1;
+fossil ERRORS: int = 2;
+
+// How the output is written, which is zero before the first text.
+/// When the buffer has no place for the next text, and at the end.
+fossil WHOLE: int = 1;
+/// After each text with the end of a line too, for a terminal.
+fossil LINES: int = 2;
+/// Each text at once, as there is no memory for a buffer.
+fossil DIRECT: int = 3;
+
+/// The bytes of the buffer.
+fossil SIZE: int = 65536;
+/// The most bytes of a message that is written together with its newline.
+fossil SHORT: int = 512;
+/// The system refuses to write 2^31 bytes or more at once.
+fossil MOST: int = 1073741824;
+
+extern "C" rite isatty(file: int) -> int;
+extern "C" rite putchar(byte: int) -> int;
+extern "C" rite write(file: int, address: int, count: int) -> int;
+extern "C" rite exit(code: int);
+
+/* ----------------------------------------------------------------- the buffer */
+
+// Nobody hears of an error, as in C. Only one that goes away by itself does not end this.
+rite write_all(file: int, address: int, count: int) {
+    vessel mut at = address;
+    vessel mut left = count;
+    while left > 0 {
+        vessel mut most = left;
+        if most > MOST {
+            most = MOST;
+        }
+        vessel written = write(file, at, most);
+        if written > 0 {
+            at = at + written;
+            left = left - written;
+        } else if written == 0 || system::error_number() != system::INTERRUPTED {
+            return;
+        }
+    }
+}
+
+// Find out how the output is written.
+rite start(state: int) -> int {
+    vessel mut mode = WHOLE;
+    vessel buffer = memory::malloc(SIZE);
+    if buffer == 0 {
+        mode = DIRECT;
+    } else if memory::signed(isatty(OUTPUT)) != 0 {
+        mode = LINES;
+    }
+    memory::store(state, memory::OUT, buffer);
+    memory::store(state, memory::OUT_MODE, mode);
+    return mode;
+}
+
+// Print bytes that need more than a place in the buffer.
+rite put_with_care(state: int, address: int, count: int) {
+    if memory::load(state, memory::IS_SHARED) != 0 {
+        for i in 0..count {
+            putchar(memory::load_byte(address, i));
+        }
+        return;
+    }
+    vessel mut mode = memory::load(state, memory::OUT_MODE);
+    if mode == 0 {
+        mode = start(state);
+    }
+    vessel mut used = memory::load(state, memory::OUT_USED);
+    if used + count > SIZE {
+        necrosis_rt_flush();
+        used = 0;
+    }
+    if mode == DIRECT || count > SIZE {
+        write_all(OUTPUT, address, count);
+        return;
+    }
+    memory::memcpy(memory::load(state, memory::OUT) + used, address, count);
+    memory::store(state, memory::OUT_USED, used + count);
+    if mode == LINES && memory::memchr(address, NEWLINE, count) != 0 {
+        necrosis_rt_flush();
+    }
+}
+
+/// Print these bytes.
+expose rite put(address: int, count: int) {
+    vessel state = memory::state();
+    vessel used = memory::load(state, memory::OUT_USED);
+    if memory::load(state, memory::OUT_MODE) != WHOLE || used + count > SIZE {
+        put_with_care(state, address, count);
+        return;
+    }
+    memory::memcpy(memory::load(state, memory::OUT) + used, address, count);
+    memory::store(state, memory::OUT_USED, used + count);
+}
+
+/// Write what waits in the buffer.
+expose extern "C" rite necrosis_rt_flush() {
+    vessel state = memory::state();
+    vessel used = memory::load(state, memory::OUT_USED);
+    if used != 0 {
+        memory::store(state, memory::OUT_USED, 0);
+        write_all(OUTPUT, memory::load(state, memory::OUT), used);
+    }
+}
+
+/// Write what waits in the buffer if a terminal shows it. The runtime calls this before it
+/// reads input, so that a question is there before its answer.
+expose extern "C" rite necrosis_rt_show() {
+    if memory::load(memory::state(), memory::OUT_MODE) == LINES {
+        necrosis_rt_flush();
+    }
+}
+
+/// Print through the C library from now on. A program that calls C needs this before its
+/// first output, as C may print too, and the order is that of the calls.
+extern "C" rite necrosis_rt_share_streams() {
+    memory::store(memory::state(), memory::IS_SHARED, 1);
+}
+
+/* ------------------------------------------------------------------- printing */
+
+// A short text is made here, and then printed.
+rite place() -> int {
+    return memory::state() + memory::SCRATCH;
+}
+
+extern "C" rite necrosis_rt_print_int(value: int) {
+    // The digits come from the end. The least number has no positive one.
+    vessel end = place() + memory::SCRATCH_SIZE;
+    memory::store_byte(end, -1, NEWLINE);
+    vessel mut at = end - 1;
+    vessel mut rest = value;
+    if value > 0 {
+        rest = -value;
+    }
+    while rest <= -10 {
+        vessel next = rest / 10;
+        at = at - 1;
+        memory::store_byte(at, 0, DIGIT + next * 10 - rest);
+        rest = next;
+    }
+    at = at - 1;
+    memory::store_byte(at, 0, DIGIT - rest);
+    if value < 0 {
+        at = at - 1;
+        memory::store_byte(at, 0, MINUS);
+    }
+    put(at, end - at);
+}
+
+extern "C" rite necrosis_rt_print_bool(value: int) {
+    vessel at = place();
+    // The first letter is in the lowest byte.
+    if value != 0 {
+        memory::store(at, 0, 44651868788); // "true" and a newline
+        put(at, 5);
+    } else {
+        memory::store(at, 0, 11430844457318); // "false" and a newline
+        put(at, 6);
+    }
+}
+
+extern "C" rite necrosis_rt_print_char(value: int) {
+    vessel at = place();
+    vessel end = scalars::write(at, value);
+    memory::store_byte(end, 0, NEWLINE);
+    put(at, end + 1 - at);
+}
+
+extern "C" rite necrosis_rt_print(text: int) {
+    put(text + BYTES, memory::load(text, 0));
+}
+
+extern "C" rite necrosis_rt_print_str(text: int) {
+    put(text + BYTES, memory::load(text, 0));
+    vessel at = place();
+    memory::store_byte(at, 0, NEWLINE);
+    put(at, 1);
+}
+
+/* --------------------------------------------------------- messages and the end */
+
+/// Write bytes, a text and a newline on standard error, at once if they are few. This has to
+/// work without memory, as it says so too.
+expose rite complain(start: int, count: int, text: int) {
+    vessel length = memory::load(text, 0);
+    vessel all = count + length + 1;
+    if all <= SHORT {
+        vessel message = memory::malloc(SHORT);
+        if message != 0 {
+            memory::memcpy(message, start, count);
+            memory::memcpy(message + count, text + BYTES, length);
+            memory::store_byte(message, all - 1, NEWLINE);
+            write_all(ERRORS, message, all);
+            memory::free(message);
+            return;
+        }
+    }
+    write_all(ERRORS, start, count);
+    write_all(ERRORS, text + BYTES, length);
+    vessel at = place();
+    memory::store_byte(at, 0, NEWLINE);
+    write_all(ERRORS, at, 1);
+}
+
+extern "C" rite necrosis_rt_eprint_str(text: int) {
+    complain(text, 0, text);
+}
+
+/// End the program, whose output is written first.
+expose extern "C" rite necrosis_rt_exit(code: int) {
+    necrosis_rt_flush();
+    exit(code);
+}
