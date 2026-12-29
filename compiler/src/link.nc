@@ -13,9 +13,10 @@ graft signature;
 /// The oldest system that knows the form in which the program has its pointers, macOS 12.
 fossil OLDEST: int = 786432;
 
-/// What the library of the system has: the names in our runtime, and those that a C compiler
-/// can use in their place. In an object each one has another `_` before it.
-fossil SYSTEM_NAMES: str = "__chkstk_darwin __error __stack_chk_fail __stack_chk_guard __stderrp __stdinp __stdoutp atexit bzero clearerr exit fclose ferror fgetc fmod fopen fprintf fputc fputs fread free fwrite getenv malloc memchr memcmp memcpy printf puts realloc snprintf strerror strlen calloc memmove memset putchar putc vfprintf vsnprintf strcmp strncmp strcpy abort __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __vsnprintf_chk __strcpy_chk __sprintf_chk";
+/// What the library of the system has: the names in our runtime, those that a C compiler can
+/// use in their place, and `labs`, which a program may declare itself. In an object each one
+/// has another `_` before it.
+fossil SYSTEM_NAMES: str = "__chkstk_darwin __error __stack_chk_fail __stack_chk_guard __stderrp __stdinp __stdoutp atexit bzero clearerr exit fclose ferror fgetc fmod fopen fprintf fputc fputs fread free fwrite getenv malloc memchr memcmp memcpy printf puts realloc snprintf strerror strlen calloc memmove memset putchar putc vfprintf vsnprintf strcmp strncmp strcpy abort __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __vsnprintf_chk __strcpy_chk __sprintf_chk labs";
 
 rite check_names(outside: &Vec[str]) -> Result[int, str] {
     vessel known = SYSTEM_NAMES.split(" ");

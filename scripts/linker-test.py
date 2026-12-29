@@ -988,6 +988,14 @@ def known(options, directory):
     return f"{len(used & listed)} of {len(listed)} names are used"
 
 
+@test
+def declared(options, directory):
+    """A program can declare a rite of the system itself."""
+    source = 'extern "C" rite labs(n: int) -> int;\nrite main() { io::println(labs(-3)); }\n'
+    found, _ = objects(options, directory / "program", source)
+    check(behaviour(linked(options, directory / "ours", found), [], ""), (0, "3\n", ""), "what it does")
+
+
 def assembled(directory, name, lines, word=None):
     """An object with this code, whose rites can move. With `word`, a pair, the first of these
     words in it becomes the second."""
