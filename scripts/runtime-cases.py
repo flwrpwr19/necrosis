@@ -519,6 +519,32 @@ rite back(value: ~Option[{tissue}]) -> Option[{tissue}] {{ return *value; }}
 rite show(found: {tissue}) {{ {show} }}
 rite take(value: Option[{tissue}]) {{ match value {{ Some(found) => show(found), None => io::println("none"), }} }}
 """, "text\n" * 4 + "none\n" * 4)
+    # The option inside is the text itself or none, and only the outer one has an object.
+    yield owner("option-option", """vessel mut value = make("te");
+show(*value);
+show(*value);
+vessel mut kept = *value;
+take(value);
+show(kept);
+value = ~Some(None);
+show(*value);
+kept = *value;
+take(value);
+show(kept);
+value = make("ne");
+*value = None;
+show(*value);
+kept = *value;
+take(value);
+show(kept);""", """rite make(t: str) -> ~Option[Option[str]] { vessel made: ~Option[Option[str]] = ~Some(Some(t ++ "xt")); return made; }
+rite take(value: ~Option[Option[str]]) { show(*value); }
+rite show(value: Option[Option[str]]) {
+    match value {
+        Some(inner) => match inner { Some(text) => io::println(text), None => io::println("some none"), },
+        None => io::println("none"),
+    }
+}
+""", "text\n" * 4 + "some none\n" * 3 + "none\n" * 3)
     yield owner("result", """vessel mut value = make();
 take(value);
 vessel mut other = make();

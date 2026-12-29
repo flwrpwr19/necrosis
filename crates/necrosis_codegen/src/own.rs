@@ -14,7 +14,7 @@ use necrosis_cache::Store;
 
 use crate::{cache, CodegenError, Target, RUNTIME};
 
-/// What the runtime in Necrosis needs of the private part of the one in C.
+/// What the runtime in C needs of the one in Necrosis.
 const ACCESS: &str = include_str!("../../../runtime/access.c");
 
 macro_rules! tomes {
@@ -30,8 +30,8 @@ macro_rules! tomes {
 /// The tomes of the runtime that are the same for each target.
 const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "floats" "lesions" "maps" "memory" "objects" "output" "queues" "scalars"
-    "texts" "unicode" "values" "vectors"
+    "blocks" "buffers" "counts" "floats" "lesions" "maps" "memory" "objects" "output" "owners" "queues"
+    "regions" "scalars" "texts" "unicode" "values" "vectors"
 );
 
 /// The tomes for one target each, with the names of their files. See `runtime_tomes`.
@@ -444,8 +444,7 @@ mod tests {
             assert_eq!(unique.len(), names.len());
             assert!(names.contains(&"vec_push"));
             assert!(names.contains(&"memory_lesion"));
-            // This one is only declared in the tomes, and that one is on memory.
-            assert!(!names.contains(&"region_take"));
+            // The runtime in C leaves this one out by itself.
             assert!(!names.contains(&"block_take"));
             let defined = |is_memory: bool| {
                 runtime_tomes(target)

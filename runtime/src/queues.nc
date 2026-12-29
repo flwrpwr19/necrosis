@@ -11,7 +11,8 @@ graft lesions;
 graft memory;
 graft values;
 
-fossil QUEUE_KIND: int = 7;
+/// The kind of a queue.
+expose fossil QUEUE_KIND: int = 7;
 
 // The places in a queue.
 fossil HEAD: int = 0;
@@ -20,7 +21,8 @@ fossil CAPACITY: int = 16;
 fossil VALUES: int = 24;
 fossil TAG: int = 32;
 fossil REGION: int = 40;
-fossil SIZE: int = 48;
+/// The bytes of a queue.
+expose fossil SIZE: int = 48;
 
 fossil FIRST_CAPACITY: int = 4;
 // Twice as many values are more bytes than a number without a sign can count.
@@ -28,13 +30,43 @@ fossil MOST: int = 1152921504606846975;
 
 expose extern "C" rite necrosis_rt_queue_new(tag: int) -> int {
     vessel queue = blocks::necrosis_rt_object_new(SIZE, QUEUE_KIND);
+    start(queue, tag, 0);
+    return queue;
+}
+
+/// Make these bytes a queue without values. The region is zero for a queue without an owner.
+expose rite start(queue: int, tag: int, region: int) {
     memory::store(queue, HEAD, 0);
     memory::store(queue, LENGTH, 0);
     memory::store(queue, CAPACITY, 0);
     memory::store(queue, VALUES, 0);
     memory::store(queue, TAG, tag);
-    memory::store(queue, REGION, 0);
-    return queue;
+    memory::store(queue, REGION, region);
+}
+
+/// Make these bytes a queue with the same values as another, of which the first one is at
+/// the start of the memory. The region is zero for a queue without an owner.
+expose rite copy(to: int, from: int, region: int) {
+    vessel tag = memory::load(from, TAG);
+    vessel length = memory::load(from, LENGTH);
+    vessel capacity = memory::load(from, CAPACITY);
+    start(to, tag, region);
+    if capacity == 0 {
+        return;
+    }
+    vessel values = buffers::take(region, capacity * 8);
+    memory::store(to, LENGTH, length);
+    memory::store(to, CAPACITY, capacity);
+    memory::store(to, VALUES, values);
+    // The values after the end of the memory, if there are any, are at its start.
+    vessel previous = memory::load(from, VALUES);
+    vessel head = memory::load(from, HEAD);
+    vessel mut before = capacity - head;
+    if before > length {
+        before = length;
+    }
+    buffers::copy_values(values, previous + head * 8, before, tag);
+    buffers::copy_values(values + before * 8, previous, length - before, tag);
 }
 
 // Move the values of a full queue to memory with more room, where the first one is at the

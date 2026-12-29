@@ -21,6 +21,8 @@ expose fossil INDEX_OUT_OF_BOUNDS: int = 9;
 expose fossil VECTOR_TOO_LARGE: int = 10;
 expose fossil MAP_TOO_LARGE: int = 11;
 expose fossil QUEUE_TOO_LARGE: int = 12;
+expose fossil TEXT_TOO_LARGE: int = 13;
+expose fossil OWNED_TEXT_TOO_LARGE: int = 14;
 
 fossil LEAST: int = -9223372036854775808;
 
@@ -63,8 +65,12 @@ rite message_of(number: int) -> str {
         return "lesion: vector is too large";
     } else if number == MAP_TOO_LARGE {
         return "lesion: map is too large";
+    } else if number == QUEUE_TOO_LARGE {
+        return "lesion: queue is too large";
+    } else if number == TEXT_TOO_LARGE {
+        return "lesion: string is too large";
     }
-    return "lesion: queue is too large";
+    return "lesion: owned string is too large";
 }
 
 /// End the program with one of the lesions of memory and values.

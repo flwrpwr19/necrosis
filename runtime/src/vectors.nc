@@ -4,19 +4,23 @@
 // that memory, and the tag of them all. What goes into a vector gives its reference away.
 
 graft blocks;
+graft buffers;
 graft counts;
 graft lesions;
 graft memory;
+graft regions;
 graft values;
 
-fossil VECTOR_KIND: int = 5;
+/// The kind of a vector.
+expose fossil VECTOR_KIND: int = 5;
 
 /// The places in a vector.
 expose fossil LENGTH: int = 0;
 fossil CAPACITY: int = 8;
 expose fossil VALUES: int = 16;
 fossil TAG: int = 24;
-fossil SIZE: int = 32;
+/// The bytes of a vector.
+expose fossil SIZE: int = 32;
 
 fossil FIRST_CAPACITY: int = 4;
 // Twice as many values are more bytes than a number without a sign can count.
@@ -24,24 +28,64 @@ fossil MOST: int = 1152921504606846975;
 
 expose extern "C" rite necrosis_rt_vec_new(tag: int) -> int {
     vessel vector = blocks::necrosis_rt_object_new(SIZE, VECTOR_KIND);
+    start(vector, tag);
+    return vector;
+}
+
+/// Make these bytes a vector without values.
+expose rite start(vector: int, tag: int) {
     memory::store(vector, LENGTH, 0);
     memory::store(vector, CAPACITY, 0);
     memory::store(vector, VALUES, 0);
     memory::store(vector, TAG, tag);
-    return vector;
+}
+
+/// Make these bytes a vector with the same values as another. Its memory comes from the
+/// region, or is a block if that is zero.
+expose rite copy(to: int, from: int, region: int) {
+    start(to, memory::load(from, TAG));
+    vessel length = memory::load(from, LENGTH);
+    if length != 0 {
+        vessel values = buffers::take(region, length * 8);
+        memory::store(to, LENGTH, length);
+        memory::store(to, CAPACITY, length);
+        memory::store(to, VALUES, values);
+        buffers::copy_values(values, memory::load(from, VALUES), length, memory::load(from, TAG));
+    }
+}
+
+// The room of a vector that is full and grows.
+rite next_capacity(capacity: int) -> int {
+    if capacity > MOST {
+        lesions::necrosis_rt_memory_lesion(lesions::VECTOR_TOO_LARGE);
+    }
+    if capacity == 0 {
+        return FIRST_CAPACITY;
+    }
+    return capacity * 2;
+}
+
+/// Put a value at the end of a vector whose memory comes from this region.
+expose rite push_in(region: int, vector: int, value: int) {
+    vessel length = memory::load(vector, LENGTH);
+    if length == memory::load(vector, CAPACITY) {
+        vessel next = next_capacity(length);
+        vessel values = regions::necrosis_rt_region_take(region, next * 8);
+        if length != 0 {
+            memory::memcpy(values, memory::load(vector, VALUES), length * 8);
+        }
+        memory::store(vector, VALUES, values);
+        memory::store(vector, CAPACITY, next);
+    }
+    memory::store(memory::load(vector, VALUES), length * 8, value);
+    memory::store(vector, LENGTH, length + 1);
 }
 
 // This is a rite of its own so that most pushes keep nothing on the stack.
 rite grow_and_push(vector: int, value: int) {
     vessel capacity = memory::load(vector, CAPACITY);
-    if capacity > MOST {
-        lesions::necrosis_rt_memory_lesion(lesions::VECTOR_TOO_LARGE);
-    }
+    vessel next = next_capacity(capacity);
     vessel previous = memory::load(vector, VALUES);
-    vessel mut next = FIRST_CAPACITY;
-    if capacity != 0 {
-        next = capacity * 2;
-    }
     vessel mut address = 0;
     if capacity * 8 > blocks::LARGEST {
         address = blocks::necrosis_rt_block_resize(previous, capacity * 8, next * 8);

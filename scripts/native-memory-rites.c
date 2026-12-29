@@ -9,10 +9,12 @@
 #include <math.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -65,10 +67,12 @@ void *necrosis_rt_map_new(int64_t key_tag, int64_t value_tag);
 void necrosis_rt_map_insert(void *map, uint64_t key, uint64_t value);
 const void *necrosis_rt_map_get(const void *map, uint64_t key, int64_t value_tag);
 int64_t necrosis_rt_map_len(const void *map);
+int64_t necrosis_rt_map_find(const void *map, uint64_t key, uint64_t *value);
 int64_t necrosis_rt_set_insert(void *map, uint64_t key);
 int64_t necrosis_rt_set_contains(const void *map, uint64_t key);
 void *necrosis_rt_queue_new(int64_t tag);
 void necrosis_rt_queue_push(void *queue, uint64_t value);
+int64_t necrosis_rt_queue_take(void *queue, uint64_t *value);
 const void *necrosis_rt_queue_pop(void *queue);
 const void *necrosis_rt_queue_pop_tagged(void *queue, int64_t tag);
 const void *necrosis_rt_queue_peek(const void *queue);
@@ -77,9 +81,33 @@ int64_t necrosis_rt_queue_len(const void *queue);
 
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
 int64_t necrosis_rt_new_text(int64_t length);
+int64_t necrosis_rt_region_take(int64_t region, int64_t size);
+void necrosis_rt_region_give(int64_t region);
 int64_t necrosis_rt_str_equal(const void *left, const void *right);
+void *necrosis_rt_own_bits(uint64_t bits);
+uint64_t necrosis_rt_read_owned_bits(const void *owner);
+void *necrosis_rt_own_str(const void *text);
+const void *necrosis_rt_read_owned_str(const void *owner);
 void *necrosis_rt_own_record(const void *record);
+void *necrosis_rt_read_owned_record(const void *owner);
+void *necrosis_rt_own_option(const void *option);
+const void *necrosis_rt_read_owned_option(const void *owner);
+void *necrosis_rt_own_result(const void *result);
+const void *necrosis_rt_read_owned_result(const void *owner);
+void *necrosis_rt_own_vector(const void *vector);
+void *necrosis_rt_read_owned_vector(const void *owner);
+void *necrosis_rt_new_owned_vector(int64_t tag);
+void necrosis_rt_owned_vector_push(void *owner, uint64_t value);
+void *necrosis_rt_own_map(const void *map);
+void *necrosis_rt_read_owned_map(const void *owner);
+void *necrosis_rt_new_owned_map(int64_t key_tag, int64_t value_tag);
+void *necrosis_rt_own_queue(const void *queue);
+void *necrosis_rt_read_owned_queue(const void *owner);
+void *necrosis_rt_new_owned_queue(int64_t tag);
+void *necrosis_rt_owner_payload(void *owner);
 void necrosis_rt_drop_owned(void *owner);
+void necrosis_rt_clean_up(void **slots, int64_t counted, int64_t owned);
+void necrosis_rt_check_owners(void);
 void necrosis_rt_print_int(int64_t value);
 void necrosis_rt_print_float(uint64_t bits);
 void necrosis_rt_print_bool(int64_t value);
@@ -1839,6 +1867,676 @@ static void check_floats(void) {
     }
 }
 
+/* ------------------------------------------------------------ regions, owners */
+
+/* As in the runtime: the pages of a region, then the least size of a page. */
+typedef struct {
+    int64_t pages;
+    int64_t least;
+} TestRegion;
+
+/* The addresses that a region gives are multiples of this. In C it depends on the system. */
+static int64_t region_unit = 16;
+
+/* The most memory that this program has had so far, in bytes. */
+static int64_t most_memory(void) {
+    struct rusage used;
+    getrusage(RUSAGE_SELF, &used);
+#ifdef __APPLE__
+    return used.ru_maxrss;
+#else
+    return used.ru_maxrss * 1024;
+#endif
+}
+
+/* Whether work that takes this many bytes each time gives them back. A sanitizer keeps what
+   is given back for a while, so that it cannot be seen there. */
+static int gives_back(void (*work)(void), int64_t size) {
+#ifdef NECROSIS_DEBUG_ALLOC
+    (void)size;
+    work();
+    return 1;
+#else
+    enum { ROOM = 64 << 20 };
+    int64_t before = most_memory();
+    for (int64_t taken = 0; taken < before + 2 * ROOM; taken += size) {
+        work();
+    }
+    return most_memory() < before + ROOM;
+#endif
+}
+
+static void take_region_too_large(void) {
+    TestRegion region = {0, 16};
+    necrosis_rt_region_take(address_of(&region), -1);
+}
+
+static void take_region_refused(void) {
+    TestRegion region = {0, 16};
+    necrosis_rt_region_take(address_of(&region), INT64_MAX / 2);
+}
+
+/* The bytes of the page that are used make this more than a number can count. */
+static void take_region_wrapped(void) {
+    TestRegion region = {0, 128};
+    necrosis_rt_region_take(address_of(&region), 64);
+    necrosis_rt_region_take(address_of(&region), INT64_MAX - 63);
+}
+
+static const int64_t REGION_SIZES[] = {0, 1, 15, 16, 17, 256, 257, 100000};
+enum { REGION_COUNT = sizeof REGION_SIZES / sizeof *REGION_SIZES, REGION_TURNS = 3 };
+
+/* Each part of the region is filled, and none may change another. */
+static void check_region(int64_t least, int is_backwards) {
+    TestRegion region = {0, least};
+    unsigned char *parts[REGION_COUNT * REGION_TURNS];
+    int64_t sizes[REGION_COUNT * REGION_TURNS];
+    int count = REGION_COUNT * REGION_TURNS;
+    for (int i = 0; i < count; i++) {
+        sizes[i] = REGION_SIZES[is_backwards ? REGION_COUNT - 1 - i % REGION_COUNT : i % REGION_COUNT];
+        parts[i] = (unsigned char *)(uintptr_t)necrosis_rt_region_take(address_of(&region), sizes[i]);
+        expect(parts[i] && address_of(parts[i]) % region_unit == 0, "regions", "an address is not aligned");
+        memset(parts[i], i + 1, (size_t)sizes[i]);
+    }
+    expect(region.pages && region.least == least, "regions", "the region has no page or another least size");
+    for (int i = 0; i < count; i++) {
+        int64_t same = 0;
+        while (same < sizes[i] && parts[i][same] == i + 1) {
+            same++;
+        }
+        expect(same == sizes[i], "regions", "two parts share memory");
+    }
+    necrosis_rt_region_give(address_of(&region));
+}
+
+/* What fits into the first page comes from there, one part after the other. */
+static void check_region_page(void) {
+    TestRegion region = {0, 128};
+    int64_t first = necrosis_rt_region_take(address_of(&region), 1);
+    int64_t page = region.pages;
+    expect(necrosis_rt_region_take(address_of(&region), region_unit + 1) == first + region_unit, "regions", "the second part is not after the first");
+    expect(necrosis_rt_region_take(address_of(&region), 128 - 3 * region_unit) == first + 3 * region_unit, "regions", "a part that just fits is elsewhere");
+    expect(region.pages == page, "regions", "a page with room is not used");
+    necrosis_rt_region_take(address_of(&region), 0);
+    expect(region.pages == page, "regions", "no bytes take a page");
+    necrosis_rt_region_take(address_of(&region), 1);
+    expect(region.pages != page, "regions", "a full page is used");
+    necrosis_rt_region_give(address_of(&region));
+}
+
+static void fill_region(void) {
+    TestRegion region = {0, 224};
+    for (int i = 0; i < REGION_COUNT; i++) {
+        memset((void *)(uintptr_t)necrosis_rt_region_take(address_of(&region), REGION_SIZES[i]), 1, (size_t)REGION_SIZES[i]);
+    }
+    necrosis_rt_region_give(address_of(&region));
+}
+
+static void fill_small_region(void) {
+    TestRegion region = {0, 224};
+    for (int i = 0; i < 4; i++) {
+        memset((void *)(uintptr_t)necrosis_rt_region_take(address_of(&region), 200), 1, 200);
+    }
+    necrosis_rt_region_give(address_of(&region));
+}
+
+static void check_regions(void) {
+    static const int64_t least[] = {1, 16, 224, 256, 1000000};
+    for (size_t i = 0; i < sizeof least / sizeof *least; i++) {
+        check_region(least[i], 0);
+        check_region(least[i], 1);
+    }
+    check_region_page();
+    TestRegion empty = {0, 256};
+    necrosis_rt_region_give(address_of(&empty));
+    expect(ends_with(take_region_too_large, "lesion: native allocation is too large"), "regions", "a size that is too large has another end");
+    expect(ends_with(take_region_refused, "lesion: native allocation failed"), "regions", "a refusal has another end");
+    expect(ends_with(take_region_wrapped, "lesion: native allocation failed"), "regions", "a size that wraps has another end");
+    expect(gives_back(fill_region, 100000), "regions", "the pages of a region stay");
+    expect(gives_back(fill_small_region, 800), "regions", "the small pages of a region stay");
+}
+
+/* A record with a number, a text, and an option in an option in a result. */
+static uint64_t nested(int64_t value) {
+    const void *inner = necrosis_rt_option_wrap(TEXT, text(-value));
+    const void *middle = necrosis_rt_option_wrap(OPTION, bits(inner));
+    const void *outer = necrosis_rt_option_wrap(OPTION, bits(middle));
+    void *record = necrosis_rt_record_new(3);
+    necrosis_rt_record_set(record, 0, INT, (uint64_t)value);
+    necrosis_rt_record_set(record, 1, TEXT, text(value));
+    necrosis_rt_record_set(record, 2, RESULT, bits(necrosis_rt_result_wrap(OPTION, bits(outer))));
+    return bits(record);
+}
+
+static const void *value_at(uint64_t bits) {
+    return (const void *)(uintptr_t)bits;
+}
+
+static int is_text(uint64_t found, int64_t value) {
+    uint64_t wanted = text(value);
+    int same = necrosis_rt_str_equal(value_at(found), value_at(wanted)) != 0;
+    necrosis_rt_release(value_at(wanted));
+    return same;
+}
+
+/* The pair of a tag and what has it, in a result or an option with an object of its own. */
+static uint64_t pair_at(const void *value, int64_t tag) {
+    uint64_t pair[2];
+    memcpy(pair, value, sizeof pair);
+    return pair[0] == (uint64_t)tag ? pair[1] : 0;
+}
+
+static int is_nested(uint64_t found, int64_t value) {
+    void *record = (void *)(uintptr_t)found;
+    if (necrosis_rt_record_get(record, 0, INT) != (uint64_t)value || !is_text(necrosis_rt_record_get(record, 1, TEXT), value)) {
+        return 0;
+    }
+    const void *outer = value_at(pair_at(value_at(necrosis_rt_record_get(record, 2, RESULT)), OPTION));
+    const void *middle = outer ? value_at(necrosis_rt_option_payload(outer, OPTION)) : NULL;
+    const void *inner = middle ? value_at(necrosis_rt_option_payload(middle, OPTION)) : NULL;
+    return inner && is_text(necrosis_rt_option_payload(inner, TEXT), -value);
+}
+
+/* A value with this tag for each number. Every third option is empty. */
+static uint64_t value_of(int64_t tag, int64_t value) {
+    if (tag == TEXT) {
+        return text(value);
+    } else if (tag == RECORD) {
+        return nested(value);
+    } else if (tag == OPTION) {
+        return bits(value % 3 == 0 ? necrosis_rt_option_none() : necrosis_rt_option_wrap(RECORD, nested(value)));
+    } else if (tag == RESULT) {
+        return bits(value % 2 ? necrosis_rt_result_wrap(RECORD, nested(value)) : necrosis_rt_result_err(value_at(text(value))));
+    }
+    return (uint64_t)value;
+}
+
+static int is_value(int64_t tag, uint64_t found, int64_t value) {
+    if (tag == TEXT) {
+        return is_text(found, value);
+    } else if (tag == RECORD) {
+        return is_nested(found, value);
+    } else if (tag == OPTION) {
+        int is_some = necrosis_rt_option_is_some(value_at(found)) == 1;
+        return value % 3 == 0 ? !is_some : is_some && is_nested(necrosis_rt_option_payload(value_at(found), RECORD), value);
+    } else if (tag == RESULT) {
+        return value % 2 ? is_nested(pair_at(value_at(found), RECORD), value) : is_text(pair_at(value_at(found), -1), value);
+    }
+    return found == (uint64_t)value;
+}
+
+/* Whether a value has this many references, if it has a count that changes. */
+static int has_count(int64_t tag, uint64_t value, uint32_t count) {
+    return tag == INT || count_of(value_at(value)) == 0x80000000 || count_of(value_at(value)) == count;
+}
+
+static const int64_t TAGS[] = {INT, TEXT, RECORD, OPTION, RESULT};
+static const int64_t COUNTS[] = {0, 1, 2, 5, 1000};
+enum { TAG_COUNT = sizeof TAGS / sizeof *TAGS, COUNT_COUNT = sizeof COUNTS / sizeof *COUNTS };
+
+/* Whether a vector has the first numbers as values with this tag, each with so many references. */
+static int is_vector(const void *vector, int64_t tag, int64_t count, uint32_t references) {
+    int same = necrosis_rt_vec_len(vector) == count;
+    for (int64_t i = 0; same && i < count; i++) {
+        uint64_t value = necrosis_rt_vec_index_bits(vector, i);
+        same = is_value(tag, value, i) && has_count(tag, value, references);
+    }
+    return same;
+}
+
+static void check_owned_vector(int64_t tag, int64_t count) {
+    void *source = necrosis_rt_vec_new(tag);
+    for (int64_t i = 0; i < count; i++) {
+        necrosis_rt_vec_push_bits(source, value_of(tag, i));
+    }
+    void *owner = necrosis_rt_own_vector(source);
+    void *inside = necrosis_rt_owner_payload(owner);
+    expect(is_vector(inside, tag, count, 2), "owners", "an owned vector is another");
+    expect(is_vector(source, tag, count, 2), "owners", "to own a vector changes it");
+    expect(count_of(source) == 1, "owners", "an owner keeps the vector that it copied");
+    /* A push takes over the reference, and moves the values when there is no room. */
+    for (int64_t i = count; i < count + 6; i++) {
+        necrosis_rt_owned_vector_push(owner, value_of(tag, i));
+    }
+    expect(necrosis_rt_owner_payload(owner) == inside, "owners", "a push moves what an owner has");
+    expect(necrosis_rt_vec_len(source) == count, "owners", "a push on an owner reaches the source");
+    if (count) {
+        necrosis_rt_vec_set(source, 0, value_of(tag, 7));
+        expect(is_value(tag, necrosis_rt_vec_index_bits(inside, 0), 0), "owners", "a change of the source reaches the owner");
+    }
+    necrosis_rt_vec_push_bits(source, value_of(tag, 8));
+    necrosis_rt_release(source);
+    expect(is_vector(inside, tag, count + 6, 1), "owners", "an owned vector does not outlive its source");
+    void *read = necrosis_rt_read_owned_vector(owner);
+    expect(is_vector(read, tag, count + 6, 2) && count_of(read) == 1, "owners", "a vector that is read is another");
+    necrosis_rt_vec_push_bits(read, value_of(tag, count + 6));
+    necrosis_rt_vec_set(read, 0, value_of(tag, 7));
+    expect(is_value(tag, necrosis_rt_vec_index_bits(inside, 0), 0), "owners", "a change of what is read reaches the owner");
+    necrosis_rt_drop_owned(owner);
+    necrosis_rt_vec_set(read, 0, value_of(tag, 0));
+    expect(is_vector(read, tag, count + 7, 1), "owners", "a vector that was read does not outlive its owner");
+    necrosis_rt_release(read);
+
+    owner = necrosis_rt_new_owned_vector(tag);
+    for (int64_t i = 0; i < count; i++) {
+        necrosis_rt_owned_vector_push(owner, value_of(tag, i));
+    }
+    expect(is_vector(necrosis_rt_owner_payload(owner), tag, count, 1), "owners", "a new owned vector is another");
+    int64_t room = count ? 4 : 0, capacity;
+    while (room < count) {
+        room *= 2;
+    }
+    memcpy(&capacity, (char *)necrosis_rt_owner_payload(owner) + 8, sizeof capacity);
+    expect(capacity == room, "owners", "an owned vector has another capacity");
+    necrosis_rt_drop_owned(owner);
+}
+
+/* Keys that are texts or numbers, which crowd if there are many. */
+static uint64_t key_of(int64_t tag, int64_t value) {
+    return tag == TEXT ? text(value) : (uint64_t)value * CROWDING;
+}
+
+static int is_map(void *map, int64_t key_tag, int64_t tag, int64_t count, uint32_t references) {
+    int same = necrosis_rt_map_len(map) == count;
+    for (int64_t i = 0; same && i < count; i++) {
+        uint64_t key = key_of(key_tag, i), value = 0;
+        same = necrosis_rt_map_find(map, key, &value) == 1 && is_value(tag, value, i) && has_count(tag, value, references);
+        if (key_tag == TEXT) {
+            necrosis_rt_release(value_at(key));
+        }
+    }
+    uint64_t absent = key_of(key_tag, count);
+    same &= !necrosis_rt_set_contains(map, absent);
+    if (key_tag == TEXT) {
+        necrosis_rt_release(value_at(absent));
+    }
+    return same;
+}
+
+static void check_owned_map(int64_t key_tag, int64_t tag, int64_t count) {
+    void *source = necrosis_rt_map_new(key_tag, tag);
+    for (int64_t i = 0; i < count; i++) {
+        necrosis_rt_map_insert(source, key_of(key_tag, i), value_of(tag, i));
+    }
+    void *owner = necrosis_rt_own_map(source);
+    void *inside = necrosis_rt_owner_payload(owner);
+    expect(is_map(inside, key_tag, tag, count, 2), "owners", "an owned map is another");
+    expect(is_map(source, key_tag, tag, count, 2), "owners", "to own a map changes it");
+    expect(crowded_field(inside) == crowded_field(source), "owners", "an owned map has another hash");
+    for (int64_t i = count; i < count + 20; i++) {
+        necrosis_rt_map_insert(inside, key_of(key_tag, i), value_of(tag, i));
+    }
+    expect(necrosis_rt_map_len(source) == count, "owners", "a new key of an owner reaches the source");
+    if (count) {
+        necrosis_rt_map_insert(source, key_of(key_tag, 0), value_of(tag, 7));
+    }
+    necrosis_rt_map_insert(source, key_of(key_tag, count + 30), value_of(tag, 1));
+    necrosis_rt_release(source);
+    expect(is_map(inside, key_tag, tag, count + 20, 1), "owners", "an owned map does not outlive its source");
+    void *read = necrosis_rt_read_owned_map(owner);
+    expect(is_map(read, key_tag, tag, count + 20, 2) && count_of(read) == 1, "owners", "a map that is read is another");
+    for (int64_t i = count + 20; i < count + 60; i++) {
+        necrosis_rt_map_insert(read, key_of(key_tag, i), value_of(tag, i));
+    }
+    expect(necrosis_rt_map_len(inside) == count + 20, "owners", "a new key of what is read reaches the owner");
+    necrosis_rt_drop_owned(owner);
+    expect(is_map(read, key_tag, tag, count + 60, 1), "owners", "a map that was read does not outlive its owner");
+    necrosis_rt_release(read);
+
+    owner = necrosis_rt_new_owned_map(key_tag, tag);
+    for (int64_t i = 0; i < count; i++) {
+        necrosis_rt_map_insert(necrosis_rt_owner_payload(owner), key_of(key_tag, i), value_of(tag, i));
+    }
+    expect(is_map(necrosis_rt_owner_payload(owner), key_tag, tag, count, 1), "owners", "a new owned map is another");
+    necrosis_rt_drop_owned(owner);
+}
+
+/* Takes the values of a queue out, which are the numbers from `first` on. */
+static int empties(void *queue, int64_t tag, int64_t first, int64_t count, uint32_t references) {
+    int same = necrosis_rt_queue_len(queue) == count;
+    for (int64_t i = first; same && i < first + count; i++) {
+        uint64_t value = 0;
+        same = necrosis_rt_queue_take(queue, &value) == 1 && is_value(tag, value, i) && has_count(tag, value, references);
+        if (tag != INT) {
+            necrosis_rt_release(value_at(value));
+        }
+    }
+    return same && necrosis_rt_queue_len(queue) == 0;
+}
+
+/* The first `gone` values have left the queue, so that its values go around the end. */
+static void check_owned_queue(int64_t tag, int64_t count, int64_t gone) {
+    void *source = necrosis_rt_queue_new(tag);
+    for (int64_t i = 0; i < gone + count; i++) {
+        necrosis_rt_queue_push(source, value_of(tag, i));
+        if (i >= count) {
+            uint64_t value;
+            necrosis_rt_queue_take(source, &value);
+            if (tag != INT) {
+                necrosis_rt_release(value_at(value));
+            }
+        }
+    }
+    void *owner = necrosis_rt_own_queue(source);
+    void *other = necrosis_rt_own_queue(source);
+    void *inside = necrosis_rt_owner_payload(owner);
+    expect(necrosis_rt_queue_len(source) == count && count_of(source) == 1, "owners", "to own a queue changes it");
+    necrosis_rt_queue_push(source, value_of(tag, 1));
+    expect(necrosis_rt_queue_len(inside) == count, "owners", "a push on the source reaches the owner");
+    for (int64_t i = gone + count; i < gone + count + 20; i++) {
+        necrosis_rt_queue_push(inside, value_of(tag, i));
+    }
+    necrosis_rt_release(source);
+    expect(empties(necrosis_rt_owner_payload(other), tag, gone, count, 2), "owners", "an owned queue is another");
+    necrosis_rt_drop_owned(other);
+    void *read = necrosis_rt_read_owned_queue(owner);
+    expect(count_of(read) == 1, "owners", "a queue that is read has another count");
+    expect(empties(read, tag, gone, count + 20, 2), "owners", "a queue that is read is another");
+    necrosis_rt_release(read);
+    read = necrosis_rt_read_owned_queue(owner);
+    necrosis_rt_drop_owned(owner);
+    for (int64_t i = gone + count + 20; i < gone + count + 40; i++) {
+        necrosis_rt_queue_push(read, value_of(tag, i));
+    }
+    expect(empties(read, tag, gone, count + 40, 1), "owners", "a queue that was read does not outlive its owner");
+    necrosis_rt_release(read);
+
+    owner = necrosis_rt_new_owned_queue(tag);
+    inside = necrosis_rt_owner_payload(owner);
+    for (int64_t i = 0; i < count; i++) {
+        necrosis_rt_queue_push(inside, value_of(tag, i));
+    }
+    expect(empties(inside, tag, 0, count, 1), "owners", "a new owned queue is another");
+    for (int64_t i = 0; i < 3; i++) {
+        necrosis_rt_queue_push(inside, value_of(tag, i));
+    }
+    necrosis_rt_drop_owned(owner);
+}
+
+static void check_owned_text(int64_t length) {
+    char *source = (char *)(uintptr_t)necrosis_rt_new_text(length);
+    int64_t found;
+    memcpy(&found, source, sizeof found);
+    expect(found == length && !source[8 + length] && count_of(source) == 1, "owners", "a new text has another length, end or count");
+    for (int64_t i = 0; i < length; i++) {
+        /* One of the bytes is zero, which does not end a text. */
+        source[8 + i] = (char)(i * 7);
+    }
+    void *owner = necrosis_rt_own_str(source);
+    char *inside = necrosis_rt_owner_payload(owner);
+    expect(inside != source && !memcmp(inside, source, (size_t)length + 9), "owners", "an owned text is another");
+    expect(count_of(source) == 1, "owners", "an owner keeps the text that it copied");
+    char *read = (char *)(uintptr_t)necrosis_rt_read_owned_str(owner);
+    expect(read != inside && count_of(read) == 1, "owners", "a text that is read is not new");
+    necrosis_rt_drop_owned(owner);
+    expect(!memcmp(read, source, (size_t)length + 9), "owners", "a text that is read is another");
+    necrosis_rt_release(read);
+    necrosis_rt_release(source);
+}
+
+static uint16_t class_of(int64_t value) {
+    uint16_t found;
+    memcpy(&found, (const char *)(uintptr_t)value - 10, sizeof found);
+    return found;
+}
+
+/* A new text takes a block by a way of its own, which must give it the class that another
+   value of its size has. The first text has a block that waited. */
+static void check_text_blocks(void) {
+    for (int64_t length = 0; length < 300; length++) {
+        int64_t other = necrosis_rt_object_new(length + 9, PLAIN);
+        uint16_t expected = class_of(other);
+        necrosis_rt_release((const void *)(uintptr_t)other);
+        int64_t first = necrosis_rt_new_text(length);
+        int64_t second = necrosis_rt_new_text(length);
+        expect(class_of(first) == expected && class_of(second) == expected, "owners", "a new text has a block of another class");
+        necrosis_rt_release((const void *)(uintptr_t)first);
+        necrosis_rt_release((const void *)(uintptr_t)second);
+    }
+}
+
+static void make_text_too_large(void) {
+    necrosis_rt_new_text(-1);
+}
+
+/* No text has this length, so this one is made by hand. */
+static void own_text_too_large(void) {
+    static const int64_t text[2] = {-1, 0};
+    necrosis_rt_own_str(text);
+}
+
+/* An owner with too little memory would have some of the one after it. */
+static void check_owners_together(void) {
+    enum { OWNERS = 100 };
+    void *some[OWNERS];
+    for (int64_t length = 0; length < 300; length++) {
+        char *source = (char *)(uintptr_t)necrosis_rt_new_text(length);
+        memset(source + 8, 'n', (size_t)length);
+        for (int i = 0; i < OWNERS; i++) {
+            some[i] = necrosis_rt_own_str(source);
+        }
+        for (int i = 0; i < OWNERS; i++) {
+            expect(!memcmp(necrosis_rt_owner_payload(some[i]), source, (size_t)length + 9), "owners", "two owners share memory");
+        }
+        for (int i = 0; i < OWNERS; i++) {
+            necrosis_rt_drop_owned(some[i]);
+        }
+        necrosis_rt_release(source);
+    }
+}
+
+static void check_owned_record(void) {
+    for (int64_t count = 0; count < 40; count++) {
+        void *source = necrosis_rt_record_new(count);
+        /* The last field stays without a value. */
+        for (int64_t i = 0; i + 1 < count; i++) {
+            necrosis_rt_record_set(source, i, TAGS[i % TAG_COUNT], value_of(TAGS[i % TAG_COUNT], i));
+        }
+        void *owner = necrosis_rt_own_record(source);
+        void *inside = necrosis_rt_owner_payload(owner);
+        void *read = necrosis_rt_read_owned_record(owner);
+        expect(count_of(source) == 1 && count_of(read) == 1, "owners", "a record has another count");
+        expect(inside != source && read != inside && read != source, "owners", "a record is not copied");
+        void *const records[] = {source, inside, read};
+        for (uint32_t left = 3; left; left--) {
+            void *record = records[3 - left];
+            int64_t length;
+            memcpy(&length, record, sizeof length);
+            int same = length == count;
+            for (int64_t i = 0; same && i + 1 < count; i++) {
+                uint64_t value = necrosis_rt_record_get(record, i, TAGS[i % TAG_COUNT]);
+                same = is_value(TAGS[i % TAG_COUNT], value, i) && has_count(TAGS[i % TAG_COUNT], value, left);
+            }
+            same &= !count || necrosis_rt_record_get(record, count - 1, 0) == 0;
+            expect(same, "owners", "a record is another, or a field has another count");
+            if (record == inside) {
+                necrosis_rt_drop_owned(owner);
+            } else {
+                necrosis_rt_release(record);
+            }
+        }
+    }
+}
+
+/* An owner of an option has the tag and what the option holds, also if the option has no
+   object of its own. So has the option that is read. */
+static void check_owned_option(int64_t tag, int64_t value) {
+    uint64_t held = value_of(tag, value);
+    const void *source = necrosis_rt_option_wrap(tag, held);
+    void *owner = necrosis_rt_own_option(source);
+    const void *inside = necrosis_rt_owner_payload(owner);
+    expect(inside != source && pair_at(inside, tag) == held && has_count(tag, held, 2), "owners", "an owned option is another");
+    const void *read = necrosis_rt_read_owned_option(owner);
+    expect(read != inside && count_of(read) == 1 && pair_at(read, tag) == held, "owners", "an option that is read is another");
+    expect(has_count(tag, held, 3), "owners", "what an option holds has another count");
+    necrosis_rt_release(source);
+    necrosis_rt_drop_owned(owner);
+    expect(necrosis_rt_option_is_some(read) == 1 && necrosis_rt_option_payload(read, tag) == held, "owners", "an option that was read is another");
+    expect(is_value(tag, held, value) && has_count(tag, held, 1), "owners", "an option that was read does not outlive its owner");
+    necrosis_rt_release(read);
+}
+
+static void check_owned_none(void) {
+    void *owner = necrosis_rt_own_option(necrosis_rt_option_none());
+    const void *read = necrosis_rt_read_owned_option(owner);
+    necrosis_rt_drop_owned(owner);
+    expect(necrosis_rt_option_is_some(read) == 0, "owners", "an empty option has something");
+    expect(count_of(read) == 1, "owners", "an empty option that is read is not new");
+    necrosis_rt_release(read);
+}
+
+static void check_owned_result(int64_t tag, int64_t value) {
+    uint64_t held = value_of(tag == -1 ? TEXT : tag, value);
+    const void *source = necrosis_rt_result_wrap(tag, held);
+    void *owner = necrosis_rt_own_result(source);
+    const void *read = necrosis_rt_read_owned_result(owner);
+    expect(pair_at(necrosis_rt_owner_payload(owner), tag) == held && pair_at(read, tag) == held, "owners", "a result is another");
+    expect(has_count(tag, held, 3) && count_of(read) == 1 && read != source, "owners", "a result has another count");
+    necrosis_rt_release(source);
+    necrosis_rt_drop_owned(owner);
+    expect(necrosis_rt_result_is_ok(read) == (tag != -1), "owners", "an error is none, or the other way");
+    expect(is_value(tag == -1 ? TEXT : tag, held, value) && has_count(tag, held, 1), "owners", "a result does not outlive its owner");
+    necrosis_rt_release(read);
+}
+
+static void check_owned_bits(void) {
+    static const uint64_t some[] = {0, 1, UINT64_MAX, UINT64_C(1) << 63, INT64_MAX};
+    for (size_t i = 0; i < sizeof some / sizeof *some; i++) {
+        void *owner = necrosis_rt_own_bits(some[i]);
+        expect(necrosis_rt_read_owned_bits(owner) == some[i], "owners", "an owned number is another");
+        uint64_t *inside = necrosis_rt_owner_payload(owner);
+        expect(*inside == some[i], "owners", "an owned number is not in its owner");
+        *inside = 7;
+        expect(necrosis_rt_read_owned_bits(owner) == 7, "owners", "an owned number does not change");
+        necrosis_rt_drop_owned(owner);
+    }
+}
+
+/* A cleanup drops its owners and releases its values, and none of them has to be there. */
+static void check_clean_up(void) {
+    necrosis_rt_drop_owned(NULL);
+    necrosis_rt_clean_up(NULL, 0, 0);
+    const void *kept = necrosis_rt_display_int(12);
+    necrosis_rt_retain(kept);
+    necrosis_rt_retain(kept);
+    void *record = necrosis_rt_record_new(1);
+    necrosis_rt_retain(kept);
+    necrosis_rt_record_set(record, 0, TEXT, bits(kept));
+    void *owner = necrosis_rt_own_record(record);
+    expect(count_of(kept) == 5, "owners", "a text does not have five references");
+    void *slots[] = {(void *)(uintptr_t)kept, NULL, record, NULL, owner, necrosis_rt_own_bits(1), (void *)(uintptr_t)kept};
+    necrosis_rt_clean_up(slots, 3, 3);
+    expect(count_of(kept) == 2, "owners", "a cleanup leaves something, or takes too much");
+    slots[0] = (void *)(uintptr_t)kept;
+    necrosis_rt_clean_up(slots, 1, 0);
+    expect(count_of(kept) == 1, "owners", "a cleanup without owners leaves something");
+    slots[0] = necrosis_rt_own_str(kept);
+    necrosis_rt_clean_up(slots, 0, 1);
+    expect(count_of(kept) == 1, "owners", "a cleanup with one owner takes something else");
+    necrosis_rt_release(kept);
+}
+
+static void find_owner(void) {
+    necrosis_rt_check_owners();
+}
+
+static void find_value(void) {
+    necrosis_rt_check_live();
+}
+
+/* `check_owners` sees whether there are owners, in whatever order they go. */
+static void check_leaks(void) {
+    static const char owners_left[] = "lesion: native owners survived scope cleanup";
+    static const char values_left[] = "lesion: native values survived program exit";
+    static const int orders[][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (size_t i = 0; i < sizeof orders / sizeof *orders; i++) {
+        void *some[3];
+        for (int j = 0; j < 3; j++) {
+            some[j] = necrosis_rt_own_bits((uint64_t)j);
+        }
+        for (int j = 0; j < 3; j++) {
+            unsetenv("NECROSIS_DEBUG_LEAKS");
+            necrosis_rt_check_owners();
+            expect(necrosis_rt_read_owned_bits(some[orders[i][j]]) == (uint64_t)orders[i][j], "leaks", "an owner has something else");
+            if (i == 0 || j == 2) {
+                setenv("NECROSIS_DEBUG_LEAKS", "", 1);
+                expect(ends_with(find_owner, owners_left), "leaks", "an owner that is left is not found");
+            }
+            necrosis_rt_drop_owned(some[orders[i][j]]);
+        }
+        setenv("NECROSIS_DEBUG_LEAKS", "1", 1);
+        necrosis_rt_check_owners();
+    }
+    const void *kept = necrosis_rt_option_wrap(INT, 1);
+    expect(ends_with(find_value, values_left), "leaks", "a value that is left is not found");
+    unsetenv("NECROSIS_DEBUG_LEAKS");
+    necrosis_rt_check_live();
+    necrosis_rt_release(kept);
+}
+
+static void own_and_drop(void) {
+    void *vector = necrosis_rt_new_owned_vector(INT);
+    for (uint64_t i = 0; i < 100; i++) {
+        necrosis_rt_owned_vector_push(vector, i);
+    }
+    void *map = necrosis_rt_new_owned_map(INT, INT);
+    for (uint64_t i = 0; i < 100; i++) {
+        necrosis_rt_map_insert(necrosis_rt_owner_payload(map), i, i);
+    }
+    necrosis_rt_drop_owned(vector);
+    necrosis_rt_drop_owned(map);
+}
+
+static void own_small(void) {
+    necrosis_rt_drop_owned(necrosis_rt_own_bits(1));
+    void *queue = necrosis_rt_new_owned_queue(INT);
+    necrosis_rt_queue_push(necrosis_rt_owner_payload(queue), 1);
+    necrosis_rt_drop_owned(queue);
+}
+
+/* The first option of a long chain is what an owner has. */
+static void check_owned_chain(void) {
+    const void *chain = necrosis_rt_option_wrap(INT, 7);
+    for (int i = 0; i < 300000; i++) {
+        chain = necrosis_rt_option_wrap(OPTION, bits(chain));
+    }
+    void *owner = necrosis_rt_own_option(chain);
+    necrosis_rt_release(chain);
+    necrosis_rt_drop_owned(owner);
+}
+
+static void check_owners(void) {
+    for (int i = 0; i < TAG_COUNT; i++) {
+        for (int j = 0; j < COUNT_COUNT; j++) {
+            check_owned_vector(TAGS[i], COUNTS[j]);
+            check_owned_map(INT, TAGS[i], COUNTS[j]);
+            check_owned_map(TEXT, TAGS[i], COUNTS[j]);
+            check_owned_queue(TAGS[i], COUNTS[j], 0);
+            check_owned_queue(TAGS[i], COUNTS[j], 3);
+        }
+        for (int64_t value = 0; value < 4; value++) {
+            check_owned_option(TAGS[i], value);
+            check_owned_result(TAGS[i], value);
+        }
+    }
+    static const int64_t lengths[] = {0, 1, 7, 8, 199, 200, 201, 100000};
+    for (size_t i = 0; i < sizeof lengths / sizeof *lengths; i++) {
+        check_owned_text(lengths[i]);
+    }
+    check_text_blocks();
+    expect(ends_with(make_text_too_large, "lesion: string is too large"), "owners", "a text that is too large has another end");
+    expect(ends_with(own_text_too_large, "lesion: owned string is too large"), "owners", "an owned text that is too large has another end");
+    check_owners_together();
+    check_owned_result(-1, 5);
+    check_owned_record();
+    check_owned_none();
+    check_owned_bits();
+    check_owned_chain();
+    check_clean_up();
+    expect(gives_back(own_and_drop, 2000), "owners", "the memory of owned collections stays");
+    expect(gives_back(own_small, 100), "owners", "the memory of small owners stays");
+}
+
 static int run(void (*const *checks)(void), size_t count) {
     for (size_t i = 0; i < count; i++) {
         checks[i]();
@@ -1847,6 +2545,7 @@ static int run(void (*const *checks)(void), size_t count) {
         return 1;
     }
     setenv("NECROSIS_DEBUG_LEAKS", "1", 1);
+    necrosis_rt_check_owners();
     necrosis_rt_check_live();
     printf("memory: %zu checks\n", count);
     return 0;
@@ -1859,15 +2558,17 @@ static int check(void) {
         check_lesions, check_vectors, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_resize, check_crowds,
         check_changed_maps, check_high, check_early, check_memory_lesions, check_arithmetic, check_floats, check_output, check_messages,
+        check_regions, check_owners, check_leaks,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }
 
 static int check_whole_c(void) {
+    region_unit = _Alignof(max_align_t);
     static void (*const checks[])(void) = {
         check_vectors, check_read_bytes, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
-        check_memory_lesions, check_arithmetic, check_floats,
+        check_memory_lesions, check_arithmetic, check_floats, check_regions, check_owners, check_leaks,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }

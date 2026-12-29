@@ -36,9 +36,9 @@ expose extern "C" rite necrosis_rt_retain(value: int) {
     }
 }
 
-// Whether what has this tag is a value with a count. The most frequent tags are below
-// three, so that the places with most of the values look for those first.
-rite is_counted(tag: int) -> bool {
+/// Whether what has this tag is a value with a count. The most frequent tags are below
+/// three, so that the places with most of the values look for those first.
+expose rite is_counted(tag: int) -> bool {
     return tag == -1 || tag >= 3 && tag <= 6;
 }
 

@@ -1,7 +1,55 @@
-// What the texts need from the part of the runtime that is still in C.
+// New texts.
 //
-// Every value here is the address of an object, whose header is before it. A new object
-// comes with a reference, and what goes into another object gives its reference away.
+// A text has its length, its bytes, and a zero that a program in C can end it by. It is the
+// address of an object, whose header is before it, and comes with a reference.
+
+graft blocks;
+graft lesions;
+graft memory;
+graft values;
+
+/// The bytes of a text besides its own: its length before them, and the zero after them.
+expose fossil AROUND: int = 9;
+fossil BYTES: int = 8;
+
+// The longest text whose block has a class: `blocks::LARGEST` without the header and `AROUND`.
+fossil LONGEST: int = 231;
+// The header of a text with one reference, without its class.
+fossil NEW: int = 4294967297;
+// What makes a length the bytes of its block, rounded up to whole units by the division.
+fossil ROUND_UP: int = 40;
+
+// A new text, when no block waits for it.
+rite text_from_chunk(length: int) -> int {
+    if length < 0 {
+        lesions::necrosis_rt_memory_lesion(lesions::TEXT_TOO_LARGE);
+    }
+    vessel text = blocks::necrosis_rt_object_new(length + AROUND, values::TEXT_KIND);
+    memory::store(text, 0, length);
+    memory::store_byte(text + length, BYTES, 0);
+    return text;
+}
 
 /// A text of this length, whose bytes are still to be written.
-expose extern "C" rite necrosis_rt_new_text(length: int) -> int;
+expose extern "C" rite necrosis_rt_new_text(length: int) -> int {
+    // Programs make texts all the time, so this takes a block that waits by itself, as
+    // `necrosis_rt_object_new` does, and keeps nothing on the stack for a call.
+    if length <= LONGEST {
+        if length >= 0 {
+            vessel class = (length + ROUND_UP) / blocks::UNIT;
+            vessel state = memory::state();
+            vessel list = state + class * 8;
+            vessel header = memory::load(list, 0);
+            if header != 0 {
+                memory::store(list, 0, memory::load(header, 0));
+                memory::store(state, blocks::LIVE, memory::load(state, blocks::LIVE) + 1);
+                memory::store(header, 0, NEW + class * blocks::CLASSES);
+                vessel text = header + blocks::HEADER;
+                memory::store(text, 0, length);
+                memory::store_byte(text + length, BYTES, 0);
+                return text;
+            }
+        }
+    }
+    return text_from_chunk(length);
+}

@@ -20,15 +20,17 @@ fossil RECORD: int = 4;
 fossil RESULT: int = 6;
 fossil ERROR: int = -1;
 
-fossil TEXT_KIND: int = 1;
-fossil RECORD_KIND: int = 2;
-fossil OPTION_KIND: int = 3;
-fossil RESULT_KIND: int = 4;
+/// The kinds of these values, and that of a text.
+expose fossil TEXT_KIND: int = 1;
+expose fossil RECORD_KIND: int = 2;
+expose fossil OPTION_KIND: int = 3;
+expose fossil RESULT_KIND: int = 4;
 
 // The places in an option, a result and a field.
 fossil TAG: int = 0;
 fossil BITS: int = 8;
-fossil PAIR: int = 16;
+/// The bytes of an option, a result or a field.
+expose fossil PAIR: int = 16;
 /// The place of the kind, which is in the header before the value.
 fossil KIND: int = -12;
 
@@ -196,4 +198,58 @@ expose extern "C" rite necrosis_rt_record_get(record: int, index: int, tag: int)
         return refuse(lesions::FIELD_TAG);
     }
     return refuse(lesions::FIELD_INDEX);
+}
+
+/* ------------------------------------------------------------------ copies */
+
+// Copy fields, or the pair of an option or a result. What they hold gets a reference more.
+rite copy_pairs(to: int, from: int, count: int) {
+    vessel mut at = 0;
+    while at < count * PAIR {
+        vessel tag = memory::load(from + at, TAG);
+        vessel bits = memory::load(from + at, BITS);
+        memory::store(to + at, TAG, tag);
+        memory::store(to + at, BITS, bits);
+        // Most fields are numbers, and need no call.
+        if tag > 2 || tag == ERROR {
+            counts::necrosis_rt_retain_tagged(tag, bits);
+        }
+        at = at + PAIR;
+    }
+}
+
+/// Make these bytes the same result as another, or the same option if that is an object of
+/// its own.
+expose rite copy_pair(to: int, from: int) {
+    copy_pairs(to, from, 1);
+}
+
+/// Make these bytes an option with an object of its own.
+expose rite copy_option(to: int, option: int) {
+    vessel kind = memory::load_byte(option, KIND);
+    if kind == OPTION_KIND {
+        copy_pairs(to, option, 1);
+        return;
+    }
+    vessel mut tag = TEXT;
+    if kind == RECORD_KIND {
+        tag = RECORD;
+    } else if kind == RESULT_KIND {
+        tag = RESULT;
+    }
+    memory::store(to, TAG, tag);
+    memory::store(to, BITS, option);
+    counts::necrosis_rt_retain(option);
+}
+
+/// The bytes of a record.
+expose rite record_size(record: int) -> int {
+    return FIELDS + memory::load(record, LENGTH) * PAIR;
+}
+
+/// Make these bytes a record with the same fields as another.
+expose rite copy_record(to: int, from: int) {
+    vessel count = memory::load(from, LENGTH);
+    memory::store(to, LENGTH, count);
+    copy_pairs(to + FIELDS, from + FIELDS, count);
 }

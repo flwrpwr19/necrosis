@@ -19,7 +19,8 @@ graft memory;
 graft texts;
 graft values;
 
-fossil MAP_KIND: int = 6;
+/// The kind of a map.
+expose fossil MAP_KIND: int = 6;
 
 // The places in a map.
 fossil LENGTH: int = 0;
@@ -30,7 +31,8 @@ fossil VALUE_TAG: int = 32;
 fossil REGION: int = 40;
 // Zero, or one once the keys have crowded, which changes the hash of numbers.
 fossil IS_CROWDED: int = 48;
-fossil SIZE: int = 56;
+/// The bytes of a map.
+expose fossil SIZE: int = 56;
 
 // The places in an entry. The last one has four bytes for a mark, which is zero without a
 // key. The mark of a number is 1, and that of a text is odd and has 30 bits of its hash, so
@@ -59,14 +61,47 @@ fossil TOGETHER: int = 12;
 
 expose extern "C" rite necrosis_rt_map_new(key_tag: int, value_tag: int) -> int {
     vessel map = blocks::necrosis_rt_object_new(SIZE, MAP_KIND);
+    start(map, key_tag, value_tag, 0);
+    return map;
+}
+
+/// Make these bytes a map without keys. The region is zero for a map without an owner.
+expose rite start(map: int, key_tag: int, value_tag: int, region: int) {
     memory::store(map, LENGTH, 0);
     memory::store(map, CAPACITY, 0);
     memory::store(map, ENTRIES, 0);
     memory::store(map, KEY_TAG, key_tag);
     memory::store(map, VALUE_TAG, value_tag);
-    memory::store(map, REGION, 0);
+    memory::store(map, REGION, region);
     memory::store(map, IS_CROWDED, 0);
-    return map;
+}
+
+/// Make these bytes a map with the same keys and values as another. The region is zero for a
+/// map without an owner. As the hash stays the same, so does the place of each entry.
+expose rite copy(to: int, from: int, region: int) {
+    vessel key_tag = memory::load(from, KEY_TAG);
+    vessel value_tag = memory::load(from, VALUE_TAG);
+    vessel capacity = memory::load(from, CAPACITY);
+    start(to, key_tag, value_tag, region);
+    memory::store(to, IS_CROWDED, memory::load(from, IS_CROWDED));
+    if capacity == 0 {
+        return;
+    }
+    vessel mut entry = buffers::take(region, capacity * ENTRY);
+    memory::store(to, LENGTH, memory::load(from, LENGTH));
+    memory::store(to, CAPACITY, capacity);
+    memory::store(to, ENTRIES, entry);
+    memory::memcpy(entry, memory::load(from, ENTRIES), capacity * ENTRY);
+    if counts::is_counted(key_tag) || counts::is_counted(value_tag) {
+        vessel end = entry + capacity * ENTRY;
+        while entry < end {
+            if memory::load_four(entry, MARK) != 0 {
+                counts::necrosis_rt_retain_tagged(key_tag, memory::load(entry, KEY));
+                counts::necrosis_rt_retain_tagged(value_tag, memory::load(entry, VALUE));
+            }
+            entry = entry + ENTRY;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ search */

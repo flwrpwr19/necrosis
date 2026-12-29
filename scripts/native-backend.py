@@ -59,22 +59,33 @@ int main(void) {
 }
 """
 
-# What the runtime in Necrosis needs of the private part of the one in C.
+# What the runtime in C needs of the one in Necrosis.
 RUNTIME_ACCESS = (ROOT / "runtime/access.c").read_text()
 # The tomes that take the place of the memory of the runtime in C, with what the other tomes
-# need of them when the memory stays in C. The checks of memory need the last text.
+# need of them when the memory stays in C. No block waits in our lists then. The checks of
+# memory need the last text.
 MEMORY_TOMES = {
     "blocks": """
 expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
 expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
 expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
 expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int) -> int;
+expose extern "C" rite live() -> int;
+expose fossil LIVE: int = 152;
+expose fossil UNIT: int = 16;
 expose fossil LARGEST: int = 256;
+expose fossil HEADER: int = 16;
+expose fossil CLASSES: int = 281474976710656;
 """,
     "counts": """
 expose extern "C" rite necrosis_rt_retain(value: int);
 expose extern "C" rite necrosis_rt_retain_tagged(tag: int, bits: int);
+expose extern "C" rite necrosis_rt_release(value: int);
 expose extern "C" rite necrosis_rt_release_tagged(tag: int, bits: int);
+expose extern "C" rite necrosis_rt_release_inside(value: int, kind: int);
+expose rite is_counted(tag: int) -> bool {
+    return tag == -1 || tag >= 3 && tag <= 6;
+}
 """,
 }
 C_MEMORY_ACCESS = """
@@ -93,12 +104,21 @@ int64_t necrosis_rt_block_resize(int64_t address, int64_t old, int64_t new) {
 }
 void necrosis_rt_retain_tagged(int64_t tag, int64_t bits) { retain_payload(tag, (uint64_t)bits); }
 void necrosis_rt_release_tagged(int64_t tag, int64_t bits) { release_payload(tag, (uint64_t)bits); }
+void necrosis_rt_release_inside(int64_t value, int64_t kind) {
+    release_inside((void *)(uintptr_t)value, (ObjectKind)kind);
+}
+int64_t live(void) { return live_object_count(); }
 """
 # What the checks of memory need of the tomes when the whole runtime is in C.
 WHOLE_C_ACCESS = """
 _Alignas(8) char necrosis_state[320];
 void necrosis_rt_flush(void) { fflush(stdout); }
 _Noreturn void necrosis_rt_exit(int64_t code) { exit((int)code); }
+void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length); }
+int64_t necrosis_rt_region_take(int64_t region, int64_t size) {
+    return (int64_t)(uintptr_t)allocate_in_region((Region *)(uintptr_t)region, (size_t)size);
+}
+void necrosis_rt_region_give(int64_t region) { release_region((Region *)(uintptr_t)region); }
 """
 # The rites that must be in Necrosis. The program would work with those in C too, so that
 # nothing else sees that one is missing.
@@ -111,6 +131,11 @@ vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
 map_new map_insert map_get map_len set_insert set_contains
 queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
 vec_find vec_take map_find queue_first queue_take
+new_text region_take region_give drop_owned clean_up check_owners check_live owner_payload
+own_bits own_str own_record own_option own_result own_vector own_map own_queue
+read_owned_bits read_owned_str read_owned_record read_owned_option read_owned_result
+read_owned_vector read_owned_map read_owned_queue
+new_owned_vector new_owned_map new_owned_queue owned_vector_push
 """.split()
 
 # The rites of the C runtime that `access.c` has its own versions of, which call those.

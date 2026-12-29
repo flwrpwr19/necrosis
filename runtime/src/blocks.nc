@@ -16,7 +16,7 @@ expose fossil LIVE: int = 152;
 // Every block comes from the C library if this is not zero.
 fossil NO_CLASSES: int = 160;
 
-fossil UNIT: int = 16;
+expose fossil UNIT: int = 16;
 /// The most bytes of a block that has a class.
 expose fossil LARGEST: int = 256;
 fossil CHUNK: int = 65536;
@@ -30,7 +30,7 @@ expose fossil CLASS: int = 6;
 expose fossil NEXT: int = 8;
 // A header with a count of one is a sum with these.
 fossil KINDS: int = 4294967296;
-fossil CLASSES: int = 281474976710656;
+expose fossil CLASSES: int = 281474976710656;
 // The highest number without the bytes of a header.
 fossil MOST: int = 9223372036854775791;
 
@@ -82,6 +82,11 @@ expose rite give(address: int, class: int) {
     vessel list = memory::state() + class * 8;
     memory::store(address, 0, memory::load(list, 0));
     memory::store(list, 0, address);
+}
+
+/// How many values there are.
+expose rite live() -> int {
+    return memory::load(memory::state(), LIVE);
 }
 
 /// A block without a header.
