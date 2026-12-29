@@ -41,11 +41,11 @@ const [heading, ...detail] = diagnostic.split('\n');
   <div class="ownership-cases">
     <div class="case case-move">
       <Sample name="moved.nc" source={moved} mark={[11, 12]} />
-      <pre class="verdict" tabindex="0" aria-label="Compiler output"><samp><strong>{heading}</strong>{'\n' + detail.join('\n')}</samp></pre>
+      <pre class="verdict" tabindex="0" role="group" aria-label="Compiler output"><samp><strong>{heading}</strong>{'\n' + detail.join('\n')}</samp></pre>
     </div>
     <div class="case case-borrow">
       <Sample name="borrowed.nc" source={borrowed} mark={[5, 11]} />
-      <pre class="verdict" tabindex="0" aria-label="Program output"><samp>{'Archived N-07\nN-07'}</samp></pre>
+      <pre class="verdict" tabindex="0" role="group" aria-label="Program output"><samp>{'Archived N-07\nN-07'}</samp></pre>
     </div>
   </div>
 </section>

@@ -16,7 +16,8 @@ surface Chapter {
     Link("filter.nc", href: "#file-filter.nc")
     Link("filter.mjs", href: "#file-filter.mjs")
     Link("Terminal", href: "#session-wasm")
-    Paragraph("An `int` is a `BigInt` in JavaScript, which is why the script writes `21n`.")
+    Paragraph("An `int` is a `BigInt` in JavaScript, which is why the script writes `21n`. A `bool` is one too: `0n` for `false` and `1n` for `true`.")
+    Paragraph("A `str` is one `BigInt` that holds a length and an address. Write the UTF-8 bytes to the exported `memory`, at the exported `input_base` or above it, and pass `(BigInt(length) << 32n) | BigInt(address)`. Grow the memory first if the bytes do not fit.")
 
     Heading("A native window")
     Paragraph("The native renderer is a preview. Build the toolchain with the `native-preview` feature, in the folder with its source, and open a surface. `--pulse` sets a value to start with.")

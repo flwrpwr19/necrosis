@@ -3,7 +3,7 @@ import CopyButton from './CopyButton.astro';
 
 interface Props {
   name: string;
-  steps: { command: string; output: string }[];
+  steps: { command: string; output: string; errors?: string }[];
 }
 const { name, steps } = Astro.props;
 const commands = steps.map(({ command }) => command).join('\n');
@@ -13,6 +13,6 @@ const commands = steps.map(({ command }) => command).join('\n');
     <span>{name}</span>
     <CopyButton text={commands} />
   </figcaption>
-  <pre tabindex="0"><code>{steps.map(({ command, output }) => <><span class="command">{command}</span>{'\n'}{output && <><span class="printed">{output}</span>{'\n'}</>}</>)}</code></pre>
+  <pre tabindex="0" role="group" aria-label={`${name}: commands and output`}><code>{steps.map(({ command, output, errors }) => <><kbd>{command}</kbd>{'\n'}{output && <><samp>{output}</samp>{'\n'}</>}{errors && <><span class="stream">Standard error:</span>{'\n'}<samp>{errors}</samp>{'\n'}</>}</>)}</code></pre>
   <span class="sr-only" role="status"></span>
 </figure>

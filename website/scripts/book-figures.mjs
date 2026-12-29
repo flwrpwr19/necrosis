@@ -1,8 +1,10 @@
 // Runs the book's samples. A chapter names a sample with a link such as
 // `Link("values.nc", href: "#run-values")`. The part before the first dash
 // says what to do with it, and the rest names a file, a session, or a page.
+// What a sample must do stands beside it, in NAME.expected.json.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { delimiter, dirname, join } from 'node:path';
 
 export function figureBuilder({ cli, samples, examples, scratch, pages, sessions }) {
@@ -19,29 +21,55 @@ export function figureBuilder({ cli, samples, examples, scratch, pages, sessions
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
   };
   const used = new Set();
+  const played = new Set();
   const helps = new Map();
   const built = new Map();
 
-  function execute(command, args, { cwd = files, fails = false, input = '' } = {}) {
-    // Both streams go to one file, so that their lines keep the order of a terminal.
-    const log = join(scratch, 'output.txt');
-    const stream = openSync(log, 'w');
-    const result = spawnSync(command, args, { cwd, env, input, stdio: ['pipe', stream, stream] });
-    closeSync(stream);
+  // A terminal shows the lines of both streams as they are written. necrosis
+  // writes its own reports line by line, so one file for both (`merged`) keeps
+  // that order. A program that it starts holds back its output when that goes to
+  // a file, so its errors would come first. Those streams stay apart.
+  function execute(command, args, { cwd = files, status = 0, merged = false } = {}) {
+    const logs = ['stdout.txt', 'stderr.txt'].map((name) => join(scratch, name));
+    const out = openSync(logs[0], 'w');
+    const err = openSync(logs[1], 'w');
+    const result = spawnSync(command, args, { cwd, env, input: '', stdio: ['pipe', out, merged ? out : err] });
+    closeSync(out);
+    closeSync(err);
     if (result.error) throw result.error;
-    const output = readFileSync(log, 'utf8').trimEnd();
+    const [output, errors] = logs.map((log) => readFileSync(log, 'utf8').replace(/\n$/, ''));
     const shown = [command === cli ? 'necrosis' : command, ...args].join(' ');
-    if ((result.status !== 0) !== fails) {
-      throw new Error(`${fails ? 'Expected a failure, but this now works. Update the chapter that shows it' : 'Command failed'}: ${shown}\n${output}`);
+    if (result.status !== status) {
+      const problem = status && !result.status ? 'Expected a failure, but this now works. Update the chapter that shows it' : `Expected exit status ${status}, got ${result.status}`;
+      throw new Error(`${problem}: ${shown}\n${output}\n${errors}`);
     }
-    if (output.includes(scratch)) throw new Error(`The output of \`${shown}\` names a temporary folder:\n${output}`);
-    return output;
+    if ((output + errors).includes(scratch)) throw new Error(`The output of \`${shown}\` names a temporary folder:\n${output}\n${errors}`);
+    return { output, errors };
   }
   const necrosis = (args, options) => execute(cli, args, options);
   const read = (file) => {
     used.add(file);
     return readFileSync(join(files, file), 'utf8');
   };
+  const lines = (text) => text ? text.split('\n') : [];
+  const expected = (name) => {
+    if (!existsSync(join(files, `${name}.expected.json`))) throw new Error(`${name}.nc needs a ${name}.expected.json beside it`);
+    return JSON.parse(read(`${name}.expected.json`));
+  };
+  function compare(name, actual, wanted) {
+    if (isDeepStrictEqual(actual, wanted)) return;
+    throw new Error(`${name}.nc does not do what ${name}.expected.json says. Correct the sample or the expectation, and read the chapter again.\nExpected ${JSON.stringify(wanted, null, 2)}\nGot ${JSON.stringify(actual, null, 2)}`);
+  }
+
+  /** Runs a program and compares both streams and the exit status. */
+  function program(name, fails) {
+    const wanted = expected(name);
+    const status = wanted.status ?? 0;
+    if ((status !== 0) !== fails) throw new Error(`${name}.expected.json has exit status ${status}, which does not fit its link`);
+    const { output, errors } = necrosis(['run', `${name}.nc`], { status });
+    compare(name, { ...(status && { status }), stdout: lines(output), ...(errors && { stderr: lines(errors) }) }, wanted);
+    return { source: read(`${name}.nc`), command: `necrosis run ${name}.nc`, output, errors };
+  }
 
   function web(name) {
     const file = `${name}.nc`;
@@ -55,6 +83,7 @@ export function figureBuilder({ cli, samples, examples, scratch, pages, sessions
   function session(name) {
     const steps = sessions[name];
     if (!steps) throw new Error(`Unknown session ${name}`);
+    played.add(name);
     let cwd = join(scratch, 'sessions', name);
     mkdirSync(cwd, { recursive: true });
     const shown = [];
@@ -65,14 +94,19 @@ export function figureBuilder({ cli, samples, examples, scratch, pages, sessions
         continue;
       }
       let output = '';
+      let errors = '';
       const folder = /^cd (\S+)$/.exec(step.run);
       if (folder) {
         cwd = join(cwd, folder[1]);
         if (!existsSync(cwd)) throw new Error(`Session ${name}: no folder ${folder[1]}`);
       } else {
-        output = execute('sh', ['-c', step.run], { cwd, fails: step.fails });
+        ({ output, errors } = execute('sh', ['-c', step.run], { cwd, status: step.status, merged: !step.run.includes('necrosis run') }));
+        if (step.status && !step.says) throw new Error(`Session ${name}: say what \`${step.run}\` reports when it fails`);
+        if (step.says && !`${output}\n${errors}`.includes(step.says)) {
+          throw new Error(`Session ${name}: \`${step.run}\` does not report "${step.says}":\n${output}\n${errors}`);
+        }
       }
-      if (!step.hidden) shown.push({ command: step.run, output });
+      if (!step.hidden) shown.push({ command: step.run, output, errors });
     }
     return shown;
   }
@@ -80,33 +114,39 @@ export function figureBuilder({ cli, samples, examples, scratch, pages, sessions
   // These commands open windows, wait for edits, or need another machine, so
   // the build only checks that the compiler still knows them and their flags.
   function commands(name) {
-    const lines = sessions[name];
-    if (!lines) throw new Error(`Unknown commands ${name}`);
-    for (const line of lines) {
+    const calls = sessions[name];
+    if (!calls) throw new Error(`Unknown commands ${name}`);
+    played.add(name);
+    for (const line of calls) {
       const call = /\bnecrosis ([^#]*)/.exec(line);
       if (!call) continue;
       const words = call[1].split(' -- ')[0].trim().split(/\s+/);
       const command = words[0] === 'debride' || (words[0] === 'cache' && /^[a-z]/.test(words[1] ?? '')) ? words.slice(0, 2) : words.slice(0, 1);
       const key = command.join(' ');
-      if (!helps.has(key)) helps.set(key, necrosis([...command, '--help']));
+      if (!helps.has(key)) helps.set(key, necrosis([...command, '--help']).output);
       for (const flag of words.filter((word) => word.startsWith('--'))) {
-        if (!new RegExp(`${flag}\\b`).test(helps.get(key))) throw new Error(`necrosis ${key} has no ${flag}: ${line}`);
+        if (!new RegExp(`(?<![\\w-])${flag}(?![\\w-])`).test(helps.get(key))) throw new Error(`necrosis ${key} has no ${flag}: ${line}`);
       }
     }
-    return lines.map((command) => ({ command, output: '' }));
+    return calls.map((command) => ({ command, output: '' }));
   }
 
   const kinds = {
-    run: (name) => ({ source: read(`${name}.nc`), command: `necrosis run ${name}.nc`, output: necrosis(['run', `${name}.nc`]) }),
-    fails: (name) => ({ source: read(`${name}.nc`), command: `necrosis run ${name}.nc`, output: necrosis(['run', `${name}.nc`], { fails: true }) }),
+    run: (name) => program(name, false),
+    fails: (name) => program(name, true),
     refused: (name) => {
       const file = `refused/${name}.nc`;
-      const [head, reason] = necrosis(['run', file], { fails: true }).split('\n');
-      const code = /E\d+/.exec(head);
-      if (!code) throw new Error(`${file} did not fail with a lesion: ${head}`);
-      return { source: read(file), output: `${code[0]}: ${reason.trim()}` };
+      const [head, reason = ''] = necrosis(['run', file], { status: 1, merged: true }).output.split('\n');
+      const lesion = /^ERROR \[lesion: .*\b(E\d+)\]$/.exec(head)?.[1];
+      compare(`refused/${name}`, { lesion }, expected(`refused/${name}`));
+      return { source: read(file), output: `${lesion}: ${reason.trim()}` };
     },
-    lint: (name) => ({ source: read(`${name}.nc`), command: `necrosis autopsy ${name}.nc`, output: necrosis(['autopsy', `${name}.nc`]) }),
+    lint: (name) => {
+      const { output } = necrosis(['autopsy', `${name}.nc`], { merged: true });
+      const warnings = [...output.matchAll(/^Warning \[lesion: .*\b(W\d+)\]$/gm)].map(([, code]) => code);
+      compare(name, { warnings }, expected(name));
+      return { source: read(`${name}.nc`), command: `necrosis autopsy ${name}.nc`, output };
+    },
     web: (name) => ({ source: read(`${name}.nc`), program: web(name) }),
     // A file of a project. The sessions check the project itself.
     file: (path) => ({ source: read(path) }),
@@ -121,7 +161,9 @@ export function figureBuilder({ cli, samples, examples, scratch, pages, sessions
       if (!built.has(target)) built.set(target, { kind, ...kinds[kind](name) });
       return { title, ...built.get(target) };
     },
-    /** Files that no chapter shows and no session runs. */
+    /** Sessions that no chapter shows. */
+    unplayed: () => Object.keys(sessions).filter((name) => !played.has(name)),
+    /** Files that no chapter shows, no session runs, and no sample is compared with. */
     unused() {
       const listed = execFileSync('find', ['.', '-type', 'f'], { cwd: samples, encoding: 'utf8' }).trim().split('\n').map((file) => file.slice(2));
       return listed.filter((file) => !used.has(file) && !used.has(file.split('/')[0]));

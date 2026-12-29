@@ -16,6 +16,6 @@ surface Chapter {
     Link("intake.nc", href: "#web-intake")
 
     Heading("Event handlers")
-    Paragraph("`on_press` takes a rite without a name. On the web, a handler may use local vessels, `if` and loops, and it may write `int` pulses. Pulses of other types and typing in an `Input` do not reach the web backend yet.")
+    Paragraph("`on_press` takes a rite without a name. On the web, a handler writes `int` pulses. It may use `if`, `while`, and local vessels that stay the same. The web backend refuses a `vessel mut` or a `for` loop in a handler, so count in a pulse. Pulses of other types and typing in an `Input` do not reach it yet.")
     Paragraph("To put a derived text on a web page, write it with braces: `Text(\"{{mood}}\")`. `Text(mood)` does not compile there.")
 }

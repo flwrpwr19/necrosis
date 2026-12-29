@@ -7,17 +7,22 @@ interface Props {
   output?: string;
   /** What the output is. Several lines keep their columns and scroll sideways. */
   outputLabel?: string;
+  /** What the program wrote to standard error, shown after the output. */
+  errors?: string;
   /** One-based line numbers to highlight. */
   mark?: number[];
   class?: string;
 }
-const { name, source, output = '', outputLabel = 'Output', mark = [], class: className } = Astro.props;
+const { name, source, output = '', outputLabel = 'Output', errors = '', mark = [], class: className } = Astro.props;
 const code = source.trimEnd();
 const token = /("(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:rite|tissue|vessel|return|graft|mut|for|in|if|else|surface|pulse|culture|style|int|str|bool|true|false|match|while|break|continue|impl|derive|expose|fossil|extern|derived|when|ambient|token(?!\.)|float|char|void)\b|\b\d+\b)/;
 // Manifests, C, and terminal lines have other keywords, so they stay plain.
 const plain = /\.(toml|c|mjs|txt)$/.test(name);
 const lines = code.split('\n').map((line) => plain ? [line] : line.split(token));
-const block = output.includes('\n');
+const printed = [
+  { label: outputLabel, text: output },
+  { label: output ? 'Standard error' : `${outputLabel}, standard error`, text: errors },
+].filter(({ text }) => text);
 const kind = (text: string) => text.startsWith('"') ? 'string'
   : text.startsWith('//') ? 'comment'
   : /^\d/.test(text) ? 'number' : 'keyword';
@@ -27,9 +32,12 @@ const kind = (text: string) => text.startsWith('"') ? 'string'
     <span>{name}</span>
     <CopyButton text={code} />
   </figcaption>
-  <pre tabindex="0"><code>{lines.map((parts, line) => <><span class:list={[mark.includes(line + 1) && 'marked']}>{parts.map((text, index) => index % 2
+  <pre tabindex="0" role="group" aria-label={`Source of ${name}`}><code>{lines.map((parts, line) => <><span class:list={[mark.includes(line + 1) && 'marked']}>{parts.map((text, index) => index % 2
     ? <span class={kind(text)}>{text}</span>
     : text)}</span>{line < lines.length - 1 && '\n'}</>)}</code></pre>
-  {output && <div class:list={['sample-output', block && 'block']}><span>{outputLabel}</span><samp tabindex={block ? 0 : undefined}>{output}</samp></div>}
+  {printed.map(({ label, text }) => {
+    const block = text.includes('\n');
+    return <div class:list={['sample-output', block && 'block']}><span>{label}</span><samp tabindex={block ? 0 : undefined} role={block ? 'group' : undefined} aria-label={block ? `Output of ${name}` : undefined}>{text}</samp></div>;
+  })}
   <span class="sr-only" role="status"></span>
 </figure>

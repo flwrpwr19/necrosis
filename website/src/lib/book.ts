@@ -7,8 +7,10 @@ export interface Figure {
   source?: string;
   command?: string;
   output?: string;
+  /** What the program wrote to standard error. */
+  errors?: string;
   program?: string;
-  steps?: { command: string; output: string }[];
+  steps?: { command: string; output: string; errors?: string }[];
 }
 
 export interface Chapter {

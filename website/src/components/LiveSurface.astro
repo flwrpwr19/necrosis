@@ -8,7 +8,7 @@ import pixelify from '../../assets/pixelify-sans.woff2?inline';
 import digits from '../../assets/geist-mono-digits.woff2?inline';
 
 interface Props {
-  program: 'counter' | 'capacity';
+  program: 'counter';
   title: string;
   /** Post the time from each press to the next frame to the parent page. */
   timed?: boolean;
@@ -33,11 +33,6 @@ const styles = {
     .nc-0 { gap: 28px; padding: 24px; }
     .nc-1 { font-size: 24px; font-weight: 500; }
     [data-nc-pulse] { display: block !important; margin-top: 8px; color: #d5ef72; font-size: clamp(112px, 38cqw, 208px); font-family: "Geist Mono Digits", ui-monospace, monospace; font-weight: 500; line-height: .9; letter-spacing: -.06em; margin-left: -.06em; font-variant-numeric: tabular-nums; }
-  `,
-  capacity: `
-    .nc-2, .nc-3, .nc-4 { font-family: ui-sans-serif, system-ui, sans-serif; }
-    .nc-3 { font-size: 20px; }
-    .nc-3 span, .nc-4 { color: #d5ef72; }
   `,
 };
 // A message posted from an animation frame arrives after that frame is drawn.

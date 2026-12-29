@@ -31,6 +31,7 @@ surface Chapter {
         Text("Arithmetic: `+` `-` `*` `/` `%`")
         Text("Comparison: `==` `!=` `<` `<=` `>` `>=`")
         Text("Logic: `&&` `||` `!`")
+        Text("Bits of an `int`: `&` `|` `^` `<<` `>>`")
     }
     Paragraph("A debug build stops the program when an integer grows past 64 bits. A build with `--release` wraps around. Dividing an integer by zero stops both.")
 }

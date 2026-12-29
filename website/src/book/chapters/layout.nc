@@ -13,6 +13,7 @@ surface Chapter {
     Link("layout.nc", href: "#web-layout")
 
     Heading("Narrow screens")
-    Paragraph("`when width < 420px` applies its properties when the surface itself is narrow, not the window. A card in a narrow sidebar can then look like a card on a phone. You can also put widgets in such a block to show them at that width.")
-    Paragraph("On the web this uses container queries. Set `media-query-fallback = true` under `[web]` in the manifest to support browsers without them.")
+    Paragraph("`when width < 420px` applies its properties when there is little room. You can also put widgets in such a block to show them at that width.")
+    Paragraph("On the web, the room is the width of the page, or the `width` that you set beside the `when`. A card in a narrow column does not notice the column: give the card a `width` of its own.")
+    Paragraph("The page uses container queries. Set `media-query-fallback = true` under `[web]` in the manifest to support browsers without them.")
 }

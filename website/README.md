@@ -26,25 +26,26 @@ The ownership section shows `moved.nc` and `borrowed.nc` with their recorded com
 
 - `contents.json` lists the parts and their chapters in reading order.
 - `chapters/NAME.nc` is a surface called `Chapter`. The web backend compiles its text. It opens with a level 1 heading and a paragraph without backticks; after that, backticks mark code.
-- `samples/` holds the programs that the chapters show. `necrosis fmt --check` covers them all.
-- `sessions.json` lists the commands of the terminal sessions. The build runs them in an empty folder.
+- `samples/` holds the programs that the chapters show. `necrosis fmt --check` covers them and the chapters.
+- `samples/NAME.expected.json` says what a sample must do. The build compares it with what happens.
+- `sessions.json` lists the commands of the terminal sessions. The build runs them in an empty folder. A step that must fail names its exit `status` and a part of its report in `says`.
 
 A link such as `Link("values.nc", href: "#run-values")` puts a sample in its place. The word after `#` says what the build does with the file:
 
 | Link | The build |
 | --- | --- |
-| `#run-` | runs the program and shows its output |
-| `#fails-` | runs it and expects a failure |
-| `#refused-` | compiles a file from `samples/refused/` and expects an error |
-| `#lint-` | shows the warnings of `necrosis autopsy` |
+| `#run-` | runs the program, compares all its output (`stdout`), and shows it |
+| `#fails-` | the same for a program that fails, with its `status` and `stderr` |
+| `#refused-` | compiles a file from `samples/refused/` and expects the error in `lesion` |
+| `#lint-` | runs `necrosis autopsy`, compares the codes in `warnings`, and shows the report |
 | `#web-` | compiles the surface, checks it with `autopsy --strict`, and shows the live page |
 | `#file-` | shows a file that a session or project uses |
 | `#session-` | runs the commands and shows them with their output |
 | `#commands-` | shows commands, and compares their names and options with `--help` |
 
-The build also stops when a sample or a chapter is not used, when `library.nc` misses an item that the standard library exposes, and when a program that should fail starts to work. In the last case the compiler has improved: update the chapter.
+The build also stops when a sample, an expectation, a session or a chapter is not used, when `library.nc` misses an item that the standard library exposes, and when a program that should fail starts to work. In the last case the compiler has improved: update the chapter.
 
-`npm run build` ends with `scripts/check-links.mjs`, which looks up the links, files and anchors in `dist/`.
+`npm run build` ends with `scripts/check-links.mjs`, which looks up the links, files and anchors in `dist/`, also in frames, `srcset` lists and style sheets.
 
 ## Local animation lab
 

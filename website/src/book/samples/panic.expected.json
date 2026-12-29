@@ -1,0 +1,9 @@
+{
+  "status": 1,
+  "stdout": [
+    "20"
+  ],
+  "stderr": [
+    "lesion: shelf -1 does not exist"
+  ]
+}

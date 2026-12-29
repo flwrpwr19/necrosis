@@ -14,6 +14,7 @@ surface Chapter {
     Heading("Errors from main")
     Paragraph("`main` can return `Result[void, str]`. On an error the program prints the message and ends with exit status 1.")
     Link("exit.nc", href: "#fails-exit")
+    Paragraph("`main` can also return an `int`. The program ends with that number as its exit status.")
 
     Heading("Panic")
     Paragraph("`panic` stops the program. Use it for a mistake in the program itself, and use `Result` for what can go wrong outside it, such as a missing file.")

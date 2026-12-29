@@ -20,6 +20,7 @@ try {
   mkdirSync(target, { recursive: true });
 
   run('fmt', '--check', join(book, 'samples'));
+  run('fmt', '--check', join(book, 'chapters'));
   run('doc', 'std');
   publishReference(join(scratch, 'target/doc'), join(target, 'std'));
 
@@ -50,6 +51,7 @@ try {
   const stray = readdirSync(join(book, 'chapters')).filter((file) => !slugs.includes(file.replace(/\.nc$/, '')));
   if (stray.length) throw new Error(`Chapters missing from contents.json: ${stray.join(', ')}`);
   if (figures.unused().length) throw new Error(`Samples that no chapter uses: ${figures.unused().join(', ')}`);
+  if (figures.unplayed().length) throw new Error(`Sessions that no chapter uses: ${figures.unplayed().join(', ')}`);
   checkLibrary(parts.flatMap((part) => part.chapters).find(({ slug }) => slug === 'library'));
   writeFileSync(join(site, 'target/book.json'), JSON.stringify(parts));
 } finally {

@@ -184,7 +184,7 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
 .sample-output samp { color: var(--accent); }
 .sample pre { padding: .75rem 0 1.5rem; overflow-x: auto; font-size: clamp(.82rem, 1.3vw, .98rem); line-height: 1.7; tab-size: 4; }
 .sample pre code { display: block; width: max-content; min-width: 100%; }
-.sample pre code > span { display: inline-block; min-width: 100%; padding-inline: 1.25rem; }
+.sample pre code > :is(span, kbd, samp) { display: inline-block; min-width: 100%; padding-inline: 1.25rem; }
 .sample pre .marked { background: #d5ef721c; }
 .sample pre:focus-visible { outline-offset: -4px; }
 .sample .keyword { color: var(--accent); }
@@ -362,7 +362,6 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
 .prose blockquote { margin: 1.75rem 0; padding: .25rem 1.25rem; background: var(--panel); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin-block: 3.5rem; }
 .prose .live-surface { border: 1px solid var(--line); height: 23rem; }
-.prose .live-surface.capacity { height: 27rem; }
 
 /* The book */
 .page-head.compact { min-height: clamp(14rem, 22vw, 18rem); padding-block: 6rem 2rem; }
@@ -371,16 +370,17 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
 .book-contents li { max-width: none; padding-block: .8rem; border-top: 1px solid var(--line); }
 .book-contents li + li { margin-top: 0; }
 .book-contents li a { display: block; width: fit-content; font-size: 1.125rem; font-weight: 600; }
-.book-toc nav > p:not(:first-child), .book-toc details > p { margin-top: 1.4rem; }
+.book-toc > nav > p:not(:first-child), .book-toc details p { margin-top: 1.4rem; }
 .toc li ul { margin-block: .2rem .5rem; padding-left: .9rem; }
 .toc li ul a { padding-block: .3rem; font-size: .86rem; }
 .prose > a { display: block; width: fit-content; margin-block: 1.1rem; }
 .sample-output.block { display: block; }
 .sample-output.block samp { display: block; margin-top: .4rem; overflow-x: auto; white-space: pre; line-height: 1.6; }
 .sample-output.block samp:focus-visible { outline-offset: 2px; }
-.session .command { color: var(--ink); }
-.session .command::before { content: "$ "; color: var(--accent); }
-.session .printed { color: var(--muted); }
+.session kbd { color: var(--ink); font: inherit; font-weight: 700; }
+.session kbd::before { content: "$ "; color: var(--accent); }
+.session samp { color: var(--muted); font: inherit; }
+.session .stream { color: var(--ink); font-style: italic; }
 .prose .live-page { height: 16rem; color-scheme: light dark; background: Canvas; }
 .book-pages { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 4.5rem; padding-top: 1.75rem; border-top: 1px solid var(--line); }
 .book-pages a { font-weight: 600; }
@@ -462,7 +462,7 @@ h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -.02
   .sample-large pre { font-size: clamp(.7rem, 3.3vw, .98rem); }
   .doc-shell { display: block; }
   .toc { position: static; max-height: none; margin-bottom: 2.5rem; padding: .6rem 1rem; background: var(--panel); }
-  .toc nav { display: none; }
+  .toc > nav { display: none; }
   .toc details { display: block; }
   .toc summary { padding-block: .4rem; font-weight: 600; }
   .toc ul { margin-block: .4rem; }

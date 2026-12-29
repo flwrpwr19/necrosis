@@ -2,7 +2,7 @@ surface Chapter {
     Heading("Standard library", level: 1)
     Paragraph("All that comes with the compiler, with a line on each item. Import a tome with graft, or one name from it.")
 
-    Paragraph("The generated reference has the exact signatures and the source comments.")
+    Paragraph("The generated reference has the exact signatures and the source comments. It leaves out the methods, such as `push`, and the widgets. You find those on this page only.")
     Link("Open the generated reference", href: "../../book/std/index.html")
 
     Heading("`std::io`")

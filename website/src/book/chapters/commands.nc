@@ -1,6 +1,6 @@
 surface Chapter {
     Heading("Commands", level: 1)
-    Paragraph("What the necrosis command can do. Each command takes a file or a folder, and uses the current folder without one.")
+    Paragraph("What the necrosis command can do. Most commands take a file or a folder, and use the current folder without one.")
 
     Paragraph("`necrosis help` lists the commands, and `necrosis build --help` explains one of them. Some have a second name in the language of the trade, such as `biopsy` for `check` and `culture` for `test`.")
 
@@ -18,11 +18,11 @@ surface Chapter {
     Paragraph("Three backends can make the program.")
     Link("Terminal", href: "#commands-backends")
     List {
-        Text("Cranelift is the default and needs no extra tools.")
-        Text("LLVM needs Clang 15 or newer. `NECROSIS_CLANG` names another Clang.")
-        Text("`own` is the compiler that is written in Necrosis. It builds for the computer it runs on.")
+        Text("Cranelift is the default. It needs a C compiler, such as Clang or GCC, to link the program.")
+        Text("LLVM needs a C compiler too, and Clang 15 or newer. `NECROSIS_CLANG` names another Clang.")
+        Text("`own` is the compiler that is written in Necrosis. It builds for the computer it runs on, and needs a C compiler for a part of the runtime.")
     }
-    Paragraph("`necrosis` looks for the program `necrosis-own` in its own folder. Without it, build that compiler in the source folder of the toolchain and say where it is.")
+    Paragraph("`necrosis` looks for the program `necrosis-own` in its own folder. Without it, build that compiler and say where it is. Run these lines in the source folder of the toolchain.")
     Link("Terminal", href: "#commands-own")
     Paragraph("`--target` builds for the other supported system, `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`. You supply a C compiler for it.")
     Link("Terminal", href: "#commands-cross")
@@ -54,7 +54,7 @@ surface Chapter {
     Link("Terminal", href: "#commands-dependencies")
 
     Heading("Clean and cache")
-    Paragraph("Projects share compiled objects and downloaded packages in one folder. It is `~/Library/Caches/necrosis` on macOS and `~/.cache/necrosis` on Linux. `NECROSIS_CACHE_DIR` moves it.")
+    Paragraph("Projects share compiled objects and downloaded packages in one folder. It is `~/Library/Caches/necrosis` on macOS and `~/.cache/necrosis` on Linux. If `XDG_CACHE_HOME` is set, it is `$XDG_CACHE_HOME/necrosis` on both. `NECROSIS_CACHE_DIR` names another folder.")
     Link("Terminal", href: "#commands-cache")
     Paragraph("The compiled objects may take 10 GB. Set `NECROSIS_CACHE_LIMIT_GB` for another limit. Do not clear the packages while a build runs.")
 

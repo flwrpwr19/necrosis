@@ -5,7 +5,7 @@ surface Chapter {
     Heading("A first surface")
     Paragraph("A `surface` holds widgets. `ui::show` in `main` picks the one to open.")
     Link("greeting.nc", href: "#web-greeting")
-    Paragraph("The box is the page that this program compiled to. We changed only its font, here and in the other samples.")
+    Paragraph("The box is the page that this program compiled to. We set only its font, here and in the other samples.")
 
     Heading("Open it in a browser")
     Paragraph("`necrosis preview` opens the page and updates it each time you save the file. Press Ctrl+C to stop.")

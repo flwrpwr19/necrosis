@@ -26,9 +26,10 @@ surface Chapter {
     List {
         Text("A rite without a name works as an event handler only. Elsewhere, pass the name of a rite.")
         Text("Rites in an `impl` block need `self`. Write a plain rite to construct a value.")
+        Text("There is no `+=`. Write `count = count + 1`.")
         Text("A type parameter takes one bound.")
         Text("Programs with a native window do not build. `necrosis preview --native` shows a part of the widgets.")
-        Text("Web event handlers write `int` pulses only.")
+        Text("A web event handler writes `int` pulses only, and it cannot use `vessel mut` or `for`. Use `while` and count in a pulse.")
     }
     Paragraph("Our build compiles the five samples on this page and stops when one of them starts to work.")
     Link("Read the specification", href: "../specification.html")

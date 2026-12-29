@@ -11,7 +11,12 @@ export default defineConfig({
   build: { format: 'file' },
   markdown: {
     processor: unified({ remarkPlugins: [referenceSections] }),
-    shikiConfig: { theme: 'dark-plus', langs: [necrosis] },
+    shikiConfig: {
+      theme: 'dark-plus',
+      langs: [necrosis],
+      // Shiki makes the blocks focusable, so that the keyboard can scroll them.
+      transformers: [{ pre: ({ properties }) => { Object.assign(properties, { role: 'group', 'aria-label': 'Code' }); } }],
+    },
   },
   vite: {
     server: {

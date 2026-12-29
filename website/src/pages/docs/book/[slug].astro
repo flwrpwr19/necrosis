@@ -42,12 +42,14 @@ const headings = chapter.content.flatMap(({ html = '' }) => [...html.matchAll(/<
       </nav>
       <details>
         <summary>Chapters</summary>
+        <nav aria-label="Chapters">
         {parts.map((part) => (
           <>
             <p>{part.title}</p>
             <ul>{part.chapters.map(({ slug, title }) => <li><a href={address(slug)} aria-current={slug === chapter.slug ? 'page' : undefined}>{title}</a></li>)}</ul>
           </>
         ))}
+        </nav>
       </details>
     </aside>
     <script is:inline>

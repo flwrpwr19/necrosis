@@ -133,7 +133,8 @@ Compile a static surface to HTML and CSS with the web target.
 Open `demo/target/web/index.html`. The web target accepts a `main` with one
 `ui::show` call or a zero-argument root selected with `--surface NAME`.
 It renders initial pulse values. Button callbacks that write integer pulses
-can use scalar locals, branches, and loops, and ship as small WASM modules.
+can use immutable scalar locals, `if`, and `while`, and ship as small WASM modules.
+A callback with a `vessel mut` local or a `for` loop is refused with E408.
 Text bindings support derived integers, Booleans, and live strings composed
 from literals, conditional expressions, and `fmt::format`. Supported Boolean
 expressions can also update `disabled` on buttons and inputs.

@@ -12,16 +12,12 @@
     { "run": "find . -type f | sort" },
     { "run": "necrosis run" }
   ],
-  "exit": [
-    { "copy": "exit.nc" },
-    { "run": "necrosis run exit.nc", "fails": true }
-  ],
   "files": [
     { "copy": "files.nc" },
     { "run": "printf 'femur and rib' > note.txt" },
     { "run": "necrosis run files.nc -- note.txt loud.txt" },
     { "run": "cat loud.txt; echo" },
-    { "run": "necrosis run files.nc", "fails": true }
+    { "run": "necrosis run files.nc", "status": 1, "says": "usage: files FROM TO" }
   ],
   "input": [
     { "copy": "input.nc" },
@@ -36,11 +32,11 @@
   "private": [
     { "copy": "private" },
     { "run": "cd private", "hidden": true },
-    { "run": "necrosis check", "fails": true }
+    { "run": "necrosis check", "status": 1, "says": "E104" }
   ],
   "cultures": [
     { "copy": "cultures.nc" },
-    { "run": "necrosis test cultures.nc", "fails": true },
+    { "run": "necrosis test cultures.nc", "status": 1, "says": "1 passed, 1 lesion" },
     { "run": "necrosis test --list cultures.nc" },
     { "run": "necrosis test --filter twice cultures.nc" }
   ],
@@ -48,7 +44,7 @@
     { "copy": "specimens" },
     { "run": "cd specimens" },
     { "run": "necrosis run -- intake.txt" },
-    { "run": "necrosis run -- damaged.txt", "fails": true },
+    { "run": "necrosis run -- damaged.txt", "status": 1, "says": "the weight is not a number in: rib, heavy" },
     { "run": "necrosis test" }
   ],
   "packages": [
@@ -80,7 +76,7 @@
   ],
   "strict": [
     { "copy": "unclear.nc" },
-    { "run": "necrosis autopsy --strict unclear.nc 2> report.txt", "fails": true }
+    { "run": "necrosis autopsy --strict unclear.nc 2> report.txt", "status": 1, "says": "4 lesions, 1 tome" }
   ],
   "clean-lint": [
     { "copy": "components.nc" },
@@ -94,7 +90,7 @@
   ],
   "native-gui": [
     { "copy": "greeting.nc" },
-    { "run": "necrosis build greeting.nc", "fails": true }
+    { "run": "necrosis build greeting.nc", "status": 1, "says": "E903" }
   ],
   "fmt": [
     { "copy": "rites.nc" },
@@ -115,7 +111,7 @@
   "own": [
     "necrosis build --release compiler",
     "export NECROSIS_OWN_COMPILER=\"$PWD/compiler/target/release/necrosis\"",
-    "necrosis run --backend own hello.nc"
+    "necrosis run --backend own website/src/examples/hello.nc"
   ],
   "backends": [
     "necrosis build                          # Cranelift, checked arithmetic",
