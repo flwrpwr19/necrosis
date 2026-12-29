@@ -50,6 +50,9 @@ fossil QUEUE_HEAD: int = 0;
 fossil QUEUE_LENGTH: int = 8;
 fossil QUEUE_CAPACITY: int = 16;
 fossil QUEUE_VALUES: int = 24;
+/// The rites of the runtime that make no object or owner and keep none. Only add one here if
+/// its code shows that.
+fossil HARMLESS: str = "set_args print_int print_bool print_float print_char print_str print eprint_str add sub mul div rem float_rem str_len str_equal str_compare assert_eq assert_eq_float assert_eq_str panic";
 
 /* ---------------------------------------------------------------- what fits */
 
@@ -1360,10 +1363,30 @@ rite function_code(texts: &Vec[str], code: &Vec[int], function: int, frame: &fra
     }
 }
 
+// Whether a program that uses these names can leave an object or an owner at its end. All
+// names count as ones that can, except for `main` and the rites of the runtime in `HARMLESS`.
+rite can_leak(others: &Vec[str]) -> bool {
+    vessel mut harmless = Map::new();
+    harmless.insert("main", true);
+    for name in HARMLESS.split(" ") {
+        harmless.insert("necrosis_rt_" ++ name, true);
+    }
+    for i in 0..others.len() {
+        match harmless.get(others[i]) {
+            Some(_) => {},
+            None => {
+                return true;
+            },
+        }
+    }
+    return false;
+}
+
 // What the system starts. The program ends with the lowest byte of the entry's number,
-// or with what the runtime makes of its `Result`.
+// or with what the runtime makes of its `Result`. `others` has all names that the rites use.
 rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     vessel result = code[entry + mir::RESULT];
+    vessel is_checked = result == tissues::RESULT || can_leak(&*others);
     machine::step(&mut *steps, machine::START, 16, 0, 0);
     objects::call(&mut *steps, &mut *ids, &mut *others, "set_args");
     machine::step(&mut *steps, machine::CALL_RITE, code[entry + mir::SYMBOL], 0, 0);
@@ -1371,7 +1394,9 @@ rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[
         machine::step(&mut *steps, machine::CONSTANT, machine::RESULT, 0, 0);
     }
     machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, 0);
-    objects::call(&mut *steps, &mut *ids, &mut *others, "check_owners");
+    if is_checked {
+        objects::call(&mut *steps, &mut *ids, &mut *others, "check_owners");
+    }
     if result == tissues::RESULT {
         machine::step(&mut *steps, machine::LOAD, 0, machine::SP, 0);
         objects::call(&mut *steps, &mut *ids, &mut *others, "result_status");
@@ -1381,7 +1406,9 @@ rite main_code(code: &Vec[int], entry: int, steps: &mut Vec[int], ids: &mut Map[
         machine::step(&mut *steps, machine::LOAD, machine::RESULT, machine::SP, 8);
         machine::step(&mut *steps, machine::STORE, machine::RESULT, machine::SP, 0);
     }
-    objects::call(&mut *steps, &mut *ids, &mut *others, "check_live");
+    if is_checked {
+        objects::call(&mut *steps, &mut *ids, &mut *others, "check_live");
+    }
     machine::step(&mut *steps, machine::LOAD_BYTE, machine::RESULT, machine::SP, 0);
     machine::step(&mut *steps, machine::LEAVE, 16, 0, 0);
 }
@@ -1484,18 +1511,14 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
     vessel mut ids = Map::new();
     vessel mut others = Vec::new();
     vessel mut exposed = Vec::new();
+    vessel mut entry = mir::NONE;
     if purpose != machine::RUNTIME {
-        vessel entry = entry_of(names, rows, code)?;
-        // The program starts with the first instruction.
+        entry = entry_of(names, rows, code)?;
+        // Its place is known after the other rites.
         outside(&mut ids, &mut others, "main");
         exposed.push(0);
-        add_exposed(names, code, &mut ids, &mut others);
-        vessel mut steps = Vec::new();
-        main_code(code, entry, &mut steps, &mut ids, &mut others);
-        encode(processor, &steps, &mut words, &mut fixes);
-    } else {
-        add_exposed(names, code, &mut ids, &mut others);
     }
+    add_exposed(names, code, &mut ids, &mut others);
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
         while starts.len() <= code[function + mir::SYMBOL] {
@@ -1526,6 +1549,12 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
         }
         encode(processor, &short, &mut words, &mut fixes);
         function = code[function + mir::NEXT];
+    }
+    if purpose != machine::RUNTIME {
+        exposed[0] = words.len();
+        vessel mut steps = Vec::new();
+        main_code(code, entry, &mut steps, &mut ids, &mut others);
+        encode(processor, &steps, &mut words, &mut fixes);
     }
     vessel mut labels = Vec::new();
     vessel mut symbols = Vec::new();

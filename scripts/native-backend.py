@@ -3047,6 +3047,29 @@ void nothing(n value) { quiet(value + 1); }
     ),
 }
 
+# What a program calls at its end, to find what is left. One that can leave nothing does not.
+LEAK_CHECKS = ["check_owners", "check_live"]
+CANNOT_LEAK = {
+    "greets": 'rite main() { io::println("Hello, World!"); }',
+    "counts": """rite half(n: int, by: int) -> int { return n / by % 7; }
+rite main() -> int { io::println(half(90, 2)); io::println(1.5); io::println(true); io::eprintln("x"); assert_eq(half(8, 2), 4); return half(20, 5); }""",
+}
+CAN_LEAK = {
+    "makes-text": 'rite louder(text: str) -> str { return text ++ "!"; }\nrite main() { io::println(louder("a")); }',
+    "makes-vector": "graft std::collections::Vec;\nrite main() { vessel mut items = Vec::new(); items.push(1); io::println(items.len()); }",
+    "calls-c": 'extern "C" rite other(n: int) -> int;\nrite main() { io::println(other(1)); }',
+    "calls-c-before": 'extern "C" rite print_str(n: int);\nrite main() { print_str(1); }',
+    "gives-result": "rite main() -> Result[void, str] { io::println(1); return Ok(()); }",
+}
+# Has C keep an object of the runtime.
+LEAKS = (
+    'extern "C" rite keep();\nrite main() { keep(); io::println("kept"); }',
+    """#include <stdint.h>
+extern int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
+void keep(void) { necrosis_rt_object_new(16, 1); }
+""",
+)
+
 REFUSED = {
     "name-in-c": ('extern "C" rite malloc(n: int) -> int { return n; }\nrite main() { io::println(malloc(1)); }', "`malloc` as the name"),
     "name-of-runtime": ('extern "C" rite necrosis_x() { }\nrite main() { necrosis_x(); }', "`necrosis_x` as the name"),
@@ -3400,6 +3423,35 @@ class Builds:
     def programs(self, output):
         return [output, *(output.with_name(f"{output.name}-{memory}") for memory in list(self.runtimes)[1:])]
 
+    def leak_checks(self):
+        """What is wrong with the calls that look for leaks at the end of a program."""
+        problems = []
+        cases = [(path, is_called) for title, programs, is_called in (("cannot-leak", CANNOT_LEAK, False), ("can-leak", CAN_LEAK, True))
+                 for path in save(self.directory / title, programs)]
+        for path, is_called in cases:
+            for mode in MODES:
+                found = path.with_suffix(".release.o" if mode else ".debug.o")
+                refused = self.object([path], found, mode)
+                if refused is not None:
+                    problems.append(f"{path.stem} is refused: {refused.strip()}")
+                    continue
+                code = found.read_bytes()
+                for called in LEAK_CHECKS:
+                    if (f"necrosis_rt_{called}\0".encode() in code) != is_called:
+                        problems.append(f"{path.stem}{found.suffixes[0]}: it {'does not call' if is_called else 'still calls'} {called}")
+        [path] = save(self.directory / "leaks", {"leaks": LEAKS[0]})
+        path.with_suffix(".c").write_text(LEAKS[1])
+        program = self.directory / "leaks-program"
+        refused = self.native([path], program, [], c_sources=[path.with_suffix(".c")])
+        if refused is not None:
+            return [*problems, f"leaks is refused: {refused.strip()}"]
+        for environment, code, reason in (({}, 0, ""), ({"NECROSIS_DEBUG_LEAKS": "1"}, 1, "native values survived")):
+            clean = {name: value for name, value in os.environ.items() if name != "NECROSIS_DEBUG_LEAKS"}
+            done = subprocess.run([program], capture_output=True, text=True, timeout=60, env={**clean, **environment})
+            if (done.returncode != 0) != (code != 0) or reason not in done.stderr or done.stdout != "kept\n":
+                problems.append(f"leaks ({environment}): ended with {done.returncode}, {done.stdout!r} and {done.stderr!r}")
+        return problems
+
     def rebuild(self, name, folder, c_sources=()):
         """What goes wrong when the compiler from this backend builds a project of ours."""
         sources = sorted((ROOT / folder).glob("*.nc"))
@@ -3711,6 +3763,10 @@ def main():
                 matched = False
                 print(f"{path.stem}: printed {printed!r}, not {expected!r}")
         print(f"with C: {len(WITH_C)} programs")
+        for problem in builds.leak_checks():
+            matched = False
+            print(problem)
+        print(f"checks for leaks: {len(CANNOT_LEAK) + len(CAN_LEAK) + 1} programs")
         problems = builds.rebuild("compiler", "compiler/src")
         if not problems:
             problems = builds.rebuild("reader", "bootstrap/src", ["-I", ROOT / "bootstrap/src", ROOT / "bootstrap/src/stream.c"])

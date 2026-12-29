@@ -538,14 +538,21 @@ rite add_starts(out: &mut Vec[int], parts: &Vec[int], kept: &Vec[int], places: &
     octets::align(&mut *out, 8);
 }
 
-// Add the symbols of the rites with this scope, and return how many there are. `listed` gets
-// their names, and `size` is how many bytes the names before them have.
-rite add_rites(out: &mut Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], places: &Vec[int], scope: int, listed: &mut Vec[str], size: int) -> int {
+// Whether a symbol is the one that others see in a program. The names that objects have for
+// each other are of no use after the link.
+rite is_start(symbols: &Vec[int], names: &Vec[str], symbol: int) -> bool {
+    return symbols[symbol * macho_read::SYMBOL + macho_read::SCOPE] == macho_read::ALL && names[symbol] == "_main";
+}
+
+// Add the symbols of the rites, either those that only the program itself sees or the others.
+// `listed` gets their names, and `size` is how many bytes the names before them have. Returns
+// that size with the new names.
+rite add_rites(out: &mut Vec[int], parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], places: &Vec[int], is_own: bool, listed: &mut Vec[str], size: int) -> int {
     vessel mut at = size;
     for symbol in 0..names.len() {
         vessel row = symbol * macho_read::SYMBOL;
         vessel part = symbols[row + macho_read::SYMBOL_PART];
-        if symbols[row + macho_read::SCOPE] != scope || part == macho_read::NONE || places[part] == NONE || parts[part * macho_read::PART + macho_read::ROOM] != macho_read::CODE {
+        if is_start(symbols, names, symbol) == is_own || part == macho_read::NONE || places[part] == NONE || parts[part * macho_read::PART + macho_read::ROOM] != macho_read::CODE {
             continue;
         }
         // A name that only the assembler needs.
@@ -553,7 +560,7 @@ rite add_rites(out: &mut Vec[int], parts: &Vec[int], symbols: &Vec[int], names: 
             continue;
         }
         add_four(&mut *out, at);
-        if scope == macho_read::OWN {
+        if is_own {
             out.push(14);
         } else {
             out.push(15);
@@ -578,9 +585,9 @@ rite add_tables(out: &mut Vec[int], parts: &Vec[int], symbols: &Vec[int], names:
 
     vessel symbols_at = out.len();
     vessel mut listed = Vec::new();
-    vessel mut size = add_rites(&mut *out, parts, symbols, names, places, macho_read::OWN, &mut listed, 1);
+    vessel mut size = add_rites(&mut *out, parts, symbols, names, places, true, &mut listed, 1);
     vessel own_count = listed.len();
-    size = add_rites(&mut *out, parts, symbols, names, places, macho_read::ALL, &mut listed, size);
+    size = add_rites(&mut *out, parts, symbols, names, places, false, &mut listed, size);
     vessel all_count = listed.len() - own_count;
     for name in 0..outside.len() {
         add_four(&mut *out, size);
@@ -775,7 +782,7 @@ rite header(sections: &Vec[int], segments: &Segments, tables: &Tables, stub_coun
 rite start_of(parts: &Vec[int], symbols: &Vec[int], names: &Vec[str], places: &Vec[int]) -> Result[int, str] {
     for symbol in 0..names.len() {
         vessel row = symbol * macho_read::SYMBOL;
-        if symbols[row + macho_read::SCOPE] == macho_read::ALL && symbols[row + macho_read::SYMBOL_PART] != macho_read::NONE && names[symbol] == "_main" {
+        if is_start(symbols, names, symbol) && symbols[row + macho_read::SYMBOL_PART] != macho_read::NONE {
             if !is_code(parts, symbols, symbol) {
                 return Err("the symbol _main, which is no code");
             }

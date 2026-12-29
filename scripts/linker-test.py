@@ -307,7 +307,8 @@ def droppable(options, directory):
         others = [place for place in starts if place != unused]
         check(any((place, name) in calls for place in others for name in symbols[place]), True,
               "that a rite that is used calls itself")
-        check(any(name.startswith("_necrosis_rite_") for start, name in calls if start == 0), True,
+        main = next(place for place in starts if "_main" in symbols[place])
+        check(any(name.startswith("_necrosis_rite_") for start, name in calls if start == main), True,
               "that main calls a rite")
 
         whole, dropped = folder / "whole", folder / "dropped"
@@ -873,6 +874,48 @@ def accepted(options, directory):
         run(["strip", "-x", stripped])
         run(["codesign", "--verify", "--strict", stripped])
         check(behaviour(stripped, arguments, given), before, f"what {title} does after strip")
+
+
+def ranges(path, others=()):
+    """The names of the symbols of a program that are local, external and undefined, by the
+    ranges in `LC_DYSYMTAB`, where local ones may have `others` as their sort."""
+    data = path.read_bytes()
+    tables = {}
+    at = 32
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        command, size = struct.unpack_from("<2I", data, at)
+        tables[command] = struct.unpack_from(f"<{(size - 8) // 4}I", data, at + 8)
+        at += size
+    symbols, count, names, _ = tables[2]
+    rows = []
+    for place in range(symbols, symbols + count * 16, 16):
+        name, sort = struct.unpack_from("<IB", data, place)
+        rows.append((data[names + name:data.index(0, names + name)].decode(), sort))
+    local, local_count, external, external_count, undefined, undefined_count = tables[11][:6]
+    check((local, external, undefined, undefined + undefined_count),
+          (0, local_count, local_count + external_count, count), "the ranges, which have all symbols in order")
+    found = []
+    for start, end, sorts in ((local, external, (14, *others)), (external, undefined, (15,)), (undefined, count, (1,))):
+        check({sort for _, sort in rows[start:end]} <= set(sorts), True, f"that {rows[start:end]} have the sorts {sorts}")
+        found.append([name for name, _ in rows[start:end]])
+    return found
+
+
+@test
+def names(options, directory):
+    """Others only see `_main`. The other names stay for debuggers, up to `strip -x`."""
+    for title, paths, _, _ in programs(options, directory):
+        path = linked(options, directory / f"{title}-ours", paths)
+        local, external, undefined = ranges(path)
+        check(external, ["_main"], f"the external names of {title}")
+        check(sorted(undefined), sorted(run(["nm", "-u", path]).split()), f"the undefined names of {title}")
+        if not title.startswith("pieces"):
+            check("_necrosis_rt_print_str" in local or title == "rites", True, f"that {title} has the names of the runtime")
+            check(any(name.startswith("_necrosis_rite_") for name in local), True, f"that {title} has the names of its rites")
+        run(["strip", "-x", path])
+        # `strip` leaves an entry of its own for debuggers, which it calls `radr://5614542`.
+        local, external, _ = ranges(path, (60,))
+        check((set(local) - {"radr://5614542"}, external), (set(), ["_main"]), f"the names of {title} after strip")
 
 
 # What Hello World in C has after `strip -x`.
