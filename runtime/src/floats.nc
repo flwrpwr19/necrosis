@@ -47,20 +47,19 @@ fossil FIVES_FACTOR: int = 6103515625;
 fossil MOST_DIGITS: int = 17;
 fossil TOO_MANY: int = 100000000000000000;
 
-// The place in the runtime's own memory with the address of a block to work in, which is
-// taken once and kept. No float has more than 767 digits, so the limbs end before the text.
-fossil WORK: int = 168;
+// The bytes of the block to work in, which is taken once and kept, and the place of a text in
+// it. No float has more than 767 digits, so the limbs end before the text.
 fossil WORK_SIZE: int = 1120;
 fossil TEXT: int = 1024;
 
 rite work() -> int {
     vessel state = memory::state();
-    vessel known = memory::load(state, WORK);
+    vessel known = memory::load(state, memory::FLOATS);
     if known != 0 {
         return known;
     }
     vessel block = blocks::necrosis_rt_block_take(WORK_SIZE);
-    memory::store(state, WORK, block);
+    memory::store(state, memory::FLOATS, block);
     return block;
 }
 
@@ -346,7 +345,7 @@ extern "C" rite necrosis_rt_float_rem(left: int, right: int) -> int {
         rest = rest * 1024 % divisor;
         more = more - 10;
     }
-    while more > 0 {
+    while more > 0 && rest != 0 {
         rest = rest * 2;
         if rest >= divisor {
             rest = rest - divisor;
@@ -380,7 +379,8 @@ extern "C" rite necrosis_rt_assert_eq_float(actual: int, expected: int) {
         return;
     }
     // "assert_eq failed (got ", ", expected " and ")" around both texts, each word with its
-    // first letter in the lowest byte.
+    // first letter in the lowest byte. If no float was written before, this takes the block to
+    // work in. Without memory for it, the lesion is that of the allocation.
     vessel message = work() + TEXT;
     vessel start = message + BYTES;
     memory::store(start, 0, 7304685155295392609);

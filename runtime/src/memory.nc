@@ -23,7 +23,9 @@ expose extern "C" rite state() -> int;
 /// The upper 64 bits of the product of two numbers without signs.
 expose extern "C" rite high(left: int, right: int) -> int;
 
-// The places in the runtime's own memory after those of `blocks` and `values`.
+// The places in the runtime's own memory that are not those of `blocks` and `values`.
+/// The block in which floats become texts, or zero before the first one.
+expose fossil FLOATS: int = 168;
 /// The buffer of the output, how many bytes of it are used, and how the output is written.
 expose fossil OUT: int = 208;
 expose fossil OUT_USED: int = 216;

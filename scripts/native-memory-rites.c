@@ -1817,7 +1817,9 @@ static void check_floats(void) {
     /* Numbers of the usual size. Many have 18 digits with a five at the end, which is
      * just between two texts, and those with few bits have short texts. */
     for (int i = 0; i < FLOAT_TURNS; i++) {
-        uint64_t whole = random_bits(&state) >> (i % 4 ? 11 : 11 + random_bits(&state) % 53);
+        /* First the shift: C does not say which of two calls in one expression comes first. */
+        uint64_t shift = i % 4 ? 11 : 11 + random_bits(&state) % 53;
+        uint64_t whole = random_bits(&state) >> shift;
         int power = i % 2 ? -(int)(random_bits(&state) % 6) : (int)(random_bits(&state) % 140) - 100;
         check_float_text(bits_of(ldexp((double)whole, power)));
     }
