@@ -70,6 +70,12 @@ int64_t necrosis_rt_queue_len(const void *queue);
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
 int64_t necrosis_rt_new_text(int64_t length);
 int64_t necrosis_rt_str_equal(const void *left, const void *right);
+void *necrosis_rt_own_record(const void *record);
+void necrosis_rt_drop_owned(void *owner);
+void necrosis_rt_print_int(int64_t value);
+void necrosis_rt_print_float(uint64_t bits);
+void necrosis_rt_print_str(const void *text);
+const void *necrosis_rt_read_line(void);
 
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
@@ -1537,10 +1543,46 @@ static void fill_collections(void) {
     }
 }
 
+/* A line of 28 bytes, without and with its end. */
+static const char LINE[] = "a line of twenty-eight bytes\n";
+enum { LINE_LENGTH = sizeof LINE - 2, LINE_TURNS = 100000, ROUNDS = 7 };
+
+static uint64_t line_text;
+
+static void print_int(void) {
+    necrosis_rt_print_int(1234567);
+}
+
+static void print_float(void) {
+    double value = 0.1 + 0.2;
+    uint64_t found;
+    memcpy(&found, &value, sizeof found);
+    necrosis_rt_print_float(found);
+}
+
+static void print_text(void) {
+    necrosis_rt_print_str((const void *)(uintptr_t)line_text);
+}
+
+static void new_owned_record(void) {
+    void *record = necrosis_rt_record_new(2);
+    necrosis_rt_record_set(record, 0, INT, 1);
+    /* The record takes over one reference to its text. */
+    necrosis_rt_retain((const void *)(uintptr_t)line_text);
+    necrosis_rt_record_set(record, 1, TEXT, line_text);
+    void *owner = necrosis_rt_own_record(record);
+    necrosis_rt_release(record);
+    necrosis_rt_drop_owned(owner);
+}
+
+static void read_line(void) {
+    necrosis_rt_release(necrosis_rt_read_line());
+}
+
 /* Inlined, so that no call is timed that is not the runtime's. */
-static inline __attribute__((always_inline)) void row(const char *name, int64_t turns, void (*work)(void)) {
+static inline __attribute__((always_inline)) double best_of(int64_t turns, void (*work)(void)) {
     double best = 1e18;
-    for (int round = 0; round < 7; round++) {
+    for (int round = 0; round < ROUNDS; round++) {
         double start = now();
         for (int64_t i = 0; i < turns; i++) {
             work();
@@ -1548,10 +1590,55 @@ static inline __attribute__((always_inline)) void row(const char *name, int64_t 
         double each = (now() - start) / (double)turns;
         best = each < best ? each : best;
     }
+    return best;
+}
+
+static inline __attribute__((always_inline)) void row(const char *name, int64_t turns, void (*work)(void)) {
+    printf("%-34s %8.2f ns\n", name, best_of(turns, work));
+}
+
+/* A row whose work prints, to a file. The result goes where the other rows go. */
+static inline __attribute__((always_inline)) void print_row(const char *name, void (*work)(void)) {
+    fflush(stdout);
+    int out = dup(STDOUT_FILENO);
+    FILE *file = tmpfile();
+    if (out < 0 || !file || dup2(fileno(file), STDOUT_FILENO) < 0) {
+        perror(name);
+        exit(1);
+    }
+    double best = best_of(LINE_TURNS, work);
+    fflush(stdout);
+    dup2(out, STDOUT_FILENO);
+    close(out);
+    fclose(file);
     printf("%-34s %8.2f ns\n", name, best);
 }
 
+/* Reads lines from a file that has one for each turn of each round. */
+static void read_row(const char *name) {
+    FILE *file = tmpfile();
+    if (!file) {
+        perror(name);
+        exit(1);
+    }
+    for (int64_t i = 0; i < ROUNDS * LINE_TURNS; i++) {
+        fputs(LINE, file);
+    }
+    if (fflush(file) || lseek(fileno(file), 0, SEEK_SET) || dup2(fileno(file), STDIN_FILENO) < 0) {
+        perror(name);
+        exit(1);
+    }
+    row(name, LINE_TURNS, read_line);
+    fclose(file);
+}
+
 static int speed(void) {
+    /* Full buffering, as for a file, before anything is printed: the rows that print
+     * to a file keep the mode that standard output has here. */
+    setvbuf(stdout, NULL, _IOFBF, BUFSIZ);
+    char *line = (char *)(uintptr_t)necrosis_rt_new_text(LINE_LENGTH);
+    memcpy(line + 8, LINE, LINE_LENGTH);
+    line_text = bits(line);
     shared_option = necrosis_rt_option_wrap(INT, 5);
     shared_record = necrosis_rt_record_new(4);
     for (int i = 0; i < 4; i++) {
@@ -1572,6 +1659,11 @@ static int speed(void) {
     row("set contains, text", 10000000, find_text);
     row("new map, 1000 inserts, released", 10000, new_map);
     row("queue push and pop", 10000000, queue_push_and_pop);
+    print_row("print int", print_int);
+    print_row("print float", print_float);
+    print_row("print text", print_text);
+    row("owned record", 5000000, new_owned_record);
+    read_row("read line");
     return 0;
 }
 

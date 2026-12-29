@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Check what a program from our own backend writes, reads and ends with.
+
+The expected bytes are written here and not taken from a run. They say what the runtime in C
+does, so that the runtime in Necrosis can be held to the same.
+
+`native-backend.py --part cases` runs the same cases.
+
+No case writes a NaN: Linux writes its sign (`-nan`) and macOS does not, and the runtime in
+Necrosis is to change that."""
+
+import argparse
+import importlib.util
+import os
+import platform
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEBUG = ([],)
+BOTH = ([], ["--release"])
+LIMIT = 60
+# The C library of the system that runs the program gives these words, whatever the target.
+BAD_BYTES = "Illegal byte sequence" if platform.system() == "Darwin" else "Invalid or incomplete multibyte or wide character"
+
+
+@dataclass
+class Case:
+    name: str
+    source: str
+    stdout: bytes = b""
+    stderr: bytes = b""
+    code: int = 0
+    stdin: bytes = b""
+    args: tuple = ()
+    env: dict = field(default_factory=dict)
+    # "pipe", "file", "terminal" (output only), "typed" (input and output), "closed" or "full".
+    output: str = "pipe"
+    # What a terminal must show before the program gets any input.
+    shown_first: bytes = b""
+    modes: tuple = BOTH
+    c_source: str = ""
+    # The files in the folder that the program starts in. None makes a folder.
+    files: dict = field(default_factory=dict)
+    unreadable: tuple = ()
+
+
+GRAFTS = """graft std::io;
+graft std::env;
+graft std::fmt;
+graft std::collections::Map;
+graft std::collections::Queue;
+graft std::collections::Set;
+graft std::collections::Vec;
+"""
+# Through a rite, so that the compiler cannot work out the result itself.
+NUMBER = "rite n(value: int) -> int { return value; }\n"
+LOWEST = "(-9223372036854775807 - 1)"
+HIGHEST = "9223372036854775807"
+OVERFLOW = b"lesion E299: arithmetic overflow\n"
+
+
+def program(main, rites=""):
+    return f"{GRAFTS}{rites}rite main() {{\n{main}\n}}\n"
+
+
+def before(name, main, stderr, rites="", modes=BOTH):
+    """A program that prints a line and then ends with a lesion."""
+    return Case(name, program('io::println("before");\n' + main, NUMBER + rites),
+                b"before\n", stderr, 1, modes=modes)
+
+
+def ends():
+    yield Case("end-normal", program('io::println("done");'), b"done\n")
+    for name, value in (("end-result", "7"), ("end-result-past-byte", "256 + 7")):
+        yield Case(name, f'{GRAFTS}rite main() -> int {{ io::println("seven"); return {value}; }}\n', b"seven\n", code=7)
+    yield Case("end-err", f'{GRAFTS}rite main() -> Result[void, str] {{ io::println("before"); return Err("bad"); }}\n',
+               b"before\n", b"lesion: bad\n", 1)
+    yield before("end-panic", 'panic("it broke");', b"lesion: it broke\n")
+    for name, operation in (("divide", "/"), ("rest", "%")):
+        yield before(f"end-{name}-by-zero", f"io::println(n(1) {operation} n(0));", b"lesion: division by zero\n")
+    for name, expression in (
+        ("add", f"n({HIGHEST}) + n(1)"),
+        ("sub", f"n({LOWEST}) - n(1)"),
+        ("mul", "n(4294967296) * n(4294967296)"),
+        ("div", f"n({LOWEST}) / n(-1)"),
+    ):
+        yield before(f"end-overflow-{name}", f"io::println({expression});", OVERFLOW, modes=DEBUG)
+    yield before("end-index", "vessel mut cells: Vec[int] = Vec::new(); cells.push(1); io::println(cells[n(3)]);",
+                 b"lesion: index out of bounds\n")
+    for name, values, shown in (
+        ("int", "n(1), n(2)", "got 1, expected 2"),
+        ("bool", "n(1) == 1, n(1) == 2", "got 1, expected 0"),
+        ("char", "'a', 'b'", "got 97, expected 98"),
+        ("float", "0.1 + 0.2, 0.5", "got 0.30000000000000004, expected 0.5"),
+        ("str", '"a" ++ "b", "ac"', "strings differ"),
+    ):
+        yield before(f"end-assert-{name}", f"assert_eq({values});", f"lesion: assert_eq failed ({shown})\n".encode())
+    lines = "".join(f"{i}\n" for i in range(100000)).encode()
+    for output in ("pipe", "file"):
+        # A lesion of the runtime's own, which takes another way out than `panic`.
+        yield Case(f"end-after-many-lines-{output}", program("for i in 0..100000 { io::println(i); }\nio::println(n(1) / n(0));", NUMBER),
+                   lines, b"lesion: division by zero\n", 1, output=output)
+
+
+def order():
+    yield Case(
+        "order-output-with-c",
+        program('io::println("one");\nshout(2);\nio::println("three");', 'extern "C" rite shout(n: int);\n'),
+        b"one\nc 2\nthree\n",
+        c_source='#include <stdint.h>\n#include <stdio.h>\nvoid shout(int64_t n) { printf("c %d\\n", (int)n); }\n',
+    )
+    rites = """extern "C" rite take_char() -> int;
+rite line() { match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), } }
+"""
+    yield Case(
+        "order-input-with-c",
+        program("line();\nio::println(take_char());\nline();", rites),
+        b"ab\n99\nd\n",
+        stdin=b"ab\ncd\n",
+        c_source="#include <stdint.h>\n#include <stdio.h>\nint64_t take_char(void) { return getchar(); }\n",
+    )
+
+
+def terminal():
+    echo = 'match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), }'
+    yield Case("terminal-line-before-input", program('io::println("ready");\n' + echo),
+               b"ready\nlei\n", stdin=b"lei\n", output="terminal", shown_first=b"ready\n")
+    yield Case("terminal-prompt", program('io::print("name? ");\n' + echo),
+               b"name? lei\n", stdin=b"lei\n", output="typed", shown_first=b"name? ")
+
+
+def reading():
+    # Each read writes the number of bytes, then the bytes. At the end of input a line is empty.
+    lines = program("""for i in 0..3 {
+    match io::read_line() {
+        Ok(text) => { io::print(fmt::format("{}:", text.len())); io::print(text); },
+        Err(why) => io::println(why),
+    }
+}""")
+    long = b"x" * (1 << 20) + b"\n"
+    for name, given, expected in (
+        ("empty", b"", b"0:0:0:"),
+        ("no-newline", b"abc", b"3:abc0:0:"),
+        ("crlf", b"a\r\nb\n", b"3:a\r\n2:b\n0:"),
+        ("empty-line", b"\nx\n", b"1:\n2:x\n0:"),
+        ("long-line", long, b"1048577:" + long + b"0:0:"),
+        ("nul", b"a\0b\n", b"4:a\0b\n0:0:"),
+        ("not-utf8", b"\xff\xfe\nok\n", f"{BAD_BYTES}\n3:ok\n0:".encode()),
+    ):
+        yield Case(f"read-{name}", lines, expected, stdin=given)
+    rest = program("""line();
+all();
+all();
+line();""", """rite line() {
+    match io::read_line() {
+        Ok(text) => { io::print(fmt::format("{}:", text.len())); io::print(text); },
+        Err(why) => io::println(why),
+    }
+}
+rite all() {
+    match io::read_all() {
+        Ok(text) => { io::print(fmt::format("{}:", text.len())); io::print(text); },
+        Err(why) => io::println(why),
+    }
+}
+""")
+    yield Case("read-all-after-line", rest, b"6:first\n12:second\nthird0:0:", stdin=b"first\nsecond\nthird")
+    yield Case("read-all-not-utf8", rest, b"2:a\nstandard input is not valid UTF-8\n0:0:", stdin=b"a\n\xff")
+
+
+FILE_RITES = """rite text(path: str) {
+    match io::read_to_string(path) {
+        Ok(found) => io::println(found.len()),
+        Err(why) => io::println(why),
+    }
+}
+rite put(path: str, contents: str) {
+    match io::write(path, contents) {
+        Ok(_) => io::println("written"),
+        Err(why) => io::println(why),
+    }
+}
+rite bytes(path: str, values: &mut Vec[int]) {
+    match io::read_bytes(path, &mut *values) {
+        Ok(_) => io::println(values.len()),
+        Err(why) => io::println(why),
+    }
+}
+rite put_bytes(path: str, values: &Vec[int]) {
+    match io::write_bytes(path, values) {
+        Ok(_) => io::println("written"),
+        Err(why) => io::println(why),
+    }
+}
+"""
+
+
+def file_case(name, main, stdout, **more):
+    return Case(f"file-{name}", program(main, FILE_RITES), stdout, **more)
+
+
+def files():
+    every = "".join(f"{i}\n" for i in range(256)).encode()
+    yield file_case("write-and-read", """put("made", "one é\\n");
+match io::read_to_string("made") {
+    Ok(found) => io::print(found),
+    Err(why) => io::println(why),
+}
+put("made", "two");
+text("made");""", "written\none é\nwritten\n3\n".encode())
+    yield file_case("every-byte", """vessel mut values: Vec[int] = Vec::new();
+for i in 0..256 { values.push(i); }
+put_bytes("made", &values);
+vessel mut back: Vec[int] = Vec::new();
+bytes("made", &mut back);
+for i in 0..back.len() { io::println(back[i]); }
+vessel mut given: Vec[int] = Vec::new();
+bytes("given", &mut given);
+for i in 0..given.len() { io::println(given[i]); }
+text("given");""", b"written\n256\n" + every + b"256\n" + every + b"file is not valid UTF-8\n",
+                    files={"given": bytes(range(256))})
+    yield file_case("byte-outside", """vessel mut values: Vec[int] = Vec::new();
+values.push(256);
+put_bytes("kept", &values);
+values[0] = -1;
+put_bytes("kept", &values);
+text("kept");""", b"byte 256 is outside 0 to 255\nbyte -1 is outside 0 to 255\n4\n", files={"kept": b"kept"})
+    missing = "No such file or directory\n"
+    yield file_case("missing", """text("none");
+vessel mut values: Vec[int] = Vec::new();
+values.push(1);
+bytes("none", &mut values);
+io::println(values.len());
+put("none/made", "x");""", f"{missing}{missing}1\n{missing}".encode())
+    folder = "Is a directory\n"
+    yield file_case("folder", """text("folder");
+vessel mut values: Vec[int] = Vec::new();
+values.push(1);
+bytes("folder", &mut values);
+io::println(values.len());
+put("folder", "x");""", f"{folder}{folder}1\n{folder}".encode(), files={"folder": None})
+    if os.geteuid() != 0:
+        denied = "Permission denied\n"
+        yield file_case("no-permission", """text("closed");
+vessel mut values: Vec[int] = Vec::new();
+bytes("closed", &mut values);
+put("closed", "x");""", (denied * 3).encode(), files={"closed": b"secret"}, unreadable=("closed",))
+    invalid = "Invalid argument\n"
+    yield file_case("nul-in-path", """text("a\\0b");
+vessel mut values: Vec[int] = Vec::new();
+bytes("a\\0b", &mut values);
+put("a\\0b", "x");""", (invalid * 3).encode())
+    yield file_case("empty", """text("empty");
+vessel mut values: Vec[int] = Vec::new();
+bytes("empty", &mut values);
+put("made", "");
+text("made");
+put_bytes("bytes", &values);
+text("bytes");""", b"0\n0\nwritten\n0\nwritten\n0\n", files={"empty": b""})
+    size = 5 * (1 << 20)
+    # The sum of the bytes shows that they are the ones that were written.
+    total = sum(i % 251 for i in range(size))
+    yield file_case("five-megabytes", f"""vessel mut values: Vec[int] = Vec::new();
+for i in 0..{size} {{ values.push(i % 251); }}
+put_bytes("made", &values);
+vessel mut back: Vec[int] = Vec::new();
+bytes("made", &mut back);
+vessel mut total = 0;
+for i in 0..back.len() {{ total = total + back[i]; }}
+io::println(total);
+text("given");""", f"written\n{size}\n{total}\n{size}\n".encode(), files={"given": b"a" * size})
+
+
+def arguments():
+    source = program("""io::println("start");
+vessel args = env::args();
+io::println(args.len());
+for i in 0..args.len() { io::println(fmt::format("{}:{}", args[i].len(), args[i])); }""")
+    yield Case("args-none", source, b"start\n0\n")
+    yield Case("args-empty", source, b"start\n1\n0:\n", args=("",))
+    yield Case("args-utf8", source, "start\n2\n2:é\n9:two words\n".encode(), args=("é", "two words"))
+    yield Case("args-not-utf8", source, b"start\n", b"lesion: command-line argument is not valid UTF-8\n", 1,
+               args=("a", b"\xff"))
+
+
+def lost_output():
+    source = program('for i in 0..10000 { io::println(i); }\nio::eprintln("done");')
+    yield Case("output-closed", source, stderr=b"done\n", output="closed")
+    if platform.system() == "Linux":
+        yield Case("output-full", source, stderr=b"done\n", output="full")
+
+
+def owner(kind, main, rites, expected):
+    return Case(f"owner-{kind}", program(main, rites), expected.encode(), env={"NECROSIS_DEBUG_LEAKS": "1"})
+
+
+def owners():
+    """Each kind of owned value, made, read, changed, dropped, returned and moved."""
+    for kind, tissue, first, second, shown in (
+        ("int", "int", "1", "42", "42"),
+        ("float", "float", "1.5", "2.5", "2.5"),
+        ("bool", "bool", "true", "false", "false"),
+        ("char", "char", "'a'", "'é'", "é"),
+    ):
+        yield owner(kind, f"""vessel mut value = make();
+*value = {second};
+vessel kept = value;
+io::println(*kept);
+take(kept);
+vessel mut again = make();
+again = make();
+io::println(*again == {first});""", f"""rite make() -> ~{tissue} {{ vessel made = ~{first}; return made; }}
+rite take(value: ~{tissue}) {{ io::println(*value); }}
+""", f"{shown}\n{shown}\ntrue\n")
+    yield owner("str", """vessel mut value = make(1);
+value = ~(*value ++ "+");
+vessel kept = value;
+io::println(*kept);
+take(kept);""", """rite make(n: int) -> ~str { vessel made = ~fmt::format("made {}", n); return made; }
+rite take(value: ~str) { io::println(*value); }
+""", "made 1+\nmade 1+\n")
+    yield owner("vec", """vessel mut items = make();
+items.push("o" ++ "ld");
+(*items)[0] = "fi" ++ "rst";
+vessel kept = items;
+take(kept);""", """rite make() -> ~Vec[str] { vessel mut made: ~Vec[str] = ~Vec::new(); made.push("o" ++ "ne"); return made; }
+rite take(items: ~Vec[str]) { for i in 0..items.len() { io::println((*items)[i]); } }
+""", "first\nold\n")
+    yield owner("map", """vessel mut values = make();
+values.insert(2, "t" ++ "wo");
+(*values).insert(1, "upd" ++ "ated");
+vessel kept = values;
+take(kept);""", """rite make() -> ~Map[int, str] { vessel mut made: ~Map[int, str] = ~Map::new(); made.insert(1, "o" ++ "ne"); return made; }
+rite take(values: ~Map[int, str]) {
+    io::println(values.len());
+    match values.get(1) { Some(found) => io::println(*found), None => io::println("none"), }
+    match values.get(2) { Some(found) => io::println(*found), None => io::println("none"), }
+}
+""", "2\nupdated\ntwo\n")
+    yield owner("set", """vessel mut seen = make();
+io::println(seen.insert("t" ++ "wo"));
+io::println(seen.insert("o" ++ "ne"));
+vessel kept = seen;
+take(kept);""", """rite make() -> ~Set[str] { vessel mut made: ~Set[str] = ~Set::new(); vessel _new = made.insert("o" ++ "ne"); return made; }
+rite take(seen: ~Set[str]) { io::println(seen.contains("two")); io::println(seen.len()); }
+""", "true\nfalse\ntrue\n2\n")
+    yield owner("queue", """vessel mut line = make();
+line.push("t" ++ "wo");
+match line.pop() { Some(found) => io::println(found), None => io::println("none"), }
+vessel kept = line;
+take(kept);""", """rite make() -> ~Queue[str] { vessel mut made: ~Queue[str] = ~Queue::new(); made.push("o" ++ "ne"); return made; }
+rite take(line: ~Queue[str]) {
+    match (*line).peek() { Some(found) => io::println(*found), None => io::println("none"), }
+    io::println(line.len());
+}
+""", "one\ntwo\n1\n")
+    # An option of a text is made, moved and dropped, but not read: from `*` of such an owner
+    # our backend takes the runtime's object for the text itself, and prints other bytes.
+    yield owner("option", """vessel mut value = make();
+take(value);
+vessel mut other = make();
+other = ~None;
+vessel kept = other;
+take(kept);
+vessel text = ~Some("t" ++ "ext");
+keep(text);
+io::println("done");""", """rite make() -> ~Option[int] { vessel made: ~Option[int] = ~Some(7); return made; }
+rite take(value: ~Option[int]) { match *value { Some(found) => io::println(found), None => io::println("none"), } }
+rite keep(text: ~Option[str]) {}
+""", "7\nnone\ndone\n")
+    yield owner("result", """vessel mut value = make();
+take(value);
+vessel mut other = make();
+other = ~Err("no" ++ "pe");
+vessel kept = other;
+take(kept);""", """rite make() -> ~Result[str, str] { vessel made: ~Result[str, str] = ~Ok("y" ++ "es"); return made; }
+rite take(value: ~Result[str, str]) { match *value { Ok(found) => io::println(found), Err(why) => io::println(why), } }
+""", "yes\nnope\n")
+    yield owner("record", """vessel mut item = make();
+(*item).value = 42;
+vessel kept = item;
+take(kept);""", """tissue Count { value: int, name: str, }
+rite make() -> ~Count { vessel made = ~(Count { value: 1, name: "co" ++ "unt" }); return made; }
+rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
+""", "42\ncount\n")
+
+
+def cases():
+    return [case for group in (ends, order, terminal, reading, files, arguments, lost_output, owners) for case in group()]
+
+
+def on_terminal(command, case, folder, env):
+    """Run with a terminal as output, and as input if the case types. Gives stdout, stderr and the exit code."""
+    master, slave = pty.openpty()
+    # Without these, the terminal changes the bytes and writes the input back.
+    modes = termios.tcgetattr(slave)
+    modes[1] &= ~termios.OPOST
+    modes[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, modes)
+    typed = case.output == "typed"
+    child = subprocess.Popen(command, cwd=folder, env=env, stdin=slave if typed else subprocess.PIPE,
+                             stdout=slave, stderr=subprocess.PIPE)
+    shown = b""
+
+    def read(wait):
+        nonlocal shown
+        if not select.select([master], [], [], wait)[0]:
+            return False
+        shown += os.read(master, 65536)
+        return True
+
+    try:
+        deadline = time.monotonic() + 10
+        while case.shown_first not in shown and time.monotonic() < deadline:
+            read(0.1)
+        early = case.shown_first in shown
+        if typed:
+            os.write(master, case.stdin)
+        else:
+            child.stdin.write(case.stdin)
+            child.stdin.close()
+        deadline = time.monotonic() + LIMIT
+        while child.poll() is None:
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(command, LIMIT)
+            read(0.1)
+        # The slave stays open until here, as macOS drops unread output when it closes.
+        while read(0.1):
+            pass
+        errors = child.stderr.read()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        os.close(slave)
+        os.close(master)
+    if not early:
+        errors += b"(not shown before the input)"
+    return shown, errors, child.returncode
+
+
+def run_one(path, case, folder, env):
+    for name, data in case.files.items():
+        if data is None:
+            (folder / name).mkdir()
+        else:
+            (folder / name).write_bytes(data)
+    for name in case.unreadable:
+        (folder / name).chmod(0)
+    command = [str(path), *case.args]
+    if case.output in ("terminal", "typed"):
+        return on_terminal(command, case, folder, env)
+    options = {"cwd": folder, "env": env, "input": case.stdin, "timeout": LIMIT}
+    if case.output == "file":
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as errors:
+            done = subprocess.run(command, stdout=out, stderr=errors, **options)
+            out.seek(0)
+            errors.seek(0)
+            return out.read(), errors.read(), done.returncode
+    if case.output == "full":
+        with open("/dev/full", "wb") as full:
+            done = subprocess.run(command, stdout=full, stderr=subprocess.PIPE, **options)
+        return b"", done.stderr, done.returncode
+    if case.output == "closed":
+        command = ["/bin/sh", "-c", 'exec "$0" "$@" >&-', *command]
+    done = subprocess.run(command, capture_output=True, **options)
+    return done.stdout, done.stderr, done.returncode
+
+
+def difference(what, found, expected):
+    if found == expected:
+        return None
+    if isinstance(found, int):
+        return f"{what} is {found}, not {expected}"
+    # The bytes around the first difference, as some outputs are large.
+    at = next((i for i, (a, b) in enumerate(zip(found, expected)) if a != b), min(len(found), len(expected)))
+    start = max(0, at - 20)
+    return (f"{what} differs at byte {at} of {len(found)}, expected {len(expected)}: "
+            f"{found[start:at + 40]!r}, not {expected[start:at + 40]!r}")
+
+
+def run(builds, only=None):
+    """What differs, a line for each case, mode and part of the result."""
+    chosen = [case for case in cases() if only in (None, case.name)]
+    if not chosen:
+        return [f"there is no case {only}"]
+    if only is None:
+        if platform.system() != "Linux":
+            print("cases: output-full is skipped, as only Linux itself has /dev/full")
+        if os.geteuid() == 0:
+            print("cases: file-no-permission is skipped, as the root user may read any file")
+    env = {name: value for name, value in os.environ.items() if name != "NECROSIS_DEBUG_LEAKS"}
+    if builds.sanitize:
+        # Some cases end with a lesion while values are alive.
+        env["ASAN_OPTIONS"] = "detect_leaks=0"
+    problems = []
+    # Cases that share a program share its build.
+    built = {}
+    directory = Path(tempfile.mkdtemp(prefix="cases-", dir=builds.directory))
+    for number, case in enumerate(chosen):
+        for mode in case.modes:
+            label = f"{case.name} ({'release' if mode else 'debug'})"
+            key = (case.source, case.c_source, tuple(mode))
+            if key not in built:
+                stem = f"case-{number}-{'release' if mode else 'debug'}"
+                source = directory / f"{stem}.nc"
+                source.write_text(case.source)
+                c_sources = []
+                if case.c_source:
+                    c_sources.append(source.with_suffix(".c"))
+                    c_sources[0].write_text(case.c_source)
+                output = directory / stem
+                built[key] = (builds.native([source], output, mode, c_sources=c_sources), builds.programs(output))
+            refused, programs = built[key]
+            if refused is not None:
+                problems.append(f"{label}: is refused: {refused.strip()}")
+                continue
+            for path in programs:
+                folder = Path(tempfile.mkdtemp(dir=directory))
+                try:
+                    stdout, stderr, code = run_one(path, case, folder, {**env, **case.env})
+                except subprocess.TimeoutExpired:
+                    problems.append(f"{label}: takes more than {LIMIT} seconds")
+                    continue
+                for found in (difference("stdout", stdout, case.stdout), difference("stderr", stderr, case.stderr),
+                              difference("the exit code", code, case.code)):
+                    if found:
+                        problems.append(f"{label}: {found}")
+    print(f"cases: {len(chosen)} cases, {builds.count_linked()}")
+    return problems
+
+
+def native_backend():
+    """The script that builds programs, whose name has a hyphen."""
+    spec = importlib.util.spec_from_file_location("native_backend", Path(__file__).with_name("native-backend.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main():
+    backend = native_backend()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, default=backend.ROOT / "compiler/target/release/necrosis")
+    parser.add_argument("--only", metavar="NAME", help="run only this case")
+    parser.add_argument("--target", choices=(backend.MAC, backend.LINUX), help="the processor and system of the programs")
+    arguments = parser.parse_args()
+    targets = backend.TARGETS.get((platform.system(), platform.machine()), ())
+    target = arguments.target or (targets[0] if targets else None)
+    if target not in targets:
+        sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
+    linker = "own" if target == backend.MAC else "cc"
+    with tempfile.TemporaryDirectory(prefix="necrosis-cases-") as name:
+        builds = backend.Builds(Path(name), backend.ROOT / "target/debug/necrosis", arguments.compiler,
+                                False, target, ["own"], linker)
+        problems = run(builds, arguments.only)
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

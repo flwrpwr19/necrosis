@@ -18,6 +18,7 @@ Rosetta to run.
 """
 
 import argparse
+import importlib.util
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import decimal
@@ -3802,6 +3803,16 @@ def save(directory, programs):
     return paths
 
 
+def runtime_cases():
+    """The script of the cases, whose name has a hyphen."""
+    spec = importlib.util.spec_from_file_location("runtime_cases", ROOT / "scripts/runtime-cases.py")
+    module = importlib.util.module_from_spec(spec)
+    # Its dataclass looks for the module by name.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rust", type=Path, default=ROOT / "target/debug/necrosis")
@@ -3815,7 +3826,7 @@ def main():
     parser.add_argument("--linker", choices=("own", "cc"),
                         help="what links the programs without C sources: our own linker, the default for macOS without "
                              "--sanitize, or the C compiler, which always links those with C sources")
-    parser.add_argument("--part", choices=("golden", "written", "random", "others", "memory"), help="run only this part")
+    parser.add_argument("--part", choices=("golden", "written", "random", "others", "memory", "cases"), help="run only this part")
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
@@ -3839,6 +3850,12 @@ def main():
 
         matched = arguments.part not in (None, "memory") or builds.memory()
         if arguments.part == "memory":
+            return not matched
+        if arguments.part in (None, "cases"):
+            for problem in runtime_cases().run(builds):
+                matched = False
+                print(problem)
+        if arguments.part == "cases":
             return not matched
         goldens = directory / "golden"
         goldens.mkdir()
