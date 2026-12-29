@@ -418,7 +418,8 @@ python3 scripts/speed-benchmark.py --trials 3 --record fe591a3
 | **All** | **0.95** | **1.08** | **1.00** | **1.05** |
 
 No program was to get more than 5% worse against C than at `aac19d5`. With our own backend none
-did: `maze` got worse most, by 3.2%.
+did in this run: `maze` got worse most, by 3.2%. With 3 runs of each program, changes of a few
+percent can be chance.
 
 **Missed:** with LLVM, `numbers` went from 0.74 to 0.78 times as long as C, which is 5.8% worse.
 Our linker has no part in it, because `clang` links these programs. C took 60.3 ms before and
