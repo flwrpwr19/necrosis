@@ -136,18 +136,32 @@ rite read_some(file: int, address: int, count: int) -> int {
     return 0;
 }
 
-// Read some bytes of C's input stream, with the same result.
+// The number of an error in C's stream. There is none if the stream has it from earlier.
+rite stream_error() -> int {
+    vessel number = system::error_number();
+    if number == 0 {
+        return system::INPUT_OUTPUT;
+    }
+    return number;
+}
+
+// Read some bytes of C's input stream, with the same result. As in C, an error from earlier
+// counts once the stream has fewer bytes than asked for.
 rite read_shared(stream: int, address: int, count: int) -> int {
     while true {
+        system::clear_error();
         vessel found = fread(address, 1, count, stream);
-        if found > 0 || memory::signed(ferror(stream)) == 0 {
+        if found == count || memory::signed(ferror(stream)) == 0 {
             return found;
         }
-        vessel number = system::error_number();
+        vessel number = stream_error();
         if number != system::INTERRUPTED {
             return -number;
         }
         clearerr(stream);
+        if found > 0 {
+            return found;
+        }
     }
     return 0;
 }
@@ -317,7 +331,7 @@ rite read_shared_line(stream: int) -> int {
         } else if memory::signed(ferror(stream)) == 0 {
             byte = NEWLINE;
         } else {
-            vessel number = system::error_number();
+            vessel number = stream_error();
             if number != system::INTERRUPTED {
                 memory::free(block);
                 return error(number);

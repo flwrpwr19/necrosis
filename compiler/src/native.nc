@@ -1414,6 +1414,15 @@ rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int]
     objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
 }
 
+rite reads_input(others: &Vec[str]) -> bool {
+    for i in 0..others.len() {
+        if others[i] == "necrosis_rt_read_line" || others[i] == "necrosis_rt_read_all" {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What the system starts. The program ends with the lowest byte of the entry's number,
 // or with what the runtime makes of its `Result`. `others` has all names that the rites use.
 rite main_code(code: &Vec[int], entry: int, processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
@@ -1444,7 +1453,13 @@ rite main_code(code: &Vec[int], entry: int, processor: int, steps: &mut Vec[int]
     if is_checked {
         objects::call(&mut *steps, &mut *ids, &mut *others, "check_live");
     }
-    objects::call(&mut *steps, &mut *ids, &mut *others, "flush");
+    if reads_input(&*others) {
+        // This gives back what the program has not used of its input.
+        machine::step(&mut *steps, machine::LOAD_BYTE, 0, machine::SP, 0);
+        objects::call(&mut *steps, &mut *ids, &mut *others, "exit");
+    } else {
+        objects::call(&mut *steps, &mut *ids, &mut *others, "flush");
+    }
     machine::step(&mut *steps, machine::LOAD_BYTE, machine::RESULT, machine::SP, 0);
     machine::step(&mut *steps, machine::LEAVE, 16, 0, 0);
 }

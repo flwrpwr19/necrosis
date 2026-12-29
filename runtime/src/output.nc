@@ -12,6 +12,7 @@ fossil MINUS: int = 45;
 fossil DIGIT: int = 48;
 
 /// The files that each program starts with.
+fossil INPUT: int = 0;
 fossil OUTPUT: int = 1;
 fossil ERRORS: int = 2;
 
@@ -289,8 +290,15 @@ extern "C" rite necrosis_rt_eprint_str(text: int) {
     complain(text, 0, text);
 }
 
-/// End the program, whose output is written first.
+/// End the program, whose output is written first. As in C, what it has not used of its input
+/// is there for the next program. C does that itself for its own stream, whose buffer we do not
+/// have. A program that reads ends here too if `main` returns.
 expose extern "C" rite necrosis_rt_exit(code: int) {
     necrosis_rt_flush();
+    vessel state = memory::state();
+    vessel unused = memory::load(state, memory::IN_END) - memory::load(state, memory::IN_FROM);
+    if unused > 0 {
+        system::go_back(INPUT, unused);
+    }
     exit(code);
 }

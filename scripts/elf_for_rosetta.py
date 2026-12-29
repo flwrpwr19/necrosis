@@ -23,61 +23,53 @@ MAC_NAMES = {
     "stdout": "__stdoutp",
     "strerror": "linux_strerror",
 }
-# Some errors have another number on each system, and the program knows those of Linux: `EAGAIN`
-# is 35 here and 11 there, and `EILSEQ` is 92 here and 84 there. Each number changes places with
-# the other one of its pair, so that `strerror` finds the text for each error of macOS again.
-OTHER_NUMBER = """
-other_number:
-movl $11, %eax
-cmpl $35, %edi
-je 1f
-movl $35, %eax
-cmpl $11, %edi
-je 1f
-movl $84, %eax
-cmpl $92, %edi
-je 1f
-movl $92, %eax
-cmpl $84, %edi
-je 1f
-movl %edi, %eax
-1:
-retq
-"""
 # The code for a symbol that macOS does not have, if the program has it.
 STAND_INS = {
-    # The program gets the address of a copy with the other number, and only reads it.
+    # Some errors have another number on each system, and the program knows those of Linux:
+    # `EAGAIN` is 35 here and 11 there, and `EILSEQ` is 92 here and 84 there. The number changes
+    # in its place, as the program writes there too. The errors that are 11 and 84 here would get
+    # the wrong text, but no call of the runtime gives them.
     "___errno_location": """
 ___errno_location:
 pushq %rbp
 movq %rsp, %rbp
 callq ___error
-movl (%rax), %edi
-callq other_number
-movl %eax, error_number(%rip)
-leaq error_number(%rip), %rax
+cmpl $35, (%rax)
+jne 1f
+movl $11, (%rax)
+1:
+cmpl $92, (%rax)
+jne 2f
+movl $84, (%rax)
+2:
 popq %rbp
 retq
-.zerofill __DATA,__bss,error_number,4,2
-.text
 """,
     "_linux_strerror": """
 _linux_strerror:
-pushq %rbp
-movq %rsp, %rbp
-callq other_number
-movl %eax, %edi
-popq %rbp
+cmpl $11, %edi
+jne 1f
+movl $35, %edi
+1:
+cmpl $84, %edi
+jne 2f
+movl $92, %edi
+2:
 jmp _strerror
 """,
-    # `O_WRONLY | O_CREAT | O_TRUNC` is 577 on Linux and 1537 here.
+    # `O_WRONLY | O_CREAT | O_TRUNC` is 577 on Linux and 1537 here. `O_RDONLY` is 0 on both. Any
+    # other number is a mistake in the runtime, and ends the program at once.
     "_linux_open": """
 _linux_open:
+testl %esi, %esi
+je 1f
 cmpl $577, %esi
-jne 1f
+jne 2f
 movl $1537, %esi
 1:
 jmp ___open_nocancel
+2:
+ud2
 """,
 }
 REGISTERS = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
@@ -136,4 +128,4 @@ def assembly(elf):
                 at, text = instructions[stop]
                 lines.append(text)
     needed = [code for name, code in STAND_INS.items() if any(symbol == name for symbol, *_ in symbols)]
-    return "\n".join([*lines, ".text", OTHER_NUMBER, *needed])
+    return "\n".join([*lines, ".text", *needed])

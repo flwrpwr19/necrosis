@@ -58,6 +58,8 @@ class Case:
     # with a name that `fed` gives.
     pieces: tuple = ()
     fed: str = ""
+    # How many times the program runs on the same input. `stdout` ends with what is left of it.
+    turns: int = 0
     # The most bytes that a file gets, if it is not zero.
     most_bytes: int = 0
     # Why there is no program, without the place.
@@ -194,6 +196,38 @@ vessel mut long = "x\\0"; for _ in 0..17 { long = long ++ long; } io::print(long
     # The C library asks this one whether it is a terminal, which leaves an error behind.
     yield Case("order-input-none-with-c", program("line();\nall();", READ_RITES + 'extern "C" rite take_char() -> int;\n'),
                b"0:0:", c_source=TAKE_CHAR, input="/dev/null")
+    # An error that C code has left on the stream comes with the end of the input. It has the last
+    # number that a call left, or a general one, and `read_all` counts only its own calls.
+    spoil = READ_RITES + 'extern "C" rite spoil(number: int);\n'
+    general, missing = "Input/output error\n", "No such file or directory\n"
+    for name, reads, shown in (("line", "line(); spoil(0); line(); line();", f"2:a\n2:b\n{general}"),
+                               ("line-number", "spoil(2); line(); line(); spoil(2); line();", f"2:a\n2:b\n{missing}"),
+                               ("all", "line(); spoil(0); all();", f"2:a\n{general}"),
+                               ("all-number", "line(); spoil(2); all(); all();", f"2:a\n{general * 2}")):
+        yield Case(f"order-error-{name}-with-c", program(reads, spoil), shown.encode(), stdin=b"a\nb\n", c_source="""#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+/* This stream is not for writing. */
+void spoil(int64_t number) { fputc('x', stdin); errno = (int)number; }
+""")
+    # One signal comes after a part of the input, and the rest of it only with that signal.
+    yield Case("order-one-signal-with-c", program("start_signal();\nall();", READ_RITES + 'extern "C" rite start_signal();\n'), b"2:ab",
+               c_source="""#include <signal.h>
+#include <stddef.h>
+#include <sys/time.h>
+#include <unistd.h>
+static int ends[2];
+static void on_alarm(int number) { (void)number; (void)!write(ends[1], "b", 1); close(ends[1]); }
+void start_signal(void) {
+    (void)!pipe(ends);
+    (void)!write(ends[1], "a", 1);
+    dup2(ends[0], 0);
+    struct sigaction action = {.sa_handler = on_alarm};
+    sigaction(SIGALRM, &action, NULL);
+    struct itimerval once = {{0, 0}, {0, 100000}};
+    setitimer(ITIMER_REAL, &once, NULL);
+}
+""")
     # A signal comes while each of the reads waits, and the C library does not start it again.
     yield Case("order-signals-with-c", program("start_signals();\nline();\nline();\nall();", READ_RITES + 'extern "C" rite start_signals();\n'),
                b"4:abc\n2:d\n4:e\nfg", pieces=(b"ab", b"c\nd", b"\ne", b"\nf", b"g"),
@@ -416,6 +450,36 @@ rite put_bytes(path: str, values: &Vec[int]) {
     }
 }
 """
+
+
+def sharing():
+    """Input that a program does not use is there for the next one, if the input is a file."""
+    first = 'match io::read_line() { Ok(text) => { io::print(text); if text == "two\\n" { END } }, Err(why) => io::println(why), }'
+    given = b"one\ntwo\nthree\nfour"
+    for name, end, message in (
+        ("return", "return;", b""),
+        ("panic", 'panic("it broke");', b"lesion: it broke\n"),
+        ("divide", "io::println(n(1) / n(0));", b"lesion: division by zero\n"),
+        ("index", "vessel cells: Vec[int] = Vec::new(); io::println(cells[n(3)]);", b"lesion: index out of bounds\n"),
+        ("assert", "assert_eq(n(1), n(2));", b"lesion: assert_eq failed (got 1, expected 2)\n"),
+        ("assert-str", 'assert_eq(text, "one");', b"lesion: assert_eq failed (strings differ)\n"),
+    ):
+        yield Case(f"sharing-{name}", program(first.replace("END", end), NUMBER), given, message, 1 if message else 0, stdin=given, turns=2)
+    yield Case("sharing-err", f"{GRAFTS}rite main() -> Result[void, str] {{ {first.replace('END', 'return Err(text);')} return Ok(()); }}\n",
+               given, b"lesion: two\n\n", 1, stdin=given, turns=2)
+    yield Case("sharing-result", f"{GRAFTS}rite main() -> int {{ {first.replace('END', 'return 7;')} return 0; }}\n",
+               given, code=7, stdin=given, turns=2)
+    # Nothing is left for the second one, whose line is empty.
+    yield Case("sharing-all", program("line();\nall();", READ_RITES), b"4:one\n14:two\nthree\nfour0:0:", stdin=given, turns=2)
+    yield Case("sharing-end", program("line();\nline();\nline();", READ_RITES), b"2:a\n1:b0:0:0:0:", stdin=b"a\nb", turns=2)
+    # Lines that need more than one buffer, and more than one buffer that is left.
+    long = b"x" * 70000 + b"\n"
+    yield Case("sharing-large", program("line();\nline();", READ_RITES), (b"70001:" + long) * 4 + long * 3, stdin=long * 7, turns=2)
+    yield Case("sharing-not-utf8", program("line();", READ_RITES), f"{BAD_BYTES}\n2:b\nc".encode(), stdin=b"\xff\nb\nc", turns=2)
+    # A pipe cannot take back what a program has read.
+    yield Case("sharing-pipe", program("line();", READ_RITES), b"4:one\n0:", pieces=(given,), turns=2)
+    yield Case("sharing-with-c", program("line();\nio::println(take_char());", READ_RITES + 'extern "C" rite take_char() -> int;\n'),
+               b"4:one\n116\n3:wo\n116\nhree\nfour", stdin=given, c_source=TAKE_CHAR, turns=2)
 
 
 def file_case(name, main, stdout, **more):
@@ -699,7 +763,7 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, names, printing, floats, terminal, waiting, reading, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, names, printing, floats, terminal, waiting, reading, sharing, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):
@@ -837,8 +901,10 @@ def run_one(path, case, folder, env):
         command = [sys.executable, "-c", limits, *command]
     if case.input == "closed":
         command = ["/bin/sh", "-c", 'exec "$0" "$@" <&-', *command]
-    elif case.input:
-        options["stdin"] = os.open(folder / case.input, os.O_RDONLY)
+    elif case.input or case.turns and not case.pieces:
+        if not case.input:
+            (folder / "input").write_bytes(case.stdin)
+        options["stdin"] = os.open(folder / (case.input or "input"), os.O_RDONLY)
         del options["input"]
     feeder = None
     if case.pieces:
@@ -853,6 +919,11 @@ def run_one(path, case, folder, env):
         feeder.start()
     try:
         done = subprocess.run(command, capture_output=True, **options)
+        for _ in range(case.turns - 1):
+            again = subprocess.run(command, capture_output=True, **options)
+            done = subprocess.CompletedProcess(command, again.returncode, done.stdout + again.stdout, done.stderr + again.stderr)
+        while case.turns and (rest := os.read(options["stdin"], 65536)):
+            done.stdout += rest
     finally:
         if "stdin" in options:
             os.close(options["stdin"])

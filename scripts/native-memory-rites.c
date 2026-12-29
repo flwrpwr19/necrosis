@@ -128,6 +128,9 @@ int64_t necrosis_rt_div(int64_t left, int64_t right);
 int64_t necrosis_rt_rem(int64_t left, int64_t right);
 int64_t necrosis_rt_div_wrapping(int64_t left, int64_t right);
 
+/* From `native-backend.py`: what the runtime in C takes as a text. */
+int c_is_utf8(const unsigned char *data, size_t length);
+
 /* From `native-memory-rites.nc`. */
 int64_t test_load_at(int64_t address, int64_t distance);
 int64_t test_load(int64_t address, int64_t which);
@@ -1775,35 +1778,6 @@ static void check_slow_writer(void) {
     free(given);
 }
 
-/* `valid_utf8` of the runtime in C, which defines what a text is. */
-static int valid_utf8(const unsigned char *data, size_t length) {
-    size_t i = 0;
-    while (i < length) {
-        unsigned char byte = data[i++];
-        if (byte < 0x80) {
-            continue;
-        }
-        if (byte < 0xC2 || byte > 0xF4) {
-            return 0;
-        }
-        size_t tails = byte < 0xE0 ? 1 : byte < 0xF0 ? 2 : 3;
-        if (length - i < tails) {
-            return 0;
-        }
-        unsigned char next = data[i];
-        if ((byte == 0xE0 && next < 0xA0) || (byte == 0xED && next >= 0xA0)
-            || (byte == 0xF0 && next < 0x90) || (byte == 0xF4 && next >= 0x90)) {
-            return 0;
-        }
-        for (size_t j = 0; j < tails; ++j) {
-            if ((data[i++] & 0xC0) != 0x80) {
-                return 0;
-            }
-        }
-    }
-    return 1;
-}
-
 /* Whether both say the same, for the bytes alone and after `before` letters. */
 static int is_same_utf8(const unsigned char *data, size_t length, size_t before) {
     unsigned char *all = malloc(before + length + 1);
@@ -1811,7 +1785,7 @@ static int is_same_utf8(const unsigned char *data, size_t length, size_t before)
     memcpy(all + before, data, length);
     /* What follows would continue a character. */
     all[before + length] = 0x80;
-    int is_same = test_is_utf8(address_of(all), (int64_t)(before + length)) == valid_utf8(all, before + length);
+    int is_same = test_is_utf8(address_of(all), (int64_t)(before + length)) == c_is_utf8(all, before + length);
     free(all);
     return is_same;
 }

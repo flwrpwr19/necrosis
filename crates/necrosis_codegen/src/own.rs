@@ -402,6 +402,7 @@ mod tests {
                 "__read_nocancel",
                 "__open_nocancel",
                 "__close_nocancel",
+                "__lseek",
             ],
             [
                 "__errno_location",
@@ -410,6 +411,7 @@ mod tests {
                 "__read",
                 "__open",
                 "__close",
+                "__lseek",
             ],
         ]) {
             let tomes = runtime_tomes(target);

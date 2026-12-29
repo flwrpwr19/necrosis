@@ -20,6 +20,11 @@ expose rite error_number() -> int {
     return memory::load_four(__error(), 0);
 }
 
+/// Forget it, before a call that may end with an error and give none a number.
+expose rite clear_error() {
+    memory::store_four(__error(), 0, 0);
+}
+
 // Functions of the system under names that C code cannot take. A function `write` in the C
 // code of a program would else get what the runtime writes.
 extern "C" rite __write_nocancel(file: int, address: int, count: int) -> int;
@@ -27,11 +32,14 @@ extern "C" rite __poll_nocancel(files: int, count: int, time: int) -> int;
 extern "C" rite __read_nocancel(file: int, address: int, count: int) -> int;
 extern "C" rite __open_nocancel(path: int, flags: int, mode: int) -> int;
 extern "C" rite __close_nocancel(file: int) -> int;
+extern "C" rite __lseek(file: int, distance: int, from: int) -> int;
 
 // `O_WRONLY`, `O_CREAT` and `O_TRUNC` in C.
 fossil TO_WRITE: int = 1537;
 // Everybody may read and write a new file, but for what the user's mask takes away.
 fossil MODE: int = 438;
+// `SEEK_CUR` in C.
+fossil FROM_HERE: int = 1;
 
 /// Write bytes to a file. Gives how many it took, or less than zero after an error.
 expose rite write(file: int, address: int, count: int) -> int {
@@ -62,4 +70,9 @@ expose rite create(path: int) -> int {
 /// Gives less than zero after an error.
 expose rite close(file: int) -> int {
     return memory::signed(__close_nocancel(file));
+}
+
+/// Go on this many bytes earlier in a file. Nothing happens if it is a pipe or a terminal.
+expose rite go_back(file: int, count: int) {
+    __lseek(file, -count, FROM_HERE);
 }

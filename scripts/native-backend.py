@@ -116,6 +116,10 @@ void necrosis_rt_release_inside(int64_t value, int64_t kind) {
 }
 int64_t live(void) { return live_object_count(); }
 """
+# The checks of memory compare our `is_utf8` with the one in C, which says what a text is.
+TEXT_ACCESS = """
+int c_is_utf8(const unsigned char *data, size_t length) { return valid_utf8(data, length); }
+"""
 # What the checks of memory need of the tomes when the whole runtime is in C.
 WHOLE_C_ACCESS = """
 _Alignas(8) char necrosis_state[320];
@@ -3496,7 +3500,7 @@ class Builds:
             sys.exit(f"still in C: {' '.join(missing)}")
         renamed = ["-Dexit=necrosis_rt_c_exit", *(f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours)]
         source = self.directory / f"runtime-{memory}.c"
-        source.write_text(self.c_runtime + (C_MEMORY_ACCESS if memory == "c" else ""))
+        source.write_text(self.c_runtime + TEXT_ACCESS + (C_MEMORY_ACCESS if memory == "c" else ""))
         built = source.with_suffix(".o")
         subprocess.run(["cc", "-std=c11", "-O2", *self.flags, *self.memory_flags(memory), *renamed, "-c", source, "-o", built], check=True)
         found = self.directory / f"runtime-tomes-{memory}.o"
@@ -3642,7 +3646,7 @@ class Builds:
                 subprocess.run([program, "speed"], check=True)
         # The whole runtime in C, without a tome, has collections of its own.
         source = self.directory / "runtime-whole-c.c"
-        source.write_text(self.c_runtime + C_MEMORY_ACCESS + WHOLE_C_ACCESS)
+        source.write_text(self.c_runtime + TEXT_ACCESS + C_MEMORY_ACCESS + WHOLE_C_ACCESS)
         program = self.directory / "memory-rites-whole-c"
         subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, source, "-lm", "-o", program], check=True)
         ended = subprocess.run([program, "collections"], env=environment, timeout=600).returncode

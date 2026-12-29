@@ -16,7 +16,7 @@ fossil OLDEST: int = 786432;
 /// What the library of the system has: the names in our runtime, those that a C compiler can
 /// use in their place, and `labs` and `write`, which a program may declare itself. In an
 /// object each one has another `_` before it.
-fossil SYSTEM_NAMES: str = "__chkstk_darwin __close_nocancel __error __open_nocancel __poll_nocancel __read_nocancel __stack_chk_fail __stack_chk_guard __stderrp __stdinp __stdoutp __write_nocancel atexit bzero clearerr exit fclose ferror fgetc fmod fopen fprintf fputc fputs fread free fwrite getchar getenv isatty malloc memchr memcmp memcpy printf puts realloc snprintf strerror strlen calloc memmove memset putchar putc vfprintf vsnprintf strcmp strncmp strcpy abort __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __vsnprintf_chk __strcpy_chk __sprintf_chk labs write";
+fossil SYSTEM_NAMES: str = "__chkstk_darwin __close_nocancel __error __lseek __open_nocancel __poll_nocancel __read_nocancel __stack_chk_fail __stack_chk_guard __stderrp __stdinp __stdoutp __write_nocancel atexit bzero clearerr exit fclose ferror fgetc fmod fopen fprintf fputc fputs fread free fwrite getchar getenv isatty malloc memchr memcmp memcpy printf puts realloc snprintf strerror strlen calloc memmove memset putchar putc vfprintf vsnprintf strcmp strncmp strcpy abort __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __vsnprintf_chk __strcpy_chk __sprintf_chk labs write";
 
 rite check_names(outside: &Vec[str]) -> Result[int, str] {
     vessel known = SYSTEM_NAMES.split(" ");
