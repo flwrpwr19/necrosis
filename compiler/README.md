@@ -66,6 +66,11 @@ is the object of the project, the reason is on stderr, and the exit code is 3. I
 cannot be written, also by `link`, the reason is on stderr and the exit code is 4. The file
 may then have a part of its bytes.
 
+`link` drops the code that nothing uses, and takes code whose last instruction is a call to
+end there. Assembly where such a call returns to a label right after it can therefore not be
+linked by hand with `necrosis-own link`: what follows the label may be gone or somewhere else.
+`cc -Wl,-dead_strip` behaves alike.
+
 After exit code 3 the driver has the C compiler link, as it always does on Linux, for a
 project with C sources and where `CC` is set:
 
@@ -122,7 +127,9 @@ ARM64 and on Linux with x64.
 On macOS with ARM64, our own linker makes the programs, and the script fails for one that
 it refuses. The compiler then also links itself, to the same program each time. `cc` links
 the programs with C sources, and with `--linker cc` all of them. The output counts what
-each has linked.
+each has linked. `--build` uses our linker too, so it also fails for a program that calls a
+function of the system that is not in the list of names in [`link.nc`](src/link.nc).
+`--linker cc` builds such a program.
 
 On a Mac with ARM64, `--target x86_64-unknown-linux-gnu` compares the code for x64: the
 script moves it into programs for macOS, which Rosetta runs. `--sanitize` uses a runtime

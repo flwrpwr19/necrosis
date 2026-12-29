@@ -19,7 +19,8 @@ while it builds `large`. The figures are in [footprint.json](footprint.json).
 
 Our own linker made the programs of our own backend. LLVM's were linked by `clang`. The run
 before this one, at `f9ab92b` with a load average of about 3.4, also reached only the time to
-build. In it our own backend was level with C in the time to start, at 1.01. The line under each table names the programs within 0.03 of the better of C and Rust.
+build. In it our own backend was level with C in the time to start, at 1.01. The line under
+each table names the programs within 0.03 of the better of C and Rust.
 
 The number after each value is the ratio to C. In a program, Necrosis is:
 
