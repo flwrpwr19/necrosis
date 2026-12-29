@@ -145,19 +145,38 @@ for argument in "$@"; do
 done
 exec cc "$@"
 """
+# Our compiler, but it refuses to link, so that the driver has the C compiler link.
+REFUSER = """#!/bin/sh
+left=$# asked=
+while [ "$left" -gt 0 ]; do
+    left=$((left - 1))
+    if [ "$1" = --link ]; then
+        asked=yes left=$((left - 1))
+        shift
+    else
+        set -- "$@" "$1"
+    fi
+    shift
+done
+"$COMPILER" "$@" || exit
+[ -z "$asked" ] || exit 3
+"""
 
 
 def objects(options, directory, source, *mode):
-    """Build a program with our backend. Gives its object, both of its runtime, and what it is
-    linked to."""
+    """Build a program with our backend. Gives its object, both of its runtime, and what the C
+    compiler links them to."""
     kept = directory / "objects"
     kept.mkdir(parents=True)
     keeper = directory / "keeper"
     keeper.write_text(KEEPER)
     keeper.chmod(0o700)
+    refuser = directory / "refuser"
+    refuser.write_text(REFUSER)
+    refuser.chmod(0o700)
     (directory / "program.nc").write_text(source)
     environment = {**os.environ, "CC": str(keeper), "KEPT": str(kept),
-                   "NECROSIS_OWN_COMPILER": str(options.compiler),
+                   "COMPILER": str(options.compiler), "NECROSIS_OWN_COMPILER": str(refuser),
                    "NECROSIS_CACHE_DIR": str(directory / "cache")}
     run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=directory, env=environment)
     found = sorted(kept.iterdir())
@@ -933,6 +952,29 @@ def small(options, directory):
         sizes.append(path.stat().st_size)
     check(max(sizes) <= SMALLEST, True, f"that {sizes} bytes are at most {SMALLEST}")
     return f"{max(sizes)} bytes"
+
+
+@test
+def driver(options, directory):
+    """The driver has our compiler link a program, to the same one as from its objects."""
+    for mode in ([], ["--release"]):
+        folder = directory / ("release" if mode else "debug")
+        found, built = objects(options, folder, DROPPABLE, *mode)
+        theirs = built.read_bytes()
+        environment = {**os.environ, "NECROSIS_OWN_COMPILER": str(options.compiler),
+                       "NECROSIS_CACHE_DIR": str(folder / "cache")}
+        run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=folder, env=environment)
+        ours = linked(options, folder / "ours", found)
+        check(built.read_bytes() == theirs, False, "that the C compiler gives the same program")
+        check(built.read_bytes() == ours.read_bytes(), True, "that the driver gives the same program")
+        check(behaviour(built, [], ""), (0, PRINTED, ""), "what it does")
+
+    output = directory / "output"
+    for more in (["--runtime", "--link", "a.o"], ["--link", "a.o", "--runtime"], ["--link"],
+                 ["--target", "x86_64-unknown-linux-gnu", "--link", "a.o"],
+                 ["--link", "a.o", "--target", "x86_64-unknown-linux-gnu"]):
+        done = subprocess.run([options.compiler, "native", "missing", output, *more], capture_output=True, text=True, timeout=60)
+        check((done.returncode, "--link OBJECT" in done.stderr), (2, True), f"the exit code and usage for {more}")
 
 
 def uuid(path):

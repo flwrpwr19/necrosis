@@ -208,8 +208,8 @@ rite not_lowered(names: &Vec[str], rows: &Vec[int], code: &Vec[int]) -> str {
     return fmt::format("E904 {} {}", place, unsupported::wording(names, rows, code[mir::FAULT], code[mir::DETAIL]));
 }
 
-// Write the native code of a project whose names resolve, or its lesions.
-rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[void, str] {
+// Add the object file of a project whose names resolve to `object`, or write its lesions.
+rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &Vec[str], names: &Vec[str], tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int]) -> Result[void, str] {
     if rows[arena::ERROR_COUNT] == 0 {
         borrows::check(tokens, nodes, &mut *rows, &mut *links);
     }
@@ -243,14 +243,12 @@ rite write_native(output: str, processor: int, purpose: int, texts: &Vec[str], n
         fields::hold(&mut code);
         equals::simplify(&mut code);
     }
-    vessel mut bytes = Vec::new();
-    native::write(texts, names, &*rows, &code, processor, purpose, &mut bytes)?;
-    return io::write_bytes(output, &bytes);
+    return native::write(texts, names, &*rows, &code, processor, purpose, &mut *object);
 }
 
-/// Write a stage of every project of a manifest as text. The stage `native` writes the
-/// object file of the first project to `output` instead.
-expose rite write(path: str, stage: str, output: str, processor: int, purpose: int) -> Result[void, str] {
+/// Write a stage of every project of a manifest as text. The stage `native` adds the bytes
+/// of the first project's object file to `object` instead.
+expose rite write(path: str, stage: str, object: &mut Vec[int], processor: int, purpose: int) -> Result[void, str] {
     vessel lines = io::read_to_string(path)?.split("\n");
     vessel mut at = 0;
     while at < lines.len() && lines[at].len() != 0 {
@@ -291,7 +289,7 @@ expose rite write(path: str, stage: str, output: str, processor: int, purpose: i
         prepare::prepare(&texts, &mut ids, &mut names, &tokens, &nodes, &mut rows, &mut links);
         checker::check(&tokens, &nodes, &mut rows, &mut links);
         if stage == "native" {
-            return write_native(output, processor, purpose, &texts, &names, &tokens, &nodes, &mut rows, &mut links);
+            return write_native(&mut *object, processor, purpose, &texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else if stage == "types" {
             print_types(&texts, &names, &tokens, &nodes, &mut rows, &mut links);
         } else if stage == "mir" {

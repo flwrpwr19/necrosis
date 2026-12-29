@@ -50,7 +50,7 @@ line with the first reason.
 or other code generator takes part in that.
 
 ```sh
-compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET] [--fits RUNTIME]
+compiler/target/release/necrosis native MANIFEST OUTPUT [--release|--runtime] [--target TARGET] [--fits RUNTIME] [--link OBJECT]...
 ```
 
 It reads the first project of the manifest. `--release` lets arithmetic wrap. It also
@@ -59,8 +59,11 @@ rite are `int`, `float` or `bool` and it borrows none of them. Endless recursion
 kind runs on instead of running out of stack. Any other rite still uses stack for each
 call.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
-A program still needs the runtime, which is in C and partly in Necrosis, and the
-system's linker. The driver keeps the runtime in the shared cache and links everything:
+A program still needs the runtime, which is in C and partly in Necrosis. The driver keeps
+its two objects in the shared cache. On macOS it names them with `--link`, and `OUTPUT` is
+then the finished program. If our linker does not know something in the objects, `OUTPUT`
+is the object of the project, the reason is on stderr, and the exit code is 3. The driver
+then has the C compiler link, as it always does on Linux and for a project with C sources:
 
 ```sh
 export NECROSIS_OWN_COMPILER="$PWD/compiler/target/release/necrosis"

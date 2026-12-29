@@ -61,10 +61,33 @@ impl Fixture {
 
     /// A program in the place of the compiler.
     fn script(&self, text: &str) -> PathBuf {
-        self.write(&[("script", text)]);
-        let script = self.path("script");
+        self.named_script("script", text)
+    }
+
+    fn named_script(&self, name: &str, text: &str) -> PathBuf {
+        self.write(&[(name, text)]);
+        let script = self.path(name);
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
         script
+    }
+
+    /// A script that adds its arguments to the file `NAME.log`, as one line, and then runs
+    /// `command` with them.
+    fn logged(&self, name: &str, command: &str) -> PathBuf {
+        let log = self.path(&format!("{name}.log"));
+        let text = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{command}\n", log.display());
+        self.named_script(name, &text)
+    }
+
+    /// The lines that a script of `logged` has written.
+    fn log(&self, name: &str) -> Vec<String> {
+        let text = fs::read_to_string(self.path(&format!("{name}.log"))).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// Our compiler behind a script that logs.
+    fn logged_compiler(&self) -> PathBuf {
+        self.logged("own", &format!("exec '{}' \"$@\"", self.compiler.display()))
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -236,7 +259,7 @@ fn starts_the_chosen_binary() {
 
 #[test]
 fn builds_a_program_with_c() {
-    let Some(fixture) = Fixture::new() else {
+    let Some(mut fixture) = Fixture::new() else {
         return;
     };
     fixture.write(&[
@@ -253,10 +276,21 @@ fn builds_a_program_with_c() {
             "extern \"C\" rite samples(n: int) -> int;\nextern \"C\" rite twice(n: int) -> int { return n * 2; }\nrite main() { io::println(samples(20)); }",
         ),
     ]);
+    fixture.compiler = fixture.logged_compiler();
+    let c_compiler = fixture.logged("cc", "exec cc \"$@\"");
     for mode in [&[][..], &["--release"]] {
         let args = [&["run", "app"], mode, &OWN].concat();
-        assert_eq!(fixture.printed(&args), "41\n");
+        let output = fixture.command(&args).env("CC", &c_compiler).output();
+        let output = output.unwrap();
+        assert_eq!(output.stdout, b"41\n", "{}", errors(&output));
     }
+    // One for the runtime, and one for each of the programs.
+    let compiled = fixture.log("own");
+    assert_eq!(compiled.len(), 3, "{compiled:?}");
+    assert!(compiled.iter().all(|line| !line.contains("--link")));
+    let linked = fixture.log("cc");
+    assert_eq!(linked.len(), 3, "{linked:?}");
+    assert!(linked[1..].iter().all(|line| line.contains("native.c")));
 }
 
 #[cfg(target_os = "macos")]
@@ -511,13 +545,23 @@ fn a_missing_rite_in_c_is_an_error_of_the_linker() {
             "extern \"C\" rite sample() -> int;\nrite main() { io::println(sample()); }",
         ),
     ]);
-    let output = fixture.output(&["build", "app", "--backend", "own"]);
-    assert_eq!(output.status.code(), Some(1));
-    let errors = errors(&output);
-    assert!(errors.contains("native linking failed"), "{errors}");
-    assert!(errors.contains("necrosis_rt_nope"), "{errors}");
-    assert!(!errors.contains("NECROSIS_OWN_COMPILER"), "{errors}");
-    assert!(!fixture.path("app/target/debug/app").exists());
+    // Without sources in C, our own linker sees it first.
+    fixture.write(&[(
+        "alone.nc",
+        "extern \"C\" rite nowhere_at_all() -> int;\nrite main() { io::println(nowhere_at_all()); }",
+    )]);
+    for (path, program, name) in [
+        ("app", "app/target/debug/app", "necrosis_rt_nope"),
+        ("alone.nc", "target/debug/alone", "nowhere_at_all"),
+    ] {
+        let output = fixture.output(&["build", path, "--backend", "own"]);
+        assert_eq!(output.status.code(), Some(1));
+        let errors = errors(&output);
+        assert!(errors.contains("native linking failed"), "{errors}");
+        assert!(errors.contains(name), "{errors}");
+        assert!(!errors.contains("NECROSIS_OWN_COMPILER"), "{errors}");
+        assert!(!fixture.path(program).exists());
+    }
 }
 
 /// Builds with this compiler and gives what the driver says of it.
@@ -584,5 +628,222 @@ fn a_foreign_target_is_refused() {
         let errors = errors(&output);
         let reason = "--backend own builds only for this computer";
         assert!(errors.contains(reason), "{errors}");
+    }
+}
+
+/// Tests of our own linker, which makes programs for macOS.
+#[cfg(target_os = "macos")]
+mod linker {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    use super::*;
+
+    const BUILD: [&str; 4] = ["build", "a.nc", "--backend", "own"];
+    const FIRST: &str = "rite main() { io::println(\"first\"); }";
+    const SECOND: &str = "rite main() { io::println(\"second\"); }";
+
+    /// What a finished program prints.
+    fn run(program: &Path) -> String {
+        let output = Command::new(program).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn our_linker_needs_no_c_compiler() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        fixture.write(&[("a.nc", FIRST), ("b.nc", SECOND)]);
+        let c_compiler = fixture.logged("cc", "exec cc \"$@\"");
+        let printed = |args: &[&str]| {
+            let output = fixture.command(args).env("CC", &c_compiler).output();
+            let output = output.unwrap();
+            assert!(output.status.success(), "{}", errors(&output));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(printed(&["run", "a.nc", "--backend", "own"]), "first\n");
+        let before = fixture.log("cc");
+        assert_eq!(before.len(), 1, "only the runtime in C: {before:?}");
+        for mode in [&[][..], &["--release"]] {
+            let args = [&["run", "b.nc"], mode, &OWN].concat();
+            assert_eq!(printed(&args), "second\n");
+        }
+        assert_eq!(fixture.log("cc"), before);
+    }
+
+    #[test]
+    fn an_object_we_do_not_know_goes_to_the_c_compiler() {
+        for flag in ["-fsanitize=address", "-mmacosx-version-min=11.0"] {
+            let Some(mut fixture) = Fixture::new() else {
+                return;
+            };
+            fixture.compiler = fixture.logged_compiler();
+            fixture.write(&[("a.nc", FIRST)]);
+            let c_compiler = fixture.logged("cc", &format!("exec cc {flag} \"$@\""));
+            let mut run = fixture.command(&["run", "a.nc", "--backend", "own"]);
+            let output = run.env("CC", c_compiler).output().unwrap();
+            assert!(output.status.success(), "{flag}: {}", errors(&output));
+            assert_eq!(output.stdout, b"first\n", "{flag}");
+            let linked = fixture.log("cc");
+            assert_eq!(linked.len(), 2, "the runtime and the program: {linked:?}");
+            let compiled = fixture.log("own");
+            assert_eq!(compiled.len(), 2, "each of them once: {compiled:?}");
+            assert!(compiled[1].contains("--link"), "{compiled:?}");
+            fixture.assert_no_temporary_files();
+        }
+    }
+
+    #[test]
+    fn a_program_can_be_built_again_while_it_runs() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        let waiting = |text: &str| {
+            format!(
+                "rite main() {{ match io::read_line() {{ Ok(line) => io::println(\"{text} \" ++ line), Err(_) => io::println(\"no line\"), }} }}"
+            )
+        };
+        let program = fixture.path("target/debug/a");
+        let start = || {
+            Command::new(&program)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let finish = |mut started: std::process::Child| {
+            let mut input = started.stdin.take().unwrap();
+            input.write_all(b"line\n").unwrap();
+            drop(input);
+            let output = started.wait_with_output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        fixture.write(&[("a.nc", &waiting("old"))]);
+        fixture.printed(&BUILD);
+        let old = start();
+        fixture.write(&[("a.nc", &waiting("new"))]);
+        fixture.printed(&BUILD);
+        assert_eq!(finish(start()).trim_end(), "new line");
+        assert_eq!(finish(old).trim_end(), "old line");
+    }
+
+    #[test]
+    fn builds_in_a_folder_with_an_odd_name() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        let folder = "über straße/a b";
+        fixture.write(&[
+            (
+                &format!("{folder}/Necrosis.toml"),
+                "[project]\nname='app'\nversion='1.0.0'\n",
+            ),
+            (&format!("{folder}/src/main.nc"), FIRST),
+        ]);
+        for mode in [&[][..], &["--release"]] {
+            let args = [&["run", folder], mode, &OWN].concat();
+            assert_eq!(fixture.printed(&args), "first\n");
+        }
+    }
+
+    #[test]
+    fn a_program_has_the_usual_permissions() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        fixture.write(&[("a.nc", FIRST)]);
+        for (mask, mode) in [("022", 0o755), ("027", 0o750), ("000", 0o777)] {
+            let build = fixture.command(&BUILD);
+            let output = Command::new("/bin/sh")
+                .args(["-c", &format!("umask {mask}; exec \"$0\" \"$@\"")])
+                .arg(build.get_program())
+                .args(build.get_args())
+                .current_dir(build.get_current_dir().unwrap())
+                .envs(
+                    build
+                        .get_envs()
+                        .filter_map(|(key, value)| Some((key, value?))),
+                )
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", errors(&output));
+            let program = fs::metadata(fixture.path("target/debug/a")).unwrap();
+            assert_eq!(program.permissions().mode() & 0o7777, mode, "umask {mask}");
+        }
+    }
+
+    #[test]
+    fn a_build_that_fails_leaves_the_old_program() {
+        let Some(mut fixture) = Fixture::new() else {
+            return;
+        };
+        let compiler = fixture.compiler.clone();
+        fixture.write(&[("a.nc", FIRST)]);
+        fixture.printed(&BUILD);
+        let program = fixture.path("target/debug/a");
+        let old = fs::read(&program).unwrap();
+        fixture.write(&[("a.nc", SECOND)]);
+        // The limit is at most 20,480 bytes, less than this program has. macOS ends a compiler that
+        // goes over it, or if that is ignored, the write fails half way.
+        for (name, linking, reason) in [
+            ("full", "trap '' XFSZ; ulimit -f 20", "too large"),
+            ("ended", "ulimit -f 20", "signal"),
+            ("empty", "exit 0", "no program"),
+            ("text", "echo text > \"$3\"; exit 0", "no program"),
+            ("half", "echo text > \"$3\"; exit 3", "no object"),
+            ("older", "echo 'usage: necrosis' >&2; exit 2", UNFIT),
+        ] {
+            let text = format!(
+                "#!/bin/sh\ncase \" $* \" in *' --link '*) {linking};; esac\nexec '{}' \"$@\"",
+                compiler.display()
+            );
+            fixture.compiler = fixture.named_script(name, &text);
+            let output = fixture.output(&BUILD);
+            assert_eq!(output.status.code(), Some(1), "{name}");
+            assert!(errors(&output).contains(reason), "{}", errors(&output));
+            assert!(fs::read(&program).unwrap() == old, "{name}");
+            assert_eq!(names_in(program.parent().unwrap()), ["a"], "{name}");
+        }
+        assert_eq!(run(&program), "first\n");
+        fixture.compiler = compiler;
+        fixture.printed(&BUILD);
+        assert_eq!(run(&program), "second\n");
+    }
+
+    #[test]
+    fn linking_leaves_the_cache_as_it_is() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        fixture.write(&[("a.nc", FIRST)]);
+        let kept = || -> Vec<_> {
+            let entries = entries(&fixture.cache()).into_iter();
+            entries
+                .map(|entry| {
+                    let mode = fs::metadata(&entry).unwrap().permissions().mode();
+                    (fs::read(&entry).unwrap(), mode, entry)
+                })
+                .collect()
+        };
+        fixture.printed(&BUILD);
+        let program = fixture.path("target/debug/a");
+        let first = (fs::read(&program).unwrap(), kept());
+        fs::remove_file(&program).unwrap();
+        fixture.printed(&BUILD);
+        assert!((fs::read(&program).unwrap(), kept()) == first);
+        assert_eq!(run(&program), "first\n");
     }
 }

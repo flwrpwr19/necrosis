@@ -231,10 +231,27 @@ Both backends use the same release arithmetic and native C ABI.
 
 Use `--backend own` with `build` or `run`, with or without `--release`, to
 compile with the compiler that is written in Necrosis. Checks and arithmetic are
-the same as with the other backends. The system C compiler still supplies the
-linker and compiles the part of the runtime that is in C. The runtime comes from
-the shared cache, and the program is compiled each time. This backend builds only
-for the computer that it runs on.
+the same as with the other backends. The system C compiler still compiles the part
+of the runtime that is in C. The runtime comes from the shared cache, and the
+program is compiled each time. This backend builds only for the computer that it
+runs on.
+
+On macOS, this compiler also links the program and signs it for this computer, so
+that a build needs the C compiler only when the runtime is not in the cache. The C
+compiler still links:
+
+- every program on Linux
+- a project with C sources
+- a program with something that our linker does not know, for example when `CC` adds a
+  sanitizer or is set to a macOS before 12, or when a rite in C is one of the system
+  that our linker has no entry for
+
+The program does the same either way, and is not compiled a second time. If a build
+fails, the program from the build before stays as it was.
+
+A program for macOS has only the rites and C functions that something in it uses. Mark
+a C function that is found only by its name, with `dlsym`, with
+`__attribute__((used))`, or it is left out.
 
 The compiler is `necrosis-own` in the folder of `necrosis`, as in the toolchain
 packages, or the program that `NECROSIS_OWN_COMPILER` names. In the repository,

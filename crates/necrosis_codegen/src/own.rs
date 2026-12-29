@@ -6,7 +6,7 @@
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use necrosis_cache::Store;
@@ -95,9 +95,56 @@ pub fn emit(
     let c_runtime = cache::own_c_runtime(store, &c_compiler, target, || {
         c_runtime_object(&c_compiler, target)
     })?;
-    let object = program_object(compiler, tomes, release, target)?;
+    let runtime = [c_runtime, runtime];
+    let mode = release.then_some("--release");
+    let built = if target == Target::MacosArm64 && c_sources.is_empty() {
+        linked_program(compiler, tomes, mode, target, &runtime, destination)?
+    } else {
+        compile(compiler, tomes, mode, target, None)?
+    };
+    let object = match built {
+        Compiled::Program => return Ok(()),
+        Compiled::Object(object) => object,
+        // The caller has checked the program, so that a refusal has a place in it.
+        Compiled::Refused(reason) => {
+            return Err(refusal(&reason, tomes.len()).unwrap_or_else(|| {
+                let problem =
+                    format!("it does not take a program that is free of lesions: {reason}");
+                unusable(compiler, problem)
+            }))
+        }
+    };
+    let [c_runtime, runtime] = runtime;
     let objects = [object, c_runtime, runtime];
     crate::link(destination, &objects, c_sources, target, &c_compiler)
+}
+
+/// Have our compiler link the program too, and put it in its place. The object is for the C
+/// compiler to link, if our linker does not know something in it or in the runtime.
+fn linked_program(
+    compiler: &Path,
+    tomes: &[Tome<'_>],
+    mode: Option<&str>,
+    target: Target,
+    runtime: &[Vec<u8>],
+    destination: &Path,
+) -> Result<Compiled, CodegenError> {
+    let (folder, objects) = crate::link_folder(destination, runtime)?;
+    // Always a new file: macOS ends a program whose file was written again after a start.
+    let program = folder.path().join("cyst");
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o777);
+    options.write(true).create_new(true).open(&program)?;
+    let link = Link {
+        program: &program,
+        objects: &objects,
+    };
+    let built = compile(compiler, tomes, mode, target, Some(&link))?;
+    if matches!(built, Compiled::Program) {
+        fs::rename(&program, destination)?;
+    }
+    Ok(built)
 }
 
 /// Stands for the sources of the runtime. Our compiler knows how the runtime lays out its
@@ -147,8 +194,9 @@ fn replaced_rites() -> impl Iterator<Item = &'static str> {
 
 fn runtime_object(compiler: &Path, target: Target) -> Result<Vec<u8>, CodegenError> {
     let tomes = [RUNTIME_TOMES, LIBRARY].concat();
-    match compile(compiler, &tomes, Some("--runtime"), target)? {
+    match compile(compiler, &tomes, Some("--runtime"), target, None)? {
         Compiled::Object(object) => Ok(object),
+        Compiled::Program => unreachable!("nothing asked for a program"),
         Compiled::Refused(reason) => Err(unusable(
             compiler,
             format!("it does not compile the runtime of this command: {reason}"),
@@ -156,23 +204,15 @@ fn runtime_object(compiler: &Path, target: Target) -> Result<Vec<u8>, CodegenErr
     }
 }
 
-fn program_object(
-    compiler: &Path,
-    tomes: &[Tome<'_>],
-    release: bool,
-    target: Target,
-) -> Result<Vec<u8>, CodegenError> {
-    match compile(compiler, tomes, release.then_some("--release"), target)? {
-        Compiled::Object(object) => Ok(object),
-        // The caller has checked the program, so that a refusal has a place in it.
-        Compiled::Refused(reason) => Err(refusal(&reason, tomes.len()).unwrap_or_else(|| {
-            let problem = format!("it does not take a program that is free of lesions: {reason}");
-            unusable(compiler, problem)
-        })),
-    }
+/// What our compiler needs to link a program: the file for it, and the other objects.
+struct Link<'a> {
+    program: &'a Path,
+    objects: &'a [PathBuf],
 }
 
 enum Compiled {
+    /// The program is linked, and in the file that is for it.
+    Program,
     Object(Vec<u8>),
     Refused(String),
 }
@@ -182,6 +222,7 @@ fn compile(
     tomes: &[Tome<'_>],
     mode: Option<&str>,
     target: Target,
+    link: Option<&Link<'_>>,
 ) -> Result<Compiled, CodegenError> {
     let folder = tempfile::tempdir()?;
     let mut manifest = String::from("project program\n");
@@ -200,10 +241,15 @@ fn compile(
     }
     let list = folder.path().join("manifest");
     fs::write(&list, manifest)?;
-    let object = folder.path().join("program.o");
+    let written = match link {
+        Some(link) => link.program.to_owned(),
+        None => folder.path().join("program.o"),
+    };
+    let objects = link.iter().flat_map(|link| link.objects);
     let output = Command::new(compiler)
         .arg("native")
-        .args([&list, &object])
+        .args([&list, &written])
+        .args(objects.flat_map(|object| [OsStr::new("--link"), object.as_os_str()]))
         .args(["--target", target.triple()])
         .args(["--fits", &runtime_sources()])
         .args(mode)
@@ -218,15 +264,23 @@ fn compile(
         let problem = format!("it does not fit this `necrosis`: {said}");
         return Err(unusable(compiler, problem));
     }
-    if !output.status.success() {
+    // It has written the object of the program, as it cannot link that with the others.
+    let is_unlinked = link.is_some() && output.status.code() == Some(3);
+    if !output.status.success() && !is_unlinked {
         let problem = format!("it ended with {}: {said}", output.status);
         return Err(unusable(compiler, problem));
     }
-    match fs::read(object) {
-        Ok(object) if crate::matches_native_header(&object, target, false) => {
-            Ok(Compiled::Object(object))
+    let is_object = link.is_none() || is_unlinked;
+    match fs::read(written) {
+        Ok(bytes) if crate::matches_native_header(&bytes, target, !is_object) => Ok(if is_object {
+            Compiled::Object(bytes)
+        } else {
+            Compiled::Program
+        }),
+        _ => {
+            let file = if is_object { "object file" } else { "program" };
+            Err(unusable(compiler, format!("it wrote no {file}")))
         }
-        _ => Err(unusable(compiler, "it wrote no object file".into())),
     }
 }
 

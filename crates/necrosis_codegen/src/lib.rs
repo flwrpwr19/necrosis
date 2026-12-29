@@ -422,6 +422,30 @@ fn verify_bindings(
     Ok(())
 }
 
+/// A folder beside `destination`, so that a program can be moved from it, and in it a file for
+/// each of `objects`. The paths of these are absolute.
+fn link_folder(
+    destination: &Path,
+    objects: &[Vec<u8>],
+) -> Result<(tempfile::TempDir, Vec<PathBuf>), CodegenError> {
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let folder = tempfile::Builder::new()
+        .prefix(".necrosis-link-")
+        .tempdir_in(parent)?;
+    let path = fs::canonicalize(folder.path())?;
+    let mut paths = Vec::with_capacity(objects.len());
+    for (index, bytes) in objects.iter().enumerate() {
+        let path = path.join(format!("tome-{index}.o"));
+        fs::write(&path, bytes)?;
+        paths.push(path);
+    }
+    Ok((folder, paths))
+}
+
 /// Link `objects`, one of which is the runtime, with C `sources`.
 fn link(
     destination: &Path,
@@ -430,22 +454,8 @@ fn link(
     target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<(), CodegenError> {
-    let parent = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let build = tempfile::Builder::new()
-        .prefix(".necrosis-link-")
-        .tempdir_in(parent)?;
-    let build_path = fs::canonicalize(build.path())?;
-    let executable = build_path.join("cyst");
-    let mut object_paths = Vec::with_capacity(objects.len());
-    for (index, bytes) in objects.iter().enumerate() {
-        let path = build_path.join(format!("tome-{index}.o"));
-        fs::write(&path, bytes)?;
-        object_paths.push(path);
-    }
+    let (build, object_paths) = link_folder(destination, objects)?;
+    let executable = fs::canonicalize(build.path())?.join("cyst");
     let sources = sources
         .iter()
         .map(fs::canonicalize)
