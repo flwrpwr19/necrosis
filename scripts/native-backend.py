@@ -275,13 +275,17 @@ LEAVES_FIELDS = {
     "fields-before": "at = 3; while at > -5 { cells[at] = at; at = at - 1; }",
 }
 # How many comparisons without signs, which check an index, the largest loop of a rite has at
-# least on each turn, in release mode on ARM64. What is checked at once needs one. The rites
-# of the other two read the index from a vector, which needs one as well, and the loops of
-# `joined-shorter` can take items away, so that each access keeps its own. The last one of
-# `joined` has two vectors, and only one of them gets a check for all of its indexes.
+# least on each turn, in release mode on ARM64. What is checked at once needs one. The last
+# rite of `joined` has two vectors, and only one of them gets a check for all of its indexes.
+# The loops of `joined-shorter` can take items away, so that each access keeps its own. So does
+# each one to a vector that the loop pushes to, as most turns need its new items, which a
+# check from before the loop does not know. Those are all in `joined-grown`, and in
+# `joined-table` all but the three of the second rite to the vector that stays as it is. The
+# rites of `joined-grown` and `joined-shorter` also read each index from a vector.
 CHECKS = {
     "joined": [(0, 1), (1, 1), (2, 1), (3, 2), (4, 3)],
-    "joined-grown": [(0, 2), (1, 2)],
+    "joined-grown": [(0, 5), (1, 4)],
+    "joined-table": [(0, 3), (1, 5)],
     "joined-shorter": [(1, 4), (2, 4), (3, 4), (4, 4)],
 }
 # How many such comparisons a rite has in all. The loop has one constant only on some ways, so
@@ -2376,6 +2380,45 @@ rite main() {
 }
 """
 
+# Tables whose next item comes from the ones before it. The second one also reads a vector that
+# stays as it is, but which could be the same one for all that the rite knows.
+JOINED_TABLE = """graft std::io;
+graft std::collections::Vec;
+rite table(n: int) -> int {
+    vessel mut items = Vec::new();
+    items.push(1); items.push(1); items.push(2);
+    vessel mut i = 3;
+    while i < n {
+        vessel k = i;
+        items.push((items[k - 1] + items[k - 2] * 3 + items[k - 3]) & 1023);
+        i = i + 1;
+    }
+    return items[n - 1];
+}
+rite smooth(from: &Vec[int], to: &mut Vec[int], n: int) -> int {
+    vessel mut i = 4;
+    vessel mut sum = 0;
+    while i < n {
+        vessel k = i;
+        sum = sum + from[k - 1] + from[k] * 3 + from[k + 1];
+        sum = (sum + to[k - 1] * 2 + to[k - 2] * 3 + to[k - 3] + to[k - 4]) & 1023;
+        to.push(sum);
+        i = i + 1;
+    }
+    return sum;
+}
+rite main() {
+    for n in 3..12 { io::println(table(n * n)); }
+    vessel mut from = Vec::new();
+    for i in 0..51 { from.push(i * i % 11); }
+    vessel mut to = Vec::new();
+    for i in 0..4 { to.push(i); }
+    io::println(smooth(&from, &mut to, 50));
+    for i in 0..to.len() { io::println(to[i]); }
+    io::println(smooth(&from, &mut to, 52));
+}
+"""
+
 # Loops that take items away between the accesses. Each way to do so is one after which a
 # check that was made before is no longer right.
 JOINED_SHORTER = """graft std::io;
@@ -3115,6 +3158,7 @@ rite main() {
     for name, last in LEAVES_JOINED.items():
         cases[name] = JOINED_EDGES.replace("LAST", last)
     cases["joined-grown"] = JOINED_GROWN
+    cases["joined-table"] = JOINED_TABLE
     cases["joined-shorter"] = JOINED_SHORTER.replace("LAST", "")
     for name, last in LEAVES_SHORTER.items():
         cases[name] = JOINED_SHORTER.replace("LAST", last)

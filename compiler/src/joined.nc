@@ -8,7 +8,8 @@
 //
 // Only `fields` makes the checks that this looks for, and only in loops that take no items
 // out of a vector. A vector therefore has at least as many items on each turn as before
-// the loop, and one that gets more only has the comparison fail too often.
+// the loop. One that the loop pushes to keeps its checks: most turns need its new items, and
+// would make the comparison for nothing.
 
 graft std::collections::Vec;
 graft equals;
@@ -49,10 +50,13 @@ fossil START: int = 4;
 fossil READ: int = 5;
 fossil CHECK: int = 6;
 
-/// What stores into each local in a loop: the instruction and the number of its block.
+/// What stores into each local in a loop: the instruction and the number of its block. `MADE` has
+/// a store of something else than what was read from memory. For a length that is a push. After
+/// one, `fields` reads the lengths of the other vectors again, as they could be the same.
 fossil STORED: int = 0;
 fossil HOME: int = 1;
-fossil STORE: int = 2;
+fossil MADE: int = 2;
+fossil STORE: int = 3;
 
 fossil NOTHING: int = -1;
 /// More than one instruction stores into a local.
@@ -157,12 +161,20 @@ rite take_apart(code: &Vec[int], makers: &Vec[int], stores: &Vec[int], value: in
 }
 
 /// Note what stores into the locals in a loop, or take that back.
-rite find_stores(code: &Vec[int], blocks: &Vec[int], members: &Vec[int], is_back: bool, stores: &mut Vec[int]) {
+rite find_stores(code: &Vec[int], blocks: &Vec[int], makers: &Vec[int], members: &Vec[int], is_back: bool, stores: &mut Vec[int]) {
     for i in 0..members.len() {
         vessel mut row = code[blocks[members[i]] + mir::INSTRUCTIONS];
         while row != mir::NONE {
             if code[row + mir::OPERATION] == mir::STORE {
                 vessel at = code[code[row + mir::FIRST] + mir::NUMBER] * STORE;
+                vessel source = maker(code, makers, code[row + mir::SECOND]);
+                if source == mir::NONE || code[source + mir::OPERATION] != mir::MEMORY || code[source + mir::FIRST] != mir::READ {
+                    stores[at + MADE] = if is_back {
+                        mir::NONE
+                    } else {
+                        row
+                    };
+                }
                 if is_back {
                     stores[at + STORED] = mir::NONE;
                 } else if stores[at + STORED] == mir::NONE {
@@ -188,6 +200,9 @@ rite find_checks(code: &Vec[int], blocks: &Vec[int], makers: &Vec[int], stores: 
         vessel length = maker(code, makers, code[check + mir::VALUES + 1]);
         vessel index = take_apart(code, makers, stores, code[check + mir::VALUES]);
         if index.row == mir::NONE || length == mir::NONE || code[length + mir::OPERATION] != mir::LOAD {
+            continue;
+        }
+        if stores[code[code[length + mir::FIRST] + mir::NUMBER] * STORE + MADE] != mir::NONE {
             continue;
         }
         if code[index.row + mir::OPERATION] != mir::STORE && inside[home(code, makers, code[index.row + mir::OUT])] == 0 {
@@ -767,11 +782,11 @@ rite join_in(code: &mut Vec[int], function: int) {
         }
         vessel members = loops::list_members(&ways, header, end, &mut inside);
         if loops::has_no_loop(&*code, &blocks, &members, &inside, blocks[header]) {
-            find_stores(&*code, &blocks, &members, false, &mut stores);
+            find_stores(&*code, &blocks, &makers, &members, false, &mut stores);
             vessel checks = find_checks(&*code, &blocks, &makers, &stores, &members, &inside);
             vessel group = find_group(&*code, &blocks, &makers, &stores, &inside, header, &checks, &mut marks);
             // The stores of the loop as it was, as the split block has not all of them.
-            find_stores(&*code, &blocks, &members, true, &mut stores);
+            find_stores(&*code, &blocks, &makers, &members, true, &mut stores);
             vessel is_joined = match group {
                 Some(found) => join_group(&mut *code, &blocks, &makers, &inside, header, &checks, &found, &mut uses, &mut marks, &mut targets, &mut temporaries, &mut locals, &mut counts),
                 None => false,
