@@ -690,8 +690,10 @@ worse and `calls` 5%, but the base itself takes 1.08 and 0.85 in this mode.
 **Slower than Rust:** the same four and `pieces`. With LLVM, `maze`, `words`, `matrix` and `sieve`
 are slower than C, and only `maze` is clearly slower than Rust.
 
-**What the rest of the time is.** Each part is a program of its own, with 21 runs in turns. The
-time to start is taken off the others:
+**What the rest of the time is.** These come from smaller programs, with 21 runs in turns. The
+first row of each program is a whole run. For `split` and for counting, the first row of `words` is
+taken off, and for filling the vector, the empty program. The search is `maze` itself without the
+program that only fills the vector:
 
 | Part | Own backend | C | Ratio |
 | --- | --: | --: | --: |
@@ -723,9 +725,13 @@ their start and length as well, so they would probably save less. **They are not
 their own for `words`.** One search for `get` and `insert` saves about three times as much. Only
 both together came just below 1.30.
 
+"Where `words` spends its time" estimated 4.6 ms for texts that share memory. With the runtime of
+that time, `split` took 4.6 ms longer than the cutting in C. Now it takes 1.2 ms longer.
+
 **Size.** `words` has 50,512 bytes after `strip -x` and C's has 34,032, which is 1.48 times as much.
 At the base it had 50,576. The other eight programs are within 2% of C's size. Hello World has
-33,704 bytes and C's 33,464.
+33,704 bytes and C's 33,464. Loops with a joined check have part of their code twice. Generated
+programs made of nothing but such loops got objects that are 38 and 44% larger than at the base.
 
 **The compiler building itself.** A compiler built by our own backend builds the compiler to the
 same bytes, twice in a row. The new one and the base's were timed in turns, with 11 and then with
@@ -738,14 +744,16 @@ same bytes, twice in a row. The new one and the base's were timed in turns, with
 
 So the new compiler is 4% faster at the same work, and the source has grown by 7%. The whole plan
 was to cost at most 3%, and costs 2.5 and 2.7%. By the shortest runs it is 3.1%. The compiler
-itself went from 1,160,240 to 1,209,856 bytes, which is 4% more.
+itself went from 1,160,240 to 1,209,856 bytes after `strip -x`, which is 4% more.
 
 **Rites with many lines.** A rite with 2000 loops builds in 0.19 s, where the base took 30 s. One
 with thousands of indexes in one loop takes 0.36 s instead of 4.0. Both are below their limit of 2 s.
 
 **Floats.** Writing floats as text got faster, for example `1e300` from 600 to 29 ns, where C takes
 309. These figures come from single operations, and no benchmark above has them. Some short
-cases got slower: `10.25 % 3` takes 4.3 ns instead of 3.5, which is 1.49 times as long as in C.
+cases got slower. The remainder of the greatest float by the least takes 1.53 times as long as at
+the base, `1e10 % 7` 1.38 times, writing numbers halfway between two texts 1.31 times, and
+`10.25 % 3` 1.24 times. That last one takes 4.3 ns, 1.49 times as long as in C.
 
 **What the plan left out.** A text does not keep its hash, because the trial in the section before
 gained nothing. Lengths that are written only when a loop ends were built and measured, gained

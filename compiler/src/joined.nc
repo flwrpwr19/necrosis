@@ -496,7 +496,9 @@ rite mentions(code: &Vec[int], row: int) -> bool {
 /// The locals that only the rest of a turn uses. The copy gets its own ones: a register is taken
 /// from the first use to the last one, and that would be both copies. None of them has a value
 /// from the turn before: the first turn has to set it before it reads it, as the checker
-/// refuses a vessel without a value, and nothing stores into a parameter.
+/// refuses a vessel without a value. A parameter has one from the start, and only
+/// `recursion::repeat_last_calls` stores into parameters. Its `are_reusable` leaves out every rite
+/// with a local that is not a number, a float or a bool, so such a rite has no vector to check.
 /// `counts` has how many instructions of the rite mention each local. One with a reference to it
 /// stays as it is, as the copy of a row does not change which local that is.
 rite find_own(code: &Vec[int], blocks: &Vec[int], start: int, rest: &Vec[int], counts: &mut Vec[int]) -> Vec[int] {
