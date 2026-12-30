@@ -97,7 +97,7 @@ rite use_others(code: &mut Vec[int], function: int, others: &Vec[int]) {
 }
 
 /// Take an instruction out of a block. `previous` is the one before it there, or `mir::NONE`.
-rite cut(code: &mut Vec[int], block: int, previous: int, row: int) {
+expose rite cut(code: &mut Vec[int], block: int, previous: int, row: int) {
     vessel next = code[row + mir::NEXT];
     if previous == mir::NONE {
         code[block + mir::INSTRUCTIONS] = next;
@@ -516,7 +516,7 @@ rite forget_changed(code: &Vec[int], blocks: &Vec[int], lists: &Vec[int], before
 }
 
 /// Remove the blocks that nothing leads to any more.
-rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
+expose rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
     vessel reached = reach(&*code, blocks, mir::NONE);
     vessel mut last = blocks[0];
     for number in 1..blocks.len() {

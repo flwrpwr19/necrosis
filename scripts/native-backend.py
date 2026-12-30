@@ -230,6 +230,14 @@ DIVISIONS = {
 # How often rites, by the order of a program, take the upper half of a product in release mode
 # on ARM64: once for each quotient by a constant.
 QUOTIENTS = {"repeated": [(0, 1), (3, 1)]}
+# How often rites, by the order of a program, write a truth value in release mode on ARM64. A
+# result that only decides where to go needs none. Rites 5, 6, 8 and 9 keep results: each side
+# that knows one writes it, and rite 8 also calculates one of its own.
+DIRECT = {"branches": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (6, 1), (7, 0), (8, 3), (9, 1)]}
+# How many moves between registers, and accesses of the stack, the longest loop of a rite has
+# in release mode on ARM64. The search of a maze needs two moves for each of its four pushes,
+# and only keeps values on the stack for which there is no register. The cell is not one.
+MOVES = {"maze-turn": [(0, 8, 13)]}
 # How many loads with a fixed offset, which are those of fields, the loops of rites have in
 # release mode on ARM64. The ones of `fields` load them only after a collection has grown.
 FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)]}
@@ -296,6 +304,77 @@ LARGE_LIMIT = {"tests": 10, "statements": 10, "loops": 2}
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
+
+# Tests with several parts. Each part prints its name, so that the order shows. The results of
+# rites 5, 6 and 8 are read after the test, passed on, or read again in the next turn.
+BRANCHES = """graft std::io;
+rite said(name: str, value: bool) -> bool { io::println(name); return value; }
+rite ands(a: bool, b: bool, c: bool) {
+    if said("a", a) && said("b", b) && said("c", c) { io::println("all"); } else { io::println("not all"); }
+}
+rite ors(a: bool, b: bool, c: bool) {
+    if said("a", a) || said("b", b) || said("c", c) { io::println("one"); } else { io::println("none"); }
+}
+rite mixed(a: bool, b: bool, c: bool) {
+    if (said("a", a) && !said("b", b)) || !(said("c", c) || said("d", a) && said("e", b)) && (said("f", b) || !said("g", c)) { io::println("yes"); } else { io::println("no"); }
+}
+rite turns(from: int, limit: int, c: bool) {
+    vessel mut at = from;
+    while at < limit && (at != 7 || !c) && !(at > 9 && c) { io::println(at); at = at + 2; }
+}
+rite kept(a: bool, b: bool, c: bool) {
+    vessel ok = said("a", a) && said("b", b) || said("c", c);
+    if ok { io::println("then"); } else { io::println("else"); }
+    io::println(ok);
+}
+rite passed(a: bool, b: bool, c: bool) {
+    io::println(said("x", said("a", a) && !said("b", b) && said("c", c)));
+}
+rite numbers(first: int, second: int) {
+    if first > 3 && second < first || !(second != 7) && first != 5 { io::println("near"); } else { io::println("far"); }
+    if first != second { if first == 5 || second == 5 { io::println("five"); } }
+}
+rite again(from: int, a: bool, b: bool) -> bool {
+    vessel mut at = from;
+    vessel mut goes = a && b;
+    vessel mut last = b;
+    while goes || at < 5 {
+        last = goes;
+        goes = at < 9 && !last || at == 11;
+        io::println(at);
+        at = at + 3;
+    }
+    return last;
+}
+rite inside(a: bool, b: bool, c: bool) {
+    if (if a { said("b", b) } else { !said("c", c) }) && said("d", c) { io::println("in"); }
+    vessel wall = a && b;
+    vessel edge = b || c;
+    if wall || edge { io::println("wall"); } else { io::println("free"); }
+}
+rite main() {
+    for bits in 0..8 {
+        vessel a = bits & 1 == 1;
+        vessel b = bits & 2 == 2;
+        vessel c = bits & 4 == 4;
+        ands(a, b, c);
+        ors(a, b, c);
+        mixed(a, b, c);
+        turns(bits, 14, a);
+        turns(bits + 5, 9, b);
+        kept(a, b, c);
+        passed(a, b, c);
+        numbers(bits, 7 - bits);
+        numbers(bits, 7);
+        io::println(again(bits, a, b));
+        io::println(again(bits, b, c));
+        inside(a, b, c);
+    }
+}
+"""
+# `benchmarks/maze.nc` on a small maze. The benchmark itself is here, as the search has too few
+# registers for its values only beside all that the rite does before.
+MAZE_TURN = (ROOT / "benchmarks/maze.nc").read_text().replace("side = 2000", "side = 20")
 
 
 # Bit operators on parameters, on a number on each side, and as indexes of a vector. Most of
@@ -2027,6 +2106,8 @@ def written():
     cases["divided"] = divided()
     cases["repeated"] = REPEATED
     cases["bits"] = BITS
+    cases["branches"] = BRANCHES
+    cases["maze-turn"] = MAZE_TURN
     cases["reads-bytes"] = READS_BYTES
     for name, (count, first, index) in {"mask": (7, 0, "i & 7"), "wide": (20, 0, "i & 9223372036854775807"), "negative": (20, -9, "i & -1")}.items():
         cases[f"bits-lesion-{name}"] = SHORT.replace("COUNT", str(count)).replace("FROM", str(first)).replace("INDEX", index)
@@ -3209,6 +3290,7 @@ rite check(flag: bool, text: str) -> Result[str, str] { if flag { return Ok(text
 rite tried(a: bool, b: bool, text: str) -> Result[str, str] { vessel first = check(a, text)?; vessel second = check(b, first ++ "1")?; return Ok(second ++ first); }
 rite left(pair: Pair) -> str { return pair.left; }
 rite change(value: &mut int, by: int) { *value = (*value + by) % 1009; }
+rite told(value: &mut int, limit: int) -> bool { *value = (*value + 1) % 1009; return *value < limit; }
 rite near(a: int, b: int) -> int { if a < b { return b - a; } return a - b; }
 rite short(text: str) -> str { return match text.slice(0, 5) { Some(start) => start, None => text, }; }
 rite listed(a: str, b: str, n: int) -> str {
@@ -3289,13 +3371,25 @@ class Writer:
             ])()
         return f"(if {value('bool')} {{ {value(ty)} }} else {{ {value(ty)} }})"
 
+    def condition(self, numbers, depth):
+        """A test with several parts, some of which change a number when it is their turn."""
+        choose = self.random.choice
+        shape = self.random.random()
+        if depth and shape < 0.7:
+            return f"({self.condition(numbers, depth - 1)} {choose(['&&', '||'])} {self.condition(numbers, depth - 1)})"
+        if depth and shape < 0.85:
+            return f"!{self.condition(numbers, depth - 1)}" if self.random.random() < 0.5 else f"!({self.condition(numbers, 0)})"
+        if depth and shape < 0.9:
+            return f"told(&mut {choose(numbers)}, {self.random.randrange(-5, 300)})"
+        return f"({choose(numbers)} {choose(['==', '!=', '<', '<=', '>', '>='])} {choose([choose(numbers), str(self.random.randrange(-5, 300))])})"
+
     def statements(self, numbers, texts, depth):
         """Changes of many values that are in use at once, in loops and branches."""
         choose = self.random.choice
         lines = []
         for _ in range(self.random.randrange(2, 7)):
             shape = self.random.random()
-            condition = f"{choose(numbers)} {choose(['==', '!=', '<', '<=', '>', '>='])} {choose([choose(numbers), str(self.random.randrange(-5, 300))])}"
+            condition = self.condition(numbers, choose([0, 0, 1, 2, 3]))
             number, text = choose(numbers), choose(texts)
             if depth and shape < 0.15:
                 index = f"i{depth}"
@@ -3304,6 +3398,11 @@ class Writer:
                 if self.random.random() < 0.4:
                     lines.append(f"if {condition} {{ {choose(['continue', 'break'])}; }}")
                 lines += [f"{choose(texts)} = {choose(texts)};", "}"]
+            elif depth and shape < 0.2:
+                # The result is needed after the test as well.
+                lines += [f"if true {{ vessel mut truth = {condition};", f"if truth {{ truth = {self.condition(numbers, 1)}; {number} = {number} + 1; }}"]
+                lines += self.statements(numbers, texts, depth - 1)
+                lines += [f"if truth || {self.condition(numbers, 1)} {{ {number} = {number} + 2; }}", f"if !truth {{ {number} = {number} - 5; }}", "}"]
             elif depth and shape < 0.35:
                 lines += [f"if {condition} {{", *self.statements(numbers, texts, depth - 1)]
                 if self.random.random() < 0.5:
@@ -3830,11 +3929,18 @@ class Builds:
                 (DIVISIONS, r"\tsdiv\t", "divides"),
                 (QUOTIENTS, r"\tsmulh\t", "takes the upper half of a product"),
                 (TESTS_ONCE, r"\tldu?rb\t.*#-0xc\]", "loads the kind of an object"),
+                (DIRECT, r"\tcset\t|\tmov\t[wx]\d+, #0x[01]\b(?!x)", "writes a truth value"),
             ):
                 for rite, expected_steps in pins.get(source.stem, []) if self.target == MAC and mode else []:
                     count = len(re.findall(step, self.code_of(program.with_suffix(".o"), rite)))
                     if count != expected_steps:
                         differences.append(f"{source.stem} ({label}): rite {rite} {what} {count} times, not {expected_steps}")
+            for rite, most_moves, most_stack in MOVES.get(source.stem, []) if self.target == MAC and mode else []:
+                loop = max(self.loops(program.with_suffix(".o"), rite), key=len)
+                moves = sum(re.match(r"f?mov\t[xd]\d+, [xd]\d+$", text) is not None for text in loop)
+                stack = sum("[sp" in text for text in loop)
+                if moves > most_moves or stack > most_stack:
+                    differences.append(f"{source.stem} ({label}): the loop of rite {rite} has {moves} moves and {stack} accesses of the stack, not {most_moves} and {most_stack}")
             if self.target == MAC and mode and source.stem in TIGHT_LOOPS:
                 tightest = min(len(loop) for loop in self.loops(program.with_suffix(".o")) if any(text.startswith("fadd") for text in loop))
                 if tightest > TIGHT_LOOPS[source.stem]:

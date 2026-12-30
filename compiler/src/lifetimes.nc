@@ -48,7 +48,7 @@ expose fossil HOME: int = 18;
 /// The local that keeps a lent value alive.
 fossil LENDER: int = 19;
 fossil FIRST_CHANGE: int = 20;
-/// The last of the rows that read a counted slot.
+/// The last of the rows that read it.
 fossil READS: int = 21;
 /// How many rows set it.
 fossil TIMES_SET: int = 22;
@@ -223,13 +223,11 @@ rite add_slots(code: &Vec[int], first: int, counted: int, slots: &mut Vec[int]) 
 }
 
 rite add_read(slots: &mut Vec[int], reads: &mut Vec[int], slot: int, number: int, at: int) {
-    if tissues::is_counted(slots[slot + TISSUE]) {
-        vessel read = reads.len();
-        reads.push(at);
-        reads.push(number);
-        reads.push(slots[slot + READS]);
-        slots[slot + READS] = read;
-    }
+    vessel read = reads.len();
+    reads.push(at);
+    reads.push(number);
+    reads.push(slots[slot + READS]);
+    slots[slot + READS] = read;
 }
 
 rite use(code: &Vec[int], locals: int, value: int, number: int, at: int, row: int, slots: &mut Vec[int], reads: &mut Vec[int]) {
@@ -387,7 +385,7 @@ rite outlasts(slots: &Vec[int], changes: &Vec[int], reads: &Vec[int], spans: &Ve
     } else if slots[local + HOLDS] == LENT && slots[local + FIRST_CHANGE] == GONE {
         return true;
     }
-    return slots[local + HOLDS] != NOTHING && slots[slot + TIMES_SET] == 1 && is_steady(slots, changes, reads, spans, before, lists, &mut *marks, local, slot, slots[slot + MADE], number);
+    return slots[slot + TIMES_SET] == 1 && is_steady(slots, changes, reads, spans, before, lists, &mut *marks, local, slot, slots[slot + MADE], number);
 }
 
 // The local that keeps the value of this one alive.

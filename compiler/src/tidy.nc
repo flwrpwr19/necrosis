@@ -2,7 +2,8 @@
 //
 // Jumps go to where they end. Steps that nothing reaches are left out, and so are moves of
 // a result that change nothing, and the frame of a rite that keeps nothing on the stack.
-// A value that is only moved on is made where it goes, or read where it was.
+// A value that is only moved on is made where it goes, or read where it was. If the two
+// registers of a move never have different values that are both needed, they become one.
 
 graft machine;
 graft std::collections::Vec;
@@ -11,6 +12,8 @@ graft std::collections::Vec;
 fossil MOST_JUMPS: int = 8;
 /// How many steps to look at for a use of a register, or of the flags.
 fossil MOST_STEPS: int = 64;
+/// How many steps to look at for all that makes or reads a value.
+fossil MOST_SEEN: int = 256;
 /// How many steps can be between one that makes a value and one that moves it.
 fossil MOST_BETWEEN: int = 8;
 
@@ -380,6 +383,242 @@ rite read_there(steps: &mut Vec[int], kept: &Vec[bool], is_aim: &Vec[bool], move
     return true;
 }
 
+/* --------------------------------------------------------- one register for two */
+
+// For each row, the last jump to it, and before that for each row the jump to the same row
+// that comes before this one. Rows without one have -1.
+rite list_jumps(steps: &Vec[int]) -> Vec[int] {
+    vessel count = machine::here(steps);
+    vessel mut jumps = Vec::new();
+    for _ in 0..count * 2 {
+        jumps.push(-1);
+    }
+    for i in 0..count {
+        if is_jump(steps[i * machine::STEP]) && steps[i * machine::STEP + 1] < count {
+            vessel to = steps[i * machine::STEP + 1];
+            jumps[i] = jumps[count + to];
+            jumps[count + to] = i;
+        }
+    }
+    return jumps;
+}
+
+// Add the kept steps that this one can come right after. The result is false if the rite
+// can start here.
+rite add_before(steps: &Vec[int], kept: &Vec[bool], jumps: &Vec[int], row: int, before: &mut Vec[int]) -> bool {
+    vessel mut at = row;
+    vessel mut is_found = false;
+    while !is_found {
+        // A jump to a step that was left out goes to this one.
+        vessel mut jump = jumps[kept.len() + at];
+        while jump >= 0 {
+            before.push(jump);
+            jump = jumps[jump];
+        }
+        at = at - 1;
+        if at < 0 {
+            return false;
+        }
+        is_found = kept[at];
+    }
+    if goes_on(steps[at * machine::STEP]) {
+        before.push(at);
+    }
+    return true;
+}
+
+rite has(rows: &Vec[int], row: int) -> bool {
+    for i in 0..rows.len() {
+        if rows[i] == row {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a step loses what a register has, without a target of its own.
+rite is_lost(what: int, register: int) -> bool {
+    return is_call(what) && (register < machine::KEPT || machine::is_float_register(register));
+}
+
+// Whether another register for values can take the place of one in this step.
+rite can_rename(steps: &Vec[int], row: int) -> bool {
+    vessel what = steps[row * machine::STEP];
+    return is_plain(what) || is_store(what) || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
+}
+
+// Find the steps that make a value in `from`, and the ones that read it, starting with one
+// of either. The value is all that some of these steps make and some of them read. The
+// result is false if it cannot be in `target` instead: if that has another value at the same
+// time, or if there are too many steps. `marks` has two places for each row: the last search
+// that has seen it after a maker, and the last one that needs the value before it.
+rite find_value(steps: &Vec[int], kept: &Vec[bool], jumps: &Vec[int], from: int, target: int, marks: &mut Vec[int], makers: &mut Vec[int], readers: &mut Vec[int]) -> bool {
+    vessel mut made = 0;
+    vessel mut read = 0;
+    vessel count = kept.len();
+    vessel mut left = MOST_SEEN;
+    vessel search = marks[count * 2] + 1;
+    marks[count * 2] = search;
+    vessel mut starts = Vec::new();
+    vessel mut before = Vec::new();
+    while made < makers.len() || read < readers.len() {
+        if made < makers.len() {
+            vessel maker = makers[made];
+            made = made + 1;
+            vessel at = maker * machine::STEP;
+            // A step that copies the value of the target makes nothing else.
+            vessel is_same = steps[at] == machine::MOVE && steps[at + 2] == target;
+            if !can_rename(steps, maker) || !is_same && !is_unread(steps, kept, maker + 1, target) {
+                return false;
+            }
+            starts.push(maker + 1);
+            while starts.len() > 0 {
+                vessel mut row = match starts.pop() {
+                    Some(start) => next_kept(kept, start),
+                    None => count,
+                };
+                while row < count && marks[row] != search {
+                    left = left - 1;
+                    if left == 0 {
+                        return false;
+                    }
+                    marks[row] = search;
+                    vessel what = steps[row * machine::STEP];
+                    if reads(steps, row, from) && !has(&*readers, row) {
+                        readers.push(row);
+                    }
+                    if writes(steps, row, from) || is_lost(what, from) {
+                        break;
+                    }
+                    if is_jump(what) {
+                        starts.push(steps[row * machine::STEP + 1]);
+                    }
+                    if !goes_on(what) {
+                        break;
+                    }
+                    row = next_kept(kept, row + 1);
+                }
+            }
+        } else {
+            vessel reader = readers[read];
+            read = read + 1;
+            if !can_rename(steps, reader) {
+                return false;
+            }
+            starts.push(reader);
+            while starts.len() > 0 {
+                vessel row = match starts.pop() {
+                    Some(start) => start,
+                    None => reader,
+                };
+                if marks[count + row] == search {
+                    continue;
+                }
+                left = left - 1;
+                if left == 0 {
+                    return false;
+                }
+                marks[count + row] = search;
+                before = Vec::new();
+                if !add_before(steps, kept, jumps, row, &mut before) {
+                    return false;
+                }
+                for i in 0..before.len() {
+                    vessel last = before[i];
+                    vessel at = last * machine::STEP;
+                    if writes(steps, last, from) {
+                        if !has(&*makers, last) {
+                            makers.push(last);
+                        }
+                    } else if steps[at] == machine::START || is_lost(steps[at], from) || is_lost(steps[at], target) {
+                        return false;
+                    } else if writes(steps, last, target) && (steps[at] != machine::MOVE || steps[at + 2] != from) {
+                        return false;
+                    } else {
+                        starts.push(last);
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Let a value be in `target` instead of `from`. The result is whether it is.
+rite join(steps: &mut Vec[int], kept: &Vec[bool], jumps: &Vec[int], from: int, target: int, marks: &mut Vec[int], makers: &mut Vec[int], readers: &mut Vec[int]) -> bool {
+    if !find_value(&*steps, kept, jumps, from, target, &mut *marks, &mut *makers, &mut *readers) {
+        return false;
+    }
+    // Look at all steps with their new registers before one changes.
+    for i in 0..makers.len() + readers.len() {
+        vessel mut row = 0;
+        if i < makers.len() {
+            row = makers[i];
+        } else {
+            row = readers[i - makers.len()];
+        }
+        vessel at = row * machine::STEP;
+        vessel mut made = steps[at + 1];
+        vessel mut first = steps[at + 2];
+        vessel mut second = steps[at + 3];
+        if steps[at] == machine::SUBTRACT {
+            if has(&*makers, row) {
+                made = target;
+            }
+            if has(&*readers, row) && first == from {
+                first = target;
+            }
+            if has(&*readers, row) && second == from {
+                second = target;
+            }
+            if !is_sound(steps[at], made, first, second) {
+                return false;
+            }
+        }
+    }
+    for i in 0..readers.len() {
+        vessel at = readers[i] * machine::STEP;
+        for place in 1..machine::STEP {
+            if reads_operand(steps[at], place) && steps[at + place] == from {
+                steps[at + place] = target;
+            }
+        }
+    }
+    for i in 0..makers.len() {
+        steps[makers[i] * machine::STEP + 1] = target;
+    }
+    return true;
+}
+
+// Give both sides of a move one register if they never have different values that are both
+// needed. The result is whether the move can go.
+rite join_sides(steps: &mut Vec[int], kept: &Vec[bool], jumps: &Vec[int], marks: &mut Vec[int], move: int) -> bool {
+    vessel target = steps[move * machine::STEP + 1];
+    vessel from = steps[move * machine::STEP + 2];
+    if !is_value(target) || !is_value(from) || machine::is_float_register(target) != machine::is_float_register(from) {
+        return false;
+    }
+    vessel mut makers = Vec::new();
+    vessel mut readers = Vec::new();
+    readers.push(move);
+    if join(&mut *steps, kept, jumps, from, target, &mut *marks, &mut makers, &mut readers) {
+        return true;
+    }
+    makers = Vec::new();
+    readers = Vec::new();
+    makers.push(move);
+    return join(&mut *steps, kept, jumps, target, from, &mut *marks, &mut makers, &mut readers);
+}
+
+// Leave out a step. The jumps to it go to the next one that stays.
+rite leave_out(kept: &mut Vec[bool], is_aim: &mut Vec[bool], row: int) {
+    kept[row] = false;
+    vessel next = next_kept(&*kept, row + 1);
+    if is_aim[row] && next < kept.len() {
+        is_aim[next] = true;
+    }
+}
+
 // The steps without moves of values that nothing else needs.
 rite without_copies(steps: &mut Vec[int]) -> Vec[int] {
     vessel count = machine::here(&*steps);
@@ -394,14 +633,15 @@ rite without_copies(steps: &mut Vec[int]) -> Vec[int] {
             is_aim[steps[i * machine::STEP + 1]] = true;
         }
     }
+    vessel jumps = list_jumps(&*steps);
+    vessel mut marks = Vec::new();
+    for _ in 0..count * 2 + 1 {
+        marks.push(0);
+    }
     for i in 0..count {
         if steps[i * machine::STEP] == machine::MOVE {
-            if make_there(&mut *steps, &kept, &is_aim, i) || read_there(&mut *steps, &kept, &is_aim, i) {
-                kept[i] = false;
-                vessel next = next_kept(&kept, i + 1);
-                if is_aim[i] && next < count {
-                    is_aim[next] = true;
-                }
+            if make_there(&mut *steps, &kept, &is_aim, i) || read_there(&mut *steps, &kept, &is_aim, i) || join_sides(&mut *steps, &kept, &jumps, &mut marks, i) {
+                leave_out(&mut kept, &mut is_aim, i);
             }
         }
     }
@@ -409,8 +649,9 @@ rite without_copies(steps: &mut Vec[int]) -> Vec[int] {
     vessel mut places = Vec::new();
     for i in 0..count {
         places.push(machine::here(&short));
-        if kept[i] {
-            vessel at = i * machine::STEP;
+        vessel at = i * machine::STEP;
+        // Both sides of a move can be the same register now.
+        if kept[i] && (steps[at] != machine::MOVE || steps[at + 1] != steps[at + 2]) {
             machine::step(&mut short, steps[at], steps[at + 1], steps[at + 2], steps[at + 3]);
         }
     }

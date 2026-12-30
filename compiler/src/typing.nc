@@ -7,6 +7,7 @@ graft std::fmt;
 graft std::io;
 graft arena;
 graft borrows;
+graft branches;
 graft checker;
 graft equals;
 graft facts;
@@ -230,8 +231,7 @@ rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &V
         native::find_memory(names, &mut code);
         inline::runtime_rites(&mut code);
         inline::drop_unused(&mut code, mir::NONE);
-        recursion::repeat_last_calls(&mut code);
-        recursion::test_before_calls(&mut code);
+        branches::straighten(&mut code);
         equals::simplify(&mut code);
     } else if purpose == machine::RELEASE {
         vessel entry = native::entry_of(names, &*rows, &code)?;
@@ -241,6 +241,7 @@ rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &V
         placement::replace(&mut code);
         recursion::repeat_last_calls(&mut code);
         recursion::test_before_calls(&mut code);
+        branches::straighten(&mut code);
         // The loops that take the place of calls are simplified as well, and all of them can
         // still lose their checks.
         equals::simplify(&mut code);
