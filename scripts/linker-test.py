@@ -970,6 +970,14 @@ def uuid(path):
 
 
 @test
+def system(options, directory):
+    """Programs run from macOS 12 on. The kit is newer: for one before 13, macOS runs them slower."""
+    found, _ = objects(options, directory, HELLO)
+    commands = run(["otool", "-l", linked(options, directory / "ours", found)])
+    check(re.findall(r"^ +(minos|sdk) (\S+)$", commands, re.M), [("minos", "12.0"), ("sdk", "13.0")], "the system and the kit")
+
+
+@test
 def same(options, directory):
     hello, _ = objects(options, directory / "hello", HELLO)
     other, _ = objects(options, directory / "other", HELLO.replace("World", "There"))

@@ -23,6 +23,10 @@ fossil SEPARATE: int = 8192;
 /// which our linker writes the pointers of a program.
 expose fossil OLDEST: int = 786432;
 
+/// The kit that a program says it was built with, macOS 13. From it macOS chooses how it
+/// treats the program. With an older one, `sieve` took 4 % longer and our compiler 2.5 %.
+fossil KIT: int = 851968;
+
 fossil HEADER_SIZE: int = 32;
 fossil SEGMENT_SIZE: int = 232;
 fossil VERSION_SIZE: int = 24;
@@ -104,7 +108,7 @@ expose rite write(words: &Vec[int], data: &Vec[int], names: &Vec[str], symbols: 
     section(&mut *bytes, &"__const", &"__TEXT", data_at, data.len(), code_start + data_at, 3, 0, 0, 0);
 
     four(&mut *bytes, 50, VERSION_SIZE, 1, OLDEST);
-    octets::number(&mut *bytes, OLDEST, 4);
+    octets::number(&mut *bytes, KIT, 4);
     octets::number(&mut *bytes, 0, 4);
 
     four(&mut *bytes, 2, SYMBOLS_SIZE, symbols_start, names.len());
