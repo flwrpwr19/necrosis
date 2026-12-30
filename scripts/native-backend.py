@@ -240,7 +240,7 @@ DIRECT = {"branches": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (6, 1), (7, 0), (
 MOVES = {"maze-turn": [(0, 8, 13)]}
 # How many loads with a fixed offset, which are those of fields, the loops of rites have in
 # release mode on ARM64. The ones of `fields` load them only after a collection has grown.
-FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)]}
+FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)], "continues": [(0, 4), (1, 4)]}
 # How often rites, by the order of a program, load the kind of an object in release mode on
 # ARM64: once for each `match`.
 TESTS_ONCE = {"objects": [(1, 2)]}
@@ -2115,6 +2115,156 @@ rite main() {
 }
 """
 
+# Loops with `continue`, and the same ones without. Both keep the fields in registers.
+CONTINUES = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite skipping(cells: &mut Vec[int], waiting: &mut Queue[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < n {
+        at = at + 1;
+        if cells[at] % 3 == 0 { continue; }
+        cells[at] = cells[at] + sum;
+        if cells[at] % 5 == 1 { sum = sum + 1; continue; }
+        waiting.push(at);
+        sum = sum + cells[at - 1];
+    }
+    return sum;
+}
+rite testing(cells: &mut Vec[int], waiting: &mut Queue[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < n {
+        at = at + 1;
+        if cells[at] % 3 != 0 {
+            cells[at] = cells[at] + sum;
+            if cells[at] % 5 == 1 {
+                sum = sum + 1;
+            } else {
+                waiting.push(at);
+                sum = sum + cells[at - 1];
+            }
+        }
+    }
+    return sum;
+}
+rite main() {
+    for way in 0..2 {
+        vessel mut cells: Vec[int] = Vec::new();
+        vessel mut waiting: Queue[int] = Queue::new();
+        for at in 0..60 { cells.push(at * 7 % 23); }
+        if way == 0 {
+            io::println(skipping(&mut cells, &mut waiting, 50));
+        } else {
+            io::println(testing(&mut cells, &mut waiting, 50));
+        }
+        for at in 0..cells.len() { io::println(cells[at]); }
+        while waiting.len() > 0 {
+            match waiting.pop() { Some(cell) => io::println(cell), None => {}, }
+        }
+    }
+}
+"""
+
+# Shapes of loops that `find_ways` and the search for blocks of a loop have to tell apart:
+# several ways back, pairs inside of pairs, loops beside each other in one, and ways out of more
+# than one. A block that counts to the wrong loop would give another sum or another length.
+LOOP_SHAPES = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite pairs(cells: &mut Vec[int], n: int) -> int {
+    vessel mut sum = 0;
+    vessel mut a = 0;
+    while a < n {
+        a = a + 1;
+        vessel mut b = 0;
+        while b < a {
+            b = b + 1;
+            if (a + b) % 4 == 0 { continue; }
+            vessel mut c = 0;
+            while c < b {
+                c = c + 1;
+                if c % 3 == 1 { continue; }
+                if cells[c] > 900 { return sum; }
+                sum = (sum * 3 + cells[c] + b) % 10007;
+                if sum % 11 == 0 { break; }
+            }
+            if sum % 7 == 0 { break; }
+            cells[b] = sum % 100;
+        }
+        if sum % 5 == 0 { continue; }
+        vessel mut d = 0;
+        while d < cells.len() {
+            if cells[d] % 9 == 8 { break; }
+            d = d + 1;
+        }
+        sum = sum + d;
+    }
+    return sum;
+}
+rite beside(cells: &mut Vec[int], waiting: &mut Queue[int], n: int) -> int {
+    vessel mut row = 0;
+    while true {
+        row = row + 1;
+        if row > n { break; }
+        vessel mut at = 0;
+        while at < row {
+            at = at + 1;
+            if at % 2 == 0 { continue; }
+            if at % 5 == 0 { cells.push(at); continue; }
+            waiting.push(at + row);
+        }
+        while waiting.len() > row / 2 {
+            match waiting.pop() {
+                Some(cell) => {
+                    if cell % 3 == 0 { continue; }
+                    if cell == 47 { return cells.len(); }
+                    cells.push(cell);
+                    if cell % 7 == 0 { break; }
+                },
+                None => { return -1; },
+            }
+        }
+        if row % 3 == 0 { continue; }
+        for at in 0..cells.len() {
+            if cells[at] == row { cells[at] = -row; break; }
+        }
+    }
+    return -cells.len();
+}
+// Both loops can end on their first turn, and the inner one goes on with the outer one from
+// three places.
+rite search(cells: &Vec[int], n: int) -> int {
+    vessel mut found = 0;
+    for i in 0..n {
+        vessel mut at = i;
+        while at < cells.len() {
+            vessel cell = cells[at];
+            if cell < 0 { break; }
+            if cell == i { found = found + 1; break; }
+            if cell > 60 { return found * 1000 + i; }
+            at = at + cell % 4 + 1;
+        }
+        if at == i { continue; }
+        found = found + at;
+    }
+    return found;
+}
+rite main() {
+    for n in 0..14 {
+        vessel mut cells: Vec[int] = Vec::new();
+        vessel mut waiting: Queue[int] = Queue::new();
+        for at in 0..30 { cells.push(at * 13 % 31); }
+        io::println(pairs(&mut cells, n * 2));
+        io::println(beside(&mut cells, &mut waiting, n * 2));
+        io::println(search(&cells, n * 2));
+        for at in 0..cells.len() { io::println(cells[at]); }
+        while waiting.len() > 0 { match waiting.pop() { Some(cell) => io::println(cell), None => {}, } }
+    }
+}
+"""
+
 
 def divided():
     """A rite for each divisor, which is a constant if a fossil can have it. The fossils have
@@ -2619,6 +2769,8 @@ rite main() {
     cases["fields-order"] = FIELDS_ORDER
     for name, last in LEAVES_FIELDS.items():
         cases[name] = FIELDS_LEFT.replace("LAST", last)
+    cases["continues"] = CONTINUES
+    cases["loops-shapes"] = LOOP_SHAPES
     cases["loops-kept"] = """
 graft std::io;
 graft std::collections::Vec;

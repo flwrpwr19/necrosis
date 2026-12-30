@@ -302,24 +302,6 @@ rite copy_rows(code: &mut Vec[int], function: int, block: int) -> int {
     return inline::moved(&*code, &temporaries, code[block + mir::VALUE]);
 }
 
-/// Let the ways from a block to another one go to a third.
-rite redirect(code: &mut Vec[int], block: int, from: int, to: int) {
-    if code[block + mir::YES] == from {
-        code[block + mir::YES] = to;
-    }
-    if code[block + mir::NO] == from {
-        code[block + mir::NO] = to;
-    }
-    if code[block + mir::END] == mir::SWITCH {
-        vessel cases = code[block + mir::CASES];
-        for i in 0..code[cases] {
-            if code[cases + 2 + i * 2] == from {
-                code[cases + 2 + i * 2] = to;
-            }
-        }
-    }
-}
-
 /// Apply a value to what the turns made until now, in the current block.
 rite gather(code: &mut Vec[int], operator: int, made: int, value: int) -> int {
     vessel before = mir::add_place(&mut *code, mir::TEMP, mir::TEMPS, mir::TEMP_COUNT, tissues::INT);
@@ -370,7 +352,7 @@ rite jump_back(code: &mut Vec[int], function: int, block: int, call: int, operat
     vessel no = code[first + mir::NO];
     vessel value = copy_rows(&mut *code, function, first);
     mir::finish(&mut *code, mir::BRANCH, value, yes, no);
-    redirect(&mut *code, block, early_block, leaves);
+    mir::redirect(&mut *code, block, early_block, leaves);
 }
 
 /// Add a block that stores what is there before the first turn.
@@ -477,11 +459,11 @@ rite repeat_in(code: &mut Vec[int], function: int) {
             gather_at_end(&mut *code, blocks[i], operator, made);
         }
         if i > 0 {
-            redirect(&mut *code, blocks[i], early_block, leaves);
+            mir::redirect(&mut *code, blocks[i], early_block, leaves);
         }
     }
     if start != mir::NONE {
-        redirect(&mut *code, first, second, start);
+        mir::redirect(&mut *code, first, second, start);
     }
     code[mir::CURRENT] = mir::NONE;
     code[function + mir::FIRST_LOCAL] = code[mir::LOCALS];

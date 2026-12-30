@@ -240,6 +240,24 @@ expose rite jump(code: &mut Vec[int], to: int) {
     finish(&mut *code, JUMP, NONE, to, NONE);
 }
 
+/// Let the ways from a block to another one go to a third.
+expose rite redirect(code: &mut Vec[int], block: int, from: int, to: int) {
+    if code[block + YES] == from {
+        code[block + YES] = to;
+    }
+    if code[block + NO] == from {
+        code[block + NO] = to;
+    }
+    if code[block + END] == SWITCH {
+        vessel cases = code[block + CASES];
+        for i in 0..code[cases] {
+            if code[cases + 2 + i * 2] == from {
+                code[cases + 2 + i * 2] = to;
+            }
+        }
+    }
+}
+
 /// Say why the program cannot be lowered.
 expose rite fail(code: &mut Vec[int], span: int, fault: int, detail: int) -> Option[int] {
     code[FAULT] = fault;

@@ -15,6 +15,7 @@ graft faults;
 graft fields;
 graft imports;
 graft inline;
+graft loops;
 graft lowering;
 graft machine;
 graft mir;
@@ -245,6 +246,7 @@ rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &V
         // The loops that take the place of calls are simplified as well, and all of them can
         // still lose their checks.
         equals::simplify(&mut code);
+        loops::join_ways_back(&mut code);
         ranges::check_before_loops(&mut code);
         fields::hold(&mut code);
         equals::simplify(&mut code);

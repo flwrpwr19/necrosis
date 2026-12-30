@@ -122,7 +122,8 @@ rite is_before(ways: &Vec[int], block: int, header: int) -> bool {
 /// The blocks from which `from` can be reached without `header`, and both. The header comes
 /// first, and then `from`. Empty if the entry is one of them. The search ends at the first
 /// block that shows this, so what comes before the header costs nothing. The blocks get `mark`
-/// in `inside`, where all of them have something else before.
+/// in `inside`. One that has it already is left out, with all that leads to it: either
+/// nothing has it before, or only blocks of the same loop.
 rite reaching(ways: &Vec[int], from: int, header: int, mark: int, inside: &mut Vec[int]) -> Vec[int] {
     vessel mut found = Vec::new();
     if is_before(ways, from, header) {
@@ -216,6 +217,73 @@ expose rite list_members(ways: &Vec[int], header: int, last: int, inside: &mut V
         }
     }
     return members;
+}
+
+/// The blocks that go back to a header, each once. A block from which one of them can be reached
+/// is in the loop too, and shows so by its mark, so that many ways back cost no more than one.
+rite find_ways_back(ways: &Vec[int], header: int, inside: &mut Vec[int]) -> Vec[int] {
+    vessel mut found = Vec::new();
+    vessel mut members = Vec::new();
+    vessel mut way = ways[header * TARGET + INTO];
+    while way >= 0 {
+        vessel from = ways[way];
+        way = ways[way + 1];
+        // A block with several ways to the header has them one after another.
+        if found.len() > 0 && found[found.len() - 1] == from {
+            continue;
+        }
+        if inside[from] == 0 {
+            vessel more = reaching(ways, from, header, 1, &mut *inside);
+            if more.len() == 0 {
+                continue;
+            }
+            for i in 0..more.len() {
+                members.push(more[i]);
+            }
+        }
+        found.push(from);
+    }
+    leave(&members, &mut *inside);
+    return found;
+}
+
+rite join_in(code: &mut Vec[int], function: int) {
+    vessel blocks = list_blocks(&*code, function);
+    vessel ways = find_ways(&*code, &blocks);
+    vessel mut inside = Vec::new();
+    for _ in 0..blocks.len() {
+        inside.push(0);
+    }
+    for header in 1..blocks.len() {
+        vessel back = find_ways_back(&ways, header, &mut inside);
+        if back.len() < 2 {
+            continue;
+        }
+        vessel joined = mir::add(&mut *code, mir::CASES + 1);
+        mir::end_block(&mut *code, joined, mir::JUMP, mir::NONE, blocks[header], mir::NONE);
+        vessel mut last = back[0];
+        for i in 0..back.len() {
+            mir::redirect(&mut *code, blocks[back[i]], blocks[header], joined);
+            if back[i] > last {
+                last = back[i];
+            }
+        }
+        code[joined + mir::NEXT] = code[blocks[last] + mir::NEXT];
+        code[blocks[last] + mir::NEXT] = joined;
+    }
+    inline::number_blocks(&mut *code, function);
+}
+
+/// Let all ways back to the header of a loop go through one block, as only a loop with a
+/// single last block is found. Otherwise a loop with `continue` would lose what others get.
+expose rite join_ways_back(code: &mut Vec[int]) {
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        if code[code[function + mir::FIRST_BLOCK] + mir::END] != mir::EXTERN {
+            join_in(&mut *code, function);
+        }
+        function = code[function + mir::NEXT];
+    }
 }
 
 /// Whether a block goes to one of its own loop that is not the header.
