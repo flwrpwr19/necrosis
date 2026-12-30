@@ -625,3 +625,129 @@ The count of visited cells in a register instead of on the stack gained nothing.
 
 The trials show what the changes can give, not that they are right in every program. They were
 only checked by what `words` and `maze` print. What Task 5 does for the runtime was not tried.
+
+### After the second speed plan
+
+The plan `2026-12-30-speed` is done. It was to bring our own backend to at most 1.30 times C's
+time for `words`, 1.40 for `maze` and 1.00 over the whole set. **It reached none of the three
+goals.** `words` takes 1.52, `maze` 1.57 and the whole set 1.01.
+
+These were measured at `c57c674` on 2026-12-30, on an Apple M5 Pro with macOS 27.4 on mains power,
+as the median of 11 runs. **The Mac was not in Low Power Mode**, unlike in the section before, so
+only the ratios compare. A browser and a music player were open. The load average was 3.6 before
+the run and 4.4 after it. The number after each time is the ratio to C.
+
+```sh
+cargo build --release -p necrosis_driver
+target/release/necrosis build --release compiler
+python3 scripts/speed-benchmark.py --trials 11 --record c57c674
+```
+
+| Program | Necrosis | Necrosis, own backend | C | Rust |
+| --- | --: | --: | --: | --: |
+| `calls` | 377 ms (0.99) | 314 ms (0.83) | 379 ms (1.00) | 377 ms (1.00) |
+| `sieve` | 123 ms (1.02) | 129 ms (1.06) | 121 ms (1.00) | 125 ms (1.03) |
+| `matrix` | 18 ms (1.03) | 20 ms (1.14) | 18 ms (1.00) | 18 ms (1.03) |
+| `numbers` | 43 ms (0.73) | 51 ms (0.88) | 58 ms (1.00) | 79 ms (1.36) |
+| `words` | 17 ms (1.11) | 23 ms (1.52) | 15 ms (1.00) | 19 ms (1.24) |
+| `points` | 85 ms (1.00) | 86 ms (1.01) | 85 ms (1.00) | 85 ms (1.00) |
+| `maze` | 16 ms (1.47) | 17 ms (1.57) | 11 ms (1.00) | 14 ms (1.26) |
+| `pieces` | 124 ms (0.50) | 164 ms (0.67) | 247 ms (1.00) | 141 ms (0.57) |
+| `trees` | 147 ms (0.89) | 132 ms (0.80) | 166 ms (1.00) | 173 ms (1.04) |
+| **All** | **0.94** | **1.01** | **1.00** | **1.03** |
+
+The plan's base `2dc9c26` was measured again between two runs of the new state, in the same power
+mode. These are the ratios to C of our own backend:
+
+| Program | Base | Now, first run | Now, second run | Goal |
+| --- | --: | --: | --: | --: |
+| `calls` | 0.85 | 0.83 | 0.85 | |
+| `sieve` | 1.08 | 1.06 | 1.06 | |
+| `matrix` | 1.14 | 1.14 | 1.12 | |
+| `numbers` | 0.96 | 0.88 | 0.93 | |
+| `words` | 1.57 | 1.52 | 1.51 | 1.30 |
+| `points` | 1.04 | 1.01 | 1.00 | |
+| `maze` | 1.67 | 1.57 | 1.53 | 1.40 |
+| `pieces` | 0.75 | 0.67 | 0.66 | |
+| `trees` | 0.92 | 0.80 | 0.79 | |
+| **All** | **1.07** | **1.01** | **1.01** | **1.00** |
+
+In turns with the base and C, with 21 runs, `words` takes 0.89 times as long as at the base and
+1.50 times as long as C. For `maze` it is 0.93 and 1.58. `calls` takes 1.00 times as long as at
+the base and `points` 0.98.
+
+No program got more than 5% worse against C than at the base, in the same power mode. In Low Power
+Mode the base had `sieve` at 0.99 and `calls` at 0.79. Against those figures `sieve` would be 8%
+worse and `calls` 5%, but the base itself takes 1.08 and 0.85 in this mode.
+
+**Missed:** `words` was to take at most 1.30 times as long as C, and takes 1.50 to 1.54.
+
+**Missed:** `maze` was to take at most 1.40 times as long as C, and takes 1.53 to 1.58.
+
+**Missed:** the whole set was to take at most 1.00 times as long as C, and takes 1.01.
+
+**Slower than C** with our own backend: `words`, `maze`, `matrix` and `sieve`. `points` is level.
+**Slower than Rust:** the same four and `pieces`. With LLVM, `maze`, `words`, `matrix` and `sieve`
+are slower than C, and only `maze` is clearly slower than Rust.
+
+**What the rest of the time is.** Each part is a program of its own, with 21 runs in turns. The
+time to start is taken off the others:
+
+| Part | Own backend | C | Ratio |
+| --- | --: | --: | --: |
+| `words`: start, and making the text | 2.9 ms | 2.7 ms | 1.05 |
+| `words`: only `split` | 7.5 ms | 6.3 ms | 1.19 |
+| `words`: only counting, with one `split` | 12.6 ms | 7.5 ms | 1.68 |
+| `maze`: an empty program | 2.9 ms | 2.5 ms | 1.16 |
+| `maze`: filling the vector | 8.2 ms | 5.9 ms | 1.40 |
+| `maze`: the search | 7.8 ms | 3.8 ms | 2.03 |
+
+- For `words` most of the rest is in counting. The program looks for each word twice, with `get`
+  and with `insert`, and hashes it both times. C does both once.
+- For `maze` the search takes twice as long as in C, and is the larger part of the rest. The fill
+  makes its vector larger as it goes, and C has the room from the start and fills it with vector
+  instructions.
+
+**Trials for `words`.** The runtime was changed by hand. These changes are not safe in every
+program, and none is in the runtime. Each was timed in two rounds of 31 runs in turns:
+
+| Trial | Against now | Saved | Against C |
+| --- | --: | --: | --: |
+| One search and one hash for `get` and `insert` | 0.88 and 0.88 | 2.5 to 2.7 ms | 1.35 and 1.36 |
+| `split` uses texts again instead of making them | 0.97 and 0.96 | 0.7 to 0.9 ms | 1.48 |
+| Both | 0.85 and 0.84 | 3.4 to 3.6 ms | 1.29 and 1.29 |
+
+The second trial stands for texts that share the memory of their source. It makes no block for a
+word and copies no bytes, but still counts each use. Texts that share memory would need a place for
+their start and length as well, so they would probably save less. **They are not worth a plan of
+their own for `words`.** One search for `get` and `insert` saves about three times as much. Only
+both together came just below 1.30.
+
+**Size.** `words` has 50,512 bytes after `strip -x` and C's has 34,032, which is 1.48 times as much.
+At the base it had 50,576. The other eight programs are within 2% of C's size. Hello World has
+33,704 bytes and C's 33,464.
+
+**The compiler building itself.** A compiler built by our own backend builds the compiler to the
+same bytes, twice in a row. The new one and the base's were timed in turns, with 11 and then with
+21 runs:
+
+| | Base | Now | Ratio |
+| --- | --: | --: | --: |
+| Both build the base's source | 312 and 308 ms | 301 and 295 ms | 0.96 and 0.96 |
+| Each builds its own source | 311 and 309 ms | 319 and 317 ms | 1.02 and 1.03 |
+
+So the new compiler is 4% faster at the same work, and the source has grown by 7%. The whole plan
+was to cost at most 3%, and costs 2.5 and 2.7%. By the shortest runs it is 3.1%. The compiler
+itself went from 1,160,240 to 1,209,856 bytes, which is 4% more.
+
+**Rites with many lines.** A rite with 2000 loops builds in 0.19 s, where the base took 30 s. One
+with thousands of indexes in one loop takes 0.36 s instead of 4.0. Both are below their limit of 2 s.
+
+**Floats.** Writing floats as text got faster, for example `1e300` from 600 to 29 ns, where C takes
+309. These figures come from single operations, and no benchmark above has them. Some short
+cases got slower: `10.25 % 3` takes 4.3 ns instead of 3.5, which is 1.49 times as long as in C.
+
+**What the plan left out.** A text does not keep its hash, because the trial in the section before
+gained nothing. Lengths that are written only when a loop ends were built and measured, gained
+nothing, and were taken out again. A loop that pushes to a vector keeps a check for each index of
+that vector.
