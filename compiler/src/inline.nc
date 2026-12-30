@@ -1,9 +1,10 @@
 // Small rites inside the rites that call them, and rites that nothing calls.
 //
 // A small rite calls no rite itself, so what is copied never changes. In the runtime it can,
-// and then has its own copies first. Its blocks go directly
-// after the block with the call, and then comes a block with the rest of that one. Nothing
-// lives longer than it did with the call.
+// and then has its own copies first. Its blocks go directly after the block with the call, and
+// then comes a block with the rest of that one. There is no rest if the call was the last
+// step of its rite and the copy has calls: it returns itself then, so that its last calls can
+// still be jumps. Nothing lives longer than it did with the call.
 //
 // A copy must not leave a counted value in the caller: that needs a place in the frame,
 // which every call of the caller clears and releases, even if it never gets to the copy.
@@ -511,7 +512,7 @@ expose rite copy_end(code: &mut Vec[int], blocks: &Vec[int], temporaries: &Vec[i
 }
 
 /// Copy the blocks of a small rite. Each return stores its value in `result`, releases the
-/// locals of the rite, and goes to `rest`.
+/// locals of the rite, and goes to `rest`. Without a rest, the caller returns that value there.
 rite copy_blocks(code: &mut Vec[int], function: int, span: int, locals: &Vec[int], blocks: &Vec[int], result: int, rest: int) {
     vessel first_temp = code[function + mir::FIRST_TEMP];
     vessel temporaries = copy_slots(&mut *code, mir::TEMP, mir::TEMPS, mir::TEMP_COUNT, first_temp);
@@ -523,7 +524,13 @@ rite copy_blocks(code: &mut Vec[int], function: int, span: int, locals: &Vec[int
             copy_row(&mut *code, locals, &temporaries, row);
             row = code[row + mir::NEXT];
         }
-        if code[block + mir::END] == mir::RETURN {
+        if code[block + mir::END] == mir::RETURN && rest == mir::NONE {
+            vessel mut value = mir::NONE;
+            if result != mir::NONE {
+                value = moved(&*code, &temporaries, code[block + mir::VALUE]);
+            }
+            mir::finish(&mut *code, mir::RETURN, value, mir::NONE, mir::NONE);
+        } else if code[block + mir::END] == mir::RETURN {
             vessel value = moved(&*code, &temporaries, code[block + mir::VALUE]);
             if result != mir::NONE && value != mir::NONE {
                 mir::emit(&mut *code, span, mir::STORE, mir::NONE, result, value);
@@ -573,9 +580,14 @@ rite replace(code: &mut Vec[int], shared: &Vec[int], function: int, call: int) {
         vessel value = code[call + mir::VALUES + i];
         mir::emit(&mut *code, span, mir::STORE, mir::NONE, locals[i], value);
     }
+    // The last calls of the copy have to stay the last ones of the caller, so that they become
+    // jumps there too.
+    vessel ends = calls_rites(&*code, function) && is_last(&*code, here, call) && are_plain(&*code, first_local);
     vessel out = code[call + mir::OUT];
     vessel mut result = mir::NONE;
-    if out != mir::NONE {
+    if ends {
+        result = code[end_of(&*code, here) + mir::VALUE];
+    } else if out != mir::NONE {
         vessel tissue_kind = code[out + mir::TISSUE];
         result = mir::add_place(&mut *code, mir::LOCAL, mir::LOCALS, mir::LOCAL_COUNT, tissue_kind);
     }
@@ -583,6 +595,11 @@ rite replace(code: &mut Vec[int], shared: &Vec[int], function: int, call: int) {
     vessel mut blocks = Vec::new();
     for _ in 0..count(&*code, code[function + mir::FIRST_BLOCK]) {
         blocks.push(mir::add_block(&mut *code));
+    }
+    if ends {
+        mir::jump(&mut *code, blocks[0]);
+        copy_blocks(&mut *code, function, span, &locals, &blocks, result, mir::NONE);
+        return;
     }
     vessel rest = mir::add_block(&mut *code);
     for at in mir::END..mir::CASES + 1 {
@@ -719,7 +736,8 @@ rite is_last(code: &Vec[int], block: int, row: int) -> bool {
 }
 
 /// Whether a rite needs a frame for its calls, once it has copies of those in `small` that
-/// need none themselves.
+/// need none themselves. The last call of a copy is not the last one here if more comes after
+/// the copy.
 rite needs_frame(code: &Vec[int], small: &Vec[int], has_frame: &Vec[bool], function: int) -> bool {
     vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
@@ -727,7 +745,7 @@ rite needs_frame(code: &Vec[int], small: &Vec[int], has_frame: &Vec[bool], funct
         while row != mir::NONE {
             if code[row + mir::OPERATION] == mir::CALL_RITE && !is_last(code, block, row) {
                 vessel called = code[row + mir::FIRST];
-                if small[called] == mir::NONE || has_frame[called] {
+                if small[called] == mir::NONE || has_frame[called] || calls_rites(code, small[called]) {
                     return true;
                 }
             }

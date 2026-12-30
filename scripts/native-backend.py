@@ -149,7 +149,10 @@ CALLS_NONE_RUNTIME = {
     "counts": [("necrosis_rt_retain_tagged", ["necrosis_rt_retain"]), ("necrosis_rt_release_tagged", ["necrosis_rt_release"])],
 }
 # The rites of the runtime that need no frame on ARM64, as each of their calls is the last one.
-WITHOUT_FRAME = ["necrosis_rt_map_insert", "necrosis_rt_release", "necrosis_rt_release_tagged", "necrosis_rt_object_new"]
+WITHOUT_FRAME = ["necrosis_rt_map_insert", "necrosis_rt_release", "necrosis_rt_release_tagged", "necrosis_rt_object_new",
+                 *(f"necrosis_rt_{name}" for name in ("vec_push", "str_vec_push", "vec_index", "str_vec_index", "queue_peek", "option_int", "result_int", "str_byte_at"))]
+# Where the compiler and the runtime have the place of C's output stream in the memory of the runtime.
+STREAM_TOMES = (ROOT / "compiler/src/machine.nc", RUNTIME_TOMES / "memory.nc")
 # Rites that the runtime gets for a test, and a program in C that gives them one address twice.
 WRITTEN_TWICE = """graft memory;
 
@@ -3502,6 +3505,9 @@ class Builds:
         if refused is not None:
             return [f"the runtime with rites for a test is refused: {refused.strip()}"]
         problems = []
+        places = [re.findall(r"^expose fossil STREAM: int = (\d+);$", tome.read_text(), re.M) for tome in STREAM_TOMES]
+        if places[0] != places[1] or len(places[0]) != 1:
+            problems.append(f"STREAM is {places[0]} in the compiler and {places[1]} in the runtime")
         if self.target == MAC:
             calls = self.calls_by_name(found)
             for rite, names in (pin for pins in CALLS_NONE_RUNTIME.values() for pin in pins):
