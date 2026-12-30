@@ -165,26 +165,9 @@ rite is_stored_first(code: &Vec[int], blocks: &Vec[int], local: int, home: int, 
     return true;
 }
 
-/// For each local, 1 if something takes a reference to it.
-rite find_borrowed(code: &Vec[int], function: int) -> Vec[int] {
-    vessel mut borrowed = nothing_for(inline::count(code, code[function + mir::FIRST_LOCAL]));
-    vessel mut block = code[function + mir::FIRST_BLOCK];
-    while block != mir::NONE {
-        vessel mut row = code[block + mir::INSTRUCTIONS];
-        while row != mir::NONE {
-            if code[row + mir::OPERATION] == mir::BORROW_LOCAL {
-                borrowed[code[code[row + mir::FIRST] + mir::NUMBER]] = 1;
-            }
-            row = code[row + mir::NEXT];
-        }
-        block = code[block + mir::NEXT];
-    }
-    return borrowed;
-}
-
 /// For each local, the constant that it always has where the rite uses it, or `mir::NONE`.
 rite find_constants(code: &Vec[int], function: int, blocks: &Vec[int]) -> Vec[int] {
-    vessel borrowed = find_borrowed(code, function);
+    vessel borrowed = loops::find_borrowed(code, function);
     vessel mut stores = nothing_for(borrowed.len());
     vessel mut homes = nothing_for(borrowed.len());
     vessel mut constants = nothing_for(borrowed.len());
@@ -434,25 +417,39 @@ rite visit(code: &Vec[int], row: int, borrowed: &Vec[int], makers: &Vec[int], fa
 /// behind it uses what it makes.
 rite find_starts(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
     vessel mut starts = nothing_for(blocks.len());
+    vessel mut has_loop = false;
     for number in 0..blocks.len() {
         for i in 0..lifetimes::successor_count(code, blocks[number]) {
             vessel to = lifetimes::successor(code, blocks[number], i);
             if to != mir::NONE && code[to + mir::BLOCK_NUMBER] <= number {
                 starts[code[to + mir::BLOCK_NUMBER]] = 1;
+                has_loop = true;
             }
         }
     }
+    if !has_loop {
+        starts[0] = 1;
+        return starts;
+    }
+    vessel ways = loops::find_ways(code, blocks);
+    vessel mut inside = Vec::new();
     for header in 0..blocks.len() {
-        vessel mut inside = Vec::new();
-        if starts[header] == 1 && loops::find_loop(code, blocks, header, &mut inside) >= 0 {
-            for number in 0..blocks.len() {
-                for i in 0..inside[number] * lifetimes::successor_count(code, blocks[number]) {
-                    vessel to = lifetimes::successor(code, blocks[number], i);
+        vessel mut last = -1;
+        if starts[header] == 1 {
+            last = loops::find_loop(code, blocks, &ways, header, &mut inside);
+        }
+        if last >= 0 {
+            vessel members = loops::list_members(&ways, header, last, &mut inside);
+            for at in 0..members.len() {
+                vessel block = blocks[members[at]];
+                for i in 0..lifetimes::successor_count(code, block) {
+                    vessel to = lifetimes::successor(code, block, i);
                     if to != mir::NONE && inside[code[to + mir::BLOCK_NUMBER]] == 0 {
                         starts[code[to + mir::BLOCK_NUMBER]] = 1;
                     }
                 }
             }
+            loops::leave(&members, &mut inside);
         }
     }
     starts[0] = 1;
@@ -534,7 +531,7 @@ rite drop_unreached(code: &mut Vec[int], function: int, blocks: &Vec[int]) {
 rite calculate_once(code: &mut Vec[int], function: int) -> bool {
     vessel blocks = loops::list_blocks(&*code, function);
     vessel starts = find_starts(&*code, &blocks);
-    vessel borrowed = find_borrowed(&*code, function);
+    vessel borrowed = loops::find_borrowed(&*code, function);
     vessel makers = count_makers(&*code, function);
     vessel mut equal = nothing_for(makers.len());
     vessel mut others = nothing_for(makers.len());

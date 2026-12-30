@@ -148,9 +148,9 @@ rite filled(total: int, value: int) -> Vec[int] {
 /// takes a reference to.
 rite look_at(code: &Vec[int], blocks: &Vec[int], makers: &mut Vec[int], uses: &mut Vec[int], borrowed: &mut Vec[int]) {
     for number in 0..blocks.len() {
+        loops::count_block(code, blocks[number], 1, &mut *uses);
         vessel mut row = code[blocks[number] + mir::INSTRUCTIONS];
         while row != mir::NONE {
-            ranges::count_uses(code, row, 1, &mut *uses);
             vessel out = code[row + mir::OUT];
             if out != mir::NONE {
                 vessel slot = code[out + mir::NUMBER] * TEMPORARY;
@@ -165,11 +165,6 @@ rite look_at(code: &Vec[int], blocks: &Vec[int], makers: &mut Vec[int], uses: &m
                 borrowed[code[code[row + mir::FIRST] + mir::NUMBER]] = 1;
             }
             row = code[row + mir::NEXT];
-        }
-        vessel value = code[blocks[number] + mir::VALUE];
-        if value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
-            vessel slot = code[value + mir::NUMBER];
-            uses[slot] = uses[slot] + 1;
         }
     }
 }
@@ -230,18 +225,14 @@ rite place_of(held: &mut Vec[int], first: int, origin: &Origin, tissue_kind: int
     return at;
 }
 
-/// What a loop changes, as `origin` needs it. Empty if the loop has to stay as it is.
-rite find_changed(code: &Vec[int], blocks: &Vec[int], borrowed: &Vec[int], inside: &Vec[int]) -> Vec[int] {
-    vessel mut changed = filled(borrowed.len() + 1, 0);
-    for number in 0..inside.len() {
-        vessel block = blocks[number];
-        vessel mut row = mir::NONE;
-        if inside[number] == 1 {
-            row = code[block + mir::INSTRUCTIONS];
-        }
+/// Mark what a loop changes, as `origin` needs it. False if the loop has to stay as it is.
+rite find_changed(code: &Vec[int], blocks: &Vec[int], borrowed: &Vec[int], members: &Vec[int], changed: &mut Vec[int]) -> bool {
+    for at in 0..members.len() {
+        vessel block = blocks[members[at]];
+        vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
             if !is_fit(code, block, row) {
-                return Vec::new();
+                return false;
             }
             if code[row + mir::OPERATION] == mir::STORE {
                 vessel local = code[code[row + mir::FIRST] + mir::NUMBER];
@@ -253,30 +244,41 @@ rite find_changed(code: &Vec[int], blocks: &Vec[int], borrowed: &Vec[int], insid
             row = code[row + mir::NEXT];
         }
     }
-    return changed;
+    return true;
+}
+
+/// Give the locals that a loop changes their 0 in `changed` back, for the next loop.
+rite forget_changed(code: &Vec[int], blocks: &Vec[int], members: &Vec[int], changed: &mut Vec[int]) {
+    vessel reference = changed.len() - 1;
+    changed[reference] = 0;
+    for at in 0..members.len() {
+        vessel mut row = code[blocks[members[at]] + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if code[row + mir::OPERATION] == mir::STORE {
+                changed[code[code[row + mir::FIRST] + mir::NUMBER]] = 0;
+            }
+            row = code[row + mir::NEXT];
+        }
+    }
 }
 
 /// Find the collections of a loop, and mark their fields that it uses. `places` gets the
 /// place of the collection for each temporary that has one, and `uses` loses those uses.
 /// False if the loop does more with one, or may have it from somewhere else on each turn.
-rite find_collections(code: &Vec[int], blocks: &Vec[int], makers: &Vec[int], borrowed: &Vec[int], inside: &Vec[int], uses: &mut Vec[int], places: &mut Vec[int], held: &mut Vec[int]) -> bool {
-    vessel changed = find_changed(code, blocks, borrowed, inside);
-    if changed.len() == 0 {
+rite find_collections(code: &Vec[int], blocks: &Vec[int], makers: &Vec[int], borrowed: &Vec[int], members: &Vec[int], inside: &Vec[int], changed: &mut Vec[int], uses: &mut Vec[int], places: &mut Vec[int], held: &mut Vec[int]) -> bool {
+    if !find_changed(code, blocks, borrowed, members, &mut *changed) {
         return false;
     }
     vessel first = held.len();
     vessel mut counted = Vec::new();
-    for number in 0..inside.len() {
-        vessel mut row = mir::NONE;
-        if inside[number] == 1 {
-            row = code[blocks[number] + mir::INSTRUCTIONS];
-        }
+    for i in 0..members.len() {
+        vessel mut row = code[blocks[members[i]] + mir::INSTRUCTIONS];
         while row != mir::NONE {
             vessel operation = operation_of(code, row);
             vessel out = code[row + mir::OUT];
             if operation != mir::NONE {
                 vessel value = code[row + mir::VALUES];
-                vessel from = match origin(code, makers, inside, &changed, value) {
+                vessel from = match origin(code, makers, inside, &*changed, value) {
                     Some(found) => found,
                     None => return false,
                 };
@@ -329,30 +331,37 @@ rite find_loops(code: &mut Vec[int], blocks: &Vec[int], makers: &Vec[int], borro
             }
         }
     }
+    vessel ways = loops::find_ways(&*code, blocks);
+    vessel mut inside = Vec::new();
+    vessel mut changed = filled(borrowed.len() + 1, 0);
     for header in 0..total {
-        vessel mut inside = Vec::new();
         // Most loops without an operation need no closer look.
-        if last[header] == NOTHING || before[last[header] + 1] == before[header] || loops::find_loop(&*code, blocks, header, &mut inside) < 0 {
+        if last[header] == NOTHING || before[last[header] + 1] == before[header] {
             continue;
         }
-        vessel mut is_free = loops::has_no_loop(&*code, blocks, &inside, blocks[header]);
-        for number in 0..total {
-            if inside[number] == 1 && homes[number] != NOTHING {
+        vessel end = loops::find_loop(&*code, blocks, &ways, header, &mut inside);
+        if end < 0 {
+            continue;
+        }
+        vessel members = loops::list_members(&ways, header, end, &mut inside);
+        vessel mut is_free = loops::has_no_loop(&*code, blocks, &members, &inside, blocks[header]);
+        for i in 0..members.len() {
+            if homes[members[i]] != NOTHING {
                 is_free = false;
             }
         }
         vessel first = held.len();
-        if is_free && find_collections(&*code, blocks, makers, borrowed, &inside, &mut *uses, &mut *places, &mut *held) {
-            for number in 0..total {
-                if inside[number] == 1 {
-                    homes[number] = found.len();
-                }
+        if is_free && find_collections(&*code, blocks, makers, borrowed, &members, &inside, &mut changed, &mut *uses, &mut *places, &mut *held) {
+            for i in 0..members.len() {
+                homes[members[i]] = found.len();
             }
             found.push(blocks[header]);
             found.push(mir::add(&mut *code, mir::CASES + 1));
             found.push(first);
             found.push(held.len());
         }
+        forget_changed(&*code, blocks, &members, &mut changed);
+        loops::leave(&members, &mut inside);
     }
     return found;
 }
@@ -724,7 +733,8 @@ rite hold_in(code: &mut Vec[int], function: int) {
         write_block(&mut *code, &held, &places, first, end, block);
     }
     code[mir::CURRENT] = mir::NONE;
-    ranges::drop_unused(&mut *code);
+    vessel mut counts = Vec::new();
+    ranges::drop_unused(&mut *code, &mut counts);
     code[function + mir::FIRST_LOCAL] = code[mir::LOCALS];
     code[function + mir::FIRST_TEMP] = code[mir::TEMPS];
     code[function + mir::FIRST_BLOCK] = code[mir::BLOCKS];

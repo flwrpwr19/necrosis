@@ -235,13 +235,16 @@ rite main() {
 }
 """
 # Lines of rites that are far larger than others, and how many seconds a release build of each
-# may take. It takes well below one, and took over 20 when each test with a known answer had
-# the whole rite looked at again, or each calculation was compared to all before it.
+# may take. The first two take well below one, and took over 20 when each test with a known
+# answer had the whole rite looked at again, or each calculation was compared to all before it.
+# The loops took over 20 when the search for each looked at all blocks of the rite.
 LARGE_RITES = {
     "tests": "if a > b {\n" + "if a > b { h = h + 1; }\n" * 2000 + "}",
     "statements": "\n".join(f"h = h * 3 + a - {number};" for number in range(30000)),
+    "loops": "vessel mut items = Vec::new();\nfor _ in 0..3 { items.push(a); }\n"
+             + "for i in 0..3 { items[i] = items[i] + h; }\n" * 2000 + "h = items[0];",
 }
-LARGE_LIMIT = 10
+LARGE_LIMIT = {"tests": 10, "statements": 10, "loops": 2}
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -3663,11 +3666,11 @@ class Builds:
 
     def refused_large(self):
         """Which of `LARGE_RITES` have no release build in time, with the reasons."""
-        rites = {f"large-{name}": f"rite large(a: int, b: int) -> int {{\nvessel mut h = 0;\n{lines}\nreturn h;\n}}\nrite main() {{ io::println(large(7, 3)); }}"
+        rites = {name: f"graft std::collections::Vec;\nrite large(a: int, b: int) -> int {{\nvessel mut h = 0;\n{lines}\nreturn h;\n}}\nrite main() {{ io::println(large(7, 3)); }}"
                  for name, lines in LARGE_RITES.items()}
-        reasons = [(path.stem, self.object([path], path.with_suffix(".o"), ["--release"], limit=LARGE_LIMIT))
+        reasons = [(path.stem, self.object([path], path.with_suffix(".o"), ["--release"], limit=LARGE_LIMIT[path.stem]))
                    for path in save(self.directory / "large", rites)]
-        return [f"{name} is refused: {reason.strip()}" for name, reason in reasons if reason is not None]
+        return [f"large-{name} is refused: {reason.strip()}" for name, reason in reasons if reason is not None]
 
     def reference(self, source, mode):
         environment = {**os.environ, "NECROSIS_CACHE_DIR": str(self.directory / "cache")}

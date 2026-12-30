@@ -210,7 +210,7 @@ rite is_access(code: &Vec[int], row: int) -> bool {
 
 /// Write the blocks before the copy, and give the accesses that lose their check. The last
 /// block is the current one then, and has no end.
-rite test(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
+rite test(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int], members: &Vec[int]) -> Vec[int] {
     vessel mut trusted = Vec::new();
     vessel header = counted[loops::HEADER];
     code[mir::CURRENT] = mir::add_block(&mut *code);
@@ -232,11 +232,11 @@ rite test(code: &mut Vec[int], known: &mut Vec[int], counted: &Vec[int], blocks:
     vessel mut rows = Vec::new();
     vessel mut origins = Vec::new();
     vessel mut indexes = Vec::new();
-    for at in 0..blocks.len() {
+    for at in 0..members.len() {
         // The header also runs with the counter at the end.
         vessel mut row = mir::NONE;
-        if loops::is_inside(counted, at) && blocks[at] != header {
-            row = code[blocks[at] + mir::INSTRUCTIONS];
+        if blocks[members[at]] != header {
+            row = code[blocks[members[at]] + mir::INSTRUCTIONS];
         }
         while row != mir::NONE {
             if is_access(&*code, row) {
@@ -315,51 +315,59 @@ rite trust(code: &mut Vec[int], temporaries: &Vec[int], trusted: &Vec[int], at: 
     }
 }
 
-/// Append the copy of the loop. The current block goes to it.
-rite copy(code: &mut Vec[int], function: int, counted: &Vec[int], blocks: &Vec[int], trusted: &Vec[int]) {
-    vessel mut targets = Vec::new();
-    for at in 0..blocks.len() {
-        if loops::is_inside(counted, at) {
-            targets.push(mir::add_block(&mut *code));
-        } else {
-            targets.push(blocks[at]);
+/// Append the copy of the loop. The current block goes to it. `targets`, `temporaries` and
+/// `locals` have each block, temporary and local of the rite at its number, before and after
+/// this.
+rite copy(code: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int], members: &Vec[int], trusted: &Vec[int], targets: &mut Vec[int], temporaries: &mut Vec[int], locals: &Vec[int]) {
+    // The numbers of the first and the last temporary that the loop makes.
+    vessel mut lowest = temporaries.len();
+    vessel mut highest = -1;
+    for at in 0..members.len() {
+        targets[members[at]] = mir::add_block(&mut *code);
+        vessel mut row = code[blocks[members[at]] + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            vessel out = code[row + mir::OUT];
+            if out != mir::NONE && code[out + mir::NUMBER] < lowest {
+                lowest = code[out + mir::NUMBER];
+            }
+            if out != mir::NONE && code[out + mir::NUMBER] > highest {
+                highest = code[out + mir::NUMBER];
+            }
+            row = code[row + mir::NEXT];
         }
     }
-    vessel mut temporaries = Vec::new();
-    vessel mut slot = code[function + mir::FIRST_TEMP];
-    for _ in 0..(counted[loops::CHANGED] - counted[loops::TEMPORARIES]) / 2 {
-        if loops::made(&*code, counted, slot) == mir::NONE {
-            temporaries.push(slot);
-        } else {
+    vessel mut replaced = Vec::new();
+    for number in lowest..highest + 1 {
+        vessel slot = temporaries[number];
+        if loops::made(&*code, counted, slot) != mir::NONE {
             vessel tissue_kind = code[slot + mir::TISSUE];
-            temporaries.push(mir::add_place(&mut *code, mir::TEMP, mir::TEMPS, mir::TEMP_COUNT, tissue_kind));
+            temporaries[number] = mir::add_place(&mut *code, mir::TEMP, mir::TEMPS, mir::TEMP_COUNT, tissue_kind);
+            replaced.push(slot);
         }
-        slot = code[slot + mir::NEXT];
-    }
-    vessel mut locals = Vec::new();
-    slot = code[function + mir::FIRST_LOCAL];
-    while slot != mir::NONE {
-        locals.push(slot);
-        slot = code[slot + mir::NEXT];
     }
     vessel top = code[counted[loops::HEADER] + mir::BLOCK_NUMBER];
     mir::jump(&mut *code, targets[top]);
     vessel mut done = 0;
-    for at in 0..blocks.len() {
-        if loops::is_inside(counted, at) {
-            code[mir::CURRENT] = targets[at];
-            vessel mut row = code[blocks[at] + mir::INSTRUCTIONS];
-            while row != mir::NONE {
-                if done < trusted.len() && trusted[done] == row {
-                    trust(&mut *code, &temporaries, trusted, done);
-                    done = done + loops::TRUSTED;
-                } else {
-                    inline::copy_row(&mut *code, &locals, &temporaries, row);
-                }
-                row = code[row + mir::NEXT];
+    for at in 0..members.len() {
+        vessel block = blocks[members[at]];
+        code[mir::CURRENT] = targets[members[at]];
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if done < trusted.len() && trusted[done] == row {
+                trust(&mut *code, &*temporaries, trusted, done);
+                done = done + loops::TRUSTED;
+            } else {
+                inline::copy_row(&mut *code, locals, &*temporaries, row);
             }
-            inline::copy_end(&mut *code, &targets, &temporaries, blocks[at]);
+            row = code[row + mir::NEXT];
         }
+        inline::copy_end(&mut *code, &*targets, &*temporaries, block);
+    }
+    for at in 0..members.len() {
+        targets[members[at]] = blocks[members[at]];
+    }
+    for i in 0..replaced.len() {
+        temporaries[code[replaced[i] + mir::NUMBER]] = replaced[i];
     }
 }
 
@@ -372,36 +380,16 @@ rite is_pure(code: &Vec[int], row: int) -> bool {
     return operation == mir::LOAD || operation == mir::LOAD_REF || operation == mir::UNARY || operation == mir::MEMORY && code[row + mir::OUT] != mir::NONE;
 }
 
-/// Count the uses of the temporaries of an instruction, or take them back.
-expose rite count_uses(code: &Vec[int], row: int, by: int, uses: &mut Vec[int]) {
-    for i in 0..lifetimes::operand_count(code, row) {
-        vessel value = lifetimes::operand(code, row, i);
-        if value != mir::NONE {
-            vessel slot = code[value + mir::NUMBER];
-            uses[slot] = uses[slot] + by;
-        }
-    }
-}
-
 /// Drop what the new blocks calculate for no use, such as the indexes of the checks that are
-/// gone. The new blocks are those in the header of the code.
-expose rite drop_unused(code: &mut Vec[int]) {
-    vessel mut uses = Vec::new();
-    for _ in 0..code[mir::TEMP_COUNT] {
+/// gone. The new blocks are those in the header of the code. `uses` has how many uses each
+/// temporary has in the other blocks, and gets those in the new ones.
+expose rite drop_unused(code: &mut Vec[int], uses: &mut Vec[int]) {
+    for _ in uses.len()..code[mir::TEMP_COUNT] {
         uses.push(0);
     }
     vessel mut block = code[mir::BLOCKS];
     while block != mir::NONE {
-        vessel mut row = code[block + mir::INSTRUCTIONS];
-        while row != mir::NONE {
-            count_uses(&*code, row, 1, &mut uses);
-            row = code[row + mir::NEXT];
-        }
-        vessel value = code[block + mir::VALUE];
-        if value != mir::NONE && code[value + mir::KIND] == mir::TEMP {
-            vessel slot = code[value + mir::NUMBER];
-            uses[slot] = uses[slot] + 1;
-        }
+        loops::count_block(&*code, block, 1, &mut *uses);
         block = code[block + mir::NEXT];
     }
     vessel mut again = true;
@@ -416,7 +404,7 @@ expose rite drop_unused(code: &mut Vec[int]) {
                 vessel next = code[row + mir::NEXT];
                 vessel out = code[row + mir::OUT];
                 if is_pure(&*code, row) && uses[code[out + mir::NUMBER]] == 0 {
-                    count_uses(&*code, row, -1, &mut uses);
+                    loops::count_uses(&*code, row, -1, &mut *uses);
                     again = true;
                 } else {
                     code[row + mir::NEXT] = mir::NONE;
@@ -429,68 +417,115 @@ expose rite drop_unused(code: &mut Vec[int]) {
     }
 }
 
-/// Let the blocks outside of the loop go to the tests and not to the header.
-rite enter(code: &mut Vec[int], counted: &Vec[int], blocks: &Vec[int], first: int) {
-    for at in 0..blocks.len() {
-        vessel block = blocks[at];
-        if !loops::is_inside(counted, at) {
-            if code[block + mir::YES] == counted[loops::HEADER] {
-                code[block + mir::YES] = first;
-            }
-            if code[block + mir::NO] == counted[loops::HEADER] {
-                code[block + mir::NO] = first;
-            }
-            for i in 2..lifetimes::successor_count(&*code, block) {
-                if lifetimes::successor(&*code, block, i) == counted[loops::HEADER] {
-                    vessel cases = code[block + mir::CASES];
-                    code[cases + 2 + (i - 2) * 2] = first;
+/// Let what goes to a header from outside of its loop go to the tests. `entries` has the first
+/// block of the tests for each header that has some. `homes` has the number of the header for
+/// each block of such a loop, of its tests and of its copy.
+rite enter(code: &mut Vec[int], function: int, entries: &Vec[int], homes: &Vec[int]) {
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        for i in 0..lifetimes::successor_count(&*code, block) {
+            vessel to = lifetimes::successor(&*code, block, i);
+            if to != mir::NONE {
+                vessel header = code[to + mir::BLOCK_NUMBER];
+                if entries[header] != mir::NONE && homes[code[block + mir::BLOCK_NUMBER]] != header {
+                    vessel mut place = block + mir::YES + i;
+                    if i >= 2 {
+                        place = code[block + mir::CASES] + 2 + (i - 2) * 2;
+                    }
+                    code[place] = entries[header];
                 }
             }
         }
+        block = code[block + mir::NEXT];
     }
 }
 
-/// Put the tests and the copy between the header of a loop and the block before it.
-rite check_loop(code: &mut Vec[int], function: int, previous: int, header: int) {
-    vessel blocks = loops::list_blocks(&*code, function);
-    vessel counted = loops::find(&*code, function, header, &blocks);
-    if counted.len() == 0 {
-        return;
+/// The numbers of the blocks that may be the header of a loop that counts. The first block of
+/// a rite has none in front of it.
+rite find_headers(code: &Vec[int], blocks: &Vec[int]) -> Vec[int] {
+    vessel mut headers = Vec::new();
+    for number in 1..blocks.len() {
+        if loops::condition(code, blocks[number]) != mir::NONE {
+            headers.push(number);
+        }
+    }
+    return headers;
+}
+
+/// Put tests and a copy between the header of each loop that allows it and the block before.
+///
+/// All loops are looked up in the rite as it was. What one of them gets changes nothing for
+/// the others: no two innermost loops share a block, and a copy makes temporaries of its own.
+/// It uses others only where the loop does too.
+rite check_loops(code: &mut Vec[int], function: int, blocks: &Vec[int], headers: &Vec[int]) {
+    vessel ways = loops::find_ways(&*code, blocks);
+    vessel mut uses = loops::find_uses(&*code, function, blocks);
+    vessel borrowed = loops::find_borrowed(&*code, function);
+    vessel mut counted = loops::make_room(&uses, &borrowed);
+    vessel mut inside = Vec::new();
+    vessel mut targets = loops::list(&*code, code[function + mir::FIRST_BLOCK]);
+    vessel mut temporaries = loops::list(&*code, code[function + mir::FIRST_TEMP]);
+    vessel locals = loops::list(&*code, code[function + mir::FIRST_LOCAL]);
+    vessel mut entries = Vec::new();
+    vessel mut homes = Vec::new();
+    for _ in 0..blocks.len() {
+        entries.push(mir::NONE);
+        homes.push(-1);
     }
     vessel first_temp = code[function + mir::FIRST_TEMP];
     inline::open_list(&mut *code, mir::TEMPS, mir::TEMP_COUNT, first_temp);
-    vessel last_temp = code[mir::TEMPS + 1];
-    code[mir::BLOCKS] = mir::NONE;
-    code[mir::BLOCKS + 1] = mir::NONE;
-    vessel mut known = Vec::new();
-    vessel trusted = test(&mut *code, &mut known, &counted, &blocks);
-    if trusted.len() == 0 {
-        code[last_temp + mir::NEXT] = mir::NONE;
-    } else {
-        lanes::add_pairs(&mut *code, &mut known, &counted, &trusted);
-        copy(&mut *code, function, &counted, &blocks, &trusted);
-        drop_unused(&mut *code);
-        vessel first = code[mir::BLOCKS];
-        vessel last = code[mir::BLOCKS + 1];
-        enter(&mut *code, &counted, &blocks, first);
-        code[previous + mir::NEXT] = first;
-        code[last + mir::NEXT] = header;
-        inline::number_blocks(&mut *code, function);
+    // The new blocks get the numbers behind the old ones, as places in `homes`.
+    code[mir::BLOCK_COUNT] = blocks.len();
+    for i in 0..headers.len() {
+        vessel header = blocks[headers[i]];
+        vessel members = loops::find(&*code, header, blocks, &ways, &mut uses, &borrowed, &mut inside, &mut counted);
+        if members.len() == 0 {
+            continue;
+        }
+        vessel last_temp = code[mir::TEMPS + 1];
+        vessel temp_count = code[mir::TEMP_COUNT];
+        code[mir::BLOCKS] = mir::NONE;
+        code[mir::BLOCKS + 1] = mir::NONE;
+        vessel mut known = Vec::new();
+        vessel trusted = test(&mut *code, &mut known, &counted, blocks, &members);
+        if trusted.len() == 0 {
+            code[last_temp + mir::NEXT] = mir::NONE;
+            code[mir::TEMPS + 1] = last_temp;
+            code[mir::TEMP_COUNT] = temp_count;
+            code[mir::BLOCK_COUNT] = homes.len();
+        } else {
+            lanes::add_pairs(&mut *code, &mut known, &counted, &trusted);
+            copy(&mut *code, &counted, blocks, &members, &trusted, &mut targets, &mut temporaries, &locals);
+            drop_unused(&mut *code, &mut uses);
+            vessel last = code[mir::BLOCKS + 1];
+            entries[headers[i]] = code[mir::BLOCKS];
+            code[blocks[headers[i] - 1] + mir::NEXT] = entries[headers[i]];
+            code[last + mir::NEXT] = header;
+            for at in 0..members.len() {
+                homes[members[at]] = headers[i];
+            }
+            for _ in homes.len()..code[mir::BLOCK_COUNT] {
+                entries.push(mir::NONE);
+                homes.push(headers[i]);
+            }
+        }
+        loops::forget(&*code, blocks, &members, &mut inside, &mut counted);
     }
     code[mir::CURRENT] = mir::NONE;
+    if homes.len() > blocks.len() {
+        enter(&mut *code, function, &entries, &homes);
+        inline::number_blocks(&mut *code, function);
+    }
 }
 
 /// Give each innermost loop that only changes items a copy without checks.
 expose rite check_before_loops(code: &mut Vec[int]) {
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
-        vessel mut previous = code[function + mir::FIRST_BLOCK];
-        while previous != mir::NONE {
-            vessel header = code[previous + mir::NEXT];
-            if header != mir::NONE && loops::condition(&*code, header) != mir::NONE {
-                check_loop(&mut *code, function, previous, header);
-            }
-            previous = header;
+        vessel blocks = loops::list_blocks(&*code, function);
+        vessel headers = find_headers(&*code, &blocks);
+        if headers.len() > 0 {
+            check_loops(&mut *code, function, &blocks, &headers);
         }
         function = code[function + mir::NEXT];
     }
