@@ -44,7 +44,14 @@ NECROSIS_CACHE_DIR="$work/cache"
 export NECROSIS_CACHE_DIR
 expected=$(printf '5\nN')
 for backend in cranelift own; do
-    actual=$("$work/smoke/necrosis" run "$work/smoke/smoke.nc" --release --target "$target" --backend "$backend")
+    path=$PATH
+    # On macOS, our own backend needs no other program, so it finds none in this folder
+    # that does not exist. With `CC` it would let that one link.
+    if [ "$backend-$target" = own-aarch64-apple-darwin ]; then
+        path=$work/nothing
+        unset CC
+    fi
+    actual=$(PATH=$path "$work/smoke/necrosis" run "$work/smoke/smoke.nc" --release --target "$target" --backend "$backend")
     if [ "$actual" != "$expected" ]; then
         printf 'Packaged compiler returned unexpected output with --backend %s: %s\n' "$backend" "$actual" >&2
         exit 1

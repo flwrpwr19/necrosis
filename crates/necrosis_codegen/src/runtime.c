@@ -236,28 +236,6 @@ static void *checked_malloc(size_t size) {
     return block;
 }
 
-/* The runtime in Necrosis has no texts, so it gives the number of one here. */
-void necrosis_rt_memory_lesion(int64_t number) {
-    static const char *const messages[] = {
-        "lesion: native allocation failed",
-        "lesion: native allocation is too large",
-        "lesion: invalid record size",
-        "lesion: record field index is out of bounds",
-        "lesion: record field is already initialized",
-        "lesion: record field tissue does not match",
-        "lesion: accessed an absent Option payload",
-        "lesion: invalid native Option payload",
-        "lesion: invalid native Result payload",
-        "lesion: index out of bounds",
-        "lesion: vector is too large",
-        "lesion: map is too large",
-        "lesion: queue is too large",
-    };
-    necrosis_rt_lesion_exit(messages[number]);
-}
-
-#ifndef NECROSIS_OWN_MEMORY
-
 #define BLOCK_UNIT ((size_t)16)
 #define LARGEST_CLASS ((size_t)16)
 #define CHUNK_SIZE ((size_t)65536)
@@ -335,40 +313,6 @@ static void *object_alloc(size_t size, ObjectKind kind) {
     return header + 1;
 }
 
-#else
-
-/* The runtime in Necrosis allocates, counts and releases. See runtime/src. */
-int64_t necrosis_rt_block_take(int64_t size);
-void necrosis_rt_block_give(int64_t address, int64_t size);
-int64_t necrosis_rt_object_new(int64_t size, int64_t kind);
-void necrosis_rt_retain(const void *handle);
-void necrosis_rt_release(const void *handle);
-void necrosis_rt_release_inside(int64_t value, int64_t kind);
-
-/* Its own memory, and the places there that matter here. */
-extern int64_t necrosis_state[26];
-enum { STATE_LIVE_OBJECTS = 19, STATE_USE_MALLOC = 20 };
-
-#ifdef NECROSIS_DEBUG_ALLOC
-__attribute__((constructor)) static void use_malloc(void) {
-    necrosis_state[STATE_USE_MALLOC] = 1;
-}
-#endif
-
-static void *block_alloc(size_t size) {
-    return (void *)(uintptr_t)necrosis_rt_block_take((int64_t)size);
-}
-
-static void block_free(void *pointer, size_t size) {
-    necrosis_rt_block_give((int64_t)(uintptr_t)pointer, (int64_t)size);
-}
-
-static void *object_alloc(size_t size, ObjectKind kind) {
-    return (void *)(uintptr_t)necrosis_rt_object_new((int64_t)size, kind);
-}
-
-#endif
-
 /* A null region selects the reusable block allocator for unowned values. */
 static void *buffer_alloc(Region *region, size_t size) {
     return region ? allocate_in_region(region, size) : block_alloc(size);
@@ -382,7 +326,7 @@ static void buffer_free(Region *region, void *buffer, size_t size) {
 
 /* A larger buffer with the bytes of the old one, which it replaces. */
 static void *buffer_grow(Region *region, void *buffer, size_t size, size_t larger) {
-#if !defined(NECROSIS_OWN_MEMORY) && !defined(NECROSIS_DEBUG_ALLOC)
+#ifndef NECROSIS_DEBUG_ALLOC
     /* The C library can often extend a large block where it is. */
     if (!region && size && !block_class(size)) {
         void *moved = realloc(buffer, larger);
@@ -401,8 +345,6 @@ static void *buffer_grow(Region *region, void *buffer, size_t size, size_t large
 }
 
 static void retain_children(void *value, ObjectKind kind);
-
-#ifndef NECROSIS_OWN_MEMORY
 
 static ObjectHeader *counted_header(const void *handle) {
     if (!handle) {
@@ -457,18 +399,6 @@ static void release_inside(void *value, ObjectKind kind) {
 static size_t live_object_count(void) {
     return live_objects;
 }
-
-#else
-
-static void release_inside(void *value, ObjectKind kind) {
-    necrosis_rt_release_inside((int64_t)(uintptr_t)value, kind);
-}
-
-static size_t live_object_count(void) {
-    return (size_t)necrosis_state[STATE_LIVE_OBJECTS];
-}
-
-#endif
 
 void necrosis_rt_check_live(void) {
     if (live_object_count() && getenv("NECROSIS_DEBUG_LEAKS")) {

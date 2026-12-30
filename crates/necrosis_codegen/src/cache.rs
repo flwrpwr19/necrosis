@@ -200,22 +200,8 @@ pub(crate) fn runtime(
     cached_object(place, compile)
 }
 
-/// The C part of the runtime for programs from our own compiler.
-pub(crate) fn own_c_runtime(
-    store: Option<&Store>,
-    compiler: &OsStr,
-    target: Target,
-    compile: impl FnOnce() -> Result<Vec<u8>, CodegenError>,
-) -> Result<Vec<u8>, CodegenError> {
-    let place = store.zip(compiler_identity()).map(|(store, identity)| {
-        let tools = tools(compiler);
-        (store, format!("own-c {identity} {target:?} {tools}\n"))
-    });
-    cached_object(place, compile)
-}
-
-/// The part of the runtime that our own compiler makes. Nothing is kept from a compiler that
-/// cannot be told from others.
+/// The runtime for programs from our own compiler. The driver holds its sources, so the identity
+/// of the driver stands for them. Nothing is kept from a compiler that cannot be told from others.
 pub(crate) fn own_runtime(
     store: Option<&Store>,
     compiler: &OsStr,

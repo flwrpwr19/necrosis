@@ -11,7 +11,8 @@ failure. The C compiler still links the programs with C sources and those of `me
 which are in C. `--linker cc` has it link all of them. The output counts what each has
 linked.
 
-The part of the runtime that is in Necrosis takes the place of the same rites in C.
+The runtime of the programs is the one in Necrosis. The checks of its memory also run on
+the one in C, which the other backends have.
 
 Programs for Linux on x64 also run on a Mac: they become programs for macOS on x64, for
 Rosetta to run.
@@ -39,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
 RUNTIME_TOMES = ROOT / "runtime/src"
 MEMORY_RITES = ROOT / "scripts/native-memory-rites.c"
+DEBUG_MEMORY = ROOT / "scripts/debug-memory.c"
 RANDOM_PROGRAMS = 60
 MAC = "aarch64-apple-darwin"
 LINUX = "x86_64-unknown-linux-gnu"
@@ -59,42 +61,7 @@ int main(void) {
 }
 """
 
-# What the runtime in C needs of the one in Necrosis.
-RUNTIME_ACCESS = (ROOT / "runtime/access.c").read_text()
-# The tomes that take the place of the memory of the runtime in C, with what the other tomes
-# need of them when the memory stays in C. No block waits in our lists then. The checks of
-# memory need the last text.
-MEMORY_TOMES = {
-    "blocks": """
-graft memory;
-expose extern "C" rite necrosis_rt_object_new(size: int, kind: int) -> int;
-expose extern "C" rite necrosis_rt_block_take(size: int) -> int;
-expose extern "C" rite necrosis_rt_block_give(address: int, size: int);
-expose extern "C" rite necrosis_rt_block_resize(address: int, old: int, new: int) -> int;
-expose extern "C" rite live() -> int;
-expose fossil LIVE: int = 152;
-expose fossil UNIT: int = 16;
-expose fossil LARGEST: int = 256;
-expose fossil HEADER: int = 16;
-expose fossil CLASSES: int = 281474976710656;
-expose rite object_from_block(block: int, size: int, kind: int) -> int {
-    vessel object = necrosis_rt_object_new(size, kind);
-    memory::memcpy(object, block + HEADER, size);
-    memory::free(block);
-    return object;
-}
-""",
-    "counts": """
-expose extern "C" rite necrosis_rt_retain(value: int);
-expose extern "C" rite necrosis_rt_retain_tagged(tag: int, bits: int);
-expose extern "C" rite necrosis_rt_release(value: int);
-expose extern "C" rite necrosis_rt_release_tagged(tag: int, bits: int);
-expose extern "C" rite necrosis_rt_release_inside(value: int, kind: int);
-expose rite is_counted(tag: int) -> bool {
-    return tag == -1 || tag >= 3 && tag <= 6;
-}
-""",
-}
+# The rites on memory of the runtime in Necrosis, for the checks of the one in C.
 C_MEMORY_ACCESS = """
 int64_t necrosis_rt_object_new(int64_t size, int64_t kind) {
     return (int64_t)(uintptr_t)object_alloc((size_t)size, (ObjectKind)kind);
@@ -120,36 +87,19 @@ int64_t live(void) { return live_object_count(); }
 TEXT_ACCESS = """
 int c_is_utf8(const unsigned char *data, size_t length) { return valid_utf8(data, length); }
 """
-# What the checks of memory need of the tomes when the whole runtime is in C.
+# What else the checks of memory need of the runtime in C. They do not look for a lesion by its
+# number there, as only the one in Necrosis has numbers.
 WHOLE_C_ACCESS = """
 _Alignas(8) char necrosis_state[320];
 void necrosis_rt_flush(void) { fflush(stdout); }
 _Noreturn void necrosis_rt_exit(int64_t code) { exit((int)code); }
+void necrosis_rt_memory_lesion(int64_t number) { (void)number; abort(); }
 void *necrosis_rt_new_text(int64_t length) { return string_alloc((size_t)length); }
 int64_t necrosis_rt_region_take(int64_t region, int64_t size) {
     return (int64_t)(uintptr_t)allocate_in_region((Region *)(uintptr_t)region, (size_t)size);
 }
 void necrosis_rt_region_give(int64_t region) { release_region((Region *)(uintptr_t)region); }
 """
-# The rites that must be in Necrosis. The program would work with those in C too, so that
-# nothing else sees that one is missing.
-OUR_RITES = """
-memory_lesion panic add sub mul div rem div_wrapping assert_eq assert_eq_str assert_eq_float
-flush exit share_streams print_int print_float print_bool print_char print_str print eprint_str
-display_float float_rem
-vec_new vec_push vec_push_bits vec_len vec_index vec_index_bits vec_set vec_get vec_get_tagged
-vec_pop vec_pop_tagged str_vec_push str_vec_index str_vec_get str_vec_pop
-map_new map_insert map_get map_len set_insert set_contains
-queue_new queue_push queue_pop queue_pop_tagged queue_peek queue_peek_tagged queue_len
-vec_find vec_take map_find queue_first queue_take
-new_text region_take region_give drop_owned clean_up check_owners check_live owner_payload
-own_bits own_str own_record own_option own_result own_vector own_map own_queue
-read_owned_bits read_owned_str read_owned_record read_owned_option read_owned_result
-read_owned_vector read_owned_map read_owned_queue
-new_owned_vector new_owned_map new_owned_queue owned_vector_push
-set_args args read_line read_all read_to_string write read_bytes write_bytes result_status
-""".split()
-
 # What the programs find in the folder `files`, which is where they run.
 FILES = {"bytes": bytes(range(256)) * 300, "empty": b""}
 
@@ -3462,7 +3412,7 @@ class Writer:
 
 
 class Builds:
-    def __init__(self, directory, rust, compiler, sanitize, target, memories, linker):
+    def __init__(self, directory, rust, compiler, sanitize, target, linker):
         self.directory = directory
         self.linker = linker
         # The linker of each program since the last count. Several threads add to it.
@@ -3478,39 +3428,25 @@ class Builds:
         self.files.mkdir()
         for name, data in FILES.items():
             (self.files / name).write_bytes(data)
-        writer = directory / "writer.c"
-        writer.write_text(RUNTIME_WRITER % RUNTIME)
-        subprocess.run(["cc", writer, "-o", directory / "writer"], check=True)
-        self.c_runtime = subprocess.run([directory / "writer"], check=True, stdout=subprocess.PIPE, text=True).stdout + RUNTIME_ACCESS
-        self.runtimes = {memory: self.runtime(memory) for memory in memories}
+        self.runtime = self.built_runtime()
 
-    def runtime(self, memory):
-        """What to link for a runtime whose memory is in C or our own."""
+    def built_runtime(self):
+        """What to link into each program."""
         tomes = [tome for tome in sorted(RUNTIME_TOMES.glob("*.nc")) if tome.stem not in SYSTEM_TOMES.values()]
         system = RUNTIME_TOMES / f"{SYSTEM_TOMES[self.target]}.nc"
-        tomes += save(self.directory / f"{memory}-system", {"system": system.read_text()})
-        if memory == "c":
-            tomes = [tome for tome in tomes if tome.stem not in MEMORY_TOMES]
-            tomes += save(self.directory / "c-memory", MEMORY_TOMES)
-        # The C runtime has no other version of the rites on memory.
-        ours = [name for tome in tomes if tome.stem not in MEMORY_TOMES
-                for name in re.findall(r'^(?:expose )?extern "C" rite necrosis_rt_(\w+)\(.*\{$', tome.read_text(), re.M)]
-        missing = [name for name in OUR_RITES if name not in ours]
-        if missing:
-            sys.exit(f"still in C: {' '.join(missing)}")
-        renamed = ["-Dexit=necrosis_rt_c_exit", *(f"-Dnecrosis_rt_{name}=necrosis_rt_c_{name}" for name in ours)]
-        source = self.directory / f"runtime-{memory}.c"
-        source.write_text(self.c_runtime + TEXT_ACCESS + (C_MEMORY_ACCESS if memory == "c" else ""))
-        built = source.with_suffix(".o")
-        subprocess.run(["cc", "-std=c11", "-O2", *self.flags, *self.memory_flags(memory), *renamed, "-c", source, "-o", built], check=True)
-        found = self.directory / f"runtime-tomes-{memory}.o"
+        tomes += save(self.directory / "system", {"system": system.read_text()})
+        found = self.directory / "runtime.o"
         refused = self.object(tomes, found, ["--runtime"])
         if refused is not None:
             sys.exit(f"the runtime has no object: {refused}")
-        return [built, self.movable(found)]
+        return [self.movable(found), *([DEBUG_MEMORY] if self.sanitize else [])]
 
-    def memory_flags(self, memory):
-        return ["-DNECROSIS_OWN_MEMORY"] if memory == "own" else []
+    def runtime_in_c(self):
+        """The text of the runtime that the other backends have."""
+        writer = self.directory / "writer.c"
+        writer.write_text(RUNTIME_WRITER % RUNTIME)
+        subprocess.run(["cc", writer, "-o", writer.with_suffix("")], check=True)
+        return subprocess.run([writer.with_suffix("")], check=True, stdout=subprocess.PIPE, text=True).stdout
 
     def object(self, sources, output, mode, compiler=None, limit=None):
         """Why there is no object file, or None. The limit is in seconds."""
@@ -3537,24 +3473,22 @@ class Builds:
     def native(self, sources, output, mode, compiler=None, c_sources=()):
         """Why there is no program, or None. Its object file is next to it.
 
-        The first runtime makes the program, and each other one a program of its own. The C
-        compiler links if there are C sources, or if it was chosen."""
+        The C compiler links if there are C sources, or if it was chosen."""
         found = output.with_suffix(".o")
         refused = self.object(sources, found, mode, compiler)
         if refused is not None:
             return refused
-        moved = self.movable(found)
-        # As the driver does it.
-        dropping = ["-Wl,-dead_strip"] if self.target == MAC else []
-        for program, runtime in zip(self.programs(output), self.runtimes.values()):
-            if self.linker == "own" and not c_sources:
-                refused = self.link(program, [found, *runtime], compiler)
-                if refused is not None:
-                    return refused
-                self.linked_by.append("our linker")
-            else:
-                subprocess.run(["cc", *self.flags, *dropping, moved, *c_sources, *runtime, "-lm", "-o", program], check=True)
-                self.linked_by.append("cc")
+        if self.linker == "own" and not c_sources:
+            refused = self.link(output, [found, *self.runtime], compiler)
+            if refused is not None:
+                return refused
+            self.linked_by.append("our linker")
+        else:
+            # As the driver does it.
+            dropping = ["-Wl,-dead_strip"] if self.target == MAC else []
+            libraries = ["-lm"] if c_sources else []
+            subprocess.run(["cc", *self.flags, *dropping, self.movable(found), *c_sources, *self.runtime, *libraries, "-o", output], check=True)
+            self.linked_by.append("cc")
         return None
 
     def link(self, program, objects, compiler=None):
@@ -3572,9 +3506,6 @@ class Builds:
         counts = Counter(self.linked_by)
         self.linked_by.clear()
         return ", ".join(f"{counts[linker]} linked by {linker}" for linker in ("our linker", "cc"))
-
-    def programs(self, output):
-        return [output, *(output.with_name(f"{output.name}-{memory}") for memory in list(self.runtimes)[1:])]
 
     def leak_checks(self):
         """What is wrong with the calls that look for leaks at the end of a program."""
@@ -3634,25 +3565,23 @@ class Builds:
         moved = self.movable(operations)
         # The leaks are counted by the runtime itself, and a block that is too large must give null.
         environment = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1"}
+        in_c = self.runtime_in_c()
+        # The checks take only one rite of the runtime in C, so all others have names of their own.
+        texts = self.directory / "texts.c"
+        texts.write_text(re.sub(r"\bnecrosis_rt_", "c_necrosis_rt_", in_c) + TEXT_ACCESS)
+        # This one has the runtime in C and no tome of the runtime.
+        whole = self.directory / "runtime-in-c.c"
+        whole.write_text(in_c + TEXT_ACCESS + C_MEMORY_ACCESS + WHOLE_C_ACCESS)
         matched = True
-        for memory, runtime in self.runtimes.items():
-            program = self.directory / f"memory-rites-{memory}"
-            subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, *self.memory_flags(memory), MEMORY_RITES, moved, *runtime, "-lm", "-o", program], check=True)
-            ended = subprocess.run([program, "check"], env=environment, timeout=600).returncode
+        for part, runtime in (("check", [texts, *self.runtime]), ("collections", [whole])):
+            program = self.directory / f"memory-rites-{part}"
+            subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, *runtime, "-lm", "-o", program], check=True)
+            ended = subprocess.run([program, part], env=environment, timeout=600).returncode
             if ended:
                 matched = False
-                print(f"the checks of memory ({memory}) ended with {ended}", flush=True)
-            elif not self.sanitize:
+                print(f"the checks of memory ({part}) ended with {ended}", flush=True)
+            elif part == "check" and not self.sanitize:
                 subprocess.run([program, "speed"], check=True)
-        # The whole runtime in C, without a tome, has collections of its own.
-        source = self.directory / "runtime-whole-c.c"
-        source.write_text(self.c_runtime + TEXT_ACCESS + C_MEMORY_ACCESS + WHOLE_C_ACCESS)
-        program = self.directory / "memory-rites-whole-c"
-        subprocess.run(["cc", "-std=gnu11", "-O2", *self.flags, MEMORY_RITES, moved, source, "-lm", "-o", program], check=True)
-        ended = subprocess.run([program, "collections"], env=environment, timeout=600).returncode
-        if ended:
-            matched = False
-            print(f"the checks of the collections in C ended with {ended}", flush=True)
         return matched
 
     def before_return(self, found, rite):
@@ -3813,17 +3742,16 @@ class Builds:
                 debug, release = (len(self.loops(self.directory / f"{source.stem}-{name}.o")) for name in ("debug", "release"))
                 if release != debug:
                     differences.append(f"{source.stem}: it has {release} loops, and {debug} in debug mode")
-            expected, *found = (
+            expected, actual = (
                 subprocess.run([path, "one"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL, cwd=self.files,
                                env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1", "ASAN_OPTIONS": "handle_segv=0:handle_sigbus=0"})
-                for path in (self.reference(source, mode), *self.programs(program))
+                for path in (self.reference(source, mode), program)
             )
-            for memory, actual in zip(self.runtimes, found):
-                for part in ("returncode", "stdout", "stderr"):
-                    if getattr(expected, part) != getattr(actual, part):
-                        differences.append(
-                            f"{source.stem} ({label}, memory {memory}): {part} is {getattr(actual, part)!r}, not {getattr(expected, part)!r}"
-                        )
+            for part in ("returncode", "stdout", "stderr"):
+                if getattr(expected, part) != getattr(actual, part):
+                    differences.append(
+                        f"{source.stem} ({label}): {part} is {getattr(actual, part)!r}, not {getattr(expected, part)!r}"
+                    )
         return None, differences
 
 
@@ -3849,6 +3777,18 @@ def save(directory, programs):
     return paths
 
 
+def choose(target=None, linker=None, sanitize=False):
+    """The target and the linker of the programs. What the caller left open has its default."""
+    targets = TARGETS.get((platform.system(), platform.machine()), ())
+    target = target or (targets[0] if targets else None)
+    if target not in targets:
+        sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
+    can_link = target == MAC and not sanitize
+    if linker == "own" and not can_link:
+        sys.exit(f"--linker own is only for {MAC}, and without --sanitize")
+    return target, linker or ("own" if can_link else "cc")
+
+
 def runtime_cases():
     """The script of the cases, whose name has a hyphen."""
     spec = importlib.util.spec_from_file_location("runtime_cases", ROOT / "scripts/runtime-cases.py")
@@ -3866,8 +3806,7 @@ def main():
     parser.add_argument("--build", nargs=2, type=Path, metavar=("SOURCE", "OUTPUT"),
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
-    parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, with a runtime that checks")
-    parser.add_argument("--memory", choices=("own", "c"), help="the language of the runtime's memory; both with --sanitize, or else our own")
+    parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, where the runtime takes each block with malloc")
     parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
     parser.add_argument("--linker", choices=("own", "cc"),
                         help="what links the programs without C sources: our own linker, the default for macOS without "
@@ -3876,19 +3815,11 @@ def main():
     parser.add_argument("--first-seed", type=int, default=0, help="the seed of the first random program")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     arguments = parser.parse_args()
-    targets = TARGETS.get((platform.system(), platform.machine()), ())
-    target = arguments.target or (targets[0] if targets else None)
-    if target not in targets:
-        sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
-    can_link = target == MAC and not arguments.sanitize
-    if arguments.linker == "own" and not can_link:
-        parser.error(f"--linker own is only for {MAC}, and without --sanitize")
-    linker = arguments.linker or ("own" if can_link else "cc")
+    target, linker = choose(arguments.target, arguments.linker, arguments.sanitize)
 
     with tempfile.TemporaryDirectory(prefix="necrosis-native-") as name:
         directory = Path(name)
-        memories = [arguments.memory] if arguments.memory else ["own", "c"] if arguments.sanitize else ["own"]
-        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target, memories, linker)
+        builds = Builds(directory, arguments.rust, arguments.compiler, arguments.sanitize, target, linker)
         if arguments.build:
             source, output = (path.resolve() for path in arguments.build)
             sources = sorted(source.glob("*.nc")) if source.is_dir() else [source]

@@ -274,7 +274,7 @@ pub fn emit_incremental_with_options(
         Some(object) => object,
         None => c_runtime(store, startup, target, &compiler)?,
     });
-    link(destination, &objects, &[], target, &compiler)
+    link(destination, &objects, &[], &["-lm"], target, &compiler)
 }
 
 fn llvm_runtime(
@@ -347,7 +347,14 @@ pub fn emit_executable_with_c(
         None => c_runtime(store, startup, target, &compiler)?,
     };
     let object = emit_object(program, entry, options, bindings, copies.as_ref(), None)?;
-    link(destination, &[object, runtime], sources, target, &compiler)
+    link(
+        destination,
+        &[object, runtime],
+        sources,
+        &["-lm"],
+        target,
+        &compiler,
+    )
 }
 
 fn verify_entry(program: &Program, entry: SymbolId) -> Result<&'static str, CodegenError> {
@@ -446,11 +453,12 @@ fn link_folder(
     Ok((folder, paths))
 }
 
-/// Link `objects`, one of which is the runtime, with C `sources`.
+/// Link `objects`, one of which is the runtime, with C `sources` and `libraries` of the system.
 fn link(
     destination: &Path,
     objects: &[Vec<u8>],
     sources: &[&Path],
+    libraries: &[&str],
     target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<(), CodegenError> {
@@ -466,7 +474,13 @@ fn link(
     if target == Target::MacosArm64 {
         command.arg("-Wl,-dead_strip");
     }
-    invoke_c_compiler(command.args(sources).arg("-lm").arg("-o").arg(&executable))?;
+    invoke_c_compiler(
+        command
+            .args(sources)
+            .args(libraries)
+            .arg("-o")
+            .arg(&executable),
+    )?;
     if !target.is_host() {
         validate_executable(&executable, target)?;
     }
@@ -481,14 +495,13 @@ fn c_runtime(
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
     cache::runtime(store, startup, target, compiler, || {
-        compile_runtime(startup, &[], target, compiler)
+        compile_runtime(startup, target, compiler)
     })
 }
 
-/// Compile the runtime in C with `more` text at its end.
+/// Compile the runtime in C, with the `startup` text at its end.
 fn compile_runtime(
-    more: &str,
-    flags: &[String],
+    startup: &str,
     target: Target,
     compiler: &std::ffi::OsStr,
 ) -> Result<Vec<u8>, CodegenError> {
@@ -496,11 +509,10 @@ fn compile_runtime(
     let build_path = fs::canonicalize(build.path())?;
     let source = build_path.join("runtime.c");
     let output = build_path.join("runtime.o");
-    fs::write(&source, format!("{RUNTIME}\n{more}"))?;
+    fs::write(&source, format!("{RUNTIME}\n{startup}"))?;
     invoke_c_compiler(
         Command::new(compiler)
             .args(["-std=c11", "-O2", "-c"])
-            .args(flags)
             .arg(source)
             .arg("-o")
             .arg(&output),

@@ -1,7 +1,7 @@
 //! Programs whose machine code comes from our own compiler, which is in Necrosis.
 //!
-//! The runtime is partly in Necrosis too, and takes the place of the same rites in C. Its
-//! sources are a part of the driver, so that they always fit the rest of the runtime.
+//! The runtime of these programs is in Necrosis too. Its sources are a part of the driver, and our
+//! compiler makes one object of them. The runtime in C is only for the other backends.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -12,10 +12,7 @@ use std::process::{Command, Output};
 
 use necrosis_cache::Store;
 
-use crate::{cache, CodegenError, Target, RUNTIME};
-
-/// What the runtime in C needs of the one in Necrosis.
-const ACCESS: &str = include_str!("../../../runtime/access.c");
+use crate::{cache, CodegenError, Target};
 
 macro_rules! tomes {
     ($kind:ident, $folder:literal, $($name:literal)*) => {
@@ -43,9 +40,6 @@ const LIBRARY: &[Tome<'_>] = tomes!(
     Std, "crates/necrosis_driver/stdlib",
     "collections" "env" "fmt" "io" "iter" "option" "result" "str" "theme"
 );
-
-/// The tomes whose rites the C runtime leaves out with `NECROSIS_OWN_MEMORY`.
-const MEMORY_TOMES: [&str; 2] = ["blocks", "counts"];
 
 /// Where a tome belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,22 +86,24 @@ pub fn emit(
     store: Option<&Store>,
 ) -> Result<(), CodegenError> {
     let target = Target::host().ok_or(CodegenError::UnsupportedTarget)?;
-    let c_compiler = crate::c_compiler(target)?;
     // A compiler that does not work shows here, as nothing in the runtime can be refused.
     let runtime = cache::own_runtime(store, compiler.as_os_str(), target, || {
         runtime_object(compiler, target)
     })?;
-    let c_runtime = cache::own_c_runtime(store, &c_compiler, target, || {
-        c_runtime_object(&c_compiler, target)
-    })?;
-    let runtime = [c_runtime, runtime];
     let mode = release.then_some("--release");
     // A `CC` that is set may add something to the program when it links.
     let is_linked_by_us = target == Target::MacosArm64
         && c_sources.is_empty()
         && crate::chosen_c_compiler().is_none();
     let built = if is_linked_by_us {
-        linked_program(compiler, tomes, mode, target, &runtime, destination)?
+        linked_program(
+            compiler,
+            tomes,
+            mode,
+            target,
+            std::slice::from_ref(&runtime),
+            destination,
+        )?
     } else {
         compile(compiler, tomes, mode, target, None)?
     };
@@ -123,9 +119,23 @@ pub fn emit(
             }))
         }
     };
-    let [c_runtime, runtime] = runtime;
-    let objects = [object, c_runtime, runtime];
-    crate::link(destination, &objects, c_sources, target, &c_compiler)
+    // Only here, as nothing before needs a C compiler.
+    let c_compiler = crate::c_compiler(target)?;
+    // The runtime has mathematics of its own, but C sources may want that of the system.
+    let libraries = if c_sources.is_empty() {
+        &[][..]
+    } else {
+        &["-lm"]
+    };
+    let objects = [object, runtime];
+    crate::link(
+        destination,
+        &objects,
+        c_sources,
+        libraries,
+        target,
+        &c_compiler,
+    )
 }
 
 /// Have our compiler link the program too, and put it in its place. The object is for the C
@@ -179,8 +189,10 @@ fn runtime_tomes(target: Target) -> Vec<Tome<'static>> {
 fn runtime_sources() -> String {
     let mut tomes = [COMMON_TOMES, SYSTEM_TOMES].concat();
     tomes.sort_unstable_by_key(|tome| tome.module);
-    let tomes = tomes.iter().flat_map(|tome| [tome.module, tome.text]);
-    let parts: Vec<_> = tomes.chain([RUNTIME, ACCESS]).collect();
+    let parts: Vec<_> = tomes
+        .iter()
+        .flat_map(|tome| [tome.module, tome.text])
+        .collect();
     format!("{:016x}", fingerprint(&parts))
 }
 
@@ -195,30 +207,6 @@ fn fingerprint(parts: &[&str]) -> u64 {
         }
     }
     hash
-}
-
-fn c_runtime_object(c_compiler: &OsStr, target: Target) -> Result<Vec<u8>, CodegenError> {
-    let mut flags = vec!["-DNECROSIS_OWN_MEMORY".to_owned()];
-    flags.push("-Dexit=necrosis_rt_c_exit".to_owned());
-    let renamed = replaced_rites(target);
-    flags.extend(renamed.map(|name| format!("-Dnecrosis_rt_{name}=necrosis_rt_c_{name}")));
-    crate::compile_runtime(ACCESS, &flags, target, c_compiler)
-}
-
-/// The rites of the C runtime that the tomes have too. Those in C get other names.
-fn replaced_rites(target: Target) -> impl Iterator<Item = &'static str> {
-    runtime_tomes(target)
-        .into_iter()
-        .filter(|tome| !MEMORY_TOMES.contains(&tome.module))
-        .flat_map(|tome| tome.text.lines())
-        .filter_map(|line| {
-            line.strip_prefix("expose ")
-                .unwrap_or(line)
-                .strip_prefix("extern \"C\" rite necrosis_rt_")?
-                .strip_suffix('{')?
-                .split_once('(')
-                .map(|(name, _)| name)
-        })
 }
 
 fn runtime_object(compiler: &Path, target: Target) -> Result<Vec<u8>, CodegenError> {
@@ -364,8 +352,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        fingerprint, refusal, replaced_rites, runtime_sources, runtime_tomes, Tome, COMMON_TOMES,
-        LIBRARY, MEMORY_TOMES, SYSTEM_TOMES,
+        fingerprint, refusal, runtime_sources, runtime_tomes, Tome, COMMON_TOMES, LIBRARY,
+        SYSTEM_TOMES,
     };
     use crate::{CodegenError, Target};
 
@@ -446,30 +434,6 @@ mod tests {
         assert_eq!(fingerprint(&[""]), 0xa8c7_f832_281a_39c5);
         assert_ne!(fingerprint(&["ab", "c"]), fingerprint(&["a", "bc"]));
         assert_ne!(fingerprint(&["a", ""]), fingerprint(&["", "a"]));
-    }
-
-    #[test]
-    fn rites_that_the_tomes_define_get_other_names_in_c() {
-        for target in TARGETS {
-            let names: Vec<_> = replaced_rites(target).collect();
-            let unique: BTreeSet<_> = names.iter().collect();
-            assert_eq!(unique.len(), names.len());
-            assert!(names.contains(&"vec_push"));
-            assert!(names.contains(&"memory_lesion"));
-            // The runtime in C leaves this one out by itself.
-            assert!(!names.contains(&"block_take"));
-            let defined = |is_memory: bool| {
-                runtime_tomes(target)
-                    .iter()
-                    .filter(|tome| MEMORY_TOMES.contains(&tome.module) == is_memory)
-                    .flat_map(|tome| tome.text.lines())
-                    .filter(|line| line.contains("extern \"C\" rite necrosis_rt_"))
-                    .filter(|line| !line.ends_with(';'))
-                    .count()
-            };
-            assert_eq!(names.len(), defined(false));
-            assert!(defined(true) > 0);
-        }
     }
 
     #[test]

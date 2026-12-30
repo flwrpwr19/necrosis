@@ -189,7 +189,7 @@ status. Use `--bin NAME` to select a manifest binary. Build or run with
 `--release` to use wrapping signed arithmetic and write the executable to
 `target/release`.
 
-Native builds keep the compiled object of each tome and of the C runtime, and
+Native builds keep the compiled object of each tome and of the runtime, and
 reuse them while nothing that they depend on has changed. All projects of a user
 share these objects. The cache folder is `$XDG_CACHE_HOME/necrosis` if that
 variable is set, else `~/Library/Caches/necrosis` on macOS and
@@ -232,21 +232,18 @@ Both backends use the same release arithmetic and native C ABI.
 
 Use `--backend own` with `build` or `run`, with or without `--release`, to
 compile with the compiler that is written in Necrosis. Checks and arithmetic are
-the same as with the other backends. The system C compiler still compiles the part
-of the runtime that is in C. The runtime comes from the shared cache, and the
-program is compiled each time. This backend builds only for the computer that it
-runs on.
+the same as with the other backends. The runtime is in Necrosis too. It
+comes from the shared cache, and the program is compiled each time. This backend
+builds only for the computer that it runs on.
 
 On macOS, this compiler also links the program and signs it for this computer. Such a
-build needs the C compiler only for the runtime, when that is not in the cache. The C
-compiler still links:
+build needs no C compiler. One still links:
 
 - every program on Linux
 - a project with C sources
 - every program when `CC` is set and not empty, as it may add options for the linker
 - a program with something that our linker does not know, for example a rite in C that
-  is one of the system and that our linker has no entry for, or a runtime for a macOS
-  before 12
+  is one of the system and that our linker has no entry for
 
 The program is not compiled a second time for that. If a build fails, the program from
 the build before stays as it was.

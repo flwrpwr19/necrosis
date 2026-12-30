@@ -7,10 +7,12 @@
 
 mod cache_folder;
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use cache_folder::entries;
@@ -83,13 +85,13 @@ impl Fixture {
     }
 
     /// Put a script of `logged` first in `PATH` as `cc`, for a build without `CC`. It has the
-    /// `cc` that comes next do the work, with `flags`.
-    fn cc_in_path(&self, build: &mut Command, flags: &str) {
+    /// `cc` that comes next do the work.
+    fn cc_in_path(&self, build: &mut Command) {
         let path = std::env::var("PATH").unwrap();
         let first = self.path("bin");
         // The cache takes a file that was written again for another compiler.
         if !first.exists() {
-            self.logged("bin/cc", &format!("PATH='{path}'\nexec cc {flags} \"$@\""));
+            self.logged("bin/cc", &format!("PATH='{path}'\nexec cc \"$@\""));
         }
         build
             .env_remove("CC")
@@ -300,7 +302,7 @@ fn builds_a_program_with_c() {
     for mode in [&[][..], &["--release"]] {
         let args = [&["run", "app"], mode, &OWN].concat();
         let mut run = fixture.command(&args);
-        fixture.cc_in_path(&mut run, "");
+        fixture.cc_in_path(&mut run);
         let output = run.output().unwrap();
         assert_eq!(output.stdout, b"41\n", "{}", errors(&output));
     }
@@ -309,8 +311,175 @@ fn builds_a_program_with_c() {
     assert_eq!(compiled.len(), 3, "{compiled:?}");
     assert!(compiled.iter().all(|line| !line.contains("--link")));
     let linked = fixture.log("bin/cc");
-    assert_eq!(linked.len(), 3, "{linked:?}");
-    assert!(linked[1..].iter().all(|line| line.contains("native.c")));
+    assert_eq!(linked.len(), 2, "{linked:?}");
+    assert!(linked.iter().all(|line| line.contains("native.c")));
+}
+
+/// Uses every part of the runtime that calls the system. `INPUT` is its standard input.
+const EVERYTHING: &str = r#"graft std::env;
+graft std::fmt;
+graft std::collections::Vec;
+
+rite make(n: int) -> ~str { vessel made = ~fmt::format("made {}", n); return made; }
+rite show(read: Result[str, str]) { match read { Ok(text) => io::println(text), Err(why) => io::println(why), } }
+rite say(done: Result[void, str]) { match done { Ok(_) => io::println("ok"), Err(why) => io::println(why), } }
+
+rite main() {
+    io::print("1.5 % 1 = ");
+    io::println(1.5 % 1.0);
+    vessel mut values: Vec[int] = Vec::new();
+    for i in 0..5000 { values.push(i % 100); }
+    say(io::write_bytes("bytes", &values));
+    vessel mut back: Vec[int] = Vec::new();
+    say(io::read_bytes("bytes", &mut back));
+    io::println(back.len());
+    say(io::write("text", "in a file"));
+    show(io::read_to_string("text"));
+    show(io::read_to_string("missing"));
+    show(io::read_line());
+    show(io::read_all());
+    io::println("a, b, c".split(", ").len());
+    vessel owner = make(env::args().len());
+    io::println(*owner);
+    assert_eq("same", "sa" ++ "me");
+    io::eprintln("done");
+}
+"#;
+const INPUT: &str = "first line\nthe rest";
+const EVERYTHING_PRINTS: &str = "1.5 % 1 = 0.5\nok\nok\n5000\nok\nin a file\nNo such file or directory\nfirst line\n\nthe rest\n3\nmade 0\n";
+
+/// What the runtime calls in the C library on every system. This is all that a program needs
+/// of it, so a new name here is a decision.
+///
+/// The five in the second line are for programs that call C, which share its streams, so that the output
+/// of both comes in the right order. Those without C have them too, as the same rite chooses
+/// while the program runs.
+const SHARED_NAMES: &str = "exit isatty malloc realloc free memchr memcmp memcpy strerror \
+    fwrite fread getchar ferror clearerr";
+
+/// Names that a C program cannot take. With `write`, the runtime would call a `write` in the C
+/// sources of the user. `__error` has the address of `errno`. Those with `nocancel` are the plain
+/// calls of the system, without a place where a thread can end.
+#[cfg(target_os = "macos")]
+const SYSTEM_NAMES: &str = "__error __write_nocancel __read_nocancel __open_nocancel \
+    __close_nocancel __poll_nocancel __lseek";
+/// The same in glibc, where they have no other names for threads.
+#[cfg(target_os = "linux")]
+const SYSTEM_NAMES: &str = "__errno_location __write __read __open __close __poll __lseek";
+
+/// The streams of C, which `main` gives to the runtime of a program that calls C.
+#[cfg(target_os = "macos")]
+const STREAMS: &str = "__stdinp __stdoutp";
+#[cfg(target_os = "linux")]
+const STREAMS: &str = "stdin stdout";
+
+/// The names that a program needs of the system.
+#[cfg(target_os = "macos")]
+fn needed_names(program: &Path) -> BTreeSet<String> {
+    let names = names(&["-u"], program);
+    names.lines().map(|line| plain(line).to_owned()).collect()
+}
+
+/// The names that a program needs of the system. The start files of the linker have some too.
+#[cfg(target_os = "linux")]
+fn needed_names(program: &Path) -> BTreeSet<String> {
+    let of_start = ["__libc_start_main", "__cxa_finalize", "__gmon_start__"];
+    names(&["-D"], program)
+        .lines()
+        .filter(|line| line.contains('@') || line.contains(" U ") || line.contains(" w "))
+        .map(|line| plain(line).to_owned())
+        .filter(|name| !of_start.contains(&name.as_str()) && !name.starts_with("_ITM_"))
+        .collect()
+}
+
+/// The name in a line of `nm`, as it is in C.
+fn plain(line: &str) -> &str {
+    let name = line.split_whitespace().last().unwrap();
+    let name = name.split('@').next().unwrap();
+    if cfg!(target_os = "macos") {
+        name.strip_prefix('_').unwrap()
+    } else {
+        name
+    }
+}
+
+fn names(options: &[&str], program: &Path) -> String {
+    let output = Command::new("nm")
+        .args(options)
+        .arg(program)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", errors(&output));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_program_needs_only_these_names_of_the_system() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let with_c = EVERYTHING
+        .replace(
+            "rite main() {",
+            "extern \"C\" rite twice(n: int) -> int;\nrite main() {",
+        )
+        .replace("io::eprintln", "io::println(twice(21));\n    io::eprintln");
+    fixture.write(&[
+        ("alone.nc", EVERYTHING),
+        (
+            "app/Necrosis.toml",
+            "[project]\nname='app'\n[native]\nsources=['native.c']\n",
+        ),
+        (
+            "app/native.c",
+            "#include <stdint.h>\nint64_t twice(int64_t n) { return n * 2; }",
+        ),
+        ("app/src/main.nc", &with_c),
+    ]);
+    let own = [SHARED_NAMES, SYSTEM_NAMES].join(" ");
+    let shared = [&own, STREAMS].join(" ");
+    for (path, place, needed, printed) in [
+        ("alone.nc", "target", own, EVERYTHING_PRINTS.to_owned()),
+        (
+            "app",
+            "app/target",
+            shared,
+            format!("{EVERYTHING_PRINTS}42\n"),
+        ),
+    ] {
+        for (mode, profile) in [(&[][..], "debug"), (&["--release"], "release")] {
+            fixture.printed(&[&["build", path], mode, &OWN].concat());
+            let name = path.trim_end_matches(".nc");
+            let program = fixture.path(&format!("{place}/{profile}/{name}"));
+            let output = output_with(&program, INPUT, &fixture.path("temporary"));
+            assert_eq!(String::from_utf8(output.stdout).unwrap(), printed);
+            assert_eq!(output.stderr, b"done\n");
+            for file in ["bytes", "text"] {
+                fs::remove_file(fixture.path("temporary").join(file)).unwrap();
+            }
+            let needed: BTreeSet<_> = needed.split_whitespace().map(str::to_owned).collect();
+            assert_eq!(needed_names(&program), needed, "{path} {profile}");
+            // The runtime in C had these names beside the one in Necrosis.
+            assert!(!names(&[], &program).contains("necrosis_rt_c_"), "{path}");
+        }
+    }
+}
+
+/// What a program does with this input in a folder.
+fn output_with(program: &Path, input: &str, folder: &Path) -> Output {
+    let mut started = Command::new(program)
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut given = started.stdin.take().unwrap();
+    given.write_all(input.as_bytes()).unwrap();
+    drop(given);
+    let output = started.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output
 }
 
 #[cfg(target_os = "macos")]
@@ -382,7 +551,7 @@ fn a_second_program_reuses_the_runtime() {
     ]);
     assert_eq!(fixture.printed(&["run", "a.nc", "--backend", "own"]), "1\n");
     let first = entries(&fixture.cache());
-    assert_eq!(first.len(), 2, "the runtime in C and the one in tomes");
+    assert_eq!(first.len(), 1, "the runtime: {first:?}");
     let args = ["run", "b.nc", "--release", "--backend", "own"];
     assert_eq!(fixture.printed(&args), "2\n");
     assert_eq!(entries(&fixture.cache()), first);
@@ -399,13 +568,13 @@ fn a_new_compiler_builds_the_runtime_again() {
     fixture.write(&[("a.nc", "rite main() { io::println(1); }")]);
     let args = ["run", "a.nc", "--backend", "own"];
     assert_eq!(fixture.printed(&args), "1\n");
-    assert_eq!(entries(&fixture.cache()).len(), 2);
+    assert_eq!(entries(&fixture.cache()).len(), 1);
     let file = fs::File::options().write(true).open(&copy).unwrap();
     let later = file.metadata().unwrap().modified().unwrap() + Duration::from_secs(5);
     file.set_modified(later).unwrap();
     drop(file);
     assert_eq!(fixture.printed(&args), "1\n");
-    assert_eq!(entries(&fixture.cache()).len(), 3, "only the tomes are new");
+    assert_eq!(entries(&fixture.cache()).len(), 2);
 }
 
 #[test]
@@ -683,9 +852,6 @@ fn a_foreign_target_is_refused() {
 /// Tests of our own linker, which makes programs for macOS.
 #[cfg(target_os = "macos")]
 mod linker {
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     use super::*;
 
     const BUILD: [&str; 4] = ["build", "a.nc", "--backend", "own"];
@@ -718,6 +884,49 @@ mod linker {
     }
 
     #[test]
+    fn builds_without_a_c_compiler() {
+        let Some(fixture) = fixture() else {
+            return;
+        };
+        fixture.write(&[("a.nc", EVERYTHING)]);
+        // Nor is there anything else to start, such as `strip` or `codesign`.
+        let nothing = fixture.path("nothing");
+        fs::create_dir(&nothing).unwrap();
+        let mut build = fixture.command(&["build", "a.nc", "--release", "--backend", "own"]);
+        let output = build.env("PATH", &nothing).output().unwrap();
+        assert!(output.status.success(), "{}", errors(&output));
+        let program = fixture.path("target/release/a");
+        let output = output_with(&program, INPUT, &nothing);
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), EVERYTHING_PRINTS);
+        assert_eq!(output.stderr, b"done\n");
+    }
+
+    /// The other backends keep a runtime in C, and so did our own one before.
+    #[test]
+    fn a_runtime_in_c_in_the_cache_is_not_used() {
+        let Some(fixture) = fixture() else {
+            return;
+        };
+        fixture.write(&[("a.nc", FIRST)]);
+        let program = fixture.path("target/debug/a");
+        fixture.printed(&BUILD);
+        let alone = fs::read(&program).unwrap();
+        let own = entries(&fixture.cache());
+        assert_eq!(own.len(), 1, "only the runtime in Necrosis: {own:?}");
+        fs::remove_dir_all(fixture.cache()).unwrap();
+
+        fixture.printed(&BUILD[..2]);
+        let others = entries(&fixture.cache());
+        assert!(!others.is_empty());
+        assert!(others.iter().all(|entry| !own.contains(entry)));
+        fixture.printed(&BUILD);
+        assert!(fs::read(&program).unwrap() == alone);
+        let mut both = [own, others].concat();
+        both.sort();
+        assert_eq!(entries(&fixture.cache()), both);
+    }
+
+    #[test]
     fn our_linker_needs_no_c_compiler() {
         let Some(fixture) = fixture() else {
             return;
@@ -725,7 +934,7 @@ mod linker {
         fixture.write(&[("a.nc", FIRST), ("b.nc", SECOND)]);
         let run = |args: &[&str]| {
             let mut run = fixture.command(args);
-            fixture.cc_in_path(&mut run, "");
+            fixture.cc_in_path(&mut run);
             run
         };
         let printed = |mut run: Command| {
@@ -735,20 +944,15 @@ mod linker {
         };
         let first = ["run", "a.nc", "--backend", "own"];
         assert_eq!(printed(run(&first)), "first\n");
-        let before = fixture.log("bin/cc");
-        assert_eq!(before.len(), 1, "only the runtime in C: {before:?}");
         for mode in [&[][..], &["--release"]] {
             let args = [&["run", "b.nc"], mode, &OWN].concat();
             assert_eq!(printed(run(&args)), "second\n");
         }
-        assert_eq!(fixture.log("bin/cc"), before);
-        // An empty `CC` is none. The cache takes it for another one, and wants the runtime again.
+        // An empty `CC` is none.
         let mut empty = run(&first);
         empty.env("CC", "");
         assert_eq!(printed(empty), "first\n");
-        let after = fixture.log("bin/cc");
-        assert_eq!(after.len(), 2, "{after:?}");
-        assert!(after[1].contains(" -c "), "{after:?}");
+        assert_eq!(fixture.log("bin/cc"), [""; 0]);
     }
 
     #[test]
@@ -762,10 +966,7 @@ mod linker {
             "a.nc",
             "rite deep(n: int) -> int { if n == 0 { return 0; } return deep(n - 1) + 1; }\nrite main() { io::println(deep(1000000)); }",
         )]);
-        let c_compiler = fixture.logged(
-            "wrapper",
-            "case \" $* \" in *' -c '*) exec cc \"$@\";; esac\nexec cc -Wl,-stack_size,0x10000000 \"$@\"",
-        );
+        let c_compiler = fixture.logged("wrapper", "exec cc -Wl,-stack_size,0x10000000 \"$@\"");
         for mode in [&[][..], &["--release"]] {
             let args = [&["run", "a.nc"], mode, &OWN].concat();
             let output = fixture.command(&args).env("CC", &c_compiler).output();
@@ -774,31 +975,37 @@ mod linker {
             assert_eq!(output.stdout, b"1000000\n");
         }
         let linked = fixture.log("wrapper");
-        assert_eq!(linked.len(), 3, "the runtime and two programs: {linked:?}");
+        assert_eq!(linked.len(), 2, "one for each program: {linked:?}");
         let compiled = fixture.log("own");
         assert!(compiled.iter().all(|line| !line.contains("--link")));
     }
 
+    /// Uses a rite of the system that our linker does not know.
+    const UNKNOWN: &str =
+        "extern \"C\" rite getpid() -> int;\nrite main() { io::println(getpid() > 0); }";
+
     #[test]
-    fn an_object_we_do_not_know_goes_to_the_c_compiler() {
-        for flag in ["-fsanitize=address", "-mmacosx-version-min=11.0"] {
-            let Some(mut fixture) = fixture() else {
-                return;
-            };
-            fixture.compiler = fixture.logged_compiler();
-            fixture.write(&[("a.nc", FIRST)]);
-            let mut run = fixture.command(&["run", "a.nc", "--backend", "own"]);
-            fixture.cc_in_path(&mut run, flag);
-            let output = run.output().unwrap();
-            assert!(output.status.success(), "{flag}: {}", errors(&output));
-            assert_eq!(output.stdout, b"first\n", "{flag}");
-            let linked = fixture.log("bin/cc");
-            assert_eq!(linked.len(), 2, "the runtime and the program: {linked:?}");
-            let compiled = fixture.log("own");
-            assert_eq!(compiled.len(), 2, "each of them once: {compiled:?}");
-            assert!(compiled[1].contains("--link"), "{compiled:?}");
-            fixture.assert_no_temporary_files();
-        }
+    fn a_name_we_do_not_know_goes_to_the_c_compiler() {
+        let Some(mut fixture) = fixture() else {
+            return;
+        };
+        fixture.compiler = fixture.logged_compiler();
+        fixture.write(&[("a.nc", UNKNOWN)]);
+        let mut run = fixture.command(&["run", "a.nc", "--backend", "own"]);
+        fixture.cc_in_path(&mut run);
+        let output = run.output().unwrap();
+        assert!(output.status.success(), "{}", errors(&output));
+        assert_eq!(output.stdout, b"true\n");
+        let linked = fixture.log("bin/cc");
+        assert_eq!(linked.len(), 1, "{linked:?}");
+        let compiled = fixture.log("own");
+        assert_eq!(
+            compiled.len(),
+            2,
+            "the runtime and the program: {compiled:?}"
+        );
+        assert!(compiled[1].contains("--link"), "{compiled:?}");
+        fixture.assert_no_temporary_files();
     }
 
     #[test]
@@ -937,10 +1144,8 @@ mod linker {
             fixture.compiler.display()
         );
         fixture.compiler = fixture.script(&text);
-        fixture.write(&[("a.nc", FIRST)]);
-        let mut build = fixture.command(&BUILD);
-        fixture.cc_in_path(&mut build, "-mmacosx-version-min=11.0");
-        let output = build.output().unwrap();
+        fixture.write(&[("a.nc", UNKNOWN)]);
+        let output = fixture.output(&BUILD);
         assert_eq!(output.status.code(), Some(1));
         let errors = errors(&output);
         for part in ["target/debug/a: ", "too large"] {

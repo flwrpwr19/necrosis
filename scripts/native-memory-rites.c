@@ -20,6 +20,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef NECROSIS_DEBUG_ALLOC
+#include <sanitizer/asan_interface.h>
+#endif
 
 void necrosis_rt_retain(const void *value);
 void necrosis_rt_release(const void *value);
@@ -230,6 +233,11 @@ static void check_reuse(void) {
     const void *second = necrosis_rt_option_wrap(INT, 2);
     expect((uintptr_t)second == address, "reuse", "a released block is not used again");
     necrosis_rt_release(second);
+#else
+    /* AddressSanitizer has to see each release, also that of a small block. */
+    int64_t block = necrosis_rt_block_take(16);
+    necrosis_rt_block_give(block, 16);
+    expect(__asan_address_is_poisoned((const void *)(uintptr_t)block), "reuse", "a released block can still be used");
 #endif
 }
 
@@ -403,13 +411,7 @@ static void take_less_than_none(void) {
 }
 
 static void check_too_large(void) {
-#ifdef NECROSIS_OWN_MEMORY
-    const char *most = "lesion: native allocation is too large";
-#else
-    /* A size in C has one more bit, and only the C library refuses this one. */
-    const char *most = "lesion: native allocation failed";
-#endif
-    expect(ends_with(take_the_most, most), "too-large", "the highest number of bytes has another end");
+    expect(ends_with(take_the_most, "lesion: native allocation is too large"), "too-large", "the highest number of bytes has another end");
     expect(ends_with(take_too_much, "lesion: native allocation failed"), "too-large", "a refusal has another end");
     expect(ends_with(take_less_than_none, "lesion: native allocation is too large"), "too-large", "a negative size has another end");
 }
@@ -970,12 +972,7 @@ static void check_resize(void) {
     }
     /* The C library may take a new size of zero as an order to free the block. */
     necrosis_rt_block_give(necrosis_rt_block_resize(necrosis_rt_block_take(0), 0, 0), 0);
-#ifdef NECROSIS_OWN_MEMORY
-    const char *negative = "lesion: native allocation is too large";
-#else
-    const char *negative = "lesion: native allocation failed";
-#endif
-    expect(ends_with(resize_to_less_than_none, negative), "resize", "a negative size has another end");
+    expect(ends_with(resize_to_less_than_none, "lesion: native allocation is too large"), "resize", "a negative size has another end");
     expect(ends_with(resize_to_the_most, "lesion: native allocation failed"), "resize", "a refusal has another end");
 }
 
@@ -2740,7 +2737,7 @@ static int check_whole_c(void) {
     static void (*const checks[])(void) = {
         check_vectors, check_read_bytes, check_number_keys, check_text_keys, check_marks, check_maps, check_queues,
         check_collection_lesions, check_collection_model, check_growth, check_crowds, check_changed_maps,
-        check_memory_lesions, check_arithmetic, check_floats, check_regions, check_owners, check_leaks,
+        check_arithmetic, check_floats, check_regions, check_owners, check_leaks,
     };
     return run(checks, sizeof checks / sizeof *checks);
 }

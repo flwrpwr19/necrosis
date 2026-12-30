@@ -9,6 +9,7 @@ does, so that the runtime in Necrosis can be held to the same.
 A NaN is `nan` everywhere, whatever its sign. The C library of Linux would write the sign."""
 
 import argparse
+import contextlib
 import importlib.util
 import os
 import platform
@@ -794,8 +795,11 @@ def on_terminal(command, case, folder, env):
         if typed:
             os.write(master, case.stdin)
         else:
-            child.stdin.write(case.stdin)
-            child.stdin.close()
+            # A program that has ended reads nothing. What it showed and its exit code tell why.
+            with contextlib.suppress(BrokenPipeError):
+                child.stdin.write(case.stdin)
+            with contextlib.suppress(BrokenPipeError):
+                child.stdin.close()
         deadline = time.monotonic() + LIMIT
         while child.poll() is None:
             if time.monotonic() > deadline:
@@ -975,8 +979,8 @@ def run(builds, only=None):
                     c_sources.append(source.with_suffix(".c"))
                     c_sources[0].write_text(case.c_source)
                 output = directory / stem
-                built[key] = (builds.native([source], output, mode, c_sources=c_sources), builds.programs(output))
-            refused, programs = built[key]
+                built[key] = (builds.native([source], output, mode, c_sources=c_sources), output)
+            refused, path = built[key]
             if case.refused:
                 if refused is None or not refused.strip().endswith(f": {case.refused}"):
                     problems.append(f"{label}: is {'not refused' if refused is None else f'refused: {refused.strip()}'}")
@@ -984,17 +988,16 @@ def run(builds, only=None):
             if refused is not None:
                 problems.append(f"{label}: is refused: {refused.strip()}")
                 continue
-            for path in programs:
-                folder = Path(tempfile.mkdtemp(dir=directory))
-                try:
-                    stdout, stderr, code = run_one(path, case, folder, {**env, **case.env})
-                except subprocess.TimeoutExpired:
-                    problems.append(f"{label}: takes more than {LIMIT} seconds")
-                    continue
-                for found in (difference("stdout", stdout, case.stdout), difference("stderr", stderr, case.stderr),
-                              difference("the exit code", code, case.code)):
-                    if found:
-                        problems.append(f"{label}: {found}")
+            folder = Path(tempfile.mkdtemp(dir=directory))
+            try:
+                stdout, stderr, code = run_one(path, case, folder, {**env, **case.env})
+            except subprocess.TimeoutExpired:
+                problems.append(f"{label}: takes more than {LIMIT} seconds")
+                continue
+            for found in (difference("stdout", stdout, case.stdout), difference("stderr", stderr, case.stderr),
+                          difference("the exit code", code, case.code)):
+                if found:
+                    problems.append(f"{label}: {found}")
     print(f"cases: {len(chosen)} cases, {builds.count_linked()}")
     return problems
 
@@ -1014,14 +1017,10 @@ def main():
     parser.add_argument("--only", metavar="NAME", help="run only this case")
     parser.add_argument("--target", choices=(backend.MAC, backend.LINUX), help="the processor and system of the programs")
     arguments = parser.parse_args()
-    targets = backend.TARGETS.get((platform.system(), platform.machine()), ())
-    target = arguments.target or (targets[0] if targets else None)
-    if target not in targets:
-        sys.exit("this system cannot run programs from the native backend" + (f" for {target}" if target else ""))
-    linker = "own" if target == backend.MAC else "cc"
+    target, linker = backend.choose(arguments.target)
     with tempfile.TemporaryDirectory(prefix="necrosis-cases-") as name:
         builds = backend.Builds(Path(name), backend.ROOT / "target/debug/necrosis", arguments.compiler,
-                                False, target, ["own"], linker)
+                                False, target, linker)
         problems = run(builds, arguments.only)
     for problem in problems:
         print(problem)

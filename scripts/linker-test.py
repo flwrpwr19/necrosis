@@ -148,8 +148,8 @@ exec cc "$@"
 
 
 def objects(options, directory, source, *mode):
-    """Build a program with our backend. Gives its object, both of its runtime, and what the C
-    compiler links them to."""
+    """Build a program with our backend. Gives its object, the one of the runtime, and
+    what the C compiler links them to."""
     kept = directory / "objects"
     kept.mkdir(parents=True)
     keeper = directory / "keeper"
@@ -161,7 +161,7 @@ def objects(options, directory, source, *mode):
                    "NECROSIS_CACHE_DIR": str(directory / "cache")}
     run([BUILDER, "build", "program.nc", "--backend", "own", *mode], cwd=directory, env=environment)
     found = sorted(kept.iterdir())
-    check([path.name for path in found], ["tome-0.o", "tome-1.o", "tome-2.o"], "the objects")
+    check([path.name for path in found], ["tome-0.o", "tome-1.o"], "the objects")
     return found, directory / "target" / ("release" if mode else "debug") / "program"
 
 
@@ -290,7 +290,7 @@ def droppable(options, directory):
     for mode in ([], ["--release"]):
         folder = directory / ("release" if mode else "debug")
         found, built = objects(options, folder, DROPPABLE, *mode)
-        program, _, runtime = found
+        program, runtime = found
         check_separate(program)
         check_separate(runtime)
 
@@ -312,8 +312,8 @@ def droppable(options, directory):
               "that main calls a rite")
 
         whole, dropped = folder / "whole", folder / "dropped"
-        run(["cc", *found, "-lm", "-o", whole])
-        run(["cc", "-Wl,-dead_strip", *found, "-lm", "-o", dropped])
+        run(["cc", *found, "-o", whole])
+        run(["cc", "-Wl,-dead_strip", *found, "-o", dropped])
         for path, is_there in ((whole, True), (dropped, False), (built, False)):
             names = [name for listed in code_symbols(path).values() for name in listed]
             check("_unused_in_c" in names, is_there, f"the unused rite in {path.name}")
@@ -550,7 +550,6 @@ def reached(options, directory):
             check(rows["kept"], sorted(rows["kept"]), f"the order of the parts of {title}")
             names = {name for part in kept for _, name in part[6]}
             check("_necrosis_rt_map_insert" in names, title == "texts", f"that {title} has a map")
-            check("_necrosis_rt_c_map_insert" in names and title == "hello", False, "that hello has the map of C")
             counts.append(f"{title} {len(kept)} of {len(rows['part'])}")
     return ", ".join(counts)
 
@@ -572,16 +571,17 @@ def common(options, directory):
     rows = reach(program, found)
     states = [part for part in kept_parts(rows, found) if (0, "_necrosis_state") in part[6]]
     check([part[1:7] for part in states], [(5, 0, 320, 16, 0, [(0, "_necrosis_state")])], "the state")
-    held = [symbol for symbol, name in enumerate(rows["name"]) if name == "_necrosis_state"]
-    check(len(held) > 1, True, "that more than one object has the state")
-    check(len({rows["target"][symbol][0] for symbol in held}), 1, "the symbols that the state means")
 
     small = compiled(directory, "small", "int shared[4]; int main(void) { return shared[0]; }", "-fcommon")
     large = compiled(directory, "large", "int shared[9];", "-fcommon")
     defined = compiled(directory, "defined", "int shared[2];", "-fno-common")
     for paths, size in (((small, large), 36), ((large, small), 36), ((small, defined, large), 8),
                         ((defined, small), 8)):
-        parts = kept_parts(reach(program, paths), paths)
+        rows = reach(program, paths)
+        parts = kept_parts(rows, paths)
+        held = [symbol for symbol, name in enumerate(rows["name"]) if name == "_shared"]
+        check(len(held), len(paths), "how many objects have the name")
+        check(len({rows["target"][symbol][0] for symbol in held}), 1, "the symbols that the name means")
         check([part[3] for part in parts if (0, "_shared") in part[6]], [size],
               f"the sizes in {[path.stem for path in paths]}")
 
@@ -648,7 +648,7 @@ def damaged(options, directory):
 
     def result(data):
         path.write_bytes(data)
-        return reach(program, [found[0], path, found[2]])
+        return reach(program, [found[0], path])
 
     check(isinstance(result(whole), dict), True, "that the whole object is read")
     for size in (0, 3, 31, 100, len(whole) // 2, len(whole) - 1):
@@ -843,7 +843,7 @@ def links(options, directory):
     for title, paths, arguments, given in programs(options, directory):
         ours = linked(options, directory / f"{title}-ours", paths)
         theirs = directory / f"{title}-theirs"
-        run(["cc", *paths, "-lm", "-o", theirs])
+        run(["cc", *paths, "-o", theirs])
         expected = behaviour(theirs, arguments, given)
         check(behaviour(ours, arguments, given), expected, f"what {title} does")
         codes[title] = expected[0]
@@ -919,8 +919,11 @@ def names(options, directory):
 
 
 # What our Hello World has after `strip -x`. The one in C has 33,464 bytes, and that stays the
-# goal. Ours is larger as the runtime in Necrosis asks the system for more names than C's did,
-# such as `isatty` and `malloc`, and each one takes a place in the tables of the program.
+# goal. The code of both fits into the same pages of 16 kB. The 256 bytes more are names: ours
+# asks the system for `__error`, `__poll_nocancel`, `__write_nocancel`, `fwrite`, `isatty`,
+# `malloc` and `memcpy`, and each takes about 50 bytes in the tables of the program. Each has
+# its use when Hello World prints: for the terminal, a full pipe, an interrupted write, and
+# the streams of C. So none of them can go without a loss.
 SMALLEST = 33_720
 
 
@@ -983,10 +986,8 @@ def known(options, directory):
     text = (ROOT / "compiler/src/link.nc").read_text()
     listed = {"_" + name for name in re.search(r'SYSTEM_NAMES: str = "([^"]*)"', text).group(1).split(" ")}
     found, _ = objects(options, directory / "hello", HELLO)
-    runtime = found[1:]
-    defined = {line.split()[-1] for path in runtime for line in run(["nm", "-gU", path]).splitlines() if line}
-    used = {name for path in runtime for name in run(["nm", "-u", path]).split()}
-    check(sorted(used - defined - listed - {"_necrosis_state"}), [], "the names that are not in the list")
+    used = set(run(["nm", "-u", found[1]]).split())
+    check(sorted(used - listed - {"_necrosis_state"}), [], "the names that are not in the list")
     return f"{len(used & listed)} of {len(listed)} names are used"
 
 

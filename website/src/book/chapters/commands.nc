@@ -20,7 +20,7 @@ surface Chapter {
     List {
         Text("Cranelift is the default. It needs a C compiler, such as Clang or GCC, to link the program.")
         Text("LLVM needs a C compiler too, and Clang 15 or newer. `NECROSIS_CLANG` names another Clang.")
-        Text("`own` is the compiler that is written in Necrosis. It builds for the computer it runs on, and needs a C compiler for a part of the runtime.")
+        Text("`own` is the compiler that is written in Necrosis. It builds for the computer it runs on. On macOS it needs no C compiler, unless the project has C sources. On Linux a C compiler links the program.")
     }
     Paragraph("`necrosis` looks for the program `necrosis-own` in its own folder. Without it, build that compiler and say where it is. Run these lines in the source folder of the toolchain.")
     Link("Terminal", href: "#commands-own")

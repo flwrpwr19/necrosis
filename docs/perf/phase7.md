@@ -61,9 +61,11 @@ the range of two runs, taken in turns. The x64 column is one run of our own
 rites under Rosetta, so it says little about a real x64 processor.
 
 ```sh
-python3 scripts/native-backend.py --part memory --memory c
-python3 scripts/native-backend.py --part memory --memory own
+python3 scripts/native-backend.py --part memory
 ```
+
+It took `--memory c` or `--memory own` then. That option went with the runtime in C, so the
+script now measures only the one in Necrosis.
 
 | Operation | C | Necrosis | Necrosis, x64 |
 | --- | ---: | ---: | ---: |
