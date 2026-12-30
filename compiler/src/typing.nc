@@ -15,6 +15,7 @@ graft faults;
 graft fields;
 graft imports;
 graft inline;
+graft joined;
 graft loops;
 graft lowering;
 graft machine;
@@ -249,6 +250,7 @@ rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &V
         loops::join_ways_back(&mut code);
         ranges::check_before_loops(&mut code);
         fields::hold(&mut code);
+        joined::join_checks(&mut code);
         equals::simplify(&mut code);
     }
     return native::write(texts, names, &*rows, &code, processor, purpose, &mut *object);

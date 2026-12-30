@@ -585,6 +585,40 @@ expose rite successor_count(code: &Vec[int], block: int) -> int {
     return 2;
 }
 
+/// Whether a block goes to another one only for an index that does not fit.
+rite is_misfit(code: &Vec[int], block: int, to: int) -> bool {
+    if code[block + mir::END] != mir::BRANCH || code[block + mir::NO] != to || code[block + mir::YES] == to {
+        return false;
+    }
+    vessel row = code[block + mir::INSTRUCTIONS + 1];
+    return row != mir::NONE && code[row + mir::OPERATION] == mir::MEMORY && code[row + mir::FIRST] == mir::BELOW && code[row + mir::OUT] == code[block + mir::VALUE];
+}
+
+// Let uses cost little in the blocks that only an index that does not fit leads to. In a loop
+// that `joined` has copied, these are the turns with a check for each access, and what they
+// need must not take the registers of the others.
+rite make_rare_cheap(code: &Vec[int], function: int, before: &Vec[int], lists: &Vec[int], costs: &mut Vec[int]) {
+    vessel mut blocks = Vec::new();
+    vessel mut is_rare = Vec::new();
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut way = before[blocks.len()];
+        vessel mut is_only = way != GONE;
+        while way != GONE && is_only {
+            // A way from behind is one back to the start of a loop.
+            vessel from = lists[way];
+            is_only = from < blocks.len() && (is_rare[from] || is_misfit(code, blocks[from], block));
+            way = lists[way + 1];
+        }
+        if is_only {
+            costs[blocks.len()] = 1;
+        }
+        blocks.push(block);
+        is_rare.push(is_only);
+        block = code[block + mir::NEXT];
+    }
+}
+
 // The blocks that lead to each block, as lists in `lists`, and how much a use in each
 // block costs. A jump back makes a loop of all the blocks between.
 rite find_ways(code: &Vec[int], function: int, count: int, before: &mut Vec[int], costs: &mut Vec[int], lists: &mut Vec[int]) {
@@ -631,6 +665,7 @@ rite find_ways(code: &Vec[int], function: int, count: int, before: &mut Vec[int]
         }
         costs.push(cost);
     }
+    make_rare_cheap(code, function, &*before, &*lists, &mut *costs);
 }
 
 rite extend(slots: &mut Vec[int], slot: int, position: int) {

@@ -69,7 +69,7 @@ expose fossil RETURN: int = 4;
 expose fossil PANIC: int = 5;
 expose fossil EXTERN: int = 6;
 /// After a call that does not come back. Nothing follows, and this makes no code. Only
-/// `fields` ends a block so.
+/// `fields` ends a block so, and `joined` copies some.
 expose fossil NEVER: int = 7;
 
 // An instruction: a place, an operation, the temporary it makes, two operands, and the
@@ -125,7 +125,8 @@ expose fossil WRITE_ITEM: int = 10;
 expose fossil READ_PAIR: int = 11;
 expose fossil WRITE_PAIR: int = 12;
 expose fossil BOTH: int = 13;
-/// Whether one number is less than another, both without signs. Only `fields` makes these.
+/// Whether one number is less than another, both without signs. Only `fields` and
+/// `joined` make these.
 expose fossil BELOW: int = 14;
 /// What the operation before this one put in the spare place of the frame.
 expose fossil SPARE: int = 18;

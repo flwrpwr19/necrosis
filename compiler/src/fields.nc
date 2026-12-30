@@ -44,12 +44,12 @@ fossil LOOP: int = 4;
 
 fossil NOTHING: int = -1;
 /// More than one instruction makes a temporary.
-fossil MANY: int = -1;
+expose fossil MANY: int = -1;
 
 /// The instruction that makes a temporary, and the number of the block with that.
-fossil MAKER: int = 0;
-fossil HOME: int = 1;
-fossil TEMPORARY: int = 2;
+expose fossil MAKER: int = 0;
+expose fossil HOME: int = 1;
+expose fossil TEMPORARY: int = 2;
 
 /// A local that never changes in a loop, and whether it has a reference to a collection
 /// or the collection itself.
@@ -111,7 +111,8 @@ rite distance_of(tissue_kind: int, field: int) -> int {
 }
 
 /// Whether a loop with this instruction can keep fields. No other instruction may call
-/// anything, or change what is behind a reference.
+/// anything, or change what is behind a reference. No vector may lose items here: `joined`
+/// compares with the length from before the loop.
 rite is_fit(code: &Vec[int], block: int, row: int) -> bool {
     vessel operation = code[row + mir::OPERATION];
     if operation == mir::BINARY {
@@ -136,7 +137,7 @@ rite is_fit(code: &Vec[int], block: int, row: int) -> bool {
 
 /* ------------------------------------------------------------------- loops */
 
-rite filled(total: int, value: int) -> Vec[int] {
+expose rite filled(total: int, value: int) -> Vec[int] {
     vessel mut list = Vec::new();
     for _ in 0..total {
         list.push(value);
@@ -146,7 +147,7 @@ rite filled(total: int, value: int) -> Vec[int] {
 
 /// Find what makes each temporary of a rite, how many uses it has, and which locals something
 /// takes a reference to.
-rite look_at(code: &Vec[int], blocks: &Vec[int], makers: &mut Vec[int], uses: &mut Vec[int], borrowed: &mut Vec[int]) {
+expose rite look_at(code: &Vec[int], blocks: &Vec[int], makers: &mut Vec[int], uses: &mut Vec[int], borrowed: &mut Vec[int]) {
     for number in 0..blocks.len() {
         loops::count_block(code, blocks[number], 1, &mut *uses);
         vessel mut row = code[blocks[number] + mir::INSTRUCTIONS];

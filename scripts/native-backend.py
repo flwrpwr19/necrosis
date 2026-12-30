@@ -23,6 +23,7 @@ import importlib.util
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import decimal
+import heapq
 import os
 from pathlib import Path
 import platform
@@ -236,11 +237,14 @@ QUOTIENTS = {"repeated": [(0, 1), (3, 1)]}
 DIRECT = {"branches": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (6, 1), (7, 0), (8, 3), (9, 1)]}
 # How many moves between registers, and accesses of the stack, the longest loop of a rite has
 # in release mode on ARM64. The search of a maze needs two moves for each of its four pushes,
-# and only keeps values on the stack for which there is no register. The cell is not one.
-MOVES = {"maze-turn": [(0, 8, 13)]}
+# and only keeps values on the stack for which there is no register. The cell is not one. Most
+# of the loop is there twice, with one check for all indexes and with one for each, and both
+# count: these are eight moves in each.
+MOVES = {"maze-turn": [(0, 16, 17)]}
 # How many loads with a fixed offset, which are those of fields, the loops of rites have in
-# release mode on ARM64. The ones of `fields` load them only after a collection has grown.
-FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)], "continues": [(0, 4), (1, 4)], "loops-shapes": [(0, 9), (1, 44), (2, 2)]}
+# release mode on ARM64. The ones of `fields` load them only after a collection has grown,
+# and those of its rite 2 are there twice, as the indexes around one value have one check.
+FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 32)], "continues": [(0, 4), (1, 4)], "loops-shapes": [(0, 9), (1, 44), (2, 2)]}
 # How often rites, by the order of a program, load the kind of an object in release mode on
 # ARM64: once for each `match`.
 TESTS_ONCE = {"objects": [(1, 2)]}
@@ -270,6 +274,36 @@ LEAVES_FIELDS = {
     "fields-past": "at = 25; vessel mut sum = 0; while at < 40 { sum = sum + cells[at]; if at == 29 { cells[0] = sum; } at = at + 1; } io::println(sum);",
     "fields-before": "at = 3; while at > -5 { cells[at] = at; at = at - 1; }",
 }
+# How many comparisons without signs, which check an index, the largest loop of a rite has at
+# least on each turn, in release mode on ARM64. What is checked at once needs one. The rites
+# of the other two read the index from a vector, which needs one as well, and the loops of
+# `joined-shorter` can take items away, so that each access keeps its own. The last one of
+# `joined` has two vectors, and only one of them gets a check for all of its indexes.
+CHECKS = {
+    "joined": [(0, 1), (1, 1), (2, 1), (3, 2), (4, 3)],
+    "joined-grown": [(0, 2), (1, 2)],
+    "joined-shorter": [(1, 4), (2, 4), (3, 4), (4, 4)],
+}
+# How many such comparisons a rite has in all. The loop has one constant only on some ways, so
+# it has no copy, which would have its own.
+UNSIGNED = re.compile(r"b\.(hs|lo|hi|ls)\t|cset\t.*(hs|lo|hi|ls)$")
+CHECKS_ONCE = {"joined": [(3, 3)]}
+# The last lines of `JOINED_EDGES`: how many items the vector has, the one index in the other
+# vector, and the rite with the loop. Each ends with a lesion.
+LEAVES_JOINED = {
+    f"joined-{name}": f"try_{rite}({size}, {at});"
+    for name, rite, size, at in [
+        ("none", "both", 0, 0), ("none-next", "both", 0, 1), ("one", "both", 1, 0), ("one-next", "both", 1, 1),
+        ("two", "both", 2, 0), ("two-next", "both", 2, 1), ("first", "both", 12, 0), ("last", "both", 12, 11),
+        ("around-none", "around", 0, 1), ("around-one", "around", 1, 1), ("around-two", "around", 2, 1),
+        ("around-first", "around", 12, 0), ("around-last", "around", 12, 11), ("around-before", "around", 12, -1),
+        ("around-past", "around", 12, 12), ("around-least", "around", 12, f"0 - {HIGHEST} - 1"),
+        ("around-greatest", "around", 12, HIGHEST), ("wide-first", "wide", 12, 6), ("wide-last", "wide", 12, 8),
+        ("wide-short", "wide", 3, 7),
+    ]
+}
+# The last call of `JOINED_SHORTER`: the operation takes away what the last access needs.
+LEAVES_SHORTER = {f"joined-shorter-{name}": f"io::println(by_{name}(&mut items, &order, 1));" for name in ("pop", "call", "assigned", "swapped")}
 # The most instructions of the shortest loop that adds floats, in release mode.
 TIGHT_LOOPS = {"loops-tight": 11}
 # How many loops of a program calculate two floats at a time, in release mode.
@@ -299,8 +333,12 @@ LARGE_RITES = {
     "statements": "\n".join(f"h = h * 3 + a - {number};" for number in range(30000)),
     "loops": "vessel mut items = Vec::new();\nfor _ in 0..3 { items.push(a); }\n"
              + "for i in 0..3 { items[i] = items[i] + h; }\n" * 2000 + "h = items[0];",
+    # Each value has two indexes around it in the one loop.
+    "indexes": "vessel mut items = Vec::new();\nfor _ in 0..9 { items.push(a - 5); }\nvessel mut at = 0;\nwhile at < 2 {\n"
+               + "\n".join(f"vessel c{number} = items[at + {number % 5}]; h = h + items[c{number}] + items[c{number} + 1];" for number in range(1500))
+               + "\nat = at + 1;\n}",
 }
-LARGE_LIMIT = {"tests": 10, "statements": 10, "loops": 2}
+LARGE_LIMIT = {"tests": 10, "statements": 10, "loops": 2, "indexes": 2}
 # Programs whose loops cannot check their bounds before they start, so none is there twice.
 SAME_LOOPS = ["loops-kept"]
 NUMBER = "rite n(value: int) -> int { return value; }\n"
@@ -2115,6 +2153,307 @@ rite main() {
 }
 """
 
+# Loops with several indexes around one value. The first is the search of `benchmarks/maze.nc`.
+# In the next two, the value comes from another vector. The last ones have two constants, of
+# which one is only on some ways, or two vectors.
+JOINED = """graft std::io;
+graft std::collections::Queue;
+graft std::collections::Vec;
+rite search() -> int {
+    vessel side = 12;
+    vessel mut distance: Vec[int] = Vec::new();
+    for cell in 0..side * side {
+        vessel wall = cell / side % 4 == 2 && cell % side != cell / side * 7919 % (side - 2) + 1;
+        vessel edge = cell < side || cell >= side * (side - 1) || cell % side == 0 || cell % side == side - 1;
+        if wall || edge { distance.push(0); } else { distance.push(-1); }
+    }
+    vessel mut cells: Queue[int] = Queue::new();
+    distance[side + 1] = 1;
+    cells.push(side + 1);
+    vessel mut visited = 0;
+    vessel mut farthest = 0;
+    while cells.len() > 0 {
+        match cells.pop() {
+            Some(cell) => {
+                visited = visited + 1;
+                vessel next = distance[cell] + 1;
+                farthest = next;
+                if distance[cell - 1] < 0 { distance[cell - 1] = next; cells.push(cell - 1); }
+                if distance[cell + 1] < 0 { distance[cell + 1] = next; cells.push(cell + 1); }
+                if distance[cell - side] < 0 { distance[cell - side] = next; cells.push(cell - side); }
+                if distance[cell + side] < 0 { distance[cell + side] = next; cells.push(cell + side); }
+            },
+            None => {},
+        }
+    }
+    return visited * 1000 + farthest;
+}
+rite around(items: &mut Vec[int], order: Queue[int]) -> int {
+    vessel mut left = order;
+    vessel mut sum = 0;
+    while left.len() > 0 {
+        match left.pop() {
+            Some(i) => {
+                sum = sum * 3 + items[i - 1] + items[i] * 5 + items[i + 1] * 7;
+                items[i] = sum % 1000;
+            },
+            None => {},
+        }
+    }
+    return sum;
+}
+rite twice(items: &Vec[int], order: Queue[int]) -> int {
+    vessel mut left = order;
+    vessel mut sum = 0;
+    while left.len() > 0 {
+        match left.pop() { Some(i) => { sum = sum * 3 + items[i + 2] - items[i - 2]; }, None => {}, }
+    }
+    return sum;
+}
+rite seldom(items: &Vec[int], order: Queue[int]) -> int {
+    vessel mut left = order;
+    vessel mut sum = 0;
+    while left.len() > 0 {
+        match left.pop() {
+            Some(i) => {
+                sum = sum + items[i];
+                if sum % 2 == 0 { sum = sum * 3 + items[i + 1]; }
+                sum = sum + items[sum & 7];
+            },
+            None => {},
+        }
+    }
+    return sum;
+}
+rite pairs(items: &Vec[int], others: &Vec[int], order: Queue[int]) -> int {
+    vessel mut left = order;
+    vessel mut sum = 0;
+    while left.len() > 0 {
+        match left.pop() { Some(i) => { sum = sum * 3 + items[i + 1] - items[i - 1] + others[i - 1] * others[i + 1]; }, None => {}, }
+    }
+    return sum;
+}
+rite order(n: int) -> Queue[int] {
+    vessel mut found = Queue::new();
+    for i in 0..n { found.push(2 + i * 7 % n); }
+    return found;
+}
+rite main() {
+    io::println(search());
+    vessel mut items = Vec::new();
+    vessel mut others = Vec::new();
+    for i in 0..14 { items.push(i * i % 11); others.push(i * 3 % 7); }
+    io::println(around(&mut items, order(10)));
+    io::println(twice(&items, order(10)));
+    io::println(seldom(&items, order(10)));
+    io::println(pairs(&items, &others, order(10)));
+    for i in 0..items.len() { io::println(items[i]); }
+}
+"""
+
+# Values at both ends of the vectors. What does not fit is behind a test in `guarded`, so that
+# the program goes on. A lesion follows in each program of `LEAVES_JOINED`.
+JOINED_EDGES = """graft std::io;
+graft std::collections::Vec;
+rite around(items: &Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + items[i - 1] + items[i] * 5 + items[i + 1] * 7;
+        at = at + 1;
+    }
+    return sum;
+}
+rite both(items: &Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + items[i - 1] + items[i + 1] * 7;
+        at = at + 1;
+    }
+    return sum;
+}
+rite wide(items: &Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + items[i] + items[i - 7] + items[i + 4];
+        at = at + 1;
+    }
+    return sum;
+}
+rite guarded(items: &mut Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3;
+        if i > 0 && i <= items.len() { sum = sum + items[i - 1]; }
+        if i >= 0 && i < items.len() { sum = sum + items[i] * 5; items[i] = sum % 100; }
+        if i > -2 && i < items.len() - 1 { sum = sum + items[i + 1] * 7; }
+        at = at + 1;
+    }
+    return sum;
+}
+rite filled(size: int) -> Vec[int] {
+    vessel mut items = Vec::new();
+    for i in 0..size { items.push(i * i % 11 + 1); }
+    return items;
+}
+rite one(at: int) -> Vec[int] {
+    vessel mut order = Vec::new();
+    order.push(at);
+    return order;
+}
+rite try_around(size: int, at: int) { io::println(at); io::println(around(&filled(size), &one(at))); }
+rite try_both(size: int, at: int) { io::println(at); io::println(both(&filled(size), &one(at))); }
+rite try_wide(size: int, at: int) { io::println(at); io::println(wide(&filled(size), &one(at))); }
+rite main() {
+    for size in 0..5 {
+        vessel mut items = filled(size);
+        vessel mut order = Vec::new();
+        for i in -1..size + 1 { order.push(i); }
+        order.push(LEAST);
+        order.push(GREATEST);
+        for i in -1..size + 1 { order.push(i); }
+        io::println(guarded(&mut items, &order));
+        for i in 0..size { io::println(items[i]); }
+    }
+    for size in 3..6 {
+        for at in 1..size - 1 { try_around(size, at); try_both(size, at); }
+    }
+    for at in 7..10 { try_wide(14, at); }
+    LAST
+    io::println(999);
+}
+""".replace("LEAST", f"0 - {HIGHEST} - 1").replace("GREATEST", str(HIGHEST))
+
+# A push to the same vector, or to one that may be the same, between the accesses. The last
+# access is of the new item on some turns.
+JOINED_GROWN = """graft std::io;
+graft std::collections::Vec;
+rite grow(items: &mut Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = (sum * 3 + items[i - 1] + items[i] * 5) % 1009;
+        items.push(sum);
+        sum = sum + items[i + 1] * 7;
+        items[i] = sum;
+        at = at + 1;
+    }
+    return sum;
+}
+rite grow_other(items: &mut Vec[int], others: &mut Vec[int], order: &Vec[int]) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = (sum * 3 + items[i - 1] + items[i + 1]) % 1009;
+        others.push(sum);
+        if sum % 2 == 0 { items.push(at); }
+        sum = sum + items[i + 2] * 7;
+        at = at + 1;
+    }
+    return sum;
+}
+rite main() {
+    vessel mut items = Vec::new();
+    for i in 0..2 { items.push(i + 4); }
+    vessel mut order = Vec::new();
+    for i in 1..40 { order.push(i); order.push(1); }
+    io::println(grow(&mut items, &order));
+    vessel mut others = Vec::new();
+    io::println(grow_other(&mut items, &mut others, &order));
+    for i in 0..items.len() { io::println(items[i]); }
+    io::println(others.len());
+    order.push(items.len() + 1);
+    io::println(grow(&mut items, &order));
+}
+"""
+
+# Loops that take items away between the accesses. Each way to do so is one after which a
+# check that was made before is no longer right.
+JOINED_SHORTER = """graft std::io;
+graft std::collections::Vec;
+rite cut(items: &mut Vec[int], to: int) {
+    while items.len() > to { match items.pop() { Some(value) => { if value == 77 { io::println(value); } }, None => {}, } }
+}
+rite by_pop(items: &mut Vec[int], order: &Vec[int], most: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + items[i - 1] + items[i];
+        if items.len() > most { match items.pop() { Some(value) => { sum = sum + value; }, None => {}, } }
+        sum = sum + items[i + 1];
+        at = at + 1;
+    }
+    return sum;
+}
+rite by_call(items: &mut Vec[int], order: &Vec[int], most: int) -> int {
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + items[i - 1] + items[i];
+        cut(&mut *items, most);
+        sum = sum + items[i + 1];
+        at = at + 1;
+    }
+    return sum;
+}
+rite by_assigned(items: &mut Vec[int], order: &Vec[int], most: int) -> int {
+    vessel mut own = Vec::new();
+    for i in 0..items.len() { own.push(items[i]); }
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + own[i - 1] + own[i];
+        own = Vec::new();
+        for k in 0..most { own.push(k); }
+        sum = sum + own[i + 1];
+        at = at + 1;
+    }
+    return sum;
+}
+rite by_swapped(items: &mut Vec[int], order: &Vec[int], most: int) -> int {
+    vessel mut own = Vec::new();
+    for i in 0..items.len() { own.push(items[i]); }
+    vessel mut other = Vec::new();
+    for k in 0..most { other.push(k * 2); }
+    vessel mut sum = 0;
+    vessel mut at = 0;
+    while at < order.len() {
+        vessel i = order[at];
+        sum = sum * 3 + own[i - 1] + own[i];
+        vessel kept = own;
+        own = other;
+        other = kept;
+        sum = sum + own[i + 1];
+        at = at + 1;
+    }
+    return sum;
+}
+rite main() {
+    vessel mut items = Vec::new();
+    for i in 0..20 { items.push(i * i % 11); }
+    vessel mut order = Vec::new();
+    for i in 1..9 { order.push(i); }
+    io::println(by_pop(&mut items, &order, 12));
+    io::println(by_call(&mut items, &order, 11));
+    io::println(by_assigned(&mut items, &order, 10));
+    io::println(by_swapped(&mut items, &order, 10));
+    LAST
+    io::println(999);
+}
+"""
+
 # Loops with `continue`, and the same ones without. Both keep the fields in registers.
 CONTINUES = """graft std::io;
 graft std::collections::Queue;
@@ -2771,6 +3110,14 @@ rite main() {
     cases["fields-order"] = FIELDS_ORDER
     for name, last in LEAVES_FIELDS.items():
         cases[name] = FIELDS_LEFT.replace("LAST", last)
+    cases["joined"] = JOINED
+    cases["joined-edges"] = JOINED_EDGES.replace("LAST", "")
+    for name, last in LEAVES_JOINED.items():
+        cases[name] = JOINED_EDGES.replace("LAST", last)
+    cases["joined-grown"] = JOINED_GROWN
+    cases["joined-shorter"] = JOINED_SHORTER.replace("LAST", "")
+    for name, last in LEAVES_SHORTER.items():
+        cases[name] = JOINED_SHORTER.replace("LAST", last)
     cases["continues"] = CONTINUES
     cases["loops-shapes"] = LOOP_SHAPES
     cases["loops-kept"] = """
@@ -3684,6 +4031,31 @@ class Writer:
             "}",
         ]
 
+    def near(self, number, condition):
+        """Several indexes around one value. They fit, or each has a test of its own."""
+        constants = [self.random.randrange(-3, 4) for _ in range(self.random.randrange(2, 6))]
+        does_fit = self.random.random() < 0.6
+        size, least = (6, 3) if does_fit else (22, -4)
+        made = f"(at * 5 + {number} % {size} + {size}) % {size} + {least}"
+        if self.random.random() < 0.5:
+            lines = [f"vessel near = {made};"]
+        else:
+            lines = [f"waiting.push({made});", "match waiting.pop() { Some(value) => {",
+                     f"vessel near = (value % {size} + {size}) % {size} + {least};"]
+        for constant in constants:
+            index = f"near + {constant}" if constant >= 0 else f"near - {-constant}"
+            use = self.random.choice([
+                f"{number} = ({number} * 3 + items[{index}]) % 1009;",
+                f"items[{index}] = {number};",
+                f"if items[{index}] % 2 == 0 {{ items[{index}] = {number} + 1; waiting.push({index}); }}",
+                f"{number} = {number} + items[{index}]; items.push({number} % 100);",
+                f"if {condition} {{ {number} = items[{index}]; }}",
+            ])
+            lines.append(use if does_fit else f"if {index} >= 0 && {index} < items.len() {{ {use} }}")
+        if lines[0].startswith("waiting"):
+            lines.append("}, None => {}, }")
+        return "if true { " + " ".join(lines) + " }"
+
     def gathered(self, number, condition):
         """A loop that changes a vector and a queue, with an index that fits the vector."""
         choose = self.random.choice
@@ -3698,6 +4070,7 @@ class Writer:
             f"items[at] = {number}; {number} = {number} + items[items.len() - 1];",
             f"{number} = (items[at] + items.len() * 5 + waiting.len()) % 1009;",
             f"if {condition} {{ {choose(['break;', f'items[at] = {number};'])} }}",
+            *(self.near(number, condition) for _ in range(4)),
         ]
         turns = self.random.randrange(13)
         return [
@@ -4045,6 +4418,34 @@ class Builds:
         lines, loops = self.placed_loops(found, rite)
         return [lines[start:end] for start, end in loops]
 
+    def least_checks(self, found, rite):
+        """How many comparisons without signs the largest loop of this rite has on that way
+        through a turn that has the fewest."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        code = code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
+        lines = re.findall(r"^\s*([0-9a-f]+):.*?\t(.*)$", code, re.M)
+        places = {int(at, 16): place for place, (at, _) in enumerate(lines)}
+        _, loops = self.placed_loops(found, rite)
+        header = max(loops, key=lambda loop: loop[1] - loop[0])[0]
+        costs = {}
+        waiting = [(0, header)]
+        while waiting:
+            cost, place = heapq.heappop(waiting)
+            if place in costs:
+                if place == header:
+                    return cost
+                continue
+            # The header has no cost of its own until a turn comes back to it.
+            costs[place] = cost
+            text = lines[place][1]
+            cost += UNSIGNED.match(text) is not None
+            jump = re.match(r"(b|b\.\w+|cbn?z|tbn?z)\t.*?0x([0-9a-f]+) <", text)
+            if jump and int(jump[2], 16) in places:
+                heapq.heappush(waiting, (cost, places[int(jump[2], 16)]))
+            if not (jump and jump[1] == "b") and not text.startswith(("ret", "brk")) and place + 1 < len(lines):
+                heapq.heappush(waiting, (cost, place + 1))
+        return None
+
     def field_loads(self, found, rite):
         """How many loads with a fixed offset the loops of this rite have, each counted once."""
         lines, loops = self.placed_loops(found, rite)
@@ -4111,6 +4512,15 @@ class Builds:
                 count = self.field_loads(program.with_suffix(".o"), rite)
                 if count != expected_loads:
                     differences.append(f"{source.stem} ({label}): the loops of rite {rite} load {count} fields, not {expected_loads}")
+            for rite, expected_checks in CHECKS.get(source.stem, []) if self.target == MAC and mode else []:
+                count = self.least_checks(program.with_suffix(".o"), rite)
+                if count != expected_checks:
+                    differences.append(f"{source.stem} ({label}): the largest loop of rite {rite} checks at least {count} indexes on each turn, not {expected_checks}")
+            for rite, expected_checks in CHECKS_ONCE.get(source.stem, []) if self.target == MAC and mode else []:
+                lines, _ = self.placed_loops(program.with_suffix(".o"), rite)
+                count = sum(UNSIGNED.match(line) is not None for line in lines)
+                if count != expected_checks:
+                    differences.append(f"{source.stem} ({label}): rite {rite} has {count} comparisons for indexes, not {expected_checks}")
             for rite, names in CALLS_NONE.get(source.stem, []) if self.target == MAC and mode else []:
                 calls = self.called(program.with_suffix(".o"), rite)
                 if found := [name for name in names if name in calls]:
