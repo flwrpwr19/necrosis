@@ -5,8 +5,8 @@
 // once. One that stores what it has calculated branches on it itself. Nothing needs the
 // stored value any more then, unless something else reads it.
 //
-// No way goes around a block that a later one comes back to. That would be a second way into
-// a loop, and the other passes take the first block of a loop for the only one.
+// No way goes around a block that a later one comes back to. That would often be a second way
+// into a loop. The code would still be right, but the later passes leave such a loop as it is.
 
 graft std::collections::Vec;
 graft equals;
@@ -250,6 +250,7 @@ rite find_tests(code: &Vec[int], function: int, blocks: &Vec[int], borrowed: &Ve
         }
     }
     for number in 0..blocks.len() {
+        // Without the first test, some loops would lose the passes for loops.
         if returns[number] == 1 || !only_tests(code, blocks[number], borrowed, &shared) {
             tests[number] = 0;
         }
@@ -399,8 +400,7 @@ rite drop_test(code: &mut Vec[int], block: int, uses: &Vec[int]) -> bool {
     }
     vessel tested = code[block + mir::VALUE];
     mir::end_block(&mut *code, block, mir::JUMP, mir::NONE, to, mir::NONE);
-    // A temporary that is not counted was made in this round, for this test only.
-    if !is_temporary(&*code, tested) || code[tested + mir::NUMBER] < uses.len() && uses[code[tested + mir::NUMBER]] != 1 {
+    if !is_temporary(&*code, tested) || uses[code[tested + mir::NUMBER]] != 1 {
         return true;
     }
     vessel mut previous = mir::NONE;

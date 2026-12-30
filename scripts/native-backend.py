@@ -377,6 +377,45 @@ rite main() {
 MAZE_TURN = (ROOT / "benchmarks/maze.nc").read_text().replace("side = 2000", "side = 20")
 
 
+# Places that are shared although their local changes: only one side of an `if` changes it, or a
+# last call swaps the parameters. A read after the change must still find the old value.
+SHARED_PLACES = """rite say(n: int) -> int {
+    io::println(n);
+    return n;
+}
+rite side(a: int, changes: bool) -> int {
+    vessel mut x = a;
+    vessel result = x * 10 + (if changes { x = x + 5; say(x) } else { 1 });
+    return result + x;
+}
+rite swapped(a: int, b: int, n: int) -> int {
+    if n == 0 { return a * 1000 + b; }
+    return swapped(b, if n % 2 == 0 { say(a) } else { a + 1 }, n - 1);
+}
+rite sum(a: int, b: int, n: int) -> int {
+    if n == 0 { return a - b; }
+    return a + sum(b, if n % 3 == 0 { say(a) } else { a + 1 }, n - 1);
+}
+rite turns(a: int, b: int) -> int {
+    vessel mut x = a;
+    vessel mut y = b;
+    for i in 0..9 {
+        vessel t = x + (if i % 2 == 0 { x = y; y + 1 } else { y = say(x); 3 });
+        y = t - (if t > 20 { y = y - 7; x } else { x = x + 1; i });
+    }
+    return x * 1000 + y;
+}
+rite main() {
+    io::println(side(3, true));
+    io::println(side(4, false));
+    io::println(swapped(1, 2, 7));
+    io::println(swapped(5, 9, 8));
+    io::println(sum(1, 2, 7));
+    io::println(turns(3, 8));
+}
+"""
+
+
 # Bit operators on parameters, on a number on each side, and as indexes of a vector. Most of
 # the masks are tested before the loop, and some must keep their check.
 BITS = """graft std::collections::Vec;
@@ -2108,6 +2147,7 @@ def written():
     cases["bits"] = BITS
     cases["branches"] = BRANCHES
     cases["maze-turn"] = MAZE_TURN
+    cases["shared-places"] = SHARED_PLACES
     cases["reads-bytes"] = READS_BYTES
     for name, (count, first, index) in {"mask": (7, 0, "i & 7"), "wide": (20, 0, "i & 9223372036854775807"), "negative": (20, -9, "i & -1")}.items():
         cases[f"bits-lesion-{name}"] = SHORT.replace("COUNT", str(count)).replace("FROM", str(first)).replace("INDEX", index)
