@@ -190,6 +190,9 @@ expose fossil ZEROED: int = 4;
 
 /// How much memory the runtime has of its own.
 expose fossil STATE_SIZE: int = 320;
+/// Where the address of C's output stream is there, which is `STREAM` in the runtime. It is 0
+/// until the streams are shared.
+expose fossil STREAM: int = 280;
 
 /// How many bytes a text has before its value.
 expose fossil TEXT_HEADER: int = 16;

@@ -1415,7 +1415,8 @@ rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int]
 }
 
 // What C calls for a rite of the program. C code can run before `main`, so this shares the
-// streams, and then calls the rite with the same arguments.
+// streams, and then calls the rite with the same arguments. Once they are shared, it only goes
+// on to the rite, with the arguments and the stack as they are.
 rite code_for_c(code: &Vec[int], function: int, processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     vessel count = code[function + mir::PARAMETERS];
     vessel in_registers = if count < machine::arguments(processor) {
@@ -1425,6 +1426,11 @@ rite code_for_c(code: &Vec[int], function: int, processor: int, steps: &mut Vec[
     };
     // The arguments that the rite expects on the stack have to be the lowest ones there.
     vessel passed = count - in_registers;
+    machine::step(&mut *steps, machine::STATE, machine::EXTRA, 0, 0);
+    machine::step(&mut *steps, machine::LOAD, machine::EXTRA, machine::EXTRA, machine::STREAM);
+    vessel jump = machine::here(&*steps);
+    machine::step(&mut *steps, machine::JUMP_IF_ZERO, jump + 2, machine::EXTRA, 0);
+    machine::step(&mut *steps, machine::JUMP_RITE, code[function + mir::SYMBOL], 0, 0);
     machine::step(&mut *steps, machine::START, count * 8, 0, 0);
     for i in 0..in_registers {
         machine::step(&mut *steps, machine::STORE, i, machine::SP, (passed + i) * 8);

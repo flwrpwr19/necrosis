@@ -41,6 +41,7 @@ expose fossil ARGUMENTS: int = 264;
 /// The first of the owners.
 expose fossil OWNERS: int = 272;
 /// The address of the variable with C's output stream if the program has a part in C, or zero.
+/// A program reads it itself when C calls a rite, so the compiler has this place too.
 expose fossil STREAM: int = 280;
 /// For a number of four bytes that gets its sign.
 expose fossil SMALL: int = 288;

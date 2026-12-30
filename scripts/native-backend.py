@@ -3614,6 +3614,17 @@ class Builds:
         inside = re.findall(r"\tbl\t0x[0-9a-f]+ <(_necrosis_rite_\d+)>", code)
         return inside + [name.removeprefix("_necrosis_rt_") for name in re.findall(r"ARM64_RELOC_BRANCH26\t(\w+)", code)]
 
+    def slow_entries(self, found):
+        """The rites whose code for C calls something or uses the stack before it goes on to the
+        rite, although the streams are shared already."""
+        code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
+        slow = []
+        for name, text in re.findall(r"^\S+ <_(?!necrosis_|main>)(\w+)>:\n(.*?)(?=^\S+ <|\Z)", code, re.M | re.S):
+            before, jump, _ = text.partition("\tb\t")
+            if not jump or re.search(r"\tbl\t|\bsp\b", before):
+                slow.append(name)
+        return slow
+
     def frames(self, found):
         """How many bytes each rite takes of the stack."""
         code = subprocess.run(["objdump", "-d", found], check=True, capture_output=True, text=True).stdout
@@ -3877,6 +3888,9 @@ def main():
             if printed != expected:
                 matched = False
                 print(f"{path.stem}: printed {printed!r}, not {expected!r}")
+            elif target == MAC and (slow := builds.slow_entries(program.with_suffix(".o"))):
+                matched = False
+                print(f"{path.stem}: C calls {', '.join(slow)} the long way each time")
         print(f"with C: {len(WITH_C)} programs, {builds.count_linked()}")
         for problem in builds.leak_checks():
             matched = False

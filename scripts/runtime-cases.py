@@ -270,6 +270,17 @@ __attribute__((constructor)) static void first(void) { say(1); printf("c first\\
 void take(void);
 __attribute__((constructor)) static void first(void) { take(); printf("c %c\\n", getchar()); }
 """)
+    # More arguments than fit into registers come through both times, when the streams are shared
+    # by this call and when they already are.
+    yield Case("order-many-before-main",
+               program("again();", 'extern "C" rite again();\nextern "C" rite many(' + ", ".join(f"{name}: int" for name in "abcdefghij") + ") -> int { "
+                       + " ".join(f"io::println({name});" for name in "abcdefghij") + " return j - a; }\n"),
+               (b"".join(b"%d\n" % number for number in range(1, 11)) + b"c 9\n") * 3, c_source=f"""#include <stdint.h>
+#include <stdio.h>
+int64_t many({", ".join(["int64_t"] * 10)});
+void again(void) {{ printf("c %d\\n", (int)many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)); }}
+__attribute__((constructor)) static void first(void) {{ again(); again(); }}
+""")
     yield Case("order-exit-before-main", program('io::println("main");', 'extern "C" rite say(n: int) { io::println(n); }\n'), b"1\n", code=5,
                c_source="""#include <stdint.h>
 #include <stdlib.h>
