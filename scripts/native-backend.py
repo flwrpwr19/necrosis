@@ -240,7 +240,7 @@ DIRECT = {"branches": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (6, 1), (7, 0), (
 MOVES = {"maze-turn": [(0, 8, 13)]}
 # How many loads with a fixed offset, which are those of fields, the loops of rites have in
 # release mode on ARM64. The ones of `fields` load them only after a collection has grown.
-FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)], "continues": [(0, 4), (1, 4)]}
+FIELD_LOADS = {"fields": [(0, 0), (1, 3), (2, 16)], "continues": [(0, 4), (1, 4)], "loops-shapes": [(0, 9), (1, 44), (2, 2)]}
 # How often rites, by the order of a program, load the kind of an object in release mode on
 # ARM64: once for each `match`.
 TESTS_ONCE = {"objects": [(1, 2)]}
@@ -2169,7 +2169,9 @@ rite main() {
 
 # Shapes of loops that `find_ways` and the search for blocks of a loop have to tell apart:
 # several ways back, pairs inside of pairs, loops beside each other in one, and ways out of more
-# than one. A block that counts to the wrong loop would give another sum or another length.
+# than one. If the search for a loop leaves a mark behind when it finds none, the compiler ends
+# with a lesion. If the search for the ways back leaves one, the output stays, and only the
+# loads in `FIELD_LOADS` show it.
 LOOP_SHAPES = """graft std::io;
 graft std::collections::Queue;
 graft std::collections::Vec;

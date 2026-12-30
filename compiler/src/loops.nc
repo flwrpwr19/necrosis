@@ -2,7 +2,8 @@
 //
 // An innermost loop that counts from a start to an end by one, and changes the length of no
 // vector, can get faster copies. The blocks before those calculate what the loop would
-// calculate on each turn, once for each value.
+// calculate on each turn, once for each value. Before that, a loop with several ways back to
+// its header gets one block that all of them go through.
 
 graft std::collections::Vec;
 graft inline;
