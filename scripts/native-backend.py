@@ -3806,7 +3806,9 @@ def main():
     parser.add_argument("--build", nargs=2, type=Path, metavar=("SOURCE", "OUTPUT"),
                         help="build one program with the native backend instead")
     parser.add_argument("--release", action="store_true", help="with --build, let arithmetic wrap")
-    parser.add_argument("--sanitize", action="store_true", help="find uses of memory that is gone, where the runtime takes each block with malloc")
+    parser.add_argument("--sanitize", action="store_true",
+                        help="link AddressSanitizer, and have the runtime take each block with malloc. It sees wrong and double "
+                             "releases, and calls such as memcpy with released memory, but not what our own code loads and stores")
     parser.add_argument("--target", choices=(MAC, LINUX), help="the processor and system of the programs")
     parser.add_argument("--linker", choices=("own", "cc"),
                         help="what links the programs without C sources: our own linker, the default for macOS without "

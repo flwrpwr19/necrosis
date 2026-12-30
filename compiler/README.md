@@ -61,10 +61,11 @@ call.
 The target is `aarch64-apple-darwin`, unless `--target` names `x86_64-unknown-linux-gnu`.
 A program also needs the runtime, which is one object and is in Necrosis. The driver keeps
 that object in the shared cache. On macOS it names it with `--link`, and `OUTPUT` is then the
-finished program: such a build starts no other program than the driver and this compiler. If our linker does not
-know something in the objects, `OUTPUT` is the object of the project, the reason is on
-stderr, and the exit code is 3. If `OUTPUT` cannot be written, also by `link`, the reason is
-on stderr and the exit code is 4. The file may then have a part of its bytes.
+finished program. Such a build starts only the driver and this compiler, if the project has
+no C sources and `CC` is not set. If our linker does not know something in the objects,
+`OUTPUT` is the object of the project, the reason is on stderr, and the exit code is 3. If
+`OUTPUT` cannot be written, also by `link`, the reason is on stderr and the exit code is 4.
+The file may then have a part of its bytes.
 
 `link` drops the code that nothing uses, and takes code whose last instruction is a call to
 end there. Assembly where such a call returns to a label right after it can therefore not be
@@ -135,8 +136,10 @@ function of the system that is not in the list of names in [`link.nc`](src/link.
 `--linker cc` builds such a program.
 
 On a Mac with ARM64, `--target x86_64-unknown-linux-gnu` compares the code for x64: the
-script moves it into programs for macOS, which Rosetta runs. `--sanitize` uses a runtime
-that finds uses of released memory. `--part` compares only some of the programs, so
+script moves it into programs for macOS, which Rosetta runs. `--sanitize` has the runtime take
+each block with `malloc` and links AddressSanitizer. Our machine code has no checks by it, so it
+sees only a block that is released twice or wrongly, and calls such as `memcpy` with released
+memory. `--part` compares only some of the programs, so
 parts can run at the same time, and `--first-seed` picks other random programs. `--part memory`
 also calls the runtime in C, under other names, and compares what the two give. That and
 `--sanitize` are the only uses of C here besides the C sources of the test programs.
