@@ -9,6 +9,7 @@ graft lesions;
 graft memory;
 graft objects;
 graft output;
+graft powers;
 
 fossil BYTES: int = 8;
 fossil NEWLINE: int = 10;
@@ -27,10 +28,13 @@ fossil INF: int = 6712937;
 fossil SIGN: int = -9223372036854775808;
 fossil INFINITE: int = 9218868437227405312;
 fossil SOME_NAN: int = 9221120237041090560;
+fossil LARGEST: int = 9223372036854775807;
 // The first bit of a mantissa, which only the least floats do not have.
 fossil FIRST: int = 4503599627370496;
 // What the exponent is larger by if the mantissa is a whole number.
 fossil BIAS: int = 1075;
+// The bits of a mantissa with its first bit.
+fossil MANTISSA_BITS: int = 53;
 
 /* ---------------------------------------------------------- the exact digits */
 
@@ -89,6 +93,33 @@ rite power(base: int, exponent: int) -> int {
         result = result * base;
     }
     return result;
+}
+
+// Two to a power from 0 to 63.
+rite two_to(exponent: int) -> int {
+    vessel mut result = 1;
+    vessel mut left = exponent;
+    if left >= 32 {
+        result = 4294967296;
+        left = left - 32;
+    }
+    if left >= 16 {
+        result = result * 65536;
+        left = left - 16;
+    }
+    if left >= 8 {
+        result = result * 256;
+        left = left - 8;
+    }
+    if left >= 4 {
+        result = result * 16;
+        left = left - 4;
+    }
+    if left >= 2 {
+        result = result * 4;
+        left = left - 2;
+    }
+    return result * (left + 1);
 }
 
 rite count_digits(number: int) -> int {
@@ -167,6 +198,117 @@ rite write_number(at: int, number: int, digits: int, first: int) -> int {
     return write_digits(at, number, digits, first + 1);
 }
 
+/* ------------------------------------------------------ with a table of powers */
+
+// The places of one unit and of ten in the product below.
+fossil UNIT: int = 8;
+fossil TEN: int = 80;
+// How far the product can be too low, in units of its middle part.
+fossil ERROR: int = 4;
+
+// Whether a number without a sign is below another one.
+rite is_below(left: int, right: int) -> bool {
+    return left + SIGN < right + SIGN;
+}
+
+// Write a mantissa with its first bit, times two to the power of an exponent. If the table of
+// powers cannot tell how to round, this writes nothing and gives zero.
+rite write_with_powers(at: int, mantissa: int, exponent: int) -> int {
+    // The place of the first digit, or one less. 78913 / 262144 is the logarithm of two to the
+    // base ten, and the rest keeps the number above zero, where a division rounds down.
+    vessel mut first = ((exponent + MANTISSA_BITS - 1) * 78913 + 104857600) / 262144 - 400;
+    // Ten to this power makes a whole number of 17 or 18 digits of the float. It is an entry of
+    // the table times ten to a power below 27, whose fives become a factor.
+    vessel power = MOST_DIGITS - 1 - first;
+    vessel step = (power + 297) / 27 - 11;
+    vessel rest_power = power - step * 27;
+    vessel mut shift = 189 + exponent + powers::exponent(step) + rest_power;
+    // Without many fives there are 25 twos in the factor, so that the shift is always below 64.
+    vessel mut fives = 33554432;
+    vessel mut left = rest_power;
+    if left >= 16 {
+        fives = 152587890625;
+        left = left - 16;
+    } else {
+        shift = shift - 25;
+    }
+    if left >= 8 {
+        fives = fives * 390625;
+        left = left - 8;
+    }
+    if left >= 4 {
+        fives = fives * 625;
+        left = left - 4;
+    }
+    if left >= 2 {
+        fives = fives * 25;
+        left = left - 2;
+    }
+    if left == 1 {
+        fives = fives * 5;
+    }
+    // The float and the factor are exact in two parts of 64 bits. The shift gives the product
+    // with the entry its point 61 bits after the start, so that its upper part has a sign bit
+    // that is zero, and three bits after the point.
+    vessel twos = two_to(shift);
+    vessel wide = mantissa * 64;
+    vessel lower = wide * fives;
+    vessel upper = memory::high(wide, fives) * twos + memory::high(lower, twos);
+    vessel lowest = lower * twos;
+    vessel entry = powers::high(step);
+    // Of the lower half of the product, nothing is calculated. It would add less than three units
+    // to the middle part, and the bits that the entry does not have less than one.
+    vessel middle = upper * entry;
+    vessel mut head = memory::high(upper, entry);
+    vessel more = middle + memory::high(upper, powers::low(step));
+    if is_below(more, middle) {
+        head = head + 1;
+    }
+    vessel tail = more + memory::high(lowest, entry);
+    if is_below(tail, more) {
+        head = head + 1;
+    }
+
+    vessel mut number = head / UNIT;
+    vessel mut half = UNIT / 2;
+    vessel mut rest = head - number * UNIT;
+    if number >= TOO_MANY {
+        number = head / TEN;
+        half = TEN / 2;
+        rest = head - number * TEN;
+        first = first + 1;
+    }
+    // The float is not below the product, and by less than `ERROR` above it. If a half is in
+    // there, both could round to different numbers.
+    if rest == half && tail == 0 || rest == half - 1 && tail < 0 && tail >= -ERROR {
+        return 0;
+    }
+    if rest >= half {
+        number = number + 1;
+        if number == TOO_MANY {
+            return write_number(at, 1, 1, first + 1);
+        }
+    }
+    return write_short(at, number, MOST_DIGITS, first);
+}
+
+// Write a number without the zeros at its end.
+rite write_short(at: int, number: int, count: int, first: int) -> int {
+    vessel mut head = number;
+    vessel mut digits = count;
+    while head % 10000 == 0 {
+        head = head / 10000;
+        digits = digits - 4;
+    }
+    while head % 10 == 0 {
+        head = head / 10;
+        digits = digits - 1;
+    }
+    return write_number(at, head, digits, first);
+}
+
+/* ------------------------------------------------------------- without a table */
+
 // Write a mantissa that is not zero, times two to the power of an exponent.
 rite write_exactly(at: int, mantissa: int, exponent: int) -> int {
     vessel limbs = work();
@@ -221,11 +363,7 @@ rite write_exactly(at: int, mantissa: int, exponent: int) -> int {
             }
         }
     }
-    while head % 10 == 0 {
-        head = head / 10;
-        digits = digits - 1;
-    }
-    return write_number(at, head, digits, first);
+    return write_short(at, head, digits, first);
 }
 
 // Whether all limbs from the first address to the second are zero.
@@ -270,8 +408,23 @@ expose rite write_float(bits: int, place: int) -> int {
         exponent = 1;
     }
     exponent = exponent - BIAS;
-    // Halve while nothing is left over. That finds the whole numbers, and makes the limbs of
-    // short fractions few.
+    if exponent <= 0 && exponent > -MANTISSA_BITS {
+        vessel unit = two_to(-exponent);
+        vessel whole = mantissa / unit;
+        if whole * unit == mantissa {
+            return write_digits(at, whole, count_digits(whole), 0) - place;
+        }
+    }
+    // The least floats have no first bit.
+    while mantissa < FIRST {
+        mantissa = mantissa * 2;
+        exponent = exponent - 1;
+    }
+    vessel end = write_with_powers(at, mantissa, exponent);
+    if end != 0 {
+        return end - place;
+    }
+    // Halve while nothing is left over, which makes the limbs of short fractions few.
     while exponent <= -8 && mantissa % 256 == 0 {
         mantissa = mantissa / 256;
         exponent = exponent + 8;
@@ -279,9 +432,6 @@ expose rite write_float(bits: int, place: int) -> int {
     while exponent < 0 && mantissa % 2 == 0 {
         mantissa = mantissa / 2;
         exponent = exponent + 1;
-    }
-    if exponent == 0 {
-        return write_digits(at, mantissa, count_digits(mantissa), 0) - place;
     }
     return write_exactly(at, mantissa, exponent) - place;
 }
@@ -336,24 +486,75 @@ extern "C" rite necrosis_rt_float_rem(left: int, right: int) -> int {
     if size < unit {
         return left;
     }
-    vessel divisor = mantissa_of(unit);
+    vessel mut divisor = mantissa_of(unit);
     vessel mut exponent = exponent_of(unit);
     vessel mut more = exponent_of(size) - exponent;
-    vessel mut rest = mantissa_of(size) % divisor;
-    // A rest has 53 bits, so ten more fit in a number.
-    while more >= 10 && rest != 0 {
-        rest = rest * 1024 % divisor;
-        more = more - 10;
-    }
-    while more > 0 && rest != 0 {
-        rest = rest * 2;
-        if rest >= divisor {
-            rest = rest - divisor;
+    vessel mut twos = 1;
+    if more > 10 {
+        // Twos that both numbers have change nothing but the size of the rest. Without them, the
+        // divisor has fewer bits, and a step can be longer.
+        while more >= 16 && divisor % 65536 == 0 {
+            divisor = divisor / 65536;
+            twos = twos * 65536;
+            more = more - 16;
         }
-        more = more - 1;
+        if more >= 8 && divisor % 256 == 0 {
+            divisor = divisor / 256;
+            twos = twos * 256;
+            more = more - 8;
+        }
+        if more >= 4 && divisor % 16 == 0 {
+            divisor = divisor / 16;
+            twos = twos * 16;
+            more = more - 4;
+        }
+        if more >= 2 && divisor % 4 == 0 {
+            divisor = divisor / 4;
+            twos = twos * 4;
+            more = more - 2;
+        }
+        if more >= 1 && divisor % 2 == 0 {
+            divisor = divisor / 2;
+            twos = twos * 2;
+            more = more - 1;
+        }
     }
+    // A rest and a mantissa have at most 53 bits, so at least ten more fit in a number.
+    vessel mut rest = mantissa_of(size);
+    if more > 10 {
+        rest = rest % divisor;
+        if rest == 0 {
+            return sign;
+        }
+        vessel most = LARGEST / divisor;
+        vessel mut count = 10;
+        vessel mut factor = 1024;
+        while factor <= most / 256 {
+            factor = factor * 256;
+            count = count + 8;
+        }
+        while factor <= most / 2 {
+            factor = factor * 2;
+            count = count + 1;
+        }
+        // Times a number that is known here takes less time.
+        while count == 10 && more > 10 {
+            rest = rest * 1024 % divisor;
+            more = more - 10;
+        }
+        while more > count {
+            rest = rest * factor % divisor;
+            more = more - count;
+        }
+    }
+    rest = rest * two_to(more) % divisor;
     if rest == 0 {
         return sign;
+    }
+    rest = rest * twos;
+    while rest < FIRST / 256 && exponent > 8 {
+        rest = rest * 256;
+        exponent = exponent - 8;
     }
     while rest < FIRST && exponent > 1 {
         rest = rest * 2;

@@ -27,8 +27,8 @@ macro_rules! tomes {
 /// The tomes of the runtime that are the same for each target.
 const COMMON_TOMES: &[Tome<'_>] = tomes!(
     Tome, "runtime/src",
-    "blocks" "buffers" "counts" "files" "floats" "lesions" "maps" "memory" "objects" "output" "owners" "queues"
-    "regions" "scalars" "texts" "unicode" "values" "vectors"
+    "blocks" "buffers" "counts" "files" "floats" "lesions" "maps" "memory" "objects" "output" "owners" "powers"
+    "queues" "regions" "scalars" "texts" "unicode" "values" "vectors"
 );
 
 /// The tomes for one target each, with the names of their files. See `runtime_tomes`.

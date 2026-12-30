@@ -154,6 +154,35 @@ WITHOUT_FRAME = ["necrosis_rt_map_insert", "necrosis_rt_release", "necrosis_rt_r
                  *(f"necrosis_rt_{name}" for name in ("vec_push", "str_vec_push", "vec_index", "str_vec_index", "queue_peek", "option_int", "result_int", "str_byte_at"))]
 # Where the compiler and the runtime have the place of C's output stream in the memory of the runtime.
 STREAM_TOMES = (ROOT / "compiler/src/machine.nc", RUNTIME_TOMES / "memory.nc")
+# How the table of powers writes floats, against the exact way. The program in C takes a million
+# random floats, and prints how many texts differ, and whether the table can write nearly all.
+WRITES_FLOATS = ("write_with_powers", "write_exactly")
+FLOATS_BOTH_WAYS = """#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+int64_t write_with_powers(char *, int64_t, int64_t);
+int64_t write_exactly(char *, int64_t, int64_t);
+int main(void) {
+    uint64_t state = 8;
+    int different = 0, undecided = 0;
+    for (int turn = 0; turn < 1000000; turn++) {
+        state = state * 6364136223846793005u + 1442695040888963407u;
+        uint64_t bits = state ^ state >> 32;
+        int64_t first = INT64_C(1) << 52, mantissa = bits % first, exponent = bits >> 52 & 2047;
+        if (exponent == 2047 || (exponent == 0 && mantissa == 0)) continue;
+        if (exponent == 0) exponent = 1; else mantissa += first;
+        exponent -= 1075;
+        char exact[64] = {0}, table[64] = {0};
+        int64_t length = write_exactly(exact, mantissa, exponent) - (int64_t)exact;
+        while (mantissa < first) mantissa *= 2, exponent--;
+        int64_t end = write_with_powers(table, mantissa, exponent);
+        if (end == 0) undecided++;
+        else if (end - (int64_t)table != length || memcmp(exact, table, sizeof exact)) different++;
+    }
+    printf("%d different, %s\\n", different, undecided <= 1000 ? "nearly all decided" : "too many undecided");
+}
+"""
+
 # Rites that the runtime gets for a test, and a program in C that gives them one address twice.
 WRITTEN_TWICE = """graft memory;
 
@@ -4209,6 +4238,8 @@ class Builds:
         for tome, pins in CALLS_NONE_RUNTIME.items():
             for name in {name for rite, names in pins for name in [rite, *names]}:
                 texts[tome] = texts[tome].replace(f"\nrite {name}(", f'\nextern "C" rite {name}(')
+        for name in WRITES_FLOATS:
+            texts["floats"] = texts["floats"].replace(f"\nrite {name}(", f'\nextern "C" rite {name}(')
         tomes = save(self.directory / "tested", texts | {"written_twice": WRITTEN_TWICE[0]})
         found = self.directory / "tested.o"
         refused = self.object(tomes, found, ["--runtime"])
@@ -4224,13 +4255,14 @@ class Builds:
                 problems += [f"runtime: {rite} still calls {name}" for name in names if f"_{name}" in calls[f"_{rite}"]]
             frames = self.frames(self.directory / "runtime.o")
             problems += [f"runtime: {rite} has a frame" for rite in WITHOUT_FRAME if frames[f"_{rite}"]]
-        source, program = self.directory / "written-twice.c", self.directory / "written-twice"
-        source.write_text(WRITTEN_TWICE[1])
         others = [DEBUG_MEMORY] if self.sanitize else []
-        subprocess.run(["cc", *self.flags, source, self.movable(found), *others, "-o", program], check=True)
-        printed = subprocess.run([program], capture_output=True, text=True, timeout=60).stdout
-        if printed != WRITTEN_TWICE[2]:
-            problems.append(f"written-twice: printed {printed!r}, not {WRITTEN_TWICE[2]!r}")
+        for name, text, expected in (("written-twice", *WRITTEN_TWICE[1:]), ("floats-both-ways", FLOATS_BOTH_WAYS, "0 different, nearly all decided\n")):
+            source, program = self.directory / f"{name}.c", self.directory / name
+            source.write_text(text)
+            subprocess.run(["cc", *self.flags, source, self.movable(found), *others, "-o", program], check=True)
+            printed = subprocess.run([program], capture_output=True, text=True, timeout=60).stdout
+            if printed != expected:
+                problems.append(f"{name}: printed {printed!r}, not {expected!r}")
         return problems
 
     def runtime_in_c(self):
@@ -4744,7 +4776,7 @@ def main():
         for problem in builds.runtime_checks():
             matched = False
             print(problem)
-        print("checks of the runtime: what its rites call, and written-twice")
+        print("checks of the runtime: what its rites call, written-twice, and floats-both-ways")
         for problem in builds.leak_checks():
             matched = False
             print(problem)

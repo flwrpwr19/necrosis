@@ -11,11 +11,14 @@ A NaN is `nan` everywhere, whatever its sign. The C library of Linux would write
 import argparse
 import contextlib
 import importlib.util
+import math
 import os
 import platform
 import pty
+import random
 import resource
 import select
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +26,7 @@ import termios
 import threading
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 DEBUG = ([],)
@@ -344,6 +348,112 @@ rite main() { io::println(write(1, 2, 3)); }
 """, refused="native code does not support `write` as the name of this rite in C")
 
 
+def bits_of(value):
+    return struct.unpack("<Q", struct.pack("<d", value))[0]
+
+
+def nearest_to_half(factor, whole, least, most):
+    """Numbers from least to most for which `number * factor / whole` has a fraction next to a half.
+
+    A number and that fraction less a half are a point, and all points are a lattice. In its
+    shortest basis only a few lines can cross the range, and on each the points next to where the
+    distance is zero are the nearest."""
+    size = most - least + 1
+    # A point has four parts: both places, scaled so that the range is about as wide as high, the
+    # number, and how often `whole` was taken away.
+    one, other = (4 * whole, factor % whole * size * size, 1), (0, whole * size * size, 0)
+    while True:
+        length = one[0] ** 2 + one[1] ** 2
+        times = (2 * (one[0] * other[0] + one[1] * other[1]) + length) // (2 * length)
+        other = tuple(b - times * a for a, b in zip(one, other))
+        if other[0] ** 2 + other[1] ** 2 >= length:
+            break
+        one, other = other, one
+    middle, half = (least + most) * 2 * whole, whole * size * size // 2
+    line = (one[0] * half - one[1] * middle) // (one[0] * other[1] - one[1] * other[0])
+    for j in range(line - 2, line + 4):
+        if one[1]:
+            near = (half - j * other[1]) // one[1]
+        else:
+            near = ((least + most) // 2 - j * other[2]) // one[2]
+        ends = [near]
+        if one[2]:
+            ends += [(end - j * other[2]) // one[2] for end in (least, most)]
+            near = min(max(near, min(ends[1:])), max(ends[1:]))
+        for i in range(near - 1, near + 3):
+            number = i * one[2] + j * other[2]
+            if least <= number <= most:
+                yield number
+
+
+def near_halves():
+    """Floats next to the middle of two texts with 17 digits, nearest first, and some in the
+    middle. Each comes with its distance to it, in units of the last digit."""
+    found = {}
+    for exponent in range(-1074, 972):
+        unit = Fraction(2) ** exponent
+        least = 1 if exponent == -1074 else 2**52
+        # The place of the first digit, or one less.
+        first = math.floor((exponent + least.bit_length() - 1) * math.log10(2)) - 1
+        while Fraction(10) ** first < unit * 2**53:
+            scaled = unit * Fraction(10) ** (16 - first)
+            low = max(least, math.ceil(10**16 / scaled))
+            high = min(2**53 - 1, math.ceil(10**17 / scaled) - 1)
+            if low <= high:
+                for number in nearest_to_half(scaled.numerator, scaled.denominator, low, high):
+                    found[math.ldexp(number, exponent)] = abs(number * scaled % 1 - Fraction(1, 2))
+            first += 1
+    near = sorted((distance, value) for value, distance in found.items() if distance)
+    return near, [value for value, distance in found.items() if not distance]
+
+
+def hard_floats():
+    values = [float(f"1e{power}") for power in range(-323, 309)]
+    values += [math.ldexp(1, power) for power in range(-1074, 1024)]
+    values = [next_to for value in values for next_to in (math.nextafter(value, 0), value, math.nextafter(value, math.inf))]
+    values += [sys.float_info.min - 5e-324, sys.float_info.max]
+    near, middle = near_halves()
+    values += [value for _, value in near[:400]] + middle
+    return values + [-value for value in values[::7]]
+
+
+def far_pairs():
+    """Pairs for the remainder: exponents far from each other, and divisors with few bits."""
+    least, greatest = 5e-324, sys.float_info.max
+    pairs = [(1e300, 3.0), (1e302, 3.0), (greatest, least), (greatest, 3 * least), (greatest, sys.float_info.min), (greatest, math.nextafter(2.0, 1.0)),
+             (sys.float_info.min, least), (1e300, 1e-300), (1.0, greatest), (greatest, greatest), (2.0**1000, 3 * 2.0**990)]
+    chance = random.Random(8)
+    for turn in range(3000):
+        # The exponents are up to 70 apart in half of the pairs, so that the zeros at the end of
+        # the divisor are sometimes more than those and sometimes fewer.
+        exponent = chance.randrange(-1074, 971)
+        more = chance.randrange(70) if turn % 2 else chance.randrange(2045)
+        few = chance.randrange(1, 54)
+        right = math.ldexp(chance.randrange(1, 2**few) << chance.randrange(54 - few), exponent)
+        pairs.append((math.ldexp(chance.randrange(2**52, 2**53), min(exponent + more, 971)), right))
+    return [(left, right) for left, right in pairs for left, right in ((left, right), (-left, right), (left, -right), (-left, -right))]
+
+
+# The program gets its floats from C, as Necrosis has no exponents in numbers.
+SHOWN_FLOATS = """#include <stddef.h>
+#include <stdint.h>
+void necrosis_rt_print_float(uint64_t bits);
+uint64_t necrosis_rt_float_rem(uint64_t left, uint64_t right);
+static const uint64_t FLOATS[][2] = {%s};
+void show(void) {
+    for (size_t i = 0; i < sizeof FLOATS / sizeof *FLOATS; i++) {
+        necrosis_rt_print_float(%s);
+    }
+}
+"""
+
+
+def shown_floats(name, rows, shown, expected):
+    rows = ",".join("{" + ",".join(f"UINT64_C({bits_of(value)})" for value in row) + "}" for row in rows)
+    return Case(name, 'extern "C" rite show();\nrite main() { show(); }\n', "".join(f"{value:.17g}\n" for value in expected).encode(),
+                c_source=SHOWN_FLOATS % (rows, shown))
+
+
 def floats():
     # The sign of `0.0 / 0.0` depends on the processor, so both signs are always here.
     rites = "rite f(value: float) -> float { return value; }\nrite nan() -> float { return f(0.0) / f(0.0); }\n"
@@ -368,6 +478,10 @@ def floats():
                    "0", "0.0001", "1.0000000000000001e-05", "99999999999999984", "1e+17", "1234567", "0.10000000000000001")).encode())
     yield Case("float-rest", program("io::println(f(-7.5) % f(2.0)); io::println(f(7.5) % f(-2.0)); io::println(f(-4.0) % f(2.0));\n"
                                      "io::println(f(1.5) % (f(1.0) / f(0.0)));", rites), b"-1.5\n1.5\n-0\n1.5\n")
+    values = hard_floats()
+    yield shown_floats("float-hard", [(value, 0.0) for value in values], "FLOATS[i][0]", values)
+    pairs = far_pairs()
+    yield shown_floats("rem-far", pairs, "necrosis_rt_float_rem(FLOATS[i][0], FLOATS[i][1])", [math.fmod(*pair) for pair in pairs])
 
 
 def terminal():
