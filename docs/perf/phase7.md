@@ -436,3 +436,181 @@ as long as C, 20% worse than before. Our linker and `cc` gave the same instructi
 addresses. The same code placed at each of the 16 offsets in 64 bytes took 302 to 314 ms at 14 of
 them, 360 ms at offset 12 and 378 ms at offset 16, which was ours. The linker now starts each
 rite at a multiple of 64 bytes. That made Hello World no larger, and the compiler 4% larger.
+
+### Before the second speed plan
+
+The plan `2026-12-30-speed` wants `words` at 1.30 and `maze` at 1.40 times C's time with our own
+backend. This is where their time goes now, and what the plan's changes gave when made by hand.
+
+All of it was measured at `2dc9c26` on 2026-12-30, on an Apple M5 Pro with macOS 27.4 on mains
+power. **The Mac was in Low Power Mode**, so the times do not compare with those of the other
+sections. Only ratios count here, from runs in turns. A browser and a music player were open. The
+load average was between 1.2 and 2.7.
+
+```sh
+python3 scripts/speed-benchmark.py --trials 11
+```
+
+| Program | Necrosis | Necrosis, own backend | C | Rust |
+| --- | --: | --: | --: | --: |
+| `calls` | 581 ms (1.00) | 459 ms (0.79) | 579 ms (1.00) | 583 ms (1.01) |
+| `sieve` | 196 ms (0.94) | 205 ms (0.99) | 208 ms (1.00) | 192 ms (0.92) |
+| `matrix` | 27 ms (1.03) | 30 ms (1.14) | 26 ms (1.00) | 26 ms (1.03) |
+| `numbers` | 62 ms (0.74) | 78 ms (0.93) | 84 ms (1.00) | 116 ms (1.39) |
+| `words` | 24 ms (1.11) | 36 ms (1.68) | 22 ms (1.00) | 27 ms (1.25) |
+| `points` | 134 ms (1.00) | 133 ms (1.00) | 133 ms (1.00) | 134 ms (1.00) |
+| `maze` | 22 ms (1.51) | 26 ms (1.76) | 15 ms (1.00) | 19 ms (1.28) |
+| `pieces` | 182 ms (0.50) | 277 ms (0.77) | 360 ms (1.00) | 202 ms (0.56) |
+| `trees` | 212 ms (0.81) | 221 ms (0.85) | 260 ms (1.00) | 275 ms (1.06) |
+| **All** | **0.93** | **1.05** | **1.00** | **1.03** |
+
+The numbers below are medians of 21 runs in turns. The base is the unchanged program of our own
+backend. It took 1.66 to 1.70 times as long as C for `words` in these runs, and 1.73 to 1.76 for
+`maze`. In the trials the quartiles of a program are up to 3.3% from its median, and the same
+trial differed by up to 2.3% of the base from one round to the next. So a difference of 1% means
+nothing.
+
+**`words` apart.** Each part is a program of its own. The time of the first row is taken off the
+others:
+
+| Part | Own backend | C |
+| --- | --: | --: |
+| Start, and making the text | 3.1 ms | 2.7 ms |
+| Only `split` | 12.7 ms | 8.4 ms |
+| Only counting, with one `split` | 20.4 ms | 10.4 ms |
+| Counting with `get` alone | 10.2 ms | |
+| Counting with `insert` alone | 11.7 ms | |
+
+`sample` saw a version with more rounds twice, with about 2,250 samples each time:
+
+| Work | Share |
+| --- | --: |
+| The map | 48 to 50% |
+| of this, the search in `find_text` | 15 to 16% |
+| of this, comparing texts in `str_equal` | 7 to 8% |
+| of this, the hash in `mark_of_text` | 5 to 6% |
+| Making, keeping and releasing the words of `split` | 25 to 26% |
+| `retain`, `release` and `release_tagged` | 11% |
+| `memchr` of macOS | 7 to 8% |
+| `split` itself | 3 to 4% |
+| The program itself | 2 to 3% |
+
+**Trials for `words`.** The first one is a compiler that runs the four passes of Task 3 for the
+runtime. The others change the runtime's source by hand. "Small rites" has them written into
+their callers: `str_equal`, `mark_of`, `find`, `entry_of`, `drop`, `give`, `release`, and the
+push and the copy in `split`. The hash and the search stay rites of their own.
+
+| Trial | Against the base | Against C |
+| --- | --: | --: |
+| Task 3, the four passes as they are | 1.00 | 1.66 |
+| The passes, also copying rites that C can call | 1.01 | 1.69 |
+| The same, with limits of 14 blocks and 60 instructions instead of 6 and 24 | 0.96 | 1.59 |
+| Small rites by hand | 0.84 and 0.86 | 1.43 and 1.44 |
+| of this, only those of `maps.nc` | 0.90 | 1.49 |
+| of this, only those of `counts.nc` | 0.95 | 1.58 |
+| of this, only those of `vectors.nc` and `texts.nc` | 1.00 | 1.66 |
+| Task 4, a text keeps its hash | 1.01 | 1.72 |
+| Task 4 without a test of the count when the hash is read | 1.00 | 1.66 |
+| Small rites, and Task 4 without that test | 0.86 | 1.42 |
+
+- **Task 3, as it is written, gains nothing.** The passes copy only rites with up to 6 blocks and
+  24 instructions that call nothing, and none that C can call. `words` ran as many instructions
+  as before, 648 million. The 1.45 that the plan expects needs what was done by hand: larger
+  rites, rites that call others, and those that C can call.
+- **Task 4 gains less than 2%, which speaks against it.** `split` makes new texts in each round,
+  so a word's hash is used twice at most: by `get` and by `insert`. All hashes are 5 to 6% of the
+  samples, so at most half of that could be saved. `words` ran 3% more instructions with Task 4,
+  for the zero in each new text and the test for a kept hash. A program that looks for the same
+  texts many times could gain. None was measured.
+- **No trial got `words` to 1.30.** The best one took 1.42 times as long as C. It reads the hash
+  without a test, so it is not right for every text.
+
+No task covers two things that take more than 10% of `words`:
+
+- `split` makes a text of its own for each word, and releases it. C only keeps where the word
+  starts and how long it is.
+- The program looks for each word twice, with `get` and with `insert`. C looks once. `get` alone
+  is 28% of the program.
+
+**The size of `words`.** The program has 50,544 bytes after `strip -x` here, and C's has 34,016.
+Its first segment has 19,160 bytes with the header, which is 2,776 over a step of 16 kB. The
+rites have 12,728 bytes of code: `maps` 2,984, `output` 1,868, `counts` 1,624, `texts` 1,492,
+`blocks` 1,128, the program itself 944, and all others together 2,688. **Between the rites are
+another 3,892 bytes, because each starts at a multiple of 64.** With multiples of 16 they would
+be 740, and the segment would fit into one step. That is calculated and was not built. "Where a
+rite starts" above says why it is 64.
+
+**`maze` apart.** The program without its search was timed beside the whole one:
+
+| Part | Own backend | C |
+| --- | --: | --: |
+| An empty program | 2.8 ms | 2.6 ms |
+| Filling the vector | 12.5 ms | 7.4 ms |
+| The search | 9.9 ms | 4.3 ms |
+
+C has the room for all 4 million distances from the start, and fills them with vector
+instructions. Room for all of them from the start, without other changes, made our program 2.7%
+faster. That is the share of growing.
+
+**One turn of the search.** The search has 2,993,504 turns, and each cell is pushed once. So a
+turn with one push is the average one. It has 65 instructions, and the processor counted 65 per
+turn as well. C has 29.
+
+| Kind | Instructions |
+| --- | --: |
+| The work itself | 34 |
+| Five checks of an index | 16 |
+| Moves between registers | 5 |
+| Variables on the stack, loaded or stored | 5 |
+| Fields of the queue, stored | 3 |
+| Jumps without a test | 2 |
+
+The fields of the queue are loaded only before the loop and after a call that may grow it.
+
+**Moves for Task 5.** The whole loop, without its lesions, has 16 moves between registers. **8
+are needed**: two arguments for each of the four calls of `queue_push`. The other 8 are double: 4
+when a cell is taken from the queue, and 1 in each of the four pushes. A turn with one push has 5
+moves, and none is needed. Besides these, the cell is stored to the stack and loaded again at
+once. Of the 8 double moves, 5 have both sides in one block. The other 3 go to the next block, so
+a rule that only looks within a block leaves 11 moves.
+
+**Trials for `maze`.** The assembly of our own backend was changed by hand. Assembled again
+without a change, it took 1.00 times as long as the base.
+
+| Trial | Against the base | Against C |
+| --- | --: | --: |
+| Task 5, no double moves | 0.93 | 1.61 |
+| Task 5, only those within a block | 0.95 | 1.65 |
+| Task 5, direct branches | 0.94 | 1.63 |
+| Task 6, one check for five indexes | 1.00 | 1.73 |
+| Task 7, late fields in the search | 0.99 | 1.73 |
+| Task 7, late length in the fill | 1.01 | 1.76 |
+| Task 5, both parts | 0.92 and 0.93 | 1.59 and 1.60 |
+| Tasks 5 and 6 | 0.90 and 0.90 | 1.56 and 1.55 |
+| Tasks 5 and 7 | 0.86 | 1.49 |
+| Tasks 5, 6 and 7 | 0.82 to 0.83 | 1.42 to 1.45 |
+
+- **Task 5 gains 7.5 to 8.5%.** Both of its parts gain by themselves. All direct branches are in
+  the fill.
+- **Task 6 gains nothing alone,** although a turn has 12 instructions fewer. That is less than 2%
+  and speaks against it. After Task 5 it gained 1.8% in one round and 3.1% in another, and after
+  Tasks 5 and 7 it gained 3.7%. The processor probably foresees the branches of the checks, so
+  that they cost little while something else is slower. That is a guess. The 1.50 that the plan
+  expects after Task 6 was not reached.
+- **Task 7 gains nothing alone, but 7.5 to 7.9% after Tasks 5 and 6.** Right after Task 5 it
+  gains 6.8%, nearly all of it in the fill. The reason for the difference was not looked for.
+- **All three together do not reach 1.40.** They end at 1.42 to 1.45.
+
+No task covers the rest of the fill. After Tasks 5 to 7 it still takes 9.6 ms, against 7.4 in C,
+and the search takes 8.4 ms against 4.3. Two more trials were made on top of the three tasks:
+
+- Constants that are calculated in each turn of the fill, such as `side * (side - 1)`, worked out
+  ahead, and `cell % side` calculated once instead of twice: no gain here, but 11% right after
+  Task 5.
+- The same with room for all values from the start: 0.76 to 0.77 of the base, and 1.33 times as
+  long as C. This is the only trial below 1.40.
+
+The count of visited cells in a register instead of on the stack gained nothing.
+
+The trials show what the changes can give, not that they are right in every program. They were
+only checked by what `words` and `maze` print. What Task 5 does for the runtime was not tried.
