@@ -467,8 +467,8 @@ python3 scripts/speed-benchmark.py --trials 11
 The numbers below are medians of 21 runs in turns. The base is the unchanged program of our own
 backend. It took 1.66 to 1.70 times as long as C for `words` in these runs, and 1.73 to 1.76 for
 `maze`. In the trials the quartiles of a program are up to 3.3% from its median, and the same
-trial differed by up to 2.3% of the base from one round to the next. So a difference of 1% means
-nothing.
+trial differed by up to 2.3% of the base from one round to the next. So a difference of up to
+about 2% may be chance.
 
 **`words` apart.** Each part is a program of its own. The time of the first row is taken off the
 others:
@@ -495,16 +495,18 @@ others:
 | `split` itself | 3 to 4% |
 | The program itself | 2 to 3% |
 
-**Trials for `words`.** The first one is a compiler that runs the four passes of Task 3 for the
+**Trials for `words`.** The first two are compilers that run the passes of Task 3 for the
 runtime. The others change the runtime's source by hand. "Small rites" has them written into
 their callers: `str_equal`, `mark_of`, `find`, `entry_of`, `drop`, `give`, `release`, and the
-push and the copy in `split`. The hash and the search stay rites of their own.
+push and the copy in `split`. The hash and the search stay rites of their own. **These changes do
+more than copy rites.** The map calls the search for texts directly, some tests are made before
+`release_tagged` is called, and `split` makes short texts in place. So a pass that only copies
+rites may gain less.
 
 | Trial | Against the base | Against C |
 | --- | --: | --: |
-| Task 3, the four passes as they are | 1.00 | 1.66 |
-| The passes, also copying rites that C can call | 1.01 | 1.69 |
-| The same, with limits of 14 blocks and 60 instructions instead of 6 and 24 | 0.96 | 1.59 |
+| Task 3, the four passes, with or without rites that C can call | 1.00 and 1.01 | 1.66 and 1.69 |
+| The passes with rites that C can call, limits of 14 blocks and 60 instructions instead of 6 and 24, and `small_rites` run twice | 0.96 | 1.59 |
 | Small rites by hand | 0.84 and 0.86 | 1.43 and 1.44 |
 | of this, only those of `maps.nc` | 0.90 | 1.49 |
 | of this, only those of `counts.nc` | 0.95 | 1.58 |
@@ -514,14 +516,18 @@ push and the copy in `split`. The hash and the search stay rites of their own.
 | Small rites, and Task 4 without that test | 0.86 | 1.42 |
 
 - **Task 3, as it is written, gains nothing.** The passes copy only rites with up to 6 blocks and
-  24 instructions that call nothing, and none that C can call. `words` ran as many instructions
-  as before, 648 million. The 1.45 that the plan expects needs what was done by hand: larger
-  rites, rites that call others, and those that C can call.
+  24 instructions that call nothing, and none that C can call. Allowing those that C can call
+  changed nothing by itself: `words` came out the same, byte for byte. So the two results in the
+  first row are two measurements of one program. It ran as many instructions as before, 648
+  million. The output of the first measurement, 1.00, was not kept. The 0.96 has three changes at
+  once, and their shares were not measured apart. Only the changes by hand came below the 1.45
+  that the plan expects. Which of them it needs was not tried.
 - **Task 4 gains less than 2%, which speaks against it.** `split` makes new texts in each round,
   so a word's hash is used twice at most: by `get` and by `insert`. All hashes are 5 to 6% of the
-  samples, so at most half of that could be saved. `words` ran 3% more instructions with Task 4,
-  for the zero in each new text and the test for a kept hash. A program that looks for the same
-  texts many times could gain. None was measured.
+  samples, so at most half of that could be saved. `words` ran 3% more instructions with Task 4.
+  The cause was not measured. The trial stores a zero in each new text and tests for a kept hash,
+  and it also splits `mark_of_text` into two rites. A program that looks for the same texts many
+  times could gain. None was measured.
 - **No trial got `words` to 1.30.** The best one took 1.42 times as long as C. It reads the hash
   without a test, so it is not right for every text.
 
@@ -550,7 +556,7 @@ rite starts" above says why it is 64.
 
 C has the room for all 4 million distances from the start, and fills them with vector
 instructions. Room for all of them from the start, without other changes, made our program 2.7%
-faster. That is the share of growing.
+faster. That is the share of growing in the unchanged program only.
 
 **One turn of the search.** The search has 2,993,504 turns, and each cell is pushed once. So a
 turn with one push is the average one. It has 65 instructions, and the processor counted 65 per
@@ -575,34 +581,39 @@ once. Of the 8 double moves, 5 have both sides in one block. The other 3 go to t
 a rule that only looks within a block leaves 11 moves.
 
 **Trials for `maze`.** The assembly of our own backend was changed by hand. Assembled again
-without a change, it took 1.00 times as long as the base.
+without a change, it took 1.00 times as long as the base. **The trials of Task 5 without double
+moves also took out more than moves:** the store of the cell to the stack and both loads of it in
+each turn, or one of the loads in the trial within a block. That is in every row below with these
+moves, also together with other tasks. Its share was not measured apart.
 
 | Trial | Against the base | Against C |
 | --- | --: | --: |
-| Task 5, no double moves | 0.93 | 1.61 |
-| Task 5, only those within a block | 0.95 | 1.65 |
+| Task 5, no double moves, and the cell not on the stack | 0.93 | 1.61 |
+| Task 5, only the moves within a block, and one load of the cell less | 0.95 | 1.65 |
 | Task 5, direct branches | 0.94 | 1.63 |
 | Task 6, one check for five indexes | 1.00 | 1.73 |
 | Task 7, late fields in the search | 0.99 | 1.73 |
 | Task 7, late length in the fill | 1.01 | 1.76 |
-| Task 5, both parts | 0.92 and 0.93 | 1.59 and 1.60 |
+| Task 5, no double moves, the cell not on the stack, and direct branches | 0.92 and 0.93 | 1.59 and 1.60 |
 | Tasks 5 and 6 | 0.90 and 0.90 | 1.56 and 1.55 |
 | Tasks 5 and 7 | 0.86 | 1.49 |
 | Tasks 5, 6 and 7 | 0.82 to 0.83 | 1.42 to 1.45 |
 
-- **Task 5 gains 7.5 to 8.5%.** Both of its parts gain by themselves. All direct branches are in
-  the fill.
+- **Task 5 gains 7.5 to 8.5%.** Both of its parts gain by themselves. This includes the cell that
+  is no longer on the stack, so without that Task 5 may gain less, and so may all three together.
+  All direct branches are in the fill.
 - **Task 6 gains nothing alone,** although a turn has 12 instructions fewer. That is less than 2%
-  and speaks against it. After Task 5 it gained 1.8% in one round and 3.1% in another, and after
-  Tasks 5 and 7 it gained 3.7%. The processor probably foresees the branches of the checks, so
-  that they cost little while something else is slower. That is a guess. The 1.50 that the plan
-  expects after Task 6 was not reached.
+  and speaks against it. After Task 5 it gained 1.8% in one round, which may be chance, and 3.1%
+  in another, and after Tasks 5 and 7 it gained 3.7%. The processor probably foresees the
+  branches of the checks, so that they cost little while something else is slower. That is a
+  guess. The 1.50 that the plan expects after Task 6 was not reached.
 - **Task 7 gains nothing alone, but 7.5 to 7.9% after Tasks 5 and 6.** Right after Task 5 it
   gains 6.8%, nearly all of it in the fill. The reason for the difference was not looked for.
 - **All three together do not reach 1.40.** They end at 1.42 to 1.45.
 
-No task covers the rest of the fill. After Tasks 5 to 7 it still takes 9.6 ms, against 7.4 in C,
-and the search takes 8.4 ms against 4.3. Two more trials were made on top of the three tasks:
+No task covers the rest of the fill. After Tasks 5 to 7 it still takes 9.6 ms against 7.4 in C
+(1.30), and the search takes 8.4 ms against 4.3 (1.92). Two more trials were made on top of the
+three tasks:
 
 - Constants that are calculated in each turn of the fill, such as `side * (side - 1)`, worked out
   ahead, and `cell % side` calculated once instead of twice: no gain here, but 11% right after
