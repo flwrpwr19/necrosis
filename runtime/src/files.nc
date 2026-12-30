@@ -55,7 +55,7 @@ fossil OUTSIDE_TO: int = 892678688; // " 255"
 fossil OUTSIDE_SIZE: int = 20;
 
 extern "C" rite strerror(number: int) -> int;
-// C's input stream, which only a program that calls C has.
+// C's input stream, which only a program with a part in C has.
 extern "C" rite getchar() -> int;
 extern "C" rite fread(to: int, size: int, count: int, stream: int) -> int;
 extern "C" rite ferror(stream: int) -> int;

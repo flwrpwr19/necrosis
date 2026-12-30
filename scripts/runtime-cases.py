@@ -244,6 +244,39 @@ void start_signals(void) {
 }
 """)
 
+    # C code runs before and after `main`, and calls rites that print and read. The program calls
+    # C code too, or only C calls the program.
+    around = """#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+int64_t say(int64_t);
+int64_t twice(int64_t n) { return n * 2; }
+static void last(void) { say(98); printf("c last\\n"); say(99); }
+__attribute__((constructor)) static void first(void) { say(1); printf("c first\\n"); say(2); atexit(last); }
+"""
+    long_text = 'vessel mut long = "x"; for _ in 0..{} {{ long = long ++ long; }} io::println(long); '
+    for calls, declared, call, called in (("both-ways", 'extern "C" rite twice(n: int) -> int;\n', "io::println(twice(21)); ", b"42\n"),
+                                          ("from-c", "", "", b"")):
+        for length, more, printed in (("short", "", b""), ("long", long_text.format(10), b"x" * 1024 + b"\n"),
+                                      ("largest", long_text.format(17), b"x" * (1 << 17) + b"\n")):
+            said = {number: printed + b"%d\n" % number for number in (1, 2, 98, 99)}
+            for output in ("pipe", "file", "terminal"):
+                yield Case(f"order-around-main-{calls}-{length}-{output}",
+                           program(f'{call}io::println("main");', f'{declared}extern "C" rite say(n: int) -> int {{ {more}io::println(n); return n; }}\n'),
+                           said[1] + b"c first\n" + said[2] + called + b"main\n" + said[98] + b"c last\n" + said[99], output=output, c_source=around)
+    # More input than one line is there when the first line is read, and `main` reads what is left.
+    yield Case("order-input-before-main", program("line();\nall();", READ_RITES + 'extern "C" rite take() { line(); }\n'),
+               b"2:a\nc b\n1:\n4:c\nd\n", stdin=b"a\nb\nc\nd\n", c_source="""#include <stdio.h>
+void take(void);
+__attribute__((constructor)) static void first(void) { take(); printf("c %c\\n", getchar()); }
+""")
+    yield Case("order-exit-before-main", program('io::println("main");', 'extern "C" rite say(n: int) { io::println(n); }\n'), b"1\n", code=5,
+               c_source="""#include <stdint.h>
+#include <stdlib.h>
+void say(int64_t);
+__attribute__((constructor)) static void first(void) { say(1); exit(5); }
+""")
+
 
 def names():
     """C code with functions that have the names of the system's, which the runtime must not call."""

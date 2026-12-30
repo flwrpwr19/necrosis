@@ -302,9 +302,11 @@ def droppable(options, directory):
             start = max(place for place in starts if place <= at)
             calls |= {(start, name) for kind, name in targets if kind == "BR26"}
         unused = next(place for place in starts if "_unused_in_c" in symbols[place])
-        own = next(name for name in symbols[unused] if name != "_unused_in_c")
-        check((unused, own) in calls, True, f"that {own} calls itself")
-        others = [place for place in starts if place != unused]
+        # C's name is that of an entry that shares the streams and then calls the rite.
+        own = next(name for start, name in calls if start == unused and name.startswith("_necrosis_rite_"))
+        rite = next(place for place in starts if own in symbols[place])
+        check((rite, own) in calls, True, f"that {own} calls itself")
+        others = [place for place in starts if place not in (unused, rite)]
         check(any((place, name) in calls for place in others for name in symbols[place]), True,
               "that a rite that is used calls itself")
         main = next(place for place in starts if "_main" in symbols[place])

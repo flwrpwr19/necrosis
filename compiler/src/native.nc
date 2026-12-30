@@ -1387,11 +1387,11 @@ rite can_leak(others: &Vec[str]) -> bool {
     return false;
 }
 
-// Whether a rite of the program is in C.
-rite calls_c(code: &Vec[int]) -> bool {
+// Whether the program has a part in C: it calls a rite in C, or has one that C can call.
+rite has_c(code: &Vec[int]) -> bool {
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
-        if is_external(code, function) {
+        if code[function + mir::IS_C] == 1 {
             return true;
         }
         function = code[function + mir::NEXT];
@@ -1400,7 +1400,7 @@ rite calls_c(code: &Vec[int]) -> bool {
 }
 
 // Give the runtime the addresses of the variables with C's output and input streams. The runtime
-// cannot name them, and a program that does not call C must not need them.
+// cannot name them, and a program without a part in C must not need them.
 rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
     vessel streams = if processor == machine::X64_LINUX {
         "stdout stdin".split(" ")
@@ -1412,6 +1412,33 @@ rite share_streams(processor: int, steps: &mut Vec[int], ids: &mut Map[str, int]
         machine::step(&mut *steps, machine::VARIABLE, i, stream, 0);
     }
     objects::call(&mut *steps, &mut *ids, &mut *others, "share_streams");
+}
+
+// What C calls for a rite of the program. C code can run before `main`, so this shares the
+// streams, and then calls the rite with the same arguments.
+rite code_for_c(code: &Vec[int], function: int, processor: int, steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str]) {
+    vessel count = code[function + mir::PARAMETERS];
+    vessel in_registers = if count < machine::arguments(processor) {
+        count
+    } else {
+        machine::arguments(processor)
+    };
+    // The arguments that the rite expects on the stack have to be the lowest ones there.
+    vessel passed = count - in_registers;
+    machine::step(&mut *steps, machine::START, count * 8, 0, 0);
+    for i in 0..in_registers {
+        machine::step(&mut *steps, machine::STORE, i, machine::SP, (passed + i) * 8);
+    }
+    share_streams(processor, &mut *steps, &mut *ids, &mut *others);
+    for i in 0..passed {
+        machine::step(&mut *steps, machine::LOAD_PASSED, machine::EXTRA, i, 0);
+        machine::step(&mut *steps, machine::STORE, machine::EXTRA, machine::SP, i * 8);
+    }
+    for i in 0..in_registers {
+        machine::step(&mut *steps, machine::LOAD, i, machine::SP, (passed + i) * 8);
+    }
+    machine::step(&mut *steps, machine::CALL_RITE, code[function + mir::SYMBOL], 0, 0);
+    machine::step(&mut *steps, machine::LEAVE, count * 8, 0, 0);
 }
 
 rite reads_input(others: &Vec[str]) -> bool {
@@ -1430,7 +1457,7 @@ rite main_code(code: &Vec[int], entry: int, processor: int, steps: &mut Vec[int]
     vessel is_checked = result == tissues::RESULT || can_leak(&*others);
     machine::step(&mut *steps, machine::START, 16, 0, 0);
     objects::call(&mut *steps, &mut *ids, &mut *others, "set_args");
-    if calls_c(code) {
+    if has_c(code) {
         share_streams(processor, &mut *steps, &mut *ids, &mut *others);
     }
     machine::step(&mut *steps, machine::CALL_RITE, code[entry + mir::SYMBOL], 0, 0);
@@ -1575,6 +1602,15 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
         while starts.len() <= code[function + mir::SYMBOL] {
             starts.push(-1);
         }
+        vessel is_exposed = code[function + mir::IS_C] == 1 && !is_external(code, function);
+        if is_exposed {
+            exposed.push(words.len());
+        }
+        if is_exposed && purpose != machine::RUNTIME {
+            vessel mut steps = Vec::new();
+            code_for_c(code, function, processor, &mut steps, &mut ids, &mut others);
+            encode(processor, &steps, &mut words, &mut fixes);
+        }
         starts[code[function + mir::SYMBOL]] = words.len();
         vessel mut own_steps = Vec::new();
         if is_external(code, function) {
@@ -1582,9 +1618,6 @@ expose rite write(texts: &Vec[str], names: &Vec[str], rows: &Vec[int], code: &Ve
             vessel target = outside(&mut ids, &mut others, names[code[function + mir::NAME]]);
             machine::step(&mut own_steps, machine::JUMP_OTHER, target, 0, 0);
         } else {
-            if code[function + mir::IS_C] == 1 {
-                exposed.push(words.len());
-            }
             vessel mut slots = Vec::new();
             vessel frame = frames::layout(code, function, purpose == machine::CHECKED, processor, &mut slots);
             if frame.size > LARGEST_FRAME {

@@ -31,7 +31,7 @@ expose fossil OUT: int = 208;
 expose fossil OUT_USED: int = 216;
 expose fossil OUT_MODE: int = 224;
 /// The buffer of the input, and where the bytes that are still to be read start and end. If
-/// the program calls C, the first is the address of the variable with C's input stream.
+/// the program has a part in C, the first is the address of the variable with C's input stream.
 expose fossil IN: int = 232;
 expose fossil IN_FROM: int = 240;
 expose fossil IN_END: int = 248;
@@ -40,7 +40,7 @@ expose fossil ARGUMENT_COUNT: int = 256;
 expose fossil ARGUMENTS: int = 264;
 /// The first of the owners.
 expose fossil OWNERS: int = 272;
-/// The address of the variable with C's output stream if the program calls C, or zero.
+/// The address of the variable with C's output stream if the program has a part in C, or zero.
 expose fossil STREAM: int = 280;
 /// For a number of four bytes that gets its sign.
 expose fossil SMALL: int = 288;

@@ -176,11 +176,17 @@ expose rite show() {
     }
 }
 
-/// Print through the C library from now on. A program that calls C needs this before its
+/// Print through the C library from now on. A program with a part in C needs this before its
 /// first output, as C may print too, and the order is that of the calls. The same goes for
 /// what both read. These are the addresses of the variables that have C's streams.
+///
+/// C code can call a rite before `main` starts. So `main` and each rite that C can call do this
+/// first, and nothing is in the buffers yet. Only the first call changes something.
 extern "C" rite necrosis_rt_share_streams(written: int, read: int) {
     vessel state = memory::state();
+    if memory::load(state, memory::STREAM) != 0 {
+        return;
+    }
     memory::store(state, memory::STREAM, written);
     memory::store(state, memory::IN, read);
     vessel buffer = memory::malloc(SHORT);
