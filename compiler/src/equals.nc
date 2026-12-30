@@ -323,7 +323,8 @@ rite is_calculation(code: &Vec[int], row: int) -> bool {
     } else if operation == mir::BINARY {
         return is_plain(lifetimes::tissue_of(code, code[row + mir::VALUES]));
     } else if operation == mir::MEMORY {
-        return code[row + mir::FIRST] == mir::BELOW;
+        // What memory has may change between two loads. The place of the state does not.
+        return code[row + mir::FIRST] == mir::BELOW || code[row + mir::FIRST] == mir::HIGH || code[row + mir::FIRST] == mir::STATE;
     }
     return operation == mir::CALL && supply::plain(code[row + mir::FIRST]) == mir::RT_OPTION_IS_SOME && code[row + mir::OUT] != mir::NONE;
 }
@@ -382,15 +383,17 @@ rite visit(code: &Vec[int], row: int, borrowed: &Vec[int], makers: &Vec[int], fa
     } else if !is_calculation(code, row) {
         return before;
     }
-    vessel mut left = code[row + mir::SECOND];
+    vessel mut left = mir::NONE;
     vessel mut right = mir::NONE;
-    if operation != mir::UNARY {
+    if operation == mir::UNARY {
+        left = code[row + mir::SECOND];
+    } else if code[row + mir::COUNT] > 0 {
         left = code[row + mir::VALUES];
     }
-    if operation == mir::BINARY || operation == mir::MEMORY {
+    if operation != mir::UNARY && code[row + mir::COUNT] > 1 {
         right = code[row + mir::VALUES + 1];
     }
-    if !is_fixed(code, makers, left) || right != mir::NONE && !is_fixed(code, makers, right) {
+    if left != mir::NONE && !is_fixed(code, makers, left) || right != mir::NONE && !is_fixed(code, makers, right) {
         return before;
     }
     left = of(code, &*equal, left);

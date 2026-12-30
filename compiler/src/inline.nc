@@ -1,6 +1,7 @@
 // Small rites inside the rites that call them, and rites that nothing calls.
 //
-// A small rite calls no rite itself, so what is copied never changes. Its blocks go directly
+// A small rite calls no rite itself, so what is copied never changes. In the runtime it can,
+// and then has its own copies first. Its blocks go directly
 // after the block with the call, and then comes a block with the rest of that one. Nothing
 // lives longer than it did with the call.
 //
@@ -85,29 +86,44 @@ rite needs_no_object(code: &Vec[int], function: int) -> bool {
     return true;
 }
 
-rite is_small(code: &Vec[int], function: int) -> bool {
-    vessel first = code[function + mir::FIRST_BLOCK];
-    if code[function + mir::IS_C] == 1 || count(code, first) > BLOCKS || size(code, function) > INSTRUCTIONS {
-        return false;
-    } else if !are_plain(code, code[function + mir::FIRST_LOCAL]) || !are_plain(code, code[function + mir::FIRST_TEMP]) {
+/// Whether a rite returns, and a copy of it leaves nothing to release in the caller.
+rite can_copy(code: &Vec[int], function: int) -> bool {
+    if !are_plain(code, code[function + mir::FIRST_LOCAL]) || !are_plain(code, code[function + mir::FIRST_TEMP]) {
         return false;
     }
     vessel mut returns = false;
-    vessel mut block = first;
+    vessel mut block = code[function + mir::FIRST_BLOCK];
     while block != mir::NONE {
         if code[block + mir::END] == mir::RETURN {
             returns = true;
         }
+        block = code[block + mir::NEXT];
+    }
+    return returns && needs_no_object(code, function);
+}
+
+/// Whether a rite can be copied, and has no more than these blocks and instructions.
+rite fits(code: &Vec[int], function: int, blocks: int, instructions: int) -> bool {
+    return count(code, code[function + mir::FIRST_BLOCK]) <= blocks && size(code, function) <= instructions && can_copy(code, function);
+}
+
+rite calls_rites(code: &Vec[int], function: int) -> bool {
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
         vessel mut row = code[block + mir::INSTRUCTIONS];
         while row != mir::NONE {
             if code[row + mir::OPERATION] == mir::CALL_RITE {
-                return false;
+                return true;
             }
             row = code[row + mir::NEXT];
         }
         block = code[block + mir::NEXT];
     }
-    return returns && needs_no_object(code, function);
+    return false;
+}
+
+rite is_small(code: &Vec[int], function: int) -> bool {
+    return code[function + mir::IS_C] != 1 && !calls_rites(code, function) && fits(code, function, BLOCKS, INSTRUCTIONS);
 }
 
 /// The rite with each number, or `mir::NONE` if there is none or it does not count.
@@ -650,6 +666,144 @@ expose rite small_rites(code: &mut Vec[int]) {
     }
 }
 
+/* ------------------------------------------------------------- the runtime */
+
+// The rites that count references have up to ten blocks, and most others call them.
+fossil RUNTIME_BLOCKS: int = 10;
+
+/// How many calls each rite has, by its number.
+rite count_calls(code: &Vec[int], total: int) -> Vec[int] {
+    vessel mut calls = Vec::new();
+    for _ in 0..total {
+        calls.push(0);
+    }
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        vessel mut block = code[function + mir::FIRST_BLOCK];
+        while block != mir::NONE {
+            vessel mut row = code[block + mir::INSTRUCTIONS];
+            while row != mir::NONE {
+                if code[row + mir::OPERATION] == mir::CALL_RITE {
+                    calls[code[row + mir::FIRST]] = calls[code[row + mir::FIRST]] + 1;
+                }
+                row = code[row + mir::NEXT];
+            }
+            block = code[block + mir::NEXT];
+        }
+        function = code[function + mir::NEXT];
+    }
+    return calls;
+}
+
+/// The block where a block goes without a choice, or the block itself.
+rite end_of(code: &Vec[int], block: int) -> int {
+    if code[block + mir::END] == mir::JUMP {
+        return code[block + mir::YES];
+    }
+    return block;
+}
+
+rite returns_nothing(code: &Vec[int], block: int) -> bool {
+    return code[end_of(code, block) + mir::VALUE] == mir::NONE;
+}
+
+/// Whether only the end of the rite comes after a call. In the runtime it becomes a jump.
+rite is_last(code: &Vec[int], block: int, row: int) -> bool {
+    vessel end = end_of(code, block);
+    if code[row + mir::NEXT] != mir::NONE || code[end + mir::END] != mir::RETURN {
+        return false;
+    } else if end != block && code[end + mir::INSTRUCTIONS] != mir::NONE {
+        return false;
+    }
+    return code[end + mir::VALUE] == mir::NONE || code[end + mir::VALUE] == code[row + mir::OUT];
+}
+
+/// Whether a rite needs a frame for its calls, once it has copies of those in `small` that
+/// need none themselves.
+rite needs_frame(code: &Vec[int], small: &Vec[int], has_frame: &Vec[bool], function: int) -> bool {
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if code[row + mir::OPERATION] == mir::CALL_RITE && !is_last(code, block, row) {
+                vessel called = code[row + mir::FIRST];
+                if small[called] == mir::NONE || has_frame[called] {
+                    return true;
+                }
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    return false;
+}
+
+/// Put copies into a rite, after all rites that it calls have theirs, and choose whether it is
+/// copied itself. A rite that is not done yet is not in `small`, so its call stays, and rites
+/// that call each other come to an end.
+rite fill(code: &mut Vec[int], functions: &Vec[int], calls: &Vec[int], small: &mut Vec[int], has_frame: &mut Vec[bool], is_seen: &mut Vec[bool], function: int) {
+    vessel number = code[function + mir::SYMBOL];
+    if is_seen[number] {
+        return;
+    }
+    is_seen[number] = true;
+    vessel mut block = code[function + mir::FIRST_BLOCK];
+    while block != mir::NONE {
+        vessel mut row = code[block + mir::INSTRUCTIONS];
+        while row != mir::NONE {
+            if code[row + mir::OPERATION] == mir::CALL_RITE {
+                vessel called = functions[code[row + mir::FIRST]];
+                fill(&mut *code, functions, calls, &mut *small, &mut *has_frame, &mut *is_seen, called);
+                // Even a result that nobody reads would come after the call.
+                if is_last(&*code, block, row) && returns_nothing(&*code, block) {
+                    code[row + mir::OUT] = mir::NONE;
+                }
+            }
+            row = code[row + mir::NEXT];
+        }
+        block = code[block + mir::NEXT];
+    }
+    // A rite without a frame often does the frequent case by itself, and jumps to another for
+    // the rest. A copy of that one would make the frequent case save registers.
+    vessel needs = needs_frame(&*code, &*small, &*has_frame, function);
+    vessel mut chosen = Vec::new();
+    for i in 0..small.len() {
+        if needs || !has_frame[i] {
+            chosen.push(small[i]);
+        } else {
+            chosen.push(mir::NONE);
+        }
+    }
+    if calls_small(&*code, &chosen, function) {
+        inline_in(&mut *code, &chosen, function);
+    }
+    has_frame[number] = needs;
+    // The copy of a rite with one call takes the place of the rite, or of a call from C.
+    if fits(&*code, function, RUNTIME_BLOCKS, INSTRUCTIONS) || calls[number] == 1 && can_copy(&*code, function) {
+        small[number] = function;
+    }
+}
+
+/// Copy rites of the runtime to where they are called. Others than in a program, these can
+/// call rites themselves, and C can call them too.
+expose rite runtime_rites(code: &mut Vec[int]) {
+    vessel functions = by_symbol(&*code, false);
+    vessel calls = count_calls(&*code, functions.len());
+    vessel mut small = Vec::new();
+    vessel mut has_frame = Vec::new();
+    vessel mut is_seen = Vec::new();
+    for _ in 0..functions.len() {
+        small.push(mir::NONE);
+        has_frame.push(false);
+        is_seen.push(false);
+    }
+    vessel mut function = code[mir::FUNCTIONS];
+    while function != mir::NONE {
+        fill(&mut *code, &functions, &calls, &mut small, &mut has_frame, &mut is_seen, function);
+        function = code[function + mir::NEXT];
+    }
+}
+
 /* ------------------------------------------------------------ unused rites */
 
 rite reach(code: &Vec[int], function: int, is_used: &mut Vec[bool], pending: &mut Vec[int]) {
@@ -661,6 +815,7 @@ rite reach(code: &Vec[int], function: int, is_used: &mut Vec[bool], pending: &mu
 }
 
 /// Leave out every rite that neither `entry` nor C can reach. The others keep their numbers.
+/// The runtime has no entry, which is `mir::NONE`.
 expose rite drop_unused(code: &mut Vec[int], entry: int) {
     vessel functions = by_symbol(&*code, false);
     vessel mut is_used = Vec::new();
@@ -668,7 +823,9 @@ expose rite drop_unused(code: &mut Vec[int], entry: int) {
         is_used.push(false);
     }
     vessel mut pending = Vec::new();
-    reach(&*code, entry, &mut is_used, &mut pending);
+    if entry != mir::NONE {
+        reach(&*code, entry, &mut is_used, &mut pending);
+    }
     vessel mut function = code[mir::FUNCTIONS];
     while function != mir::NONE {
         if code[function + mir::IS_C] == 1 {

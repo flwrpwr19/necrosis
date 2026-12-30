@@ -111,9 +111,10 @@ expose rite copy(to: int, from: int, region: int) {
 // One product is fast, and spreads most keys well, but lets some crowd that are evenly far
 // apart. The upper half of a square depends on all bits, and not in proportion to the key.
 //
-// A call costs much of the time of a search, so those that need speed most have the hash
-// written out: `necrosis_rt_map_insert`, `necrosis_rt_set_insert`, `necrosis_rt_map_find`,
-// `rebuild` and, for the first product, `put_new`. Each of them must change with this one.
+// The compiler copies this to where it is called, but a copy first moves what it gets. That
+// costs a program that only looks up numbers 14% of its time, so three rites have the hash
+// written out and must change with this one: `necrosis_rt_map_insert`,
+// `necrosis_rt_set_insert` and `necrosis_rt_map_find`.
 rite start_of_number(capacity: int, key: int, is_crowded: int) -> int {
     vessel mut hash = key * SPREAD;
     if is_crowded != 0 {
@@ -219,14 +220,12 @@ rite rebuild(map: int, next: int) -> int {
         vessel mark = memory::load_four(entry, MARK);
         if mark != 0 {
             vessel key = memory::load(entry, KEY);
-            vessel mut hash = mark * FROM_MARK;
-            if !has_texts {
-                hash = key * SPREAD;
-                if is_crowded != 0 {
-                    hash = (hash + memory::high(hash, hash)) * SPREAD;
-                }
+            vessel mut start = entries;
+            if has_texts {
+                start = start + memory::high(mark * FROM_MARK, next) * ENTRY;
+            } else {
+                start = start + start_of_number(next, key, is_crowded);
             }
-            vessel start = entries + memory::high(hash, next) * ENTRY;
             vessel mut free = start;
             while memory::load_four(free, MARK) != 0 {
                 free = free + ENTRY;
@@ -268,7 +267,6 @@ rite grow(map: int) {
 }
 
 // Give the key of this entry another value. The map keeps the key that it has.
-// `put` has this written out, and must change with it.
 rite replace(map: int, entry: int, key: int, value: int) {
     vessel replaced = memory::load(entry, VALUE);
     memory::store(entry, VALUE, value);
@@ -277,7 +275,6 @@ rite replace(map: int, entry: int, key: int, value: int) {
 }
 
 // Add a key that the map does not have, at the entry where its search ended.
-// `put` has this written out, and must change with it.
 rite put_new(map: int, key: int, value: int, mark: int, place: int) {
     vessel length = memory::load(map, LENGTH);
     vessel mut entry = place;
@@ -292,7 +289,7 @@ rite put_new(map: int, key: int, value: int, mark: int, place: int) {
     if memory::load(map, KEY_TAG) != values::TEXT {
         if memory::load(map, IS_CROWDED) == 0 {
             vessel capacity = memory::load(map, CAPACITY);
-            vessel mut past = entry - memory::load(map, ENTRIES) - memory::high(key * SPREAD, capacity) * ENTRY;
+            vessel mut past = entry - memory::load(map, ENTRIES) - start_of_number(capacity, key, 0);
             if past < 0 {
                 past = past + capacity * ENTRY;
             }
@@ -305,31 +302,17 @@ rite put_new(map: int, key: int, value: int, mark: int, place: int) {
 }
 
 // Give a key this value, in any map. The result is 1 if the key is new, and otherwise 0.
-//
-// `replace` and `put_new` are written out here, because a call costs text keys their saved
-// registers (`words` took 1.78 times as long as in C with the calls, about 1.7 without).
-// `put_new` must change with this one. Its check for crowded keys is not needed here: only
-// texts and a map without entries come here.
 rite put(map: int, key: int, value: int) -> int {
     if memory::load(map, CAPACITY) == 0 {
         grow(map);
     }
     vessel mark = mark_of(map, key);
-    vessel mut entry = find(map, key, mark);
+    vessel entry = find(map, key, mark);
     if memory::load_four(entry, MARK) != 0 {
-        vessel replaced = memory::load(entry, VALUE);
-        memory::store(entry, VALUE, value);
-        counts::necrosis_rt_release_tagged(memory::load(map, KEY_TAG), key);
-        counts::necrosis_rt_release_tagged(memory::load(map, VALUE_TAG), replaced);
+        replace(map, entry, key, value);
         return 0;
     }
-    vessel length = memory::load(map, LENGTH);
-    if length * 2 == memory::load(map, CAPACITY) {
-        grow(map);
-        entry = find(map, key, mark);
-    }
-    fill(entry, key, value, mark);
-    memory::store(map, LENGTH, length + 1);
+    put_new(map, key, value, mark, entry);
     return 1;
 }
 

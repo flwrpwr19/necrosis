@@ -142,6 +142,51 @@ RETURNS_SOON = {"early": [(0, 5)], "seldom": [(5, 23), (6, 22), (7, 23)]}
 HELD_IN_REGISTERS = {"homes": [1]}
 # What the rites, by the order of a program, must not call the runtime for in release mode on ARM64.
 CALLS_NONE = {"objects": [(0, OBJECTS), (1, OBJECTS + ["retain", "release", "clean_up"])]}
+# The rites of the runtime, by their tome, that must have copies of others on ARM64.
+CALLS_NONE_RUNTIME = {
+    "maps": [("find", ["find_number", "find_text"]), ("find_text", ["necrosis_rt_str_equal"]), ("put_new", ["find_number", "start_of_number"]),
+             ("necrosis_rt_map_insert", ["necrosis_rt_retain_tagged"])],
+    "counts": [("necrosis_rt_retain_tagged", ["necrosis_rt_retain"]), ("necrosis_rt_release_tagged", ["necrosis_rt_release"])],
+}
+# The rites of the runtime that need no frame on ARM64, as each of their calls is the last one.
+WITHOUT_FRAME = ["necrosis_rt_map_insert", "necrosis_rt_release", "necrosis_rt_release_tagged", "necrosis_rt_object_new"]
+# Rites that the runtime gets for a test, and a program in C that gives them one address twice.
+WRITTEN_TWICE = """graft memory;
+
+expose extern "C" rite necrosis_rt_loads_again(first: int, second: int) -> int {
+    vessel before = memory::load(first, 0);
+    memory::store(second, 0, before + 1);
+    return before * 1000 + memory::load(first, 0);
+}
+
+rite add_to(address: int) {
+    memory::store_four(address, 0, memory::load_four(address, 0) + 1);
+}
+
+expose extern "C" rite necrosis_rt_loads_after_copy(first: int, second: int) -> int {
+    vessel before = memory::load_four(first, 0);
+    add_to(second);
+    return before * 1000 + memory::load_four(first, 0);
+}
+
+expose extern "C" rite necrosis_rt_stores_again(first: int, second: int) -> int {
+    memory::store_byte(first, 0, 5);
+    vessel between = memory::load_byte(second, 0);
+    memory::store_byte(first, 0, 6);
+    return between * 1000 + memory::load_byte(second, 0);
+}
+""", """#include <inttypes.h>
+#include <stdio.h>
+int64_t necrosis_rt_loads_again(int64_t *, int64_t *);
+int64_t necrosis_rt_loads_after_copy(int64_t *, int64_t *);
+int64_t necrosis_rt_stores_again(int64_t *, int64_t *);
+int main(void) {
+    int64_t cell = 7;
+    printf("%" PRId64 " ", necrosis_rt_loads_again(&cell, &cell));
+    printf("%" PRId64 " ", necrosis_rt_loads_after_copy(&cell, &cell));
+    printf("%" PRId64 "\\n", necrosis_rt_stores_again(&cell, &cell));
+}
+""", "7008 8009 5006\n"
 # How often rites, by the order of a program, call themselves in release mode on ARM64. A last
 # call that is a loop does not count, and one that has to stay a call does.
 CALLS_ITSELF = {
@@ -3431,18 +3476,46 @@ class Builds:
         self.files.mkdir()
         for name, data in FILES.items():
             (self.files / name).write_bytes(data)
+        system = RUNTIME_TOMES / f"{SYSTEM_TOMES[target]}.nc"
+        self.runtime_tomes = [tome for tome in sorted(RUNTIME_TOMES.glob("*.nc")) if tome.stem not in SYSTEM_TOMES.values()]
+        self.runtime_tomes += save(directory / "system", {"system": system.read_text()})
         self.runtime = self.built_runtime()
 
     def built_runtime(self):
         """What to link into each program."""
-        tomes = [tome for tome in sorted(RUNTIME_TOMES.glob("*.nc")) if tome.stem not in SYSTEM_TOMES.values()]
-        system = RUNTIME_TOMES / f"{SYSTEM_TOMES[self.target]}.nc"
-        tomes += save(self.directory / "system", {"system": system.read_text()})
         found = self.directory / "runtime.o"
-        refused = self.object(tomes, found, ["--runtime"])
+        refused = self.object(self.runtime_tomes, found, ["--runtime"])
         if refused is not None:
             sys.exit(f"the runtime has no object: {refused}")
         return [self.movable(found), *([DEBUG_MEMORY] if self.sanitize else [])]
+
+    def runtime_checks(self):
+        """What is wrong with the code of the runtime itself."""
+        # Only rites for C have their names in an object, so the ones of the test get them.
+        texts = {tome.stem: tome.read_text() for tome in self.runtime_tomes}
+        for tome, pins in CALLS_NONE_RUNTIME.items():
+            for name in {name for rite, names in pins for name in [rite, *names]}:
+                texts[tome] = texts[tome].replace(f"\nrite {name}(", f'\nextern "C" rite {name}(')
+        tomes = save(self.directory / "tested", texts | {"written_twice": WRITTEN_TWICE[0]})
+        found = self.directory / "tested.o"
+        refused = self.object(tomes, found, ["--runtime"])
+        if refused is not None:
+            return [f"the runtime with rites for a test is refused: {refused.strip()}"]
+        problems = []
+        if self.target == MAC:
+            calls = self.calls_by_name(found)
+            for rite, names in (pin for pins in CALLS_NONE_RUNTIME.values() for pin in pins):
+                problems += [f"runtime: {rite} still calls {name}" for name in names if f"_{name}" in calls[f"_{rite}"]]
+            frames = self.frames(self.directory / "runtime.o")
+            problems += [f"runtime: {rite} has a frame" for rite in WITHOUT_FRAME if frames[f"_{rite}"]]
+        source, program = self.directory / "written-twice.c", self.directory / "written-twice"
+        source.write_text(WRITTEN_TWICE[1])
+        others = [DEBUG_MEMORY] if self.sanitize else []
+        subprocess.run(["cc", *self.flags, source, self.movable(found), *others, "-o", program], check=True)
+        printed = subprocess.run([program], capture_output=True, text=True, timeout=60).stdout
+        if printed != WRITTEN_TWICE[2]:
+            problems.append(f"written-twice: printed {printed!r}, not {WRITTEN_TWICE[2]!r}")
+        return problems
 
     def runtime_in_c(self):
         """The text of the runtime that the other backends have."""
@@ -3613,6 +3686,22 @@ class Builds:
         code = code.split(f"<_necrosis_rite_{rite}>:\n")[1].split(">:\n")[0]
         inside = re.findall(r"\tbl\t0x[0-9a-f]+ <(_necrosis_rite_\d+)>", code)
         return inside + [name.removeprefix("_necrosis_rt_") for name in re.findall(r"ARM64_RELOC_BRANCH26\t(\w+)", code)]
+
+    def calls_by_name(self, found):
+        """The symbols that each symbol calls or goes on to. A rite for C can have two symbols at
+        one address, and `objdump` shows only one of them, so both stand for the rite here."""
+        symbols = subprocess.run(["nm", found], check=True, capture_output=True, text=True).stdout
+        names = {}
+        for address, name in re.findall(r"^(\w+) [Tt] (\w+)$", symbols, re.M):
+            names.setdefault(int(address, 16), []).append(name)
+        same = {name: together for together in names.values() for name in together}
+        code = subprocess.run(["objdump", "-dr", found], check=True, capture_output=True, text=True).stdout
+        calls = {}
+        for rite, text in re.findall(r"^\w+ <(\w+)>:\n(.*?)(?=^\w+ <|\Z)", code, re.M | re.S):
+            to = re.findall(r"\tbl?\t0x[0-9a-f]+ <(\w+)>$", text, re.M) + re.findall(r"ARM64_RELOC_BRANCH26\t(\w+)", text)
+            for name in same[rite]:
+                calls[name] = {other for symbol in to for other in same.get(symbol, [symbol])}
+        return calls
 
     def slow_entries(self, found):
         """The rites whose code for C calls something or uses the stack before it goes on to the
@@ -3892,6 +3981,10 @@ def main():
                 matched = False
                 print(f"{path.stem}: C calls {', '.join(slow)} the long way each time")
         print(f"with C: {len(WITH_C)} programs, {builds.count_linked()}")
+        for problem in builds.runtime_checks():
+            matched = False
+            print(problem)
+        print("checks of the runtime: what its rites call, and written-twice")
         for problem in builds.leak_checks():
             matched = False
             print(problem)

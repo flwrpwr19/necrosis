@@ -228,6 +228,11 @@ rite write_native(object: &mut Vec[int], processor: int, purpose: int, texts: &V
     }
     if purpose == machine::RUNTIME {
         native::find_memory(names, &mut code);
+        inline::runtime_rites(&mut code);
+        inline::drop_unused(&mut code, mir::NONE);
+        recursion::repeat_last_calls(&mut code);
+        recursion::test_before_calls(&mut code);
+        equals::simplify(&mut code);
     } else if purpose == machine::RELEASE {
         vessel entry = native::entry_of(names, &*rows, &code)?;
         inline::small_rites(&mut code);
