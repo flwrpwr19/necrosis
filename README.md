@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/flwrpwr19/necrosis/actions/workflows/ci.yml"><img src="https://github.com/flwrpwr19/necrosis/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/release-v0.2.0--web-d5ef72?labelColor=191520" alt="Latest release: v0.2.0-web">
+  <img src="https://img.shields.io/badge/release-v1.0.0-d5ef72?labelColor=191520" alt="Latest release: v1.0.0">
   <img src="https://img.shields.io/badge/status-experimental-be9dd6?labelColor=191520" alt="Status: experimental">
 </p>
 
