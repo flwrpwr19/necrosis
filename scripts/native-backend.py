@@ -44,9 +44,13 @@ RUNTIME = ROOT / "bootstrap/src/runtime.h"
 RUNTIME_TOMES = ROOT / "runtime/src"
 MEMORY_RITES = ROOT / "scripts/native-memory-rites.c"
 FIXTURES = ROOT / "crates/necrosis_driver/tests/fixtures"
-# Programs whose values hold lists and maps, and what they print. The second one nests so many
+# Programs whose values hold lists and maps, and what they print. The last one nests so many
 # that a release which calls itself needs more than the stack they get.
-HOLDS_COLLECTIONS = {"lists_in_records": "2\nsecond\n1\n5\n2\n2\nnone\n4\n1\n", "deep_tree": "done\n"}
+HOLDS_COLLECTIONS = {
+    "lists_in_records": "2\nsecond\n1\n5\n2\n2\nnone\n4\n1\n",
+    "lists_in_payloads": "3\nno list\nno list\n30\n9\n21\n1\n2\n15\n1\n8\n7\n3\n5\n6\n1\n2\n6\n5\n3\n",
+    "deep_tree": "done\n",
+}
 SMALL_STACK = ["sh", "-c", 'ulimit -s 512 && exec "$0"']
 DEBUG_MEMORY = ROOT / "scripts/debug-memory.c"
 RANDOM_PROGRAMS = 60
