@@ -133,6 +133,22 @@ fn wasm_refuses_only_the_conversions_that_the_program_reaches() {
 }
 
 #[test]
+fn wasm_refuses_a_text_from_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "graft std::collections::Vec;\nrite main() -> int { vessel b: Vec[int] = Vec::new(); match std::str::from_bytes(&b) { Ok(_) => { return 0; }, Err(_) => { return 1; }, } }";
+    fs::write(dir.path().join("bytes.nc"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(dir.path())
+        .args(["build", "bytes.nc", "--wasm"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let errors = String::from_utf8_lossy(&result.stderr);
+    let reason = "`from_bytes` is unsupported in standalone WebAssembly";
+    assert!(errors.contains(reason), "{errors}");
+}
+
+#[test]
 fn standalone_wasm_handles_utf8_and_host_output() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

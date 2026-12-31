@@ -1,4 +1,5 @@
 graft intrinsic::collections::Vec;
+graft intrinsic::fmt as raw;
 
 /// Count UTF-8 bytes.
 expose rite len(value: &str) -> int {
@@ -18,6 +19,12 @@ expose rite uppercase(value: &str) -> str {
 /// Read the byte at index as a number from 0 to 255. Return None outside the text.
 expose rite byte_at(value: &str, index: int) -> Option[int] {
     return value.byte_at(index);
+}
+
+/// Make a text from one integer for each byte. Every integer must be from 0 to 255, and the
+/// bytes must be UTF-8; otherwise the error names the first place that is wrong, counted from 0.
+expose rite from_bytes(bytes: &Vec[int]) -> Result[str, str] {
+    return raw::from_bytes(bytes);
 }
 
 /// Copy bytes from start up to end. Return None if either index splits a UTF-8 character or the range is invalid.

@@ -1244,6 +1244,13 @@ impl<'a> Checker<'a> {
             "read_to_string" => function(vec![Ty::Str], result(Ty::Str)),
             "args" => function(Vec::new(), Ty::Vec(Box::new(Ty::Str))),
             "write" => function(vec![Ty::Str, Ty::Str], result(Ty::Void)),
+            "from_bytes" => {
+                let bytes = Ty::Ref {
+                    mutable: false,
+                    inner: Box::new(Ty::Vec(Box::new(Ty::Int))),
+                };
+                function(vec![bytes], result(Ty::Str))
+            }
             "write_bytes" => {
                 let bytes = Ty::Ref {
                     mutable: false,

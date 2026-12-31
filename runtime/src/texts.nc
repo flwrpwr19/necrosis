@@ -17,6 +17,19 @@ fossil PLUS: int = 43;
 fossil DIGIT: int = 48;
 // The least number without its last digit.
 fossil TENTH: int = -922337203685477580;
+fossil MOST_BYTE: int = 255;
+
+// Parts of messages, which are numbers for the reason that `files` gives. Some share bytes with
+// the one before.
+fossil BYTE: int = 139141085538; // "byte "
+fossil BYTE_SIZE: int = 5;
+fossil IS_NOT: int = 2338616625293650208; // " is not "
+fossil NOT_UTF8: int = 4047968968095331439; // "ot UTF-8"
+fossil NOT_UTF8_SIZE: int = 13;
+fossil BETWEEN: int = 2336916743122085218; // "between "
+fossil ZERO: int = 3833161848566390832; // "0 and 25"
+fossil AND_LAST: int = 3834025772481143072; // " and 255"
+fossil NOT_BETWEEN_SIZE: int = 25;
 
 /* --------------------------------------------------------------- comparison */
 
@@ -290,6 +303,58 @@ expose extern "C" rite necrosis_rt_display_int(value: int) -> int {
         rest = next;
     }
     return text;
+}
+
+/* --------------------------------------------------------------- from bytes */
+
+/// A text that starts with "byte " and a number, and has room for `more` bytes after them.
+expose rite about_byte(number: int, more: int) -> int {
+    vessel digits = necrosis_rt_display_int(number);
+    vessel count = memory::load(digits, 0);
+    vessel text = objects::necrosis_rt_new_text(BYTE_SIZE + count + more);
+    memory::store(text, BYTES, BYTE);
+    memory::memcpy(text + BYTES + BYTE_SIZE, digits + BYTES, count);
+    counts::necrosis_rt_release(digits);
+    return text;
+}
+
+rite not_utf8(place: int) -> int {
+    vessel text = about_byte(place, NOT_UTF8_SIZE);
+    vessel end = text + BYTES + memory::load(text, 0);
+    memory::store(end, -NOT_UTF8_SIZE, IS_NOT);
+    memory::store(end, -8, NOT_UTF8);
+    return values::necrosis_rt_result_err(text);
+}
+
+rite not_between(place: int) -> int {
+    vessel text = about_byte(place, NOT_BETWEEN_SIZE);
+    vessel at = text + BYTES + memory::load(text, 0) - NOT_BETWEEN_SIZE;
+    memory::store(at, 0, IS_NOT);
+    memory::store(at, 8, BETWEEN);
+    memory::store(at, 16, ZERO);
+    memory::store(at, 17, AND_LAST);
+    return values::necrosis_rt_result_err(text);
+}
+
+/// The text with a byte for each number. All numbers are checked before the characters.
+extern "C" rite necrosis_rt_str_from_bytes(vector: int) -> int {
+    vessel count = memory::load(vector, vectors::LENGTH);
+    vessel numbers = memory::load(vector, vectors::VALUES);
+    vessel text = objects::necrosis_rt_new_text(count);
+    for i in 0..count {
+        vessel value = memory::load(numbers, i * 8);
+        if value < 0 || value > MOST_BYTE {
+            counts::necrosis_rt_release(text);
+            return not_between(i);
+        }
+        memory::store_byte(text + BYTES, i, value);
+    }
+    vessel broken = scalars::first_broken(text + BYTES, count);
+    if broken >= 0 {
+        counts::necrosis_rt_release(text);
+        return not_utf8(broken);
+    }
+    return values::necrosis_rt_result_ok_str(text);
 }
 
 /* -------------------------------------------------------------- other texts */

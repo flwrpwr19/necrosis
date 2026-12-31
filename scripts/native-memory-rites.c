@@ -151,7 +151,7 @@ int64_t test_early_constant(int64_t n, int64_t other);
 void test_early_nothing(int64_t address, int64_t n);
 int64_t test_times(int64_t value, int64_t which);
 int64_t test_times_busy(int64_t value);
-int64_t test_is_utf8(int64_t address, int64_t count);
+int64_t test_first_broken(int64_t address, int64_t count);
 /* The memory that the runtime has of its own. */
 enum { STATE_SIZE = 320, STATE_MALLOC = 160, STATE_OUT_MODE = 224, STATE_ARGUMENT_COUNT = 256, STATE_ARGUMENTS = 264 };
 extern int64_t necrosis_state[STATE_SIZE / 8];
@@ -1775,14 +1775,31 @@ static void check_slow_writer(void) {
     free(given);
 }
 
-/* Whether both say the same, for the bytes alone and after `before` letters. */
+/* Whether this is where the first broken character starts: all is valid before it, and no
+ * character starts there. Without one, all is valid. */
+static int is_first_broken(const unsigned char *data, size_t length, int64_t place) {
+    if (place == -1) {
+        return c_is_utf8(data, length);
+    }
+    if (place < 0 || (size_t)place >= length || !c_is_utf8(data, (size_t)place)) {
+        return 0;
+    }
+    for (size_t size = 1; size <= 4 && size <= length - (size_t)place; size++) {
+        if (c_is_utf8(data + place, size)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Whether both say the same of these bytes after `before` letters. */
 static int is_same_utf8(const unsigned char *data, size_t length, size_t before) {
     unsigned char *all = malloc(before + length + 1);
     memset(all, 'x', before);
     memcpy(all + before, data, length);
     /* What follows would continue a character. */
     all[before + length] = 0x80;
-    int is_same = test_is_utf8(address_of(all), (int64_t)(before + length)) == c_is_utf8(all, before + length);
+    int is_same = is_first_broken(all, before + length, test_first_broken(address_of(all), (int64_t)(before + length)));
     free(all);
     return is_same;
 }

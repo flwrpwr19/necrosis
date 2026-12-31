@@ -135,9 +135,6 @@ extern "C" rite test_early_nothing(address: int, n: int) {
     test_early_nothing(address + 4, n - 1);
 }
 
-extern "C" rite test_is_utf8(address: int, count: int) -> int {
-    if scalars::is_utf8(address, count) {
-        return 1;
-    }
-    return 0;
+extern "C" rite test_first_broken(address: int, count: int) -> int {
+    return scalars::first_broken(address, count);
 }

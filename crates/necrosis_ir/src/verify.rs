@@ -1050,6 +1050,7 @@ fn intrinsic_signature(intrinsic: Intrinsic) -> (&'static [Scalar], Option<Scala
         ),
         Intrinsic::StrParse => (&[Scalar::Str], Some(Scalar::Option)),
         Intrinsic::StrByteAt => (&[Scalar::Str, Scalar::Int], Some(Scalar::Option)),
+        Intrinsic::StrFromBytes => (&[Scalar::Handle], Some(Scalar::Result)),
         Intrinsic::StrSplit => (&[Scalar::Str, Scalar::Str], Some(Scalar::StrVec)),
         Intrinsic::FormatJoin => (&[Scalar::StrVec], Some(Scalar::Str)),
         Intrinsic::StrLen => (&[Scalar::Str], Some(Scalar::Int)),

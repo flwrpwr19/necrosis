@@ -79,6 +79,11 @@ fn vector_set(vector: Scalar) -> &'static str {
     }
 }
 
+/// Only our own backend builds these, and `support::check` refuses them before this.
+fn no_code(intrinsic: Intrinsic) -> CodegenError {
+    CodegenError::Backend(format!("{intrinsic:?} has no code"))
+}
+
 fn text_runtime(intrinsic: Intrinsic, tissue: Scalar) -> &'static str {
     match (intrinsic, tissue) {
         (Intrinsic::Println, Scalar::Int) => "necrosis_rt_print_int",
@@ -736,6 +741,7 @@ pub(crate) trait Machine {
             Intrinsic::StrTrim => "necrosis_rt_str_trim",
             Intrinsic::StrSlice => "necrosis_rt_str_slice",
             Intrinsic::StrByteAt => "necrosis_rt_str_byte_at",
+            Intrinsic::StrFromBytes => return Err(no_code(intrinsic)),
             Intrinsic::StrParse => "necrosis_rt_str_parse",
             Intrinsic::StrSplit => "necrosis_rt_str_split",
             Intrinsic::FormatJoin => "necrosis_rt_format_join",

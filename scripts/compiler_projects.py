@@ -1168,6 +1168,33 @@ impl Second for float { rite to_int(&self) -> str { return ""; } }
 """
 # A name can be an alias of the next, up to a limit.
 TYPES = TYPES.replace("ALIASES", "\n".join(f"tissue A{index} = A{index + 1};" for index in range(65)) + "\ntissue A65 = int;")
+# These need the standard library.
+STD_TYPES = """
+== text-from-bytes: E201 E201 E201 E201
+-- tome main
+graft std::collections::Vec;
+graft std::str::from_bytes;
+rite a(bytes: &Vec[int], own: Vec[int], more: Vec[str]) -> Result[str, str] {
+    vessel b: str = from_bytes(bytes)?;
+    vessel c: Result[str, str] = std::str::from_bytes(&own);
+    vessel d: str = from_bytes(bytes);
+    from_bytes(own);
+    from_bytes(&more);
+    from_bytes();
+    return from_bytes(bytes);
+}
+
+== own-from-bytes:
+-- tome str
+graft std::collections::Vec;
+expose rite from_bytes(bytes: &Vec[int]) -> int { return bytes.len(); }
+-- tome main
+graft std::collections::Vec;
+graft str;
+graft Bytes { rite from_bytes(&self) -> int; }
+impl Bytes for int { rite from_bytes(&self) -> int { return 2; } }
+rite a(bytes: &Vec[int]) -> int { return str::from_bytes(bytes) + (1).from_bytes(); }
+"""
 # What the check of moves and borrows reports, and which bodies it leaves out.
 OWNERSHIP = """
 == moves: E301 E301 E301 E301 E301 E301 E301 E301 E302 E303 E301 E301 E301
@@ -1430,6 +1457,7 @@ rite f(a: ~int, b: bool) -> ~int { vessel mut c = a; if b { c = ~2; } return c; 
 rite main() { io::write("a", "b"); io::read_to_string("a"); }
 rite f(x: &Vec[int]) -> Result[void, str] { io::write_bytes("a", x)?; return io::write_bytes("a", x); } rite main() { vessel mut x = Vec::new(); x.push(1); io::write_bytes("a", &x); f(&x); }
 rite f(x: &mut Vec[int]) -> Result[void, str] { io::read_bytes("a", &mut *x)?; return io::read_bytes("a", x); } rite main() { vessel mut x = Vec::new(); io::read_bytes("a", &mut x); f(&mut x); for i in 0..4 { io::read_bytes("a", &mut x); x[i] = i; } }
+rite f(x: &Vec[int]) -> Result[str, str] { vessel a = std::str::from_bytes(x)?; return Ok(a ++ "b"); } rite main() { vessel mut x = Vec::new(); x.push(1); match std::str::from_bytes(&x) { Ok(a) => io::println(a), Err(e) => io::println(e), } f(&x); }
 rite f(x: Option[Option[int]]) { x; } rite main() { }
 rite f(x: Option[Result[int, str]]) { x; } rite main() { }
 rite f(x: Result[Vec[int], str]) { x; } rite main() { }
@@ -1545,7 +1573,7 @@ tissue S[T] { x: T, } impl[T: Copy] S[T] { rite a(&self) { vessel s = S { x: (se
 """
 
 # The groups whose codes are not those of name resolution, and their stage.
-CODED = {"types": "types", "ownership": "ownership", "lowered": "mir", "refused by the lowering": "mir"}
+CODED = {"types": "types", "types with std": "types", "ownership": "ownership", "lowered": "mir", "refused by the lowering": "mir"}
 
 
 def cases(text):
@@ -1749,6 +1777,7 @@ def groups(corpus):
         "scopes": scopes,
         "scopes with std": {name: (codes, entries + library) for name, (codes, entries) in scopes.items()},
         "types": cases(TYPES),
+        "types with std": {name: (codes, entries + library) for name, (codes, entries) in cases(STD_TYPES).items()},
         "ownership": cases(OWNERSHIP),
         "lowered": programs(LOWERED, "mir"),
         "refused by the lowering": programs(REFUSED, "E904"),

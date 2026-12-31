@@ -91,6 +91,7 @@ expose fossil WRITE_BYTES: int = 76;
 expose fossil READ_BYTES: int = 77;
 expose fossil TO_FLOAT: int = 78;
 expose fossil TO_INT: int = 79;
+expose fossil FROM_BYTES: int = 80;
 
 /// The id of a name, which is its place in `names`.
 expose rite intern(ids: &mut Map[str, int], names: &mut Vec[str], text: str) -> int {
@@ -133,7 +134,7 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     intern(&mut *ids, &mut *names, "None");
     intern(&mut *ids, &mut *names, "token");
     intern(&mut *ids, &mut *names, "ambient");
-    vessel known = "int float bool char str void never color length duration text_style Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some println eprintln print read_line read_all read_to_string write args format display Vec Map Set Queue Vec::new Map::new Set::new Queue::new ui::spawn ui::show push pop get insert contains peek len is_empty uppercase trim parse split byte_at slice self Item Iterator next main true false font size weight leading 'static write_bytes read_bytes to_float to_int".split(" ");
+    vessel known = "int float bool char str void never color length duration text_style Ord Eq Copy assert_eq panic pulse Result Option Ok Err Some println eprintln print read_line read_all read_to_string write args format display Vec Map Set Queue Vec::new Map::new Set::new Queue::new ui::spawn ui::show push pop get insert contains peek len is_empty uppercase trim parse split byte_at slice self Item Iterator next main true false font size weight leading 'static write_bytes read_bytes to_float to_int from_bytes".split(" ");
     for i in 0..known.len() {
         intern(&mut *ids, &mut *names, known[i]);
     }
@@ -147,7 +148,7 @@ expose rite add_builtins(ids: &mut Map[str, int], names: &mut Vec[str], links: &
     add_members(&mut *ids, &mut *names, &mut *links, "intrinsic", tomes);
     add_members(&mut *ids, &mut *names, &mut *links, "io", "println eprintln print read_line read_all read_to_string write write_bytes read_bytes");
     add_members(&mut *ids, &mut *names, &mut *links, "env", "args");
-    add_members(&mut *ids, &mut *names, &mut *links, "fmt", "format display");
+    add_members(&mut *ids, &mut *names, &mut *links, "fmt", "format display from_bytes");
     add_members(&mut *ids, &mut *names, &mut *links, "option", "Option");
     add_members(&mut *ids, &mut *names, &mut *links, "result", "Result");
     add_members(&mut *ids, &mut *names, &mut *links, "Option", "Some None");

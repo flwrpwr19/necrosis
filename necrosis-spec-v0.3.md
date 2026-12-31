@@ -616,6 +616,16 @@ rite main() {
 }
 ```
 
+`std::str::from_bytes(&bytes)` makes a text from a `Vec[int]` with one byte in
+each number. It returns `Result[str, str]` and leaves the vector as it is. A
+zero byte is allowed. There are two errors, and both count the places from 0:
+
+- `byte 3 is not between 0 and 255`: the first number that is no byte. All
+  numbers are checked for this before the text is checked.
+- `byte 3 is not UTF-8`: the place where the first broken character starts.
+
+Only the backend `own` builds this rite. The others refuse a program that uses it.
+
 ### 8.5 Numbers
 
 | Method | Result |

@@ -231,7 +231,9 @@ pub(crate) fn builtin_member(parent: &str, name: &str) -> Option<Target> {
             "read_bytes",
         ],
         "env" => &["args"],
-        "fmt" => &["format", "display"],
+        // Programs see the tome `std::fmt` in place of this one, so `from_bytes` is only for
+        // our own `std::str`. As a member of `str`, it would need no graft.
+        "fmt" => &["format", "display", "from_bytes"],
         "option" => &["Option"],
         "result" => &["Result"],
         "Option" => &["Some", "None"],

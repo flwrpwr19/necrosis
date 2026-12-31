@@ -481,6 +481,7 @@ pub enum Intrinsic {
     StrParse,
     StrSplit,
     StrByteAt,
+    StrFromBytes,
     Display,
     FormatJoin,
     ResultOk,

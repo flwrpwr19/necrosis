@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::Span;
-use necrosis_ir::{Callee, Function, InstructionKind, Program, Unary};
+use necrosis_ir::{Callee, Function, InstructionKind, Intrinsic, Program, Unary};
 use necrosis_resolve::SymbolId;
 
 use crate::{CBinding, CLinkage};
@@ -26,6 +26,10 @@ fn part(kind: &InstructionKind) -> Option<&'static str> {
             Unary::ToInt => Some("to_int"),
             Unary::Neg | Unary::Not => None,
         },
+        InstructionKind::Call {
+            callee: Callee::Intrinsic(Intrinsic::StrFromBytes),
+            ..
+        } => Some("from_bytes"),
         _ => None,
     }
 }

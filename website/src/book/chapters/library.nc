@@ -38,6 +38,7 @@ surface Chapter {
         Text("`split(value, separator)` returns the pieces as `Vec[str]`, with the empty ones.")
         Text("`slice(value, start, end)` returns the bytes from `start` up to `end` as `Option[str]`.")
         Text("`byte_at(value, index)` returns one byte as `Option[int]`.")
+        Text("`from_bytes(bytes)` makes a text from a `&Vec[int]`, as `Result[str, str]`. It is not a method, and only `--backend own` builds it.")
         Text("`parse(value)` reads a decimal integer as `Option[int]`. Surrounding spaces give `None`, so trim first.")
     }
 

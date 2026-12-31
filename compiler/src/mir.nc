@@ -403,6 +403,7 @@ expose fossil RT_MAP_FIND: int = 78;
 expose fossil RT_QUEUE_FIRST: int = 79;
 expose fossil RT_QUEUE_TAKE: int = 80;
 expose fossil RT_READ_BYTES: int = 81;
+expose fossil RT_STR_FROM_BYTES: int = 82;
 
 expose rite intrinsic_name(intrinsic: int) -> str {
     return match intrinsic {
@@ -481,7 +482,8 @@ expose rite intrinsic_name(intrinsic: int) -> str {
         73 => "len",
         74 => "index",
         75 => "write_bytes",
-        _ => "read_bytes",
+        81 => "read_bytes",
+        _ => "str_from_bytes",
     };
 }
 

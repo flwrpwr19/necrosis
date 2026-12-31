@@ -1944,6 +1944,24 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
             "{conversion}: {stderr}"
         );
     }
+    let bytes = "mir 1
+rite 0 1 result 0:0:1
+name text
+locals handle
+temps handle result
+block
+  at 0:0:1 load 0 0
+  at 0:0:1 call 1 str_from_bytes %0
+  return %1
+end
+";
+    let result = read(reader, bytes);
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("C code cannot make a text from bytes; use `--backend own`"),
+        "{stderr}"
+    );
 }
 
 fn rejects<'a>(reader: &Path, sample: &Path, cases: impl IntoIterator<Item = (String, &'a str)>) {

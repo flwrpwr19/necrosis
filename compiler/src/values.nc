@@ -99,6 +99,12 @@ expose rite builtin(rows: &mut Vec[int], links: &mut Map[int, int], name: int, s
     } else if name == names::READ_TO_STRING {
         vessel read = result_of(&mut *rows, &mut *links, text);
         return function(&mut *rows, &mut *links, text, read);
+    } else if name == names::FROM_BYTES {
+        vessel number = types::leaf(&*rows, types::INT);
+        vessel numbers = types::one(&mut *rows, &mut *links, types::VEC, number);
+        vessel bytes = types::reference(&mut *rows, &mut *links, numbers, 0);
+        vessel made = result_of(&mut *rows, &mut *links, text);
+        return function(&mut *rows, &mut *links, bytes, made);
     } else if name == names::ARGS {
         vessel all = types::one(&mut *rows, &mut *links, types::VEC, text);
         return supplier(&mut *rows, &mut *links, all);

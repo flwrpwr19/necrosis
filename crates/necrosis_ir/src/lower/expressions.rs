@@ -251,6 +251,7 @@ impl Builder<'_> {
                     "read_all" => Intrinsic::ReadAll,
                     "args" => Intrinsic::Args,
                     "display" => Intrinsic::Display,
+                    "from_bytes" => Intrinsic::StrFromBytes,
                     "write" => Intrinsic::Write,
                     "write_bytes" => Intrinsic::WriteBytes,
                     "read_bytes" => Intrinsic::ReadBytes,

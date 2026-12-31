@@ -521,6 +521,51 @@ def conversions():
                     [*map(cut, values), 2**63 - 1, -2**63, 0, 0])
 
 
+# Bytes that make no text, and what is wrong with them.
+BROKEN = (
+    # A byte that goes on with nothing, and one that nothing goes on with.
+    ([65, 128], 1, "not UTF-8"), ([128], 0, "not UTF-8"), ([195, 164, 164], 2, "not UTF-8"),
+    ([65, 195], 1, "not UTF-8"), ([195, 65], 0, "not UTF-8"), ([226, 130], 0, "not UTF-8"), ([226, 130, 65], 0, "not UTF-8"),
+    ([240, 159, 166], 0, "not UTF-8"), ([240, 159, 166, 195], 0, "not UTF-8"), ([240, 65, 166, 180], 0, "not UTF-8"),
+    # More bytes than the character needs.
+    ([192, 175], 0, "not UTF-8"), ([193, 191], 0, "not UTF-8"), ([224, 128, 175], 0, "not UTF-8"),
+    ([224, 159, 191], 0, "not UTF-8"), ([240, 143, 191, 191], 0, "not UTF-8"),
+    # Halves of pairs, and what comes after the last character.
+    ([65, 66, 237, 160, 128], 2, "not UTF-8"), ([237, 191, 191], 0, "not UTF-8"), ([244, 144, 128, 128], 0, "not UTF-8"),
+    ([245, 128, 128, 128], 0, "not UTF-8"), ([255], 0, "not UTF-8"),
+    # Only the first one counts, and a place can need more than one digit.
+    ([128, 65, 255], 0, "not UTF-8"), ([97] * 12 + [195, 164, 200], 14, "not UTF-8"), ([97] * 1000 + [255], 1000, "not UTF-8"),
+    # No bytes at all, which counts before the rest.
+    ([65, 256], 1, "not between 0 and 255"), ([-1], 0, "not between 0 and 255"), ([2**63 - 1], 0, "not between 0 and 255"),
+    ([65, -2**63 + 1], 1, "not between 0 and 255"), ([128, 65, 321], 2, "not between 0 and 255"), ([195, 256], 1, "not between 0 and 255"),
+    ([97] * 100 + [300, 300], 100, "not between 0 and 255"),
+)
+
+
+def bytes_to_texts():
+    """Texts from numbers that a program puts into a vector one by one."""
+    rites = """rite show(bytes: &Vec[int]) {
+    match std::str::from_bytes(bytes) {
+        Ok(text) => io::println(fmt::format("{}:{}.", text.len(), text)),
+        Err(why) => io::println(why),
+    }
+}
+"""
+
+    def shown(lists):
+        lines = ["vessel mut bytes: Vec[int] = Vec::new();"]
+        for numbers in lists:
+            lines += ["bytes = Vec::new();", *(f"bytes.push({number});" for number in numbers), "show(&bytes);"]
+        return program("\n".join(lines), rites)
+
+    # A zero, and the first and last characters of each length.
+    texts = ["", "Hä🦴", "a\0b", "\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff", "abcdefgh" * 40 + "ä"]
+    yield Case("text_from_bytes", shown(list(text.encode()) for text in texts),
+               "".join(f"{len(text.encode())}:{text}.\n" for text in texts).encode())
+    yield Case("broken_utf8_is_an_error", shown(numbers for numbers, _, _ in BROKEN),
+               "".join(f"byte {place} is {what}\n" for _, place, what in BROKEN).encode())
+
+
 def terminal():
     echo = 'match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), }'
     yield Case("terminal-line-before-input", program('io::println("ready");\n' + echo),
@@ -959,7 +1004,7 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, names, printing, floats, conversions, terminal, waiting, reading, sharing, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, names, printing, floats, conversions, bytes_to_texts, terminal, waiting, reading, sharing, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):

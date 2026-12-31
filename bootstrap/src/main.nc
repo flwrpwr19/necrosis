@@ -114,6 +114,7 @@ fossil C_EXPORT: int = 34;
 fossil RELEASE: int = 35;
 fossil BITWISE: int = 36;
 fossil CONVERT: int = 37;
+fossil FROM_BYTES: int = 38;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -315,6 +316,9 @@ rite optional_operand(field: int, line: int) -> int {
 rite verify_intrinsic(line: int, check_borrows: bool) -> int {
     if bootstrap_field_count() > 8 {
         panic("MIR line {}: wrong intrinsic argument count", line);
+    }
+    if bootstrap_keyword(4) == FROM_BYTES {
+        panic("MIR line {}: C code cannot make a text from bytes; use `--backend own`", line);
     }
     vessel result = result_tissue(line);
     vessel first = optional_operand(5, line);

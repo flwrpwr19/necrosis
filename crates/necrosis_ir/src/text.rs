@@ -44,6 +44,7 @@ const INTRINSICS: &[(&str, Intrinsic)] = &[
     ("str_parse", Intrinsic::StrParse),
     ("str_split", Intrinsic::StrSplit),
     ("str_byte_at", Intrinsic::StrByteAt),
+    ("str_from_bytes", Intrinsic::StrFromBytes),
     ("display", Intrinsic::Display),
     ("format_join", Intrinsic::FormatJoin),
     ("result_ok", Intrinsic::ResultOk),

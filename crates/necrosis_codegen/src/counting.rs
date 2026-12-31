@@ -387,6 +387,7 @@ pub(crate) fn references(intrinsic: Intrinsic) -> References {
         | Intrinsic::ReadAll
         | Intrinsic::Args
         | Intrinsic::StrByteAt
+        | Intrinsic::StrFromBytes
         | Intrinsic::OwnStr
         | Intrinsic::OwnVector
         | Intrinsic::OwnCollection

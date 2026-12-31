@@ -617,13 +617,112 @@ fn converts_numbers() {
     }
 }
 
+/// A program with its own `from_bytes`, as a rite, as a method and in a tome that has the name
+/// of the one in `std`.
+const OWN_FROM_BYTES: [(&str, &str); 3] = [
+    (
+        "own/Necrosis.toml",
+        "[project]\nname='own'\nversion='1.0.0'\n",
+    ),
+    (
+        "own/src/str.nc",
+        "graft std::collections::Vec;
+expose rite from_bytes(bytes: &Vec[int]) -> int { return 10 + bytes.len(); }",
+    ),
+    (
+        "own/src/main.nc",
+        "graft std::collections::Vec;
+graft str;
+graft Bytes { rite from_bytes(&self) -> int; }
+impl Bytes for int { rite from_bytes(&self) -> int { return 20; } }
+rite from_bytes(n: int) -> int { return n; }
+rite main() {
+    vessel bytes: Vec[int] = Vec::new();
+    io::println(str::from_bytes(&bytes));
+    io::println((1).from_bytes());
+    io::println(from_bytes(30));
+    io::println(std::str::len(&\"four\"));
+}",
+    ),
+];
+
 #[test]
-fn other_backends_name_what_they_refuse() {
+fn a_program_keeps_its_own_from_bytes() {
+    let fixture = Fixture::with(Path::new("none"));
+    fixture.write(&OWN_FROM_BYTES);
+    assert_eq!(fixture.printed(&["run", "own"]), "10\n20\n30\n4\n");
+    assert_eq!(
+        fixture.printed(&["run", "own", "--release"]),
+        "10\n20\n30\n4\n"
+    );
+}
+
+#[test]
+fn our_compiler_keeps_a_from_bytes_of_the_program() {
     let Some(fixture) = Fixture::new() else {
         return;
     };
+    fixture.write(&OWN_FROM_BYTES);
+    for mode in [&[][..], &["--release"]] {
+        let args = [&["run", "own"], &OWN[..], mode].concat();
+        assert_eq!(fixture.printed(&args), "10\n20\n30\n4\n", "{mode:?}");
+    }
+}
+
+/// Only `std::str` has `from_bytes`, also where the compiler takes it from.
+#[test]
+fn from_bytes_has_one_place() {
+    let fixture = Fixture::with(Path::new("none"));
+    for path in ["str", "std::fmt", "std::text", "fmt", "std::io"] {
+        let source = format!(
+            "graft std::collections::Vec;\ngraft std::fmt;\nrite main() {{ vessel b: Vec[int] = Vec::new(); {path}::from_bytes(&b); }}"
+        );
+        fixture.write(&[("a.nc", &source)]);
+        let output = fixture.output(&["check", "a.nc"]);
+        assert_eq!(output.status.code(), Some(1), "{path}");
+        let errors = errors(&output);
+        assert!(errors.contains("E101"), "{path}: {errors}");
+    }
+}
+
+#[test]
+fn makes_texts_from_bytes() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[("bytes.nc", FROM_BYTES)]);
+    for mode in [&[][..], &["--release"]] {
+        let args = [&["run", "bytes.nc"], &OWN[..], mode].concat();
+        assert_eq!(
+            fixture.printed(&args),
+            "H\u{e4}\nbyte 3 is not UTF-8\nbyte 4 is not between 0 and 255\n",
+            "{mode:?}"
+        );
+    }
+}
+
+const FROM_BYTES: &str = r"graft std::collections::Vec;
+graft std::str::from_bytes;
+rite show(bytes: &Vec[int]) {
+    match from_bytes(bytes) { Ok(text) => io::println(text), Err(why) => io::println(why), }
+}
+rite main() {
+    vessel mut bytes: Vec[int] = Vec::new();
+    bytes.push(72); bytes.push(195); bytes.push(164);
+    show(&bytes);
+    bytes.push(195);
+    show(&bytes);
+    bytes.push(256);
+    show(&bytes);
+}
+";
+
+#[test]
+fn other_backends_name_what_they_refuse() {
+    let fixture = Fixture::with(Path::new("none"));
     fixture.write(&[
         ("convert.nc", CONVERSIONS),
+        ("bytes.nc", FROM_BYTES),
         (
             "back.nc",
             "rite main() { io::println((2.9).to_int()); }",
@@ -645,12 +744,17 @@ fn other_backends_name_what_they_refuse() {
             args.extend(mode);
             args
         };
-        for (file, part) in [("convert.nc", "to_float"), ("back.nc", "to_int")] {
+        // The rite of `std` is refused where it is written.
+        for (file, place, part) in [
+            ("convert.nc", "convert.nc", "to_float"),
+            ("back.nc", "back.nc", "to_int"),
+            ("bytes.nc", "<std>/str.nc", "from_bytes"),
+        ] {
             let output = fixture.output(&args("build", file));
             assert_eq!(output.status.code(), Some(1), "{backend}");
             let errors = errors(&output);
             let reason = format!("the {name} backend does not build `{part}`; use `--backend own`");
-            for text in ["E906", file, &reason] {
+            for text in ["E906", place, &reason] {
                 assert!(errors.contains(text), "{backend}: {errors}");
             }
         }

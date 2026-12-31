@@ -910,6 +910,8 @@ rite builtin_intrinsic(name: int) -> int {
         return mir::RT_READ_ALL;
     } else if name == names::ARGS {
         return mir::RT_ARGS;
+    } else if name == names::FROM_BYTES {
+        return mir::RT_STR_FROM_BYTES;
     } else if name == names::WRITE {
         return mir::RT_WRITE;
     } else if name == names::WRITE_BYTES {

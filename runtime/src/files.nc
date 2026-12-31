@@ -6,7 +6,6 @@
 // Nothing here has a text of its own, as a new one takes memory. Messages are numbers.
 
 graft blocks;
-graft counts;
 graft lesions;
 graft memory;
 graft objects;
@@ -46,9 +45,7 @@ fossil FILE_SIZE: int = 4;
 fossil STANDARD: int = 7237954635114312819; // "standard"
 fossil STANDARD_INPUT: int = 8391737100187231346; // "rd input"
 fossil STANDARD_INPUT_SIZE: int = 14;
-// "byte " and " is outside 0 to 255".
-fossil BYTE: int = 139141085538;
-fossil BYTE_SIZE: int = 5;
+// " is outside 0 to 255".
 fossil OUTSIDE: int = 8319403531806402848; // " is outs"
 fossil OUTSIDE_FROM: int = 8031079426582471785; // "ide 0 to"
 fossil OUTSIDE_TO: int = 892678688; // " 255"
@@ -97,16 +94,11 @@ rite not_text(is_file: bool) -> int {
 }
 
 rite not_a_byte(value: int) -> int {
-    vessel digits = texts::necrosis_rt_display_int(value);
-    vessel count = memory::load(digits, 0);
-    vessel text = objects::necrosis_rt_new_text(BYTE_SIZE + count + OUTSIDE_SIZE);
-    memory::store(text, BYTES, BYTE);
-    memory::memcpy(text + BYTES + BYTE_SIZE, digits + BYTES, count);
-    vessel at = text + BYTES + BYTE_SIZE + count;
+    vessel text = texts::about_byte(value, OUTSIDE_SIZE);
+    vessel at = text + BYTES + memory::load(text, 0) - OUTSIDE_SIZE;
     memory::store(at, 0, OUTSIDE);
     memory::store(at, 8, OUTSIDE_FROM);
     memory::store_four(at, 16, OUTSIDE_TO);
-    counts::necrosis_rt_release(digits);
     return values::necrosis_rt_result_err(text);
 }
 
@@ -220,7 +212,7 @@ rite text_result(block: int, is_file: bool) -> int {
         return error(-block);
     }
     vessel count = memory::load(block, blocks::HEADER);
-    if !scalars::is_utf8(block + BLOCK_START, count) {
+    if scalars::first_broken(block + BLOCK_START, count) >= 0 {
         memory::free(block);
         return not_text(is_file);
     }
@@ -230,7 +222,7 @@ rite text_result(block: int, is_file: bool) -> int {
 /* ------------------------------------------------------------------ the input */
 
 rite line_result(address: int, count: int) -> int {
-    if !scalars::is_utf8(address, count) {
+    if scalars::first_broken(address, count) >= 0 {
         return error(system::NOT_TEXT);
     }
     return values::necrosis_rt_result_ok_str(text_of(address, count));
@@ -485,7 +477,7 @@ extern "C" rite necrosis_rt_args() -> int {
     for i in 1..memory::signed(memory::load(state, memory::ARGUMENT_COUNT)) {
         vessel address = memory::load(arguments, i * 8);
         vessel count = memory::memchr(address, 0, ENDLESS) - address;
-        if !scalars::is_utf8(address, count) {
+        if scalars::first_broken(address, count) >= 0 {
             lesions::stop("lesion: command-line argument is not valid UTF-8");
         }
         vectors::necrosis_rt_str_vec_push(found, text_of(address, count));

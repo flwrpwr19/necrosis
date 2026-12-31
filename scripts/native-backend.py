@@ -86,7 +86,7 @@ void necrosis_rt_release_inside(int64_t value, int64_t kind) {
 }
 int64_t live(void) { return live_object_count(); }
 """
-# The checks of memory compare our `is_utf8` with the one in C, which says what a text is.
+# The checks of memory compare our `first_broken` with the one in C, which says what a text is.
 TEXT_ACCESS = """
 int c_is_utf8(const unsigned char *data, size_t length) { return valid_utf8(data, length); }
 """
