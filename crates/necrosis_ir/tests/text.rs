@@ -502,6 +502,34 @@ fn typed_vector_text_rejects_mismatched_pushes_and_projections() {
 }
 
 #[test]
+fn only_a_collection_is_an_element_of_a_collection_of_them() {
+    let program = mir("graft std::collections::Vec;
+        rite main() {
+            vessel mut rows: Vec[Vec[int]] = Vec::new();
+            rows.push(Vec::new());
+            io::println(rows[0].len());
+        }");
+    let text = program.to_string();
+    assert_eq!(text.parse::<Program>().unwrap(), program);
+    let push = text
+        .lines()
+        .find(|line| line.contains(" typed_vec_push "))
+        .unwrap();
+    let (prefix, _) = push.rsplit_once(' ').unwrap();
+    let error = text
+        .replace(push, &format!("{prefix} 0"))
+        .parse::<Program>()
+        .unwrap_err();
+    let TextError::Invalid(error) = error else {
+        panic!("expected typed vector element error, got {error}");
+    };
+    assert!(error.message.contains("element tissue"), "{error:?}");
+    // No value has the tissue of any collection.
+    let error = text.replace(" handle ", " collection ").parse::<Program>();
+    assert!(matches!(error, Err(TextError::Syntax { .. })), "{error:?}");
+}
+
+#[test]
 fn map_and_set_tissues_round_trip_and_reject_mismatched_operands() {
     let program = mir(r#"graft std::collections;
         rite main() {

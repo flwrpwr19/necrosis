@@ -160,7 +160,8 @@ fn machine_type(ty: Scalar, pointer: Type) -> Type {
         | Scalar::Set
         | Scalar::TypedSet(_)
         | Scalar::Queue
-        | Scalar::TypedQueue(_) => pointer,
+        | Scalar::TypedQueue(_)
+        | Scalar::Collection => pointer,
     }
 }
 

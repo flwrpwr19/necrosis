@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use necrosis_diags::Span;
-use necrosis_ir::{Callee, Function, InstructionKind, Intrinsic, Program, Unary};
+use necrosis_ir::{
+    definition, inputs, Callee, Function, InstructionKind, Intrinsic, Program, Scalar, TempId,
+    Unary, Value,
+};
 use necrosis_resolve::SymbolId;
 
 use crate::{CBinding, CLinkage};
@@ -18,20 +21,60 @@ pub struct Unsupported {
     pub span: Span,
 }
 
-/// The name of an operation that only our own compiler builds.
-fn part(kind: &InstructionKind) -> Option<&'static str> {
+/// The name, for a message, of an operation that only our own compiler builds.
+fn part(rite: &Function, kind: &InstructionKind) -> Option<&'static str> {
     match kind {
         InstructionKind::Unary { op, .. } => match op {
-            Unary::ToFloat => Some("to_float"),
-            Unary::ToInt => Some("to_int"),
+            Unary::ToFloat => Some("`to_float`"),
+            Unary::ToInt => Some("`to_int`"),
             Unary::Neg | Unary::Not => None,
         },
         InstructionKind::Call {
             callee: Callee::Intrinsic(Intrinsic::StrFromBytes),
             ..
-        } => Some("from_bytes"),
+        } => Some("`from_bytes`"),
+        _ if nests(rite, kind) => Some("a collection inside a record, a list or a map"),
         _ => None,
     }
+}
+
+/// Whether an operation puts a collection into another value, takes one out, or works on a
+/// collection of them.
+fn nests(rite: &Function, kind: &InstructionKind) -> bool {
+    use Intrinsic as I;
+    let tissue = |temp: TempId| rite.temporaries[temp.0];
+    let mut values = definition(kind).into_iter().chain(inputs(kind));
+    if values.any(|temp| holds_collections(tissue(temp))) {
+        return true;
+    }
+    let InstructionKind::Call {
+        out,
+        callee: Callee::Intrinsic(intrinsic),
+        args,
+    } = kind
+    else {
+        return false;
+    };
+    let payload = match intrinsic {
+        I::RecordSet | I::OptionSome | I::ResultOk => match args.last() {
+            Some(Value::Temp(temp)) => Some(*temp),
+            _ => None,
+        },
+        I::RecordGet | I::OptionPayload | I::ResultPayload => *out,
+        _ => None,
+    };
+    payload.is_some_and(|temp| tissue(temp).is_collection())
+}
+
+/// Whether this is a collection of collections, its owner, or a reference to it.
+fn holds_collections(tissue: Scalar) -> bool {
+    let tissue = tissue.referent().unwrap_or(tissue);
+    let tissue = tissue.owned_value().unwrap_or(tissue);
+    let element = tissue
+        .vector_element()
+        .or_else(|| tissue.queue_tissue())
+        .or_else(|| tissue.map_tissues().map(|(_, value)| value));
+    element == Some(Scalar::Collection)
 }
 
 /// Find the first part of a program that only our own compiler builds.
@@ -43,16 +86,14 @@ pub(crate) fn check(program: &Program) -> Result<(), Unsupported> {
 pub(crate) fn check_rites<'a>(
     rites: impl IntoIterator<Item = &'a Function>,
 ) -> Result<(), Unsupported> {
-    let instructions = rites
-        .into_iter()
-        .flat_map(|rite| &rite.blocks)
-        .flat_map(|block| &block.instructions);
-    for instruction in instructions {
-        if let Some(part) = part(&instruction.kind) {
-            return Err(Unsupported {
-                part,
-                span: instruction.span,
-            });
+    for rite in rites {
+        for instruction in rite.blocks.iter().flat_map(|block| &block.instructions) {
+            if let Some(part) = part(rite, &instruction.kind) {
+                return Err(Unsupported {
+                    part,
+                    span: instruction.span,
+                });
+            }
         }
     }
     Ok(())

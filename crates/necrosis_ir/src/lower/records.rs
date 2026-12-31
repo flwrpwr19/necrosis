@@ -274,9 +274,14 @@ fn field_tissue(ty: &Ty, span: Span) -> Result<Scalar, LowerError> {
         Ty::Bool => Ok(Scalar::Bool),
         Ty::Str => Ok(Scalar::Str),
         Ty::Named(..) => Ok(Scalar::Record),
-        Ty::Option(_) | Ty::Result(..) | Ty::Tuple(_) | Ty::Ref { mutable: false, .. } => {
-            payload_tissue(ty, span)
-        }
+        Ty::Option(_)
+        | Ty::Result(..)
+        | Ty::Tuple(_)
+        | Ty::Vec(_)
+        | Ty::Map(..)
+        | Ty::Set(_)
+        | Ty::Queue(_)
+        | Ty::Ref { mutable: false, .. } => payload_tissue(ty, span),
         Ty::Ref { mutable: true, .. } => scalar(ty, span),
         _ => Err(unsupported(
             span,

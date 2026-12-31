@@ -481,6 +481,7 @@ fn vector_tissue(ty: &Ty, item: &Ty, span: Span) -> Result<Scalar, LowerError> {
         Some(Scalar::Record) => Ok(Scalar::Vector(crate::VectorElement::Record)),
         Some(Scalar::Option) => Ok(Scalar::Vector(crate::VectorElement::Option)),
         Some(Scalar::Result) => Ok(Scalar::Vector(crate::VectorElement::Result)),
+        Some(item) if item.is_collection() => Ok(Scalar::Vector(crate::VectorElement::Collection)),
         _ => Err(unsupported(
             span,
             format!("collection tissue `{ty}` is outside native MIR"),

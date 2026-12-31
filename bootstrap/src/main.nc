@@ -57,6 +57,7 @@ extern "C" rite bootstrap_slot_reset(table: int, count: int) -> int;
 extern "C" rite bootstrap_slot_get(table: int, index: int) -> int;
 extern "C" rite bootstrap_slot_set(table: int, index: int, value: int) -> int;
 extern "C" rite bootstrap_tissue(index: int) -> int;
+extern "C" rite bootstrap_nested(index: int) -> int;
 extern "C" rite bootstrap_referent(tag: int) -> int;
 extern "C" rite bootstrap_reference_for(tag: int) -> int;
 extern "C" rite bootstrap_owned_payload(tag: int) -> int;
@@ -115,6 +116,7 @@ fossil RELEASE: int = 35;
 fossil BITWISE: int = 36;
 fossil CONVERT: int = 37;
 fossil FROM_BYTES: int = 38;
+fossil HOLDS: int = 39;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -123,12 +125,17 @@ fossil FLOAT: int = 4;
 fossil CHAR: int = 5;
 fossil STR: int = 6;
 fossil LOCAL_RECORD: int = 8;
+fossil RESULT: int = 10;
 fossil LOCALS_TABLE: int = 0;
 fossil TEMPS_TABLE: int = 1;
 fossil DEFINED: int = 32768;
 fossil INTRINSIC_CALL: int = 0;
 fossil OWNED_COLLECTION_CALL: int = 1;
 fossil OWNED_VECTOR_CALL: int = 2;
+
+rite refuse_held_collection(line: int) {
+    panic("MIR line {}: C code cannot hold a collection inside a record, a list or a map; use `--backend own`", line);
+}
 
 rite load_slots(table: int, line: int) -> int {
     vessel count = bootstrap_field_count() - 1;
@@ -137,6 +144,9 @@ rite load_slots(table: int, line: int) -> int {
     }
     for index in 0..count {
         vessel type_tag = bootstrap_tissue(index + 1);
+        if bootstrap_nested(index + 1) != 0 {
+            refuse_held_collection(line);
+        }
         if type_tag <= VOID || bootstrap_slot_set(table, index, type_tag) == 0 {
             panic("MIR line {}: invalid slot tissue", line);
         }
@@ -313,6 +323,10 @@ rite optional_operand(field: int, line: int) -> int {
     return operand(field, line);
 }
 
+rite is_collection(type_tag: int) -> bool {
+    return type_tag > RESULT && bootstrap_counted(type_tag) != 0;
+}
+
 rite verify_intrinsic(line: int, check_borrows: bool) -> int {
     if bootstrap_field_count() > 8 {
         panic("MIR line {}: wrong intrinsic argument count", line);
@@ -325,6 +339,10 @@ rite verify_intrinsic(line: int, check_borrows: bool) -> int {
     vessel second = optional_operand(6, line);
     vessel third = optional_operand(7, line);
     if bootstrap_check_intrinsic(INTRINSIC_CALL, 4, result, first, second, third) == 0 {
+        // Only the call that puts a collection in or takes it out shows it.
+        if bootstrap_keyword(4) == HOLDS && (is_collection(result) || is_collection(first) || is_collection(third)) {
+            refuse_held_collection(line);
+        }
         panic("MIR line {}: invalid intrinsic signature", line);
     }
     // Of the intrinsics, only record_new can produce a local_record.

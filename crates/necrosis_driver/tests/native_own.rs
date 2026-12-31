@@ -717,12 +717,82 @@ rite main() {
 }
 ";
 
+/// The state of a small app, which is one record.
+const LISTS_IN_RECORDS: &str = include_str!("fixtures/lists_in_records.nc");
+
+#[test]
+fn lists_in_records() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[
+        ("state.nc", LISTS_IN_RECORDS),
+        (
+            "moved.nc",
+            "graft std::collections::Vec;
+tissue Note { lines: Vec[str], }
+rite main() {
+    vessel lines: Vec[str] = Vec::new();
+    vessel note = Note { lines: lines, };
+    io::println(note.lines.len() + lines.len());
+}",
+        ),
+    ]);
+    for mode in [&[][..], &["--release"]] {
+        let args = [&["build", "state.nc"], &OWN[..], mode].concat();
+        fixture.printed(&args);
+        let folder = if mode.is_empty() { "debug" } else { "release" };
+        let output = Command::new(fixture.path(&format!("target/{folder}/state")))
+            .env("NECROSIS_DEBUG_LEAKS", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{mode:?}: {}", errors(&output));
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "2\nsecond\n1\n5\n2\n2\nnone\n4\n1\n",
+            "{mode:?}"
+        );
+        let args = [&["build", "moved.nc"], &OWN[..], mode].concat();
+        let output = fixture.output(&args);
+        assert_eq!(output.status.code(), Some(1), "{mode:?}");
+        assert!(errors(&output).contains("E301"), "{}", errors(&output));
+    }
+}
+
+/// The release of a value goes on in a loop, so that no depth fills the stack.
+#[test]
+fn a_deep_tree_is_released() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[("tree.nc", include_str!("fixtures/deep_tree.nc"))]);
+    for mode in [&[][..], &["--release"]] {
+        let args = [&["build", "tree.nc"], &OWN[..], mode].concat();
+        fixture.printed(&args);
+        let folder = if mode.is_empty() { "debug" } else { "release" };
+        let output = Command::new("sh")
+            .args(["-c", "ulimit -s 512 && exec \"$0\""])
+            .arg(fixture.path(&format!("target/{folder}/tree")))
+            .env("NECROSIS_DEBUG_LEAKS", "1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{mode:?}: {}",
+            errors(&output)
+        );
+        assert_eq!(output.stdout, b"done\n", "{mode:?}");
+    }
+}
+
 #[test]
 fn other_backends_name_what_they_refuse() {
     let fixture = Fixture::with(Path::new("none"));
     fixture.write(&[
         ("convert.nc", CONVERSIONS),
         ("bytes.nc", FROM_BYTES),
+        ("state.nc", LISTS_IN_RECORDS),
         (
             "back.nc",
             "rite main() { io::println((2.9).to_int()); }",
@@ -746,14 +816,19 @@ fn other_backends_name_what_they_refuse() {
         };
         // The rite of `std` is refused where it is written.
         for (file, place, part) in [
-            ("convert.nc", "convert.nc", "to_float"),
-            ("back.nc", "back.nc", "to_int"),
-            ("bytes.nc", "<std>/str.nc", "from_bytes"),
+            ("convert.nc", "convert.nc", "`to_float`"),
+            ("back.nc", "back.nc", "`to_int`"),
+            ("bytes.nc", "<std>/str.nc", "`from_bytes`"),
+            (
+                "state.nc",
+                "state.nc",
+                "a collection inside a record, a list or a map",
+            ),
         ] {
             let output = fixture.output(&args("build", file));
             assert_eq!(output.status.code(), Some(1), "{backend}");
             let errors = errors(&output);
-            let reason = format!("the {name} backend does not build `{part}`; use `--backend own`");
+            let reason = format!("the {name} backend does not build {part}; use `--backend own`");
             for text in ["E906", place, &reason] {
                 assert!(errors.contains(text), "{backend}: {errors}");
             }

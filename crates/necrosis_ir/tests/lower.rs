@@ -1,6 +1,6 @@
 use necrosis_check::verify;
 use necrosis_diags::FileId;
-use necrosis_ir::{lower, Binary, Callee, InstructionKind, Intrinsic, Terminator};
+use necrosis_ir::{lower, Binary, Callee, InstructionKind, Intrinsic, Scalar, Terminator};
 use necrosis_resolve::{query::Database, Module};
 
 fn project(sources: &[(&str, &str)]) -> necrosis_check::VerifiedProgram {
@@ -110,9 +110,57 @@ fn lower_specializes_a_generic_rite_for_boolean_arguments() {
 
 #[test]
 fn rejects_unsupported_collection_representation() {
-    let source = "rite main() -> void { vessel _points = [[1, 2], [3, 4]]; }";
-    let error = lower(&project(&[("app", source)])).unwrap_err();
-    assert!(error.message.contains("outside native MIR"));
+    // Owners and references cannot be elements.
+    for element in ["~int", "&int", "Vec[~int]"] {
+        let source = format!(
+            "graft std::collections::Vec; rite f(x: Vec[{element}]) {{ }} rite main() {{ }}"
+        );
+        let error = lower(&project(&[("app", &source)])).unwrap_err();
+        assert!(error.message.contains("outside native MIR"), "{element}");
+    }
+}
+
+#[test]
+fn a_collection_comes_out_of_its_holder_with_its_own_tissue() {
+    let source = "graft std::collections::Map;
+                  graft std::collections::Queue;
+                  graft std::collections::Vec;
+                  tissue State { rows: Vec[Vec[int]], marks: Map[str, Vec[str]], }
+                  rite last(state: &mut State, waiting: &mut Queue[Map[str, int]]) -> int {
+                      state.rows[0][1] = 2;
+                      for row in &state.rows { io::println(row.len()); }
+                      match waiting.pop() { Some(map) => io::println(map.len()), None => {}, }
+                      match state.marks.get(\"a\") { Some(texts) => io::println(texts[0]), None => {}, }
+                      return state.rows[0][1];
+                  }
+                  rite main() { }";
+    let program = lower(&project(&[("app", source)])).unwrap();
+    program.verify().unwrap();
+    let text = program.to_string();
+    for tissue in ["collection_vec", "map:str:collection", "queue:collection"] {
+        assert!(text.contains(tissue), "{tissue} in {text}");
+    }
+    let given = |operation: Intrinsic| -> Vec<_> {
+        let rite = &program.functions[0];
+        rite.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter_map(|instruction| match instruction.kind {
+                InstructionKind::Call {
+                    out: Some(out),
+                    callee: Callee::Intrinsic(found),
+                    ..
+                } if found == operation => Some(rite.temporaries[out.0]),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(given(Intrinsic::TypedVecIndex), [Scalar::Handle; 3]);
+    assert_eq!(
+        given(Intrinsic::OptionPayload),
+        [Scalar::Map, Scalar::StrVec]
+    );
+    assert_eq!(text.parse::<necrosis_ir::Program>().unwrap(), program);
 }
 
 #[test]

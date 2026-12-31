@@ -69,6 +69,9 @@ pub enum Scalar {
     LocalRecord,
     /// A native handle to a live integer collection.
     Handle,
+    /// Any collection, as what another one holds. Only such an element has this tissue: the
+    /// value that comes out of it has the tissue of its own collection.
+    Collection,
 }
 
 /// The collections a mutable reference can point at.
@@ -162,6 +165,7 @@ impl MapValue {
             Scalar::Record => Self::Other(VectorElement::Record),
             Scalar::Option => Self::Other(VectorElement::Option),
             Scalar::Result => Self::Other(VectorElement::Result),
+            _ if tissue.is_collection() => Self::Other(VectorElement::Collection),
             _ => return None,
         };
         Some(value)
@@ -185,6 +189,8 @@ pub enum VectorElement {
     Record,
     Option,
     Result,
+    /// A vector, a map, a set or a queue.
+    Collection,
 }
 
 impl VectorElement {
@@ -197,6 +203,7 @@ impl VectorElement {
             Self::Record => Scalar::Record,
             Self::Option => Scalar::Option,
             Self::Result => Scalar::Result,
+            Self::Collection => Scalar::Collection,
         }
     }
 }
@@ -224,7 +231,8 @@ impl Scalar {
             | Self::Queue
             | Self::TypedQueue(_)
             | Self::Record
-            | Self::LocalRecord => true,
+            | Self::LocalRecord
+            | Self::Collection => true,
             Self::Int
             | Self::Float
             | Self::Char
@@ -400,19 +408,31 @@ impl Scalar {
         }
     }
 
+    /// Whether this is a vector, a map, a set or a queue that no `~` owns.
+    #[must_use]
+    pub const fn is_collection(self) -> bool {
+        matches!(self, Self::Collection) || Collection::from_tissue(self).is_some()
+    }
+
+    /// Whether a value of this tissue can be what a collection of `element` holds.
+    pub(crate) fn is_held_as(self, element: Self) -> bool {
+        self == element || element == Self::Collection && self.is_collection()
+    }
+
     #[must_use]
     pub const fn is_native_payload(self) -> bool {
-        matches!(
-            self,
-            Self::Int
-                | Self::Float
-                | Self::Char
-                | Self::Bool
-                | Self::Str
-                | Self::Record
-                | Self::Option
-                | Self::Result
-        )
+        self.is_collection()
+            || matches!(
+                self,
+                Self::Int
+                    | Self::Float
+                    | Self::Char
+                    | Self::Bool
+                    | Self::Str
+                    | Self::Record
+                    | Self::Option
+                    | Self::Result
+            )
     }
 }
 

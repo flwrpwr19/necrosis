@@ -287,7 +287,7 @@ fn unowned_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
             .ok_or_else(|| line.error("map tissue requires a key and a value"))?;
         let key = crate::HashKey::from_tissue(simple_scalar(key, line)?)
             .ok_or_else(|| line.error("unsupported map key tissue"))?;
-        let value = crate::MapValue::from_tissue(simple_scalar(value, line)?)
+        let value = crate::MapValue::from_tissue(held_scalar(value, line)?)
             .ok_or_else(|| line.error("unsupported map value tissue"))?;
         return Ok(Scalar::TypedMap(key, value));
     }
@@ -297,8 +297,16 @@ fn unowned_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
         return Ok(Scalar::TypedSet(key));
     }
     if let Some(element) = word.strip_prefix("queue:") {
-        return Scalar::queue(simple_scalar(element, line)?)
+        return Scalar::queue(held_scalar(element, line)?)
             .ok_or_else(|| line.error("unsupported queue element tissue"));
+    }
+    simple_scalar(word, line)
+}
+
+/// What a collection holds, which can be any other collection.
+fn held_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
+    if word == "collection" {
+        return Ok(Scalar::Collection);
     }
     simple_scalar(word, line)
 }
@@ -339,6 +347,8 @@ fn simple_scalar(word: &str, line: Line<'_>) -> Result<Scalar, TextError> {
         "record_vec" => Ok(Scalar::Vector(crate::VectorElement::Record)),
         "option_vec" => Ok(Scalar::Vector(crate::VectorElement::Option)),
         "result_vec" => Ok(Scalar::Vector(crate::VectorElement::Result)),
+        "collection_vec" => Ok(Scalar::Vector(crate::VectorElement::Collection)),
+        "owned_collection_vec" => Ok(Scalar::OwnedTypedVec(crate::VectorElement::Collection)),
         "result" => Ok(Scalar::Result),
         "option" => Ok(Scalar::Option),
         "map" => Ok(Scalar::Map),

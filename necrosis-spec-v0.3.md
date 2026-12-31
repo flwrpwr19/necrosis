@@ -583,6 +583,25 @@ map key replaces its value without changing the map's length.
 `peek` returns `Option[&T]` for the front element, and `pop` removes and
 returns it as `Option[T]`. Queues support the same element tissues as vectors.
 
+A collection can be a record field, an element of a `Vec` or a `Queue`, and a
+value of a `Map`. A change goes to the collection in its place:
+
+```necrosis
+tissue Page {
+    title: str,
+    lines: Vec[str],
+    parts: Vec[Page],
+}
+
+page.lines.push("one");
+page.parts[0].lines[1] = "two";
+```
+
+A record can contain itself through a collection, as `parts` does. Map keys and
+set elements cannot be collections. A collection cannot move out of an element,
+or out of a record behind a reference. Only the backend `own` builds
+collections inside other values. The others refuse a program that uses them.
+
 ### 8.4 Strings
 
 | Method | Result |

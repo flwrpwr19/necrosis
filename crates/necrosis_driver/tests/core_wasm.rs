@@ -149,6 +149,23 @@ fn wasm_refuses_a_text_from_bytes() {
 }
 
 #[test]
+fn wasm_refuses_a_collection_inside_a_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "graft std::collections::Vec;\ntissue Page { rows: Vec[int], }\nrite main() -> int { vessel page = Page { rows: Vec::new(), }; return page.rows.len(); }";
+    fs::write(dir.path().join("page.nc"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+        .current_dir(dir.path())
+        .args(["build", "page.nc", "--wasm"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let errors = String::from_utf8_lossy(&result.stderr);
+    let reason =
+        "a collection inside a record, a list or a map is unsupported in standalone WebAssembly";
+    assert!(errors.contains(reason), "{errors}");
+}
+
+#[test]
 fn standalone_wasm_handles_utf8_and_host_output() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

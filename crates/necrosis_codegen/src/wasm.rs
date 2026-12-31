@@ -44,7 +44,7 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
     };
     let functions = reachable_rites(first, &by_id);
     support::check_rites(functions.iter().copied())
-        .map_err(|problem| unsupported(problem.span, &format!("`{}`", problem.part)))?;
+        .map_err(|problem| unsupported(problem.span, problem.part))?;
     let parameters = &first.locals[..first.parameters];
     if parameters
         .iter()

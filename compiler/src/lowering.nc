@@ -392,10 +392,10 @@ rite allocate(code: &mut Vec[int], owner: int, value: int, span: int) -> Option[
         target = mir::RT_OWN_BITS;
     } else if owned == tissues::STR {
         target = mir::RT_OWN_STR;
-    } else if tissues::is_payload(owned) {
-        target = mir::RT_OWN_AGGREGATE;
     } else if tissues::is_vector(owned) {
         target = mir::RT_OWN_VECTOR;
+    } else if !tissues::is_collection(owned) {
+        target = mir::RT_OWN_AGGREGATE;
     }
     return Some(slots::intrinsic(&mut *code, span, target, owner, value, 0, 0));
 }
@@ -794,7 +794,8 @@ rite collection_loop(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], l
     slots::open_names(&mut *code);
     vessel local = bind_item(tokens, nodes, &mut *rows, &mut *links, &mut *code, node)?;
     vessel iterated = slots::load(&mut *code, items, span);
-    vessel found = slots::intrinsic(&mut *code, span, vector_intrinsic(item, mir::VEC_OP_INDEX), item, iterated, at, 0);
+    vessel gives = shapes::element(&*rows, &mut *code, ty, held_as, span)?;
+    vessel found = slots::intrinsic(&mut *code, span, vector_intrinsic(item, mir::VEC_OP_INDEX), gives, iterated, at, 0);
     slots::store(&mut *code, local, found, span);
     slots::open_loop(&mut *code, exit, mir::NONE);
     body(tokens, nodes, &mut *rows, &mut *links, &mut *code, child(nodes, node, 1))?;
@@ -1553,7 +1554,7 @@ rite array(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut
     return Some(made);
 }
 
-// What an operation on a vector gives.
+// What an operation on a vector gives, where `item` is an element that comes out.
 rite vector_result(item: int, operation: int) -> int {
     if operation == mir::VEC_OP_LEN {
         return tissues::INT;
@@ -1568,7 +1569,9 @@ rite vector_result(item: int, operation: int) -> int {
 // An operation on an owned vector takes the children from this one on.
 rite owned_vector(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], code: &mut Vec[int], receiver: int, node: int, holds: int, operation: int, span: int) -> Option[int] {
     vessel place = owner_place(tokens, nodes, &mut *rows, &mut *links, &mut *code, below_star(tokens, nodes, receiver), span)?;
-    vessel gives = vector_result(tissues::element(holds), operation);
+    vessel ty = native(tokens, nodes, &mut *rows, &mut *links, &mut *code, receiver, span)?;
+    vessel item = shapes::element(&*rows, &mut *code, ty, holds, span)?;
+    vessel gives = vector_result(item, operation);
     vessel mut out = mir::NONE;
     if gives != tissues::NOTHING {
         out = slots::temp(&mut *code, gives);
@@ -1608,11 +1611,12 @@ rite element(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &m
         vessel at = required(tokens, nodes, &mut *rows, &mut *links, &mut *code, index, span)?;
         return Some(slots::intrinsic(&mut *code, span, mir::RT_RECORD_GET, gives, source, at, 0));
     }
-    vessel item = tissues::element(collection(tokens, nodes, &mut *rows, &mut *links, &mut *code, base, span)?);
+    vessel holds = collection(tokens, nodes, &mut *rows, &mut *links, &mut *code, base, span)?;
     check_index(tokens, nodes, &mut *rows, &mut *links, &mut *code, index, span)?;
     vessel source = dereference(tokens, nodes, &mut *rows, &mut *links, &mut *code, base, span)?;
     vessel at = required(tokens, nodes, &mut *rows, &mut *links, &mut *code, index, span)?;
-    return Some(slots::intrinsic(&mut *code, span, vector_intrinsic(item, mir::VEC_OP_INDEX), item, source, at, 0));
+    vessel gives = shapes::element(&*rows, &mut *code, ty, holds, span)?;
+    return Some(slots::intrinsic(&mut *code, span, vector_intrinsic(tissues::element(holds), mir::VEC_OP_INDEX), gives, source, at, 0));
 }
 
 rite replace_element(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], code: &mut Vec[int], base: int, index: int, value: int, span: int) -> Option[int] {

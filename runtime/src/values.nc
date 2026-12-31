@@ -4,8 +4,8 @@
 // fields, and then each as a tag and what it holds. What goes into one of these gives its
 // reference away.
 //
-// An option of a text, a record or a result is that value itself, without an object of its
-// own. The kind in the header tells which it is.
+// An option of a text, a record, a result or a collection is that value itself, without an
+// object of its own. The kind in the header tells which it is.
 
 graft blocks;
 graft counts;
@@ -16,6 +16,7 @@ graft memory;
 /// is not set yet too.
 expose fossil INT: int = 1;
 expose fossil TEXT: int = 3;
+/// The tag of a collection too: what counts and drops a value goes by its kind.
 fossil RECORD: int = 4;
 fossil RESULT: int = 6;
 fossil ERROR: int = -1;
@@ -25,6 +26,9 @@ expose fossil TEXT_KIND: int = 1;
 expose fossil RECORD_KIND: int = 2;
 expose fossil OPTION_KIND: int = 3;
 expose fossil RESULT_KIND: int = 4;
+/// Vectors have the first of the kinds of collections, and queues the last.
+fossil FIRST_COLLECTION: int = 5;
+fossil LAST_COLLECTION: int = 7;
 
 // The places in an option, a result and a field.
 fossil TAG: int = 0;
@@ -89,9 +93,21 @@ expose extern "C" rite necrosis_rt_option_is_some(option: int) -> int {
     return 1;
 }
 
+// The tag of a value that is an option without an object of its own, or zero.
+rite direct_tag(kind: int) -> int {
+    if kind == TEXT_KIND {
+        return TEXT;
+    } else if kind == RECORD_KIND || kind >= FIRST_COLLECTION && kind <= LAST_COLLECTION {
+        return RECORD;
+    } else if kind == RESULT_KIND {
+        return RESULT;
+    }
+    return 0;
+}
+
 // The payload of an option that has no object of its own.
 rite direct_payload(value: int, kind: int, tag: int) -> int {
-    if kind == TEXT_KIND && tag == TEXT || kind == RECORD_KIND && tag == RECORD || kind == RESULT_KIND && tag == RESULT {
+    if direct_tag(kind) == tag {
         return value;
     }
     return refuse(lesions::OPTION_TAG);
@@ -231,13 +247,7 @@ expose rite copy_option(to: int, option: int) {
         copy_pairs(to, option, 1);
         return;
     }
-    vessel mut tag = TEXT;
-    if kind == RECORD_KIND {
-        tag = RECORD;
-    } else if kind == RESULT_KIND {
-        tag = RESULT;
-    }
-    memory::store(to, TAG, tag);
+    memory::store(to, TAG, direct_tag(kind));
     memory::store(to, BITS, option);
     counts::necrosis_rt_retain(option);
 }

@@ -93,6 +93,27 @@ impl Builder<'_> {
             .ok_or_else(|| unsupported(span, "operation requires a native array, slice, or vector"))
     }
 
+    /// What an element of a vector is when it comes out. An element that is a collection has
+    /// the tissue of that one, which only the type of the vector tells.
+    fn element_tissue(
+        &self,
+        vector: &Expr,
+        element: Scalar,
+        span: Span,
+    ) -> Result<Scalar, LowerError> {
+        if element != Scalar::Collection {
+            return Ok(element);
+        }
+        let mut ty = self.native_ty(vector, span)?;
+        while let Ty::Ref { inner, .. } | Ty::Owned(inner) = ty {
+            ty = *inner;
+        }
+        match ty {
+            Ty::Array(item, _) | Ty::Slice(item) | Ty::Vec(item) => scalar(&item, span),
+            _ => Err(unsupported(span, "an element requires a vector")),
+        }
+    }
+
     pub(super) fn vector_constructor(
         &self,
         expr: &Expr,
@@ -146,6 +167,7 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<Value, LowerError> {
         if let Some((owner, element)) = self.vector_owner(base, span)? {
+            let element = self.element_tissue(base, element, span)?;
             return self
                 .owned_vector_operation(
                     owner,
@@ -173,9 +195,10 @@ impl Builder<'_> {
         if !integer(&self.native_ty(index, span)?) {
             return Err(unsupported(span, "native index requires an integer offset"));
         }
+        let element = self.element_tissue(base, layout.element, span)?;
         let base = self.dereference(base, span)?;
         let index = self.required(index, span)?;
-        Ok(self.collection_value(layout.index, vec![base, index], layout.element, span))
+        Ok(self.collection_value(layout.index, vec![base, index], element, span))
     }
 
     pub(super) fn assign_index(
@@ -416,7 +439,8 @@ impl Builder<'_> {
         self.scopes.push(BTreeMap::new());
         let binding = self.bind(&node.binding, node.body.span)?;
         let items = self.load(iterated, span);
-        let item = self.collection_value(layout.index, vec![items, position], layout.element, span);
+        let element = self.element_tissue(&node.iterable, layout.element, span)?;
+        let item = self.collection_value(layout.index, vec![items, position], element, span);
         self.emit(
             span,
             InstructionKind::Store {

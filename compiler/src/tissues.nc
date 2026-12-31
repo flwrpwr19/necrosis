@@ -1,7 +1,7 @@
 // The kinds of values that MIR tells apart, as integers.
 //
-// A value that fits a payload is 1 to 8. Collections come after them, by what they
-// hold, and then owners and mutable references, by what they own or refer to.
+// Simple values are 1 to 8. Collections come after them, by what they hold, and then
+// owners and mutable references, by what they own or refer to.
 
 graft std::fmt;
 
@@ -19,6 +19,9 @@ expose fossil RESULT: int = 8;
 expose fossil LOCAL_RECORD: int = 9;
 /// Two floats that one register has. Only `lanes` makes these.
 expose fossil PAIR: int = 10;
+/// Any collection, as what another one holds. Only such an element has this tissue: the
+/// value that comes out of it has the tissue of its own collection.
+expose fossil COLLECTION: int = 11;
 
 expose fossil VECTOR: int = 16;
 expose fossil SET: int = 32;
@@ -27,8 +30,9 @@ expose fossil MAP: int = 64;
 fossil OWNER: int = 256;
 fossil REFERENCE: int = 512;
 
+/// Whether a record, an `Option` or a collection can hold a value.
 expose rite is_payload(tissue_kind: int) -> bool {
-    return tissue_kind >= INT && tissue_kind <= RESULT;
+    return tissue_kind >= INT && tissue_kind <= RESULT || is_collection(tissue_kind);
 }
 
 rite is_key(tissue_kind: int) -> bool {
@@ -51,8 +55,17 @@ expose rite is_map(tissue_kind: int) -> bool {
     return tissue_kind > MAP && tissue_kind < OWNER;
 }
 
-rite is_collection(tissue_kind: int) -> bool {
+/// Whether this is a vector, a map, a set or a queue that no `~` owns.
+expose rite is_collection(tissue_kind: int) -> bool {
     return tissue_kind > VECTOR && tissue_kind < OWNER;
+}
+
+/// What a collection of values of this tissue has as its element.
+expose rite held_in(tissue_kind: int) -> int {
+    if is_collection(tissue_kind) {
+        return COLLECTION;
+    }
+    return tissue_kind;
 }
 
 /// What a vector holds.
@@ -65,7 +78,7 @@ expose rite key(tissue_kind: int) -> int {
     if is_set(tissue_kind) {
         return tissue_kind - SET;
     }
-    return (tissue_kind - MAP) / 8;
+    return (tissue_kind - MAP) / 16;
 }
 
 /// What a collection holds, which is an integer for each value of a set.
@@ -75,7 +88,7 @@ expose rite value(tissue_kind: int) -> int {
     } else if is_queue(tissue_kind) {
         return tissue_kind - QUEUE;
     } else if is_map(tissue_kind) {
-        return (tissue_kind - MAP) % 8 + 1;
+        return (tissue_kind - MAP) % 16;
     }
     return INT;
 }
@@ -90,7 +103,7 @@ expose rite set(key: int) -> int {
 
 expose rite map(key: int, value: int) -> int {
     if is_key(key) && is_payload(value) {
-        return MAP + key * 8 + value - 1;
+        return MAP + key * 16 + held_in(value);
     }
     return NOTHING;
 }
@@ -106,7 +119,7 @@ expose rite owned_value(tissue_kind: int) -> int {
 
 /// The owner of a value, or `NOTHING`.
 expose rite owner_of(tissue_kind: int) -> int {
-    if is_payload(tissue_kind) || is_collection(tissue_kind) {
+    if is_payload(tissue_kind) {
         return tissue_kind + OWNER;
     }
     return NOTHING;
@@ -145,6 +158,7 @@ rite payload_name(tissue_kind: int) -> str {
         6 => "record",
         7 => "option",
         8 => "result",
+        11 => "collection",
         _ => "local_record",
     };
 }

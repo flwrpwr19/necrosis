@@ -133,7 +133,7 @@ enum keyword {
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
     DROP_OWNED, BORROW_LOCAL, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
     STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT, RELEASE, BITWISE, CONVERT,
-    FROM_BYTES
+    FROM_BYTES, HOLDS
 };
 
 int64_t bootstrap_keyword(int64_t index) {
@@ -152,7 +152,9 @@ int64_t bootstrap_keyword(int64_t index) {
         {"and", BITWISE}, {"or", BITWISE}, {"xor", BITWISE}, {"shl", BITWISE}, {"shr", BITWISE},
         {"owned_vec", OWNED_VEC}, {"owned_collection", OWNED_COLLECTION}, {"_", UNDERSCORE},
         {"release", RELEASE}, {"to_float", CONVERT}, {"to_int", CONVERT},
-        {"str_from_bytes", FROM_BYTES}
+        {"str_from_bytes", FROM_BYTES},
+        {"record_set", HOLDS}, {"record_get", HOLDS}, {"option_some", HOLDS}, {"option_payload", HOLDS},
+        {"result_ok", HOLDS}, {"result_payload", HOLDS}
     };
     const char *word = field(index);
     for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); ++i) {
@@ -416,6 +418,15 @@ int64_t bootstrap_tissue(int64_t index) {
     if (strncmp(word, "mut_ref:", 8) != 0) return unreferenced_tag(word);
     int64_t reference = bootstrap_reference_for(unreferenced_tag(word + 8));
     return reference >= REFERENCE_FLAG ? reference : 0;
+}
+
+/* A vector, map or queue whose elements are collections. */
+int64_t bootstrap_nested(int64_t index) {
+    static const char vector[] = "collection_vec", value[] = ":collection";
+    const char *word = field(index);
+    size_t length = strlen(word);
+    return (length >= sizeof(vector) - 1 && strcmp(word + length - (sizeof(vector) - 1), vector) == 0) ||
+           (length >= sizeof(value) - 1 && strcmp(word + length - (sizeof(value) - 1), value) == 0);
 }
 
 /* Values with a reference count in the native runtime. */

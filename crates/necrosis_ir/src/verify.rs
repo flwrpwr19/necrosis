@@ -506,11 +506,15 @@ fn verify_owned_vector(
         .map(|&arg| location.value(arg, available))
         .collect::<Result<Vec<_>, _>>()?;
     location.require(
-        inputs == actual,
+        inputs.len() == actual.len()
+            && std::iter::zip(&actual, &inputs).all(|(actual, input)| actual.is_held_as(*input)),
         "owned vector operand has the wrong tissue",
     )?;
+    let given = out.map(|id| location.function.temporaries[id.0]);
     location.require(
-        result == out.map(|id| location.function.temporaries[id.0]),
+        given
+            .zip(result)
+            .map_or(given == result, |(given, result)| given.is_held_as(result)),
         "owned vector result has the wrong tissue",
     )
 }
@@ -764,7 +768,7 @@ fn verify_queue_operation(
         .ok_or_else(|| location.problem("queue operation requires a queue receiver"))?;
     let valid = match (intrinsic, rest) {
         (Intrinsic::QueuePush, [value]) => {
-            location.value(*value, available)? == element && actual.is_none()
+            location.value(*value, available)?.is_held_as(element) && actual.is_none()
         }
         (Intrinsic::QueuePeek | Intrinsic::QueuePop, []) => actual == Some(Scalar::Option),
         (Intrinsic::QueueLen, []) => actual == Some(Scalar::Int),
@@ -860,7 +864,7 @@ fn verify_map_operation(
     let valid = match (intrinsic, rest) {
         (Intrinsic::MapInsert, [entry_key, entry_value]) => {
             location.value(*entry_key, available)? == key
-                && location.value(*entry_value, available)? == value
+                && location.value(*entry_value, available)?.is_held_as(value)
                 && actual.is_none()
         }
         (Intrinsic::MapGet, [entry_key]) => {
@@ -896,7 +900,10 @@ fn verify_typed_vector(
     };
     let valid = match (intrinsic, rest) {
         (Intrinsic::TypedVecPush, [value]) => {
-            location.value(*value, available)? == element.tissue() && actual.is_none()
+            location
+                .value(*value, available)?
+                .is_held_as(element.tissue())
+                && actual.is_none()
         }
         (Intrinsic::TypedVecGet | Intrinsic::TypedVecIndex, [index]) => {
             let expected = if intrinsic == Intrinsic::TypedVecGet {
@@ -904,11 +911,14 @@ fn verify_typed_vector(
             } else {
                 element.tissue()
             };
-            location.value(*index, available)? == Scalar::Int && actual == Some(expected)
+            location.value(*index, available)? == Scalar::Int
+                && actual.is_some_and(|actual| actual.is_held_as(expected))
         }
         (Intrinsic::TypedVecSet, [index, value]) => {
             location.value(*index, available)? == Scalar::Int
-                && location.value(*value, available)? == element.tissue()
+                && location
+                    .value(*value, available)?
+                    .is_held_as(element.tissue())
                 && actual.is_none()
         }
         (Intrinsic::TypedVecPop, []) => actual == Some(Scalar::Option),

@@ -10,5 +10,6 @@ surface Chapter {
     Heading("Map, Set and Queue")
     Paragraph("`Map` finds a value by its key. Inserting a key again replaces the value. `Set` keeps each value once, and `insert` tells you whether it was new. `Queue` hands values out in the order they came in.")
     Link("maps.nc", href: "#run-maps")
+    Paragraph("A record, a `Vec`, a `Queue` and the values of a `Map` can hold collections too, as in `Vec[Vec[int]]`. Only `--backend own` builds them.")
     Paragraph("A `for` loop over a `Map` does not build yet. Keep the keys in a `Vec` if you need to walk over them.")
 }

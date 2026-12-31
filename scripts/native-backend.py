@@ -43,6 +43,11 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / "bootstrap/src/runtime.h"
 RUNTIME_TOMES = ROOT / "runtime/src"
 MEMORY_RITES = ROOT / "scripts/native-memory-rites.c"
+FIXTURES = ROOT / "crates/necrosis_driver/tests/fixtures"
+# Programs whose values hold lists and maps, and what they print. The second one nests so many
+# that a release which calls itself needs more than the stack they get.
+HOLDS_COLLECTIONS = {"lists_in_records": "2\nsecond\n1\n5\n2\n2\nnone\n4\n1\n", "deep_tree": "done\n"}
+SMALL_STACK = ["sh", "-c", 'ulimit -s 512 && exec "$0"']
 DEBUG_MEMORY = ROOT / "scripts/debug-memory.c"
 RANDOM_PROGRAMS = 60
 MAC = "aarch64-apple-darwin"
@@ -3923,6 +3928,53 @@ rite held(text: str, flag: bool) -> str { vessel kept = owned(~text, flag); retu
 """
 
 
+# What the random programs with a state of collections begin with.
+STATE = """graft std::collections::Map;
+graft std::collections::Queue;
+graft std::collections::Set;
+graft std::collections::Vec;
+graft std::io;
+tissue Note { title: str, lines: Vec[int], }
+tissue State { all: Vec[Note], grid: Vec[Vec[int]], marks: Map[str, Vec[int]], waiting: Queue[Vec[int]], seen: Set[int], count: int, }
+rite empty() -> State {
+    return State { all: Vec::new(), grid: Vec::new(), marks: Map::new(), waiting: Queue::new(), seen: Set::new(), count: 0, };
+}
+rite list(first: int, count: int) -> Vec[int] {
+    vessel mut made: Vec[int] = Vec::new();
+    for i in 0..count { made.push(first + i); }
+    return made;
+}
+rite sum(rows: &Vec[Vec[int]]) -> int {
+    vessel mut found = 0;
+    for row in rows { for i in 0..row.len() { found = found + row[i]; } }
+    return found;
+}
+rite show(s: &State) {
+    for note in &s.all {
+        io::println(note.title);
+        for i in 0..note.lines.len() { io::println(note.lines[i]); }
+    }
+    for row in &s.grid {
+        io::println(row.len());
+        for i in 0..row.len() { io::println(row[i]); }
+    }
+    vessel keys = ["a", "b", "c"];
+    for key in keys {
+        match s.marks.get(key) {
+            Some(row) => {
+                vessel mut found = 0;
+                for i in 0..row.len() { found = found + row[i]; }
+                io::println(found);
+            },
+            None => io::println("none"),
+        }
+    }
+    io::println(s.waiting.len());
+    io::println(s.seen.len());
+    io::println(s.count);
+}"""
+
+
 class Writer:
     """Random programs with every scalar operation, and texts made at run time."""
 
@@ -4243,6 +4295,100 @@ class Writer:
             printed += [f"{value:.17g}" if kind == "float" else str(value) for _, kind, value in names]
         return "\n".join([*rites, "rite main() {", *calls, "}"]), "".join(f"{line}\n" for line in printed)
 
+    def collections(self):
+        """A program whose state is one record of collections, and what Python says that it prints."""
+        state = {"all": [], "grid": [], "marks": {}, "waiting": [], "seen": set(), "count": 0}
+        rites, calls, printed = [], [], []
+        # The rites change what the reference refers to, and `main` a record of its own.
+        for index in range(5):
+            rites.append(f"rite r{index}(s: &mut State) {{")
+            for _ in range(self.random.randrange(4, 14)):
+                rites.append(f"    {self.change(state, printed)}")
+            rites.append("}")
+            calls.append(f"    r{index}(&mut s);")
+            for _ in range(self.random.randrange(4)):
+                calls.append(f"    {self.change(state, printed)}")
+        calls.append("    show(&s);")
+        for note in state["all"]:
+            printed += [note[0], *note[1]]
+        for row in state["grid"]:
+            printed += [len(row), *row]
+        for key in "abc":
+            printed.append(sum(state["marks"][key]) if key in state["marks"] else "none")
+        printed += [len(state["waiting"]), len(state["seen"]), state["count"]]
+        return "\n".join([STATE, *rites, "rite main() {", "    vessel mut s = empty();", *calls, "}"]), "".join(f"{line}\n" for line in printed)
+
+    def change(self, state, printed):
+        """A statement that changes the state or prints a part of it. It is done to the one in Python too."""
+        choose, some = self.random.choice, lambda: self.random.randrange(-9, 100)
+        first, count, key, value = some(), self.random.randrange(5), choose("abc"), some()
+        made, text = list(range(first, first + count)), f"list(({first}), {count})"
+        grid, notes = state["grid"], state["all"]
+        kinds = ["row", "row", "note", "note", "mark", "mark", "wait", "see", "count", "pop", "pop", "next", "get", "sum", "clear"]
+        kinds += ["put", "add", "replace", "last"] * 2 if grid else []
+        kinds += ["line", "line", "title"] if notes else []
+        kind = choose(kinds)
+        at = self.random.randrange(len(grid)) if grid else 0
+        note = self.random.randrange(len(notes)) if notes else 0
+        if kind == "row":
+            grid.append(made)
+            return f"s.grid.push({text});"
+        if kind == "note":
+            notes.append([key, made])
+            return f's.all.push(Note {{ title: "{key}", lines: {text}, }});'
+        if kind == "mark":
+            state["marks"][key] = made
+            return f's.marks.insert("{key}", {text});'
+        if kind == "wait":
+            state["waiting"].append(made)
+            return f"s.waiting.push({text});"
+        if kind == "see":
+            state["seen"].add(value)
+            return f"s.seen.insert({value});"
+        if kind == "count":
+            state["count"] += value
+            return f"s.count = s.count + ({value});"
+        if kind == "clear":
+            state["grid"] = [made]
+            return f"s.grid = Vec::new(); s.grid.push({text});"
+        if kind == "add":
+            grid[at].append(value)
+            return f"s.grid[{at}].push({value});"
+        if kind == "put" and grid[at]:
+            place = self.random.randrange(len(grid[at]))
+            grid[at][place] = value
+            return f"s.grid[{at}][{place}] = {value};"
+        if kind == "replace":
+            grid[at] = made
+            return f"s.grid[{at}] = {text};"
+        if kind == "last":
+            printed.append(len(grid[-1]))
+            return "io::println(s.grid[s.grid.len() - 1].len());"
+        if kind == "line":
+            notes[note][1].append(value)
+            return f"s.all[{note}].lines.push({value});"
+        if kind == "title":
+            printed.append(notes[note][0])
+            return f"io::println(s.all[{note}].title);"
+        if kind == "pop":
+            # The list goes from one collection into another.
+            if not grid:
+                printed.append("none")
+            else:
+                state["marks"][key] = grid.pop()
+            return f'match s.grid.pop() {{ Some(row) => s.marks.insert("{key}", row), None => io::println("none"), }}'
+        if kind == "next":
+            if not state["waiting"]:
+                printed.append("none")
+            else:
+                grid.append(state["waiting"].pop(0))
+            return 'match s.waiting.pop() { Some(row) => s.grid.push(row), None => io::println("none"), }'
+        if kind == "get":
+            printed.append(len(state["marks"][key]) if key in state["marks"] else "none")
+            return f'match s.marks.get("{key}") {{ Some(row) => io::println(row.len()), None => io::println("none"), }}'
+        printed.append(sum(map(sum, grid)))
+        return "io::println(sum(&s.grid));"
+
     def number(self, kind):
         """A number of any size, often one near the limits of what converts without a change."""
         edge = self.random.choice([0, 2**31, 2**52, 2**53, 2**54, 2**62, 2**63, 2**self.random.randrange(64)])
@@ -4472,6 +4618,11 @@ class Builds:
                 print(f"the checks of memory ({part}) ended with {ended}", flush=True)
             elif part == "check" and not self.sanitize:
                 subprocess.run([program, "speed"], check=True)
+        for name, expected in HOLDS_COLLECTIONS.items():
+            for difference in self.prints(FIXTURES / f"{name}.nc", expected, SMALL_STACK):
+                matched = False
+                print(difference)
+        print(f"memory: {len(HOLDS_COLLECTIONS)} programs that hold collections, checked for leaks")
         return matched
 
     def before_return(self, found, rite):
@@ -4715,8 +4866,8 @@ class Builds:
                     )
         return None, differences
 
-    def prints(self, source, expected):
-        """The differences to a known output. Other backends refuse such a program."""
+    def prints(self, source, expected, start=()):
+        """The differences to a known output, also if it leaks. Other backends refuse such a program."""
         differences = []
         for mode in MODES:
             label = "release" if mode else "debug"
@@ -4724,7 +4875,7 @@ class Builds:
             refused = self.native([source], program, mode)
             if refused is not None:
                 return [f"{source.stem} is refused: {refused.strip()}"]
-            ran = subprocess.run([program], capture_output=True, text=True, timeout=60)
+            ran = subprocess.run([*start, program], capture_output=True, text=True, timeout=60, env={**os.environ, "NECROSIS_DEBUG_LEAKS": "1"})
             lines = zip_longest(ran.stdout.splitlines(), expected.splitlines())
             wrong = next(((at, *pair) for at, pair in enumerate(lines, 1) if pair[0] != pair[1]), None)
             if wrong:
@@ -4837,14 +4988,18 @@ def main():
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode, {builds.count_linked()}")
             if arguments.part in (None, "random"):
-                programs = {f"converts-{seed}": Writer(seed).conversions() for seed in seeds}
-                paths = save(directory / "converts", {name: text for name, (text, _) in programs.items()})
-                expected = [output for _, output in programs.values()]
-                for differences in pool.map(builds.prints, paths, expected):
-                    for difference in differences:
-                        matched = False
-                        print(difference)
-                print(f"random: {len(paths)} programs with conversions, compared with Python")
+                written_here = {
+                    "conversions": {f"converts-{seed}": Writer(seed).conversions() for seed in seeds},
+                    "collections in a record": {f"holds-{seed}": Writer(seed).collections() for seed in seeds},
+                }
+                for title, programs in written_here.items():
+                    paths = save(directory / title.split()[0], {name: text for name, (text, _) in programs.items()})
+                    expected = [output for _, output in programs.values()]
+                    for differences in pool.map(builds.prints, paths, expected):
+                        for difference in differences:
+                            matched = False
+                            print(difference)
+                    print(f"random: {len(paths)} programs with {title}, compared with Python")
         if target == MAC and arguments.part in (None, "written") and not builds.tests_turns():
             matched = False
             print("a loop that writes a few items ahead may take two at a time")

@@ -194,7 +194,7 @@ impl fmt::Display for CodegenError {
             Self::Refused { reason, .. } => f.write_str(reason),
             Self::Unsupported { backend, problem } => write!(
                 f,
-                "the {backend} backend does not build `{}`; use `--backend own`",
+                "the {backend} backend does not build {}; use `--backend own`",
                 problem.part
             ),
             Self::Link(error) => write!(f, "native linking failed: {error}"),

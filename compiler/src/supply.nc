@@ -24,6 +24,10 @@ expose rite tag(tissue_kind: int) -> int {
             _ => 15,
         };
     }
+    if tissues::is_collection(tissue_kind) || tissue_kind == tissues::COLLECTION {
+        // The runtime counts every handle in the same way, by the kind in its header.
+        return tag(tissues::RECORD);
+    }
     return match tissue_kind {
         2 => 11,
         3 => 13,

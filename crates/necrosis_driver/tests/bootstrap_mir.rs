@@ -1962,6 +1962,45 @@ end
         stderr.contains("C code cannot make a text from bytes; use `--backend own`"),
         "{stderr}"
     );
+    refuse_held_collections(reader);
+}
+
+/// The reader names what it refuses where a value holds a collection.
+fn refuse_held_collections(reader: &Path) {
+    for (temps, calls) in [
+        ("collection_vec", "call 0 typed_vec_new"),
+        ("map:str:collection", "call 0 map_new"),
+        ("queue:collection", "call 0 queue_new"),
+        (
+            "record handle",
+            "call 0 record_new 1\n  at 0:0:1 call 1 record_get %0 0",
+        ),
+        (
+            "record handle",
+            "call 0 record_new 1\n  at 0:0:1 call 1 vec_new\n  at 0:0:1 call _ record_set %0 0 %1",
+        ),
+        (
+            "handle option",
+            "call 0 vec_new\n  at 0:0:1 call 1 option_some %0",
+        ),
+        (
+            "option handle",
+            "call 0 option_none\n  at 0:0:1 call 1 option_payload %0",
+        ),
+    ] {
+        let held = format!(
+            "mir 1\nrite 0 0 void 0:0:1\nname held\nlocals\ntemps {temps}\nblock\n  at 0:0:1 {calls}\n  return\nend\n"
+        );
+        let result = read(reader, &held);
+        assert!(!result.status.success(), "{temps}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains(
+                "C code cannot hold a collection inside a record, a list or a map; use `--backend own`"
+            ),
+            "{temps}: {stderr}"
+        );
+    }
 }
 
 fn rejects<'a>(reader: &Path, sample: &Path, cases: impl IntoIterator<Item = (String, &'a str)>) {

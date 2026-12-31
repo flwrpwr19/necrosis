@@ -14,7 +14,7 @@ graft typing;
 /// Stands for the sources of the runtime that the native code is made for, as it knows how
 /// the runtime lays out its values. When these change, look at whether the code still fits
 /// them. A test in `crates/necrosis_codegen/src/own.rs` then gives the new value.
-fossil RUNTIME_SOURCES: str = "9d75d4cdea7ae10e";
+fossil RUNTIME_SOURCES: str = "c2926b845e32cadb";
 
 /// The exit code when objects have something that our linker does not know.
 fossil NOT_LINKED: int = 3;

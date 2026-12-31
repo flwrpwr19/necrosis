@@ -254,7 +254,7 @@ rite collection(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> Opt
     } else if !tissues::is_payload(key) {
         return mir::fail(&mut *code, span, unsupported::QUEUE, ty);
     }
-    return Some(tissues::QUEUE + key);
+    return Some(tissues::QUEUE + tissues::held_in(key));
 }
 
 rite vector(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> Option[int] {
@@ -268,7 +268,21 @@ rite vector(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> Option[
     if rows[item] == types::REF || !is_payload(rows, &mut *code, item, span) {
         return mir::fail(&mut *code, span, unsupported::COLLECTION, ty);
     }
-    return Some(tissues::VECTOR + scalar(rows, &mut *code, item, span)?);
+    return Some(tissues::VECTOR + tissues::held_in(scalar(rows, &mut *code, item, span)?));
+}
+
+/// What an element of a vector is when it comes out. An element that is a collection has
+/// the tissue of that one, which only the type of the vector tells.
+expose rite element(rows: &Vec[int], code: &mut Vec[int], ty: int, held_as: int, span: int) -> Option[int] {
+    vessel item = tissues::element(held_as);
+    if item != tissues::COLLECTION {
+        return Some(item);
+    }
+    vessel mut inner = ty;
+    while rows[inner] == types::REF || rows[inner] == types::OWNED {
+        inner = rows[inner + types::PARTS];
+    }
+    return scalar(rows, &mut *code, rows[inner + types::PARTS], span);
 }
 
 rite tuple(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> Option[int] {
@@ -307,6 +321,10 @@ expose rite payload(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) ->
     return Some(found);
 }
 
+rite is_collection(sort: int) -> bool {
+    return sort == types::VEC || sort == types::MAP || sort == types::SET || sort == types::QUEUE;
+}
+
 /// How a record holds a field.
 expose rite field(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> Option[int] {
     vessel sort = rows[ty];
@@ -315,7 +333,7 @@ expose rite field(rows: &Vec[int], code: &mut Vec[int], ty: int, span: int) -> O
         return Some(simple);
     } else if is_exclusive(rows, ty) {
         return scalar(rows, &mut *code, ty, span);
-    } else if sort == types::OPTION || sort == types::RESULT || sort == types::TUPLE || sort == types::REF {
+    } else if sort == types::OPTION || sort == types::RESULT || sort == types::TUPLE || sort == types::REF || is_collection(sort) {
         return payload(rows, &mut *code, ty, span);
     }
     return mir::fail(&mut *code, span, unsupported::FIELD, ty);
