@@ -371,6 +371,18 @@ expose rite graft_method(rows: &mut Vec[int], links: &mut Map[int, int], receive
     return kept[0];
 }
 
+/// Whether some graft gives a type a method of this name.
+expose rite has_graft_method(rows: &mut Vec[int], links: &mut Map[int, int], receiver: int, name: int) -> bool {
+    vessel found = candidates(&*rows, &*links, receiver);
+    for i in 0..found.len() {
+        vessel mut unused = Vec::new();
+        if arena::find(&*links, found[i] + METHODS_OF, name) != arena::NONE && applies_alone(&mut *rows, &mut *links, found[i], receiver, &mut unused) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The method of a type by its name, or `NONE`.
 expose rite method(rows: &mut Vec[int], links: &mut Map[int, int], receiver: int, name: int, span: int, swaps: &mut Vec[int]) -> int {
     if rows[receiver] == types::NAMED {

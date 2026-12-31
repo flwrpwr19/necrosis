@@ -1740,7 +1740,10 @@ rite length_or_empty(code: &mut Vec[int], name: int, value: int, span: int) -> i
 }
 
 // The operation of a method that turns a number into another kind, and what that gives.
-rite conversion_of(holds: int, name: int) -> (int, int) {
+rite conversion_of(holds: int, name: int, count: int) -> (int, int) {
+    if count != 0 {
+        return (mir::NONE, tissues::NOTHING);
+    }
     if holds == tissues::INT && name == names::TO_FLOAT {
         return (mir::TO_FLOAT, tissues::FLOAT);
     } else if holds == tissues::FLOAT && name == names::TO_INT {
@@ -1770,7 +1773,7 @@ rite collection_method(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int],
     if tissues::is_owner(holds) {
         holds = tissues::owned_value(holds);
     }
-    vessel (conversion, converted) = conversion_of(holds, name);
+    vessel (conversion, converted) = conversion_of(holds, name, count);
     if conversion != mir::NONE {
         vessel mut input = mir::NONE;
         if owned != tissues::NOTHING {

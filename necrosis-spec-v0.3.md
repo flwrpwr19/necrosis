@@ -628,6 +628,9 @@ program: a number that is too large gives the largest `int`, one that is too
 small the smallest `int`, and NaN gives `0`. Only the backend `own` builds
 these two methods. The others refuse a program that uses them.
 
+When an `impl` of the program gives a number a method of the same name, that
+method is called instead, and it works on every backend.
+
 ### 8.6 Formatting
 
 `fmt::format` returns a `str`. Its first argument is a string literal.

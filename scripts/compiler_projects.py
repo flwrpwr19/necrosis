@@ -1149,6 +1149,22 @@ rite a(n: int, x: float, r: &int, o: ~float, m: &mut float) {
     n.to_float(1);
     vessel e: float = x.to_int();
 }
+
+== own-conversions: E212 E201 E212
+-- tome other
+expose graft Convert { rite to_float(&self) -> str; }
+impl Convert for int { rite to_float(&self) -> str { return ""; } }
+-- tome main
+graft other::Convert;
+graft First { rite to_int(&self) -> str; }
+graft Second { rite to_int(&self) -> str; }
+impl First for float { rite to_int(&self) -> str { return ""; } }
+rite a(n: int, r: &int, o: ~int, x: float) {
+    vessel b: str = n.to_float() ++ r.to_float() ++ o.to_float() ++ x.to_int();
+    vessel c: float = n.to_float();
+    vessel d: int = x.to_int();
+}
+impl Second for float { rite to_int(&self) -> str { return ""; } }
 """
 # A name can be an alias of the next, up to a limit.
 TYPES = TYPES.replace("ALIASES", "\n".join(f"tissue A{index} = A{index + 1};" for index in range(65)) + "\ntissue A65 = int;")
@@ -1440,6 +1456,7 @@ rite f(n: &mut int, x: &mut float) { *n = x.to_int(); *x = n.to_float(); } rite 
 rite f(n: ~int, x: ~float) { n.to_float(); x.to_int(); } rite main() { }
 rite f(n: &~int, x: &~float) { n.to_float(); x.to_int(); } rite main() { }
 rite f(n: ~int) -> float { return (*n).to_float() / 2.0; } rite main() { (f(~3) + 1.to_float()).to_int().to_float(); }
+graft C { rite to_float(&self) -> float; } impl C for int { rite to_float(&self) -> float { return 0.5; } } rite g[T: C](x: T) -> float { return x.to_float(); } rite f(n: int, r: &int, m: &mut int) { n.to_float(); r.to_float(); m.to_float(); g(n); (1.5).to_int(); } rite main() { }
 tissue P { a: int, b: float, } rite f(p: P, q: &P) { p.a.to_float(); q.b.to_int(); (-p.b).to_int(); } rite main() { }
 rite f(a: Map[str, int], b: Set[str], q: Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert("a"); y.contains("a"); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }
 rite f(a: ~Map[str, int], b: ~Set[int], q: ~Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert(1); y.contains(1); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }

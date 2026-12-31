@@ -355,7 +355,11 @@ impl Checker<'_> {
         let receiver = receiver?;
         let original = receiver.ty.clone();
         let receiver = receiver.auto_deref();
-        if let Some((mode, signature)) = super::collections::method(&receiver.ty, name) {
+        // A program's own method on a number comes before the built-in one.
+        let is_own = matches!(receiver.ty, Ty::Int | Ty::Float)
+            && self.graft_method_names(&receiver.ty).contains(name);
+        let builtin = super::collections::method(&receiver.ty, name).filter(|_| !is_own);
+        if let Some((mode, signature)) = builtin {
             if mode == MethodReceiver::Mutable && !receiver.is_writable() {
                 self.type_error(
                     span,

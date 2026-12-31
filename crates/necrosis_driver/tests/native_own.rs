@@ -190,6 +190,54 @@ fn prints_the_same_as_cranelift() {
 }
 
 #[test]
+fn a_conversion_of_the_program_wins_over_the_builtin_one() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[
+        ("app/Necrosis.toml", "[project]\nname='app'\nversion='1.0.0'\n"),
+        (
+            "app/src/convert.nc",
+            "expose graft Convert { rite to_float(&self) -> float; rite to_int(&self) -> int; }
+impl Convert for int { rite to_float(&self) -> float { return 0.5; } rite to_int(&self) -> int { return 7; } }
+impl Convert for float { rite to_float(&self) -> float { return 1.5; } rite to_int(&self) -> int { return 8; } }",
+        ),
+        (
+            "app/src/main.nc",
+            "graft convert::Convert;
+graft Whole { rite whole(&self) -> int; }
+impl Whole for float { rite whole(&self) -> int { return self.to_int(); } }
+rite both[T: Convert](x: T) { io::println(x.to_float()); io::println(x.to_int()); }
+rite borrowed(n: &int, x: &float) { io::println(n.to_float()); io::println(x.to_int()); }
+rite main() {
+    io::println((3).to_float());
+    io::println((3.0).to_int());
+    borrowed(&3, &3.0);
+    both(3);
+    both(3.0);
+    io::println((3.0).whole());
+}",
+        ),
+    ]);
+    // LLVM has no debug builds.
+    for (backend, mode) in [
+        ("cranelift", None),
+        ("cranelift", Some("--release")),
+        ("llvm", Some("--release")),
+        ("own", None),
+        ("own", Some("--release")),
+    ] {
+        let mut args = vec!["run", "app", "--backend", backend];
+        args.extend(mode);
+        assert_eq!(
+            fixture.printed(&args),
+            "0.5\n8\n0.5\n8\n0.5\n7\n1.5\n8\n8\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn builds_a_project_with_several_tomes_and_a_package() {
     let Some(fixture) = Fixture::new() else {
         return;

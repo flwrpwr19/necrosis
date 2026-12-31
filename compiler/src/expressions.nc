@@ -593,7 +593,9 @@ rite method_call(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links
     }
     vessel (receiver, access) = dereferenced(&*rows, original, outer_access);
     vessel (signature, changes) = values::builtin_method(&mut *rows, &mut *links, receiver, name);
-    if signature != types::NONE {
+    // A program's own method on a number comes before the built-in one.
+    vessel is_number = rows[receiver] == types::INT || rows[receiver] == types::FLOAT;
+    if signature != types::NONE && !(is_number && bounds::has_graft_method(&mut *rows, &mut *links, receiver, name)) {
         if changes && access != MUTABLE {
             return facts::refuse(&mut *rows, span, faults::MUTABLE_RECEIVER, name, 0, origin);
         }
