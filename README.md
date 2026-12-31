@@ -9,8 +9,8 @@
 <h1 align="center">Necrosis</h1>
 
 <p align="center">
-  <b>One language for desktop apps and websites.</b><br>
-  Checked ownership. Reactive UI. A compiler that compiles itself.
+  <b>A systems language for desktop apps and websites.</b><br>
+  Ownership is checked when you build. Hello World is 34 kB and starts in about 2 ms.
 </p>
 
 <p align="center">
