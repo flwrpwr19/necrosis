@@ -9,11 +9,14 @@ mod llvm;
 mod llvm_runtime;
 mod native;
 pub mod own;
+mod support;
 mod wasm;
 
 pub use cache::compiler_identity;
+pub use support::Unsupported;
 pub use wasm::{emit as emit_wasm, Error as WasmError};
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
@@ -48,6 +51,15 @@ pub enum Backend {
     #[default]
     Cranelift,
     Llvm,
+}
+
+impl fmt::Display for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cranelift => "Cranelift",
+            Self::Llvm => "LLVM",
+        })
+    }
 }
 
 /// Supported 64-bit native ABIs.
@@ -144,6 +156,11 @@ pub enum CodegenError {
         place: (usize, u32, u32),
         reason: String,
     },
+    /// The backend does not build a part of the program that our own compiler does.
+    Unsupported {
+        backend: Backend,
+        problem: Unsupported,
+    },
     Link(String),
     Io(io::Error),
 }
@@ -175,6 +192,11 @@ impl fmt::Display for CodegenError {
                 path.display()
             ),
             Self::Refused { reason, .. } => f.write_str(reason),
+            Self::Unsupported { backend, problem } => write!(
+                f,
+                "the {backend} backend does not build `{}`; use `--backend own`",
+                problem.part
+            ),
             Self::Link(error) => write!(f, "native linking failed: {error}"),
             Self::Io(error) => write!(f, "native build I/O failed: {error}"),
         }
@@ -263,7 +285,8 @@ pub fn emit_incremental_with_options(
     let target = options.target()?;
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
-    let (program, entry) = cache::canonicalize(program, entry, sources);
+    let program = supported(program, entry, options, &[])?;
+    let (program, entry) = cache::canonicalize(&program, entry, sources);
     let mut runtime = llvm_runtime(options, startup, target, store)?;
     let linked = runtime.as_mut().and_then(|runtime| runtime.object.take());
     let mut objects = cache::objects(&program, entry, startup, options, store, |tome, file| {
@@ -275,6 +298,21 @@ pub fn emit_incremental_with_options(
         None => c_runtime(store, startup, target, &compiler)?,
     });
     link(destination, &objects, &[], &["-lm"], target, &compiler)
+}
+
+/// The part of a program that a backend gets, all of which it builds.
+fn supported<'a>(
+    program: &'a Program,
+    entry: SymbolId,
+    options: Options,
+    bindings: &[CBinding<'_>],
+) -> Result<Cow<'a, Program>, CodegenError> {
+    let program = support::reached(program, entry, bindings);
+    support::check(&program).map_err(|problem| CodegenError::Unsupported {
+        backend: options.backend,
+        problem,
+    })?;
+    Ok(program)
 }
 
 fn llvm_runtime(
@@ -339,6 +377,7 @@ pub fn emit_executable_with_c(
     let compiler = c_compiler(target)?;
     let startup = verify_entry(program, entry)?;
     verify_bindings(program, entry, bindings)?;
+    let program = &*supported(program, entry, options, bindings)?;
     let (copies, runtime) = llvm_runtime(options, startup, target, store)?
         .map(|runtime| (runtime.copies, runtime.object))
         .unzip();

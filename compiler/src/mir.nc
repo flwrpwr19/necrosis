@@ -289,6 +289,10 @@ expose fossil OR: int = 15;
 expose fossil XOR: int = 16;
 expose fossil SHL: int = 17;
 expose fossil SHR: int = 18;
+// Operations on one value again. The first gives the float nearest to an integer. The second
+// cuts the fraction off a float, and gives the nearest integer there is, or zero for no number.
+expose fossil TO_FLOAT: int = 19;
+expose fossil TO_INT: int = 20;
 
 expose rite operator_name(operator: int) -> str {
     return match operator {
@@ -309,6 +313,8 @@ expose rite operator_name(operator: int) -> str {
         16 => "xor",
         17 => "shl",
         18 => "shr",
+        19 => "to_float",
+        20 => "to_int",
         _ => "not",
     };
 }

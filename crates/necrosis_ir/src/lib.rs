@@ -462,6 +462,10 @@ pub enum Binary {
 pub enum Unary {
     Neg,
     Not,
+    /// The float nearest to an integer.
+    ToFloat,
+    /// A float without its fraction, or the nearest integer there is. No number gives zero.
+    ToInt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

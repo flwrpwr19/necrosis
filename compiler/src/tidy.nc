@@ -190,7 +190,14 @@ rite takes_float(what: int, place: int) -> bool {
     if is_float(what) {
         return place > 1 || what < machine::FLOAT_EQ;
     }
+    if is_conversion(what) {
+        return place == 1 && what == machine::TO_FLOAT || place == 2 && what == machine::TO_INT;
+    }
     return place == 1 && (what == machine::LOAD || what == machine::STORE || what == machine::LOAD_ITEM || what == machine::STORE_ITEM);
+}
+
+rite is_conversion(what: int) -> bool {
+    return what == machine::TO_FLOAT || what == machine::TO_INT;
 }
 
 rite is_bits(what: int) -> bool {
@@ -224,7 +231,7 @@ rite reads_operand(what: int, place: int) -> bool {
     if place == 3 {
         return false;
     }
-    if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT || what == machine::SHIFT_DOWN {
+    if what == machine::ADD_AMOUNT || what == machine::SUBTRACT_AMOUNT || what == machine::NEGATE || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_conversion(what) {
         return true;
     }
     return has_base(what) || what == machine::BOTH || what == machine::JUMP_IF_ZERO || what == machine::JUMP_UNLESS_ZERO;
@@ -249,7 +256,7 @@ rite is_plain(what: int) -> bool {
     if what == machine::ADDRESS || what == machine::TEXT || what == machine::STATE || what == machine::VARIABLE || what == machine::LOAD_ITEM || what == machine::SET {
         return true;
     }
-    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_bits(what) || is_float(what);
+    return what >= machine::ADD && what <= machine::NEGATE || what == machine::MULTIPLY || what == machine::SHIFT || what == machine::SHIFT_DOWN || is_bits(what) || is_float(what) || is_conversion(what);
 }
 
 rite has_target(what: int) -> bool {

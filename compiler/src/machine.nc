@@ -163,6 +163,13 @@ expose fossil SHIFT_DOWN_BY: int = 63;
 /// The address of a variable that another object or a library has.
 expose fossil VARIABLE: int = 64;
 
+// A target and a register. The number with a fraction is in a register for one, or its bits
+// are in another register. These set no flags that anything reads. The first gives the
+// nearest number. The second cuts the fraction off, and gives the nearest integer there is,
+// or zero for what is no number.
+expose fossil TO_FLOAT: int = 65;
+expose fossil TO_INT: int = 66;
+
 /// A place in the code that needs an address: where, how, and of what. An address on
 /// ARM64 takes a page and a place there.
 expose fossil FIX: int = 3;

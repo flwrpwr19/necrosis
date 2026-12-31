@@ -14,6 +14,8 @@ use necrosis_resolve::SymbolId;
 use necrosis_wasm::{section, signature, signed, unsigned};
 use strings::Feature;
 
+use crate::support;
+
 /// Unsupported standalone WebAssembly operation and its source location.
 pub struct Error {
     pub span: Span,
@@ -41,6 +43,8 @@ pub fn emit(program: &Program, entry: SymbolId) -> Result<Vec<u8>, Error> {
         });
     };
     let functions = reachable_rites(first, &by_id);
+    support::check_rites(functions.iter().copied())
+        .map_err(|problem| unsupported(problem.span, &format!("`{}`", problem.part)))?;
     let parameters = &first.locals[..first.parameters];
     if parameters
         .iter()
@@ -468,6 +472,9 @@ impl<'a> Body<'a> {
             InstructionKind::Release { .. } => return Ok(()),
             InstructionKind::Unary { out, op, input } => {
                 match op {
+                    Unary::ToFloat | Unary::ToInt => {
+                        unreachable!("refused before Wasm emission")
+                    }
                     Unary::Neg => {
                         self.constant(0);
                         self.value(input);

@@ -179,13 +179,20 @@ pub(crate) trait Machine {
     fn unary(&mut self, op: Unary, input: MirValue) -> Result<Self::Value, CodegenError> {
         let tissue = self.scalar(input);
         let input = self.value(input);
-        if tissue == Scalar::Float {
-            return self.float_neg(input);
-        }
-        let zero = self.constant(0);
         match op {
-            Unary::Neg => self.binary(Binary::Sub, zero, input),
-            Unary::Not => Ok(self.integer_binary(Binary::Eq, input, zero)),
+            Unary::Neg if tissue == Scalar::Float => self.float_neg(input),
+            Unary::Neg => {
+                let zero = self.constant(0);
+                self.binary(Binary::Sub, zero, input)
+            }
+            Unary::Not => {
+                let zero = self.constant(0);
+                Ok(self.integer_binary(Binary::Eq, input, zero))
+            }
+            // `support::check` comes first.
+            Unary::ToFloat | Unary::ToInt => {
+                Err(CodegenError::Backend(format!("{op:?} has no code")))
+            }
         }
     }
 

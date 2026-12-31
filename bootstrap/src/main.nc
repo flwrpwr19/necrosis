@@ -113,6 +113,7 @@ fossil READ_OWNED: int = 33;
 fossil C_EXPORT: int = 34;
 fossil RELEASE: int = 35;
 fossil BITWISE: int = 36;
+fossil CONVERT: int = 37;
 
 fossil VOID: int = 1;
 fossil INT: int = 2;
@@ -524,6 +525,9 @@ rite instruction(line: int, remaining: &mut int, check_borrows: bool) {
         }
         define(type_tag, line, &mut *remaining);
         return;
+    }
+    if op == CONVERT && size == 5 {
+        panic("MIR line {}: C code cannot convert numbers; use `--backend own`", line);
     }
     if (op == BINARY || op == BITWISE || op == RELATIONAL || op == EQUALITY) && size == 6 {
         define(binary(op, line), line, &mut *remaining);

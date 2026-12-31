@@ -540,6 +540,80 @@ fn overflow_ends_a_debug_program_and_wraps_in_release() {
     );
 }
 
+/// Both conversions, and every kind of number that has no whole number.
+const CONVERSIONS: &str = r"rite main() {
+    io::println((7).to_float() / 2.0);
+    io::println((-7).to_float());
+    io::println((2.9).to_int());
+    io::println((-2.9).to_int());
+    io::println((1.0 / 0.0).to_int());
+    io::println((-1.0 / 0.0).to_int());
+    io::println((0.0 / 0.0).to_int());
+    io::println((9223372036854775807).to_float().to_int());
+}
+";
+
+#[test]
+fn converts_numbers() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[("convert.nc", CONVERSIONS)]);
+    for mode in [&[][..], &["--release"]] {
+        let args = [&["run", "convert.nc"], &OWN[..], mode].concat();
+        assert_eq!(
+            fixture.printed(&args),
+            "3.5\n-7\n2\n-2\n9223372036854775807\n-9223372036854775808\n0\n9223372036854775807\n",
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn other_backends_name_what_they_refuse() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.write(&[
+        ("convert.nc", CONVERSIONS),
+        (
+            "back.nc",
+            "rite main() { io::println((2.9).to_int()); }",
+        ),
+        // Nothing calls the rite with the conversion.
+        (
+            "unused.nc",
+            "rite half(n: int) -> float { return n.to_float() / 2.0; }\nrite main() { io::println(1); }",
+        ),
+    ]);
+    // LLVM has no debug builds.
+    for (backend, mode, name) in [
+        ("cranelift", None, "Cranelift"),
+        ("cranelift", Some("--release"), "Cranelift"),
+        ("llvm", Some("--release"), "LLVM"),
+    ] {
+        let args = |command, file| {
+            let mut args = vec![command, file, "--backend", backend];
+            args.extend(mode);
+            args
+        };
+        for (file, part) in [("convert.nc", "to_float"), ("back.nc", "to_int")] {
+            let output = fixture.output(&args("build", file));
+            assert_eq!(output.status.code(), Some(1), "{backend}");
+            let errors = errors(&output);
+            let reason = format!("the {name} backend does not build `{part}`; use `--backend own`");
+            for text in ["E906", file, &reason] {
+                assert!(errors.contains(text), "{backend}: {errors}");
+            }
+        }
+        assert_eq!(
+            fixture.printed(&args("run", "unused.nc")),
+            "1\n",
+            "{backend}"
+        );
+    }
+}
+
 #[test]
 fn a_second_program_reuses_the_runtime() {
     let Some(fixture) = Fixture::new() else {

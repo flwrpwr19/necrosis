@@ -641,6 +641,15 @@ rite binary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mu
 rite unary(code: &Vec[int], frame: &frames::Frame, slots: &Vec[int], steps: &mut Vec[int], ids: &mut Map[str, int], others: &mut Vec[str], row: int) -> int {
     vessel value = code[row + mir::SECOND];
     vessel target = frames::target(code, frame, slots, 0, code[row + mir::OUT]);
+    if code[row + mir::FIRST] == mir::TO_FLOAT {
+        vessel whole = frames::find(code, frame, slots, &mut *steps, 1, value);
+        machine::step(&mut *steps, machine::TO_FLOAT, target, whole, 0);
+        return target;
+    } else if code[row + mir::FIRST] == mir::TO_INT {
+        vessel fraction = frames::find(code, frame, slots, &mut *steps, machine::FLOATS, value);
+        machine::step(&mut *steps, machine::TO_INT, target, fraction, 0);
+        return target;
+    }
     vessel operand = frames::find(code, frame, slots, &mut *steps, 1, value);
     if code[row + mir::FIRST] == mir::NOT {
         machine::step(&mut *steps, machine::SUBTRACT_AMOUNT, machine::ZERO, operand, 0);

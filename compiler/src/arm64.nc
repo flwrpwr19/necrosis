@@ -56,6 +56,10 @@ fossil FLOAT_COMPARE: int = 509616128; // 1e602000
 fossil MOVE_FLOAT: int = 509624320; // 1e604000
 fossil TO_FLOAT: int = 2657550336; // 9e670000
 fossil FROM_FLOAT: int = 2657484800; // 9e660000
+/// These change the number and not only its register. The second one rounds towards zero,
+/// and gives the nearest integer there is, or zero for what is no number.
+fossil CONVERT_TO_FLOAT: int = 2657222656; // 9e620000
+fossil CONVERT_TO_INT: int = 2658664448; // 9e780000
 
 // Instructions with a target, a base, and an index in units of eight bytes.
 fossil LOAD_ITEM: int = 4167071744; // f8607800
@@ -500,6 +504,16 @@ expose rite encode(steps: &Vec[int], words: &mut Vec[int], fixes: &mut Vec[int])
             leave(&mut *words, steps[row + 2]);
         } else if what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE {
             float(&mut *words, what, to, steps[row + 2], third);
+        } else if what == machine::TO_FLOAT {
+            if machine::is_float_register(to) {
+                registers(&mut *words, CONVERT_TO_FLOAT, target, first, 0);
+            } else {
+                registers(&mut *words, CONVERT_TO_FLOAT, register_of(machine::FLOATS), first, 0);
+                move_any(&mut *words, to, machine::FLOATS);
+            }
+        } else if what == machine::TO_INT {
+            vessel fraction = as_float(&mut *words, steps[row + 2], machine::FLOATS);
+            registers(&mut *words, CONVERT_TO_INT, target, fraction, 0);
         } else if what == machine::LOAD_ITEM {
             registers(&mut *words, LOAD_ITEM + class, target, first, register_of(third));
         } else if what == machine::STORE_ITEM {

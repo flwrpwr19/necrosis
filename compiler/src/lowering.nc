@@ -1739,6 +1739,16 @@ rite length_or_empty(code: &mut Vec[int], name: int, value: int, span: int) -> i
     return slots::binary(&mut *code, span, mir::EQ, tissues::BOOL, value, zero);
 }
 
+// The operation of a method that turns a number into another kind, and what that gives.
+rite conversion_of(holds: int, name: int) -> (int, int) {
+    if holds == tissues::INT && name == names::TO_FLOAT {
+        return (mir::TO_FLOAT, tissues::FLOAT);
+    } else if holds == tissues::FLOAT && name == names::TO_INT {
+        return (mir::TO_INT, tissues::INT);
+    }
+    return (mir::NONE, tissues::NOTHING);
+}
+
 rite collection_method(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], code: &mut Vec[int], node: int, span: int) -> Option[int] {
     vessel receiver = child(nodes, node, 0);
     vessel name = project::name(tokens, nodes, node);
@@ -1759,6 +1769,17 @@ rite collection_method(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int],
     vessel mut holds = shapes::scalar(&*rows, &mut *code, ty, span)?;
     if tissues::is_owner(holds) {
         holds = tissues::owned_value(holds);
+    }
+    vessel (conversion, converted) = conversion_of(holds, name);
+    if conversion != mir::NONE {
+        vessel mut input = mir::NONE;
+        if owned != tissues::NOTHING {
+            vessel place = owner_place(tokens, nodes, &mut *rows, &mut *links, &mut *code, below_star(tokens, nodes, receiver), span)?;
+            input = slots::make(&mut *code, span, mir::READ_OWNED, owned, place, mir::NONE);
+        } else {
+            input = dereference(tokens, nodes, &mut *rows, &mut *links, &mut *code, receiver, span)?;
+        }
+        return Some(slots::make(&mut *code, span, mir::UNARY, converted, conversion, input));
     }
     vessel mut (target, gives) = method_intrinsic(holds, name, count);
     if tissues::is_vector(holds) {

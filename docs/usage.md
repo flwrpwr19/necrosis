@@ -234,7 +234,8 @@ Use `--backend own` with `build` or `run`, with or without `--release`, to
 compile with the compiler that is written in Necrosis. Checks and arithmetic are
 the same as with the other backends. The runtime is in Necrosis too. It
 comes from the shared cache, and the program is compiled each time. This backend
-builds only for the computer that it runs on.
+builds only for the computer that it runs on. It is the only one that builds the
+methods `to_float` and `to_int`; the others report E906 for a program that uses them.
 
 On macOS, this compiler also links the program and signs it for this computer. Such a
 build needs no C compiler. One still links:

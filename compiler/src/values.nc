@@ -301,10 +301,17 @@ rite text_method(rows: &mut Vec[int], links: &mut Map[int, int], name: int) -> i
     return types::NONE;
 }
 
-/// The type of a method of a collection or a text without its receiver, or `NONE`,
+/// The type of a method of a collection, a text or a number without its receiver, or `NONE`,
 /// and whether it changes the receiver.
 expose rite builtin_method(rows: &mut Vec[int], links: &mut Map[int, int], receiver: int, name: int) -> (int, bool) {
     vessel kind = rows[receiver];
+    if kind == types::INT && name == names::TO_FLOAT {
+        vessel float_type = types::leaf(&*rows, types::FLOAT);
+        return (supplier(&mut *rows, &mut *links, float_type), false);
+    } else if kind == types::FLOAT && name == names::TO_INT {
+        vessel whole = types::leaf(&*rows, types::INT);
+        return (supplier(&mut *rows, &mut *links, whole), false);
+    }
     if kind != types::STR && kind != types::VEC && kind != types::MAP && kind != types::SET && kind != types::QUEUE {
         return (types::NONE, false);
     }

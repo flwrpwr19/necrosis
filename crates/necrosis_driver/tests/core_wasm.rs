@@ -114,6 +114,25 @@ fn unsupported_native_calls_preserve_the_previous_wasm_module() {
 }
 
 #[test]
+fn wasm_refuses_only_the_conversions_that_the_program_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let rite = "rite half(n: int) -> int { return (n.to_float() / 2.0).to_int(); }";
+    for (main, builds) in [("half(3)", false), ("3", true)] {
+        let source = format!("{rite}\nrite main() -> int {{ return {main}; }}");
+        fs::write(dir.path().join("half.nc"), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_necrosis"))
+            .current_dir(dir.path())
+            .args(["build", "half.nc", "--wasm"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), builds, "{main}: {errors}");
+        let reason = "`to_float` is unsupported in standalone WebAssembly";
+        assert_eq!(errors.contains(reason), !builds, "{main}: {errors}");
+    }
+}
+
+#[test]
 fn standalone_wasm_handles_utf8_and_host_output() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

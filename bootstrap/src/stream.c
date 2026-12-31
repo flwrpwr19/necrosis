@@ -132,7 +132,7 @@ enum keyword {
     MIR = 1, RITE, NAME, LOCALS, TEMPS, BLOCK, END, AT,
     EXTERN, PANIC, RETURN, JUMP, BRANCH, SWITCH,
     DROP_OWNED, BORROW_LOCAL, BINARY, OWNED_VEC, CALL, OWNED_COLLECTION, ONE, LOAD, STORE, STRING, NEG, NOT, RELATIONAL, EQUALITY,
-    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT, RELEASE, BITWISE
+    STORE_REF, UNDERSCORE, LOAD_REF, TAKE_OWNED, READ_OWNED, C_EXPORT, RELEASE, BITWISE, CONVERT
 };
 
 int64_t bootstrap_keyword(int64_t index) {
@@ -150,7 +150,7 @@ int64_t bootstrap_keyword(int64_t index) {
         {"le", RELATIONAL}, {"gt", RELATIONAL}, {"ge", RELATIONAL},
         {"and", BITWISE}, {"or", BITWISE}, {"xor", BITWISE}, {"shl", BITWISE}, {"shr", BITWISE},
         {"owned_vec", OWNED_VEC}, {"owned_collection", OWNED_COLLECTION}, {"_", UNDERSCORE},
-        {"release", RELEASE}
+        {"release", RELEASE}, {"to_float", CONVERT}, {"to_int", CONVERT}
     };
     const char *word = field(index);
     for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); ++i) {

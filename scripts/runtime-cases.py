@@ -26,6 +26,7 @@ import termios
 import threading
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -484,6 +485,42 @@ def floats():
     yield shown_floats("rem-far", pairs, "necrosis_rt_float_rem(FLOATS[i][0], FLOATS[i][1])", [math.fmod(*pair) for pair in pairs])
 
 
+def converted(name, kind, method, values, expected):
+    """Converts values that come from a vector, so that no compiler can know them."""
+    pushes = "".join(f"values.push({value});\n" for value in values)
+    rites = f"rite at(values: &Vec[{kind}], index: int) -> {kind} {{ return values[index]; }}\n"
+    return Case(name, program(
+        f"vessel mut values: Vec[{kind}] = Vec::new();\n{pushes}"
+        f"for index in 0..values.len() {{ io::println(at(&values, index).{method}()); }}", rites),
+        "".join(f"{value}\n" for value in expected).encode())
+
+
+def conversions():
+    chance = random.Random(9)
+    whole = [edge + near for edge in (0, 2**31, 2**32, 2**52, 2**53, 2**54, 2**62, 2**63 - 4) for near in range(-3, 4)]
+    # Halfway between two floats, and one next to that.
+    whole += [2**62 + 2**9 + near for near in (-1, 0, 1)] + [2**62 + 3 * 2**9 + near for near in (-1, 0, 1)]
+    whole += [chance.randrange(2**chance.randrange(1, 63)) for _ in range(60)]
+    whole = [value for number in whole for value in (number, -number)] + [-2**63]
+    yield converted("convert-to-float", "int", "to_float", [f"({value})" for value in whole],
+                    [f"{float(value):.17g}" for value in whole])
+    values = [0.0, 0.5, 1.0, 1e300, 1e19, 5e-324, *(chance.uniform(0, 2.0**chance.randrange(66)) for _ in range(60))]
+    for power in (0, 31, 32, 52, 53, 62, 63, 64):
+        values += [math.nextafter(2.0**power, 0), 2.0**power, math.nextafter(2.0**power, math.inf)]
+    values = [value for number in values for value in (number, -number)]
+
+    def cut(value):
+        return min(max(int(value), -2**63), 2**63 - 1)
+
+    def text(value):
+        digits = format(Decimal(value), "f")
+        return f"({digits if '.' in digits else digits + '.0'})"
+
+    yield converted("convert-to-int", "float", "to_int",
+                    [*map(text, values), "(1.0 / 0.0)", "(-1.0 / 0.0)", "(0.0 / 0.0)", "(-(0.0 / 0.0))"],
+                    [*map(cut, values), 2**63 - 1, -2**63, 0, 0])
+
+
 def terminal():
     echo = 'match io::read_line() { Ok(text) => io::print(text), Err(why) => io::println(why), }'
     yield Case("terminal-line-before-input", program('io::println("ready");\n' + echo),
@@ -922,7 +959,7 @@ rite take(item: ~Count) { io::println(item.value); io::println(item.name); }
 
 
 def cases():
-    return [case for group in (ends, order, names, printing, floats, terminal, waiting, reading, sharing, files, arguments, lost_output, owners) for case in group()]
+    return [case for group in (ends, order, names, printing, floats, conversions, terminal, waiting, reading, sharing, files, arguments, lost_output, owners) for case in group()]
 
 
 def on_terminal(command, case, folder, env):

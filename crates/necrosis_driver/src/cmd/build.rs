@@ -602,6 +602,7 @@ pub(super) fn report_codegen_error(
             start: *start,
             end: *end,
         },
+        CodegenError::Unsupported { problem, .. } => problem.span,
         _ => fallback,
     };
     report_mir_error(sources, color, "E906", span, error.to_string());

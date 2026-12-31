@@ -1136,6 +1136,19 @@ rite a(shared: &Vec[int]) {
     vessel n: Option[str] = "a".slice(0, t.len());
     vessel p: Option[int] = "1".parse();
 }
+
+== conversions: E201 E201 E201
+-- tome main
+rite a(n: int, x: float, r: &int, o: ~float, m: &mut float) {
+    vessel b: float = n.to_float() + r.to_float() + 2.to_float();
+    vessel c: int = x.to_int() + o.to_int() + m.to_int() + (1.5).to_int();
+    vessel d: int = n.to_float();
+    x.to_float();
+    n.to_int();
+    "1".to_int();
+    n.to_float(1);
+    vessel e: float = x.to_int();
+}
 """
 # A name can be an alias of the next, up to a limit.
 TYPES = TYPES.replace("ALIASES", "\n".join(f"tissue A{index} = A{index + 1};" for index in range(65)) + "\ntissue A65 = int;")
@@ -1421,6 +1434,13 @@ rite f(x: str) { x.byte_at(0); } rite main() { }
 rite f(x: str) { x.slice(0, 1); } rite main() { }
 rite f(x: str) { x.split(","); } rite main() { }
 rite f(x: str) { x.uppercase(); } rite main() { }
+rite f(n: int, x: float) { n.to_float(); x.to_int(); } rite main() { }
+rite f(n: &int, x: &float) { n.to_float(); x.to_int(); } rite main() { }
+rite f(n: &mut int, x: &mut float) { *n = x.to_int(); *x = n.to_float(); } rite main() { }
+rite f(n: ~int, x: ~float) { n.to_float(); x.to_int(); } rite main() { }
+rite f(n: &~int, x: &~float) { n.to_float(); x.to_int(); } rite main() { }
+rite f(n: ~int) -> float { return (*n).to_float() / 2.0; } rite main() { (f(~3) + 1.to_float()).to_int().to_float(); }
+tissue P { a: int, b: float, } rite f(p: P, q: &P) { p.a.to_float(); q.b.to_int(); (-p.b).to_int(); } rite main() { }
 rite f(a: Map[str, int], b: Set[str], q: Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert("a"); y.contains("a"); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }
 rite f(a: ~Map[str, int], b: ~Set[int], q: ~Queue[str]) { vessel mut x = a; x.insert("a", 1); x.get("a"); x.len(); vessel mut y = b; y.insert(1); y.contains(1); y.len(); vessel mut z = q; z.push("a"); z.pop(); z.peek(); z.len(); } rite main() { }
 rite main() { for x in 0..3 { for y in x..5 { if y == 4 { continue; } break; } } }

@@ -6,7 +6,7 @@ use necrosis_syntax::{Expr, ForStmt};
 
 use super::{integer, scalar, unsupported, Builder, LowerError};
 use crate::{
-    Binary, Callee, InstructionKind, Intrinsic, Scalar, Terminator, Value, VectorOperation,
+    Binary, Callee, InstructionKind, Intrinsic, Scalar, Terminator, Unary, Value, VectorOperation,
 };
 
 // Rebuilding an array emits MIR for every slot. A declared parameter
@@ -303,6 +303,19 @@ impl Builder<'_> {
         }
         let tissue = scalar(ty, span)?;
         let kind = tissue.owned_value().unwrap_or(tissue);
+        if let Some((op, result)) = conversion(kind, name, args.len()) {
+            let input = if let Some((owner, value)) = self.owner_receiver(receiver, span)? {
+                let place = self.owner_place(owner, span)?;
+                let out = self.temp(value);
+                self.emit(span, InstructionKind::ReadOwned { out, place });
+                Value::Temp(out)
+            } else {
+                self.dereference(receiver, span)?
+            };
+            let out = self.temp(result);
+            self.emit(span, InstructionKind::Unary { out, op, input });
+            return Ok(Some(Value::Temp(out)));
+        }
         let signature = collection_method_signature(kind, name, args.len());
         let (operation, result) = signature
             .ok_or_else(|| unsupported(span, "method is outside native collection MIR"))?;
@@ -417,6 +430,15 @@ impl Builder<'_> {
         self.finish_for(cursor, test, span);
         self.exit_owner_scope(None, span);
         Ok(())
+    }
+}
+
+/// The operation of a method that turns a number into another kind, and what that gives.
+fn conversion(kind: Scalar, name: &str, arity: usize) -> Option<(Unary, Scalar)> {
+    match (kind, name, arity) {
+        (Scalar::Int, "to_float", 0) => Some((Unary::ToFloat, Scalar::Float)),
+        (Scalar::Float, "to_int", 0) => Some((Unary::ToInt, Scalar::Int)),
+        _ => None,
     }
 }
 

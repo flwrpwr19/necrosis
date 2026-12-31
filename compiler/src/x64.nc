@@ -54,6 +54,11 @@ fossil TO_FLOAT: int = 366; // 0f 6e
 fossil FROM_FLOAT: int = 382; // 0f 7e
 fossil LOAD_FLOAT: int = 272; // 0f 10
 fossil STORE_FLOAT: int = 273; // 0f 11
+/// From an integer, and to one, which cuts the fraction off.
+fossil CONVERT_TO_FLOAT: int = 298; // 0f 2a
+fossil CONVERT_TO_INT: int = 300; // 0f 2c
+/// Set the flags for two numbers, after the prefix of `MOVE_FLOAT`.
+fossil COMPARE_FLOATS: int = 302; // 0f 2e
 /// These two have no prefix.
 fossil COPY_FLOAT: int = 296; // 0f 28
 fossil CLEAR_FLOAT: int = 343; // 0f 57
@@ -103,10 +108,15 @@ fossil STOP: int = 11; // 0f 0b
 
 // The conditions as they are in codes.
 fossil NO_OVERFLOW: int = 1;
+fossil NOT_LESS: int = 3;
 fossil IS_ZERO: int = 4;
 fossil NOT_ZERO: int = 5;
+/// One of two numbers with a fraction is no number.
+fossil NO_NUMBER: int = 10;
 /// No condition.
 fossil ALWAYS: int = 16;
+
+fossil LARGEST: int = 9223372036854775807;
 
 /// A short jump reaches 127 bytes. This leaves room for the rest of a step after it.
 fossil SHORT_REACH: int = 112;
@@ -448,6 +458,44 @@ rite compare_floats(words: &mut Vec[int], what: int, target: int, left: int, rig
     pair(&mut *words, ON_ONE, target, DO_NEGATE);
 }
 
+rite to_float(words: &mut Vec[int], target: int, from: int) {
+    vessel mut result = target;
+    if !machine::is_float_register(target) {
+        result = machine::FLOATS;
+    }
+    // The instruction keeps the upper half, and would wait for what was in the register.
+    move_any(&mut *words, result, ZERO);
+    words.push(ONE_FLOAT);
+    pair(&mut *words, CONVERT_TO_FLOAT, from, result - machine::FLOATS);
+    move_any(&mut *words, target, result);
+}
+
+// The processor gives the least integer for every number that does not fit and for what is
+// no number. Only that one overflows when it loses one.
+rite to_int(words: &mut Vec[int], target: int, from: int) {
+    vessel fraction = as_float(&mut *words, from, machine::FLOATS) - machine::FLOATS;
+    words.push(ONE_FLOAT);
+    pair(&mut *words, CONVERT_TO_INT, fraction, target);
+    compare(&mut *words, target, 1);
+    vessel fits = short_jump(&mut *words, SHORT_JUMP_IF + NO_OVERFLOW);
+    // Compare zero with the number. One of the first two registers is free for that, and
+    // constants keep the flags.
+    vessel mut zero = 0;
+    if fraction == 0 {
+        zero = 1;
+    }
+    pair(&mut *words, CLEAR_FLOAT, zero, zero);
+    words.push(MOVE_FLOAT);
+    pair(&mut *words, COMPARE_FLOATS, fraction, zero);
+    vessel least = short_jump(&mut *words, SHORT_JUMP_IF + NOT_LESS);
+    constant(&mut *words, target, 0);
+    vessel nothing = short_jump(&mut *words, SHORT_JUMP_IF + NO_NUMBER);
+    constant(&mut *words, target, LARGEST);
+    words[fits - 1] = words.len() - fits;
+    words[least - 1] = words.len() - least;
+    words[nothing - 1] = words.len() - nothing;
+}
+
 // Add a short jump, and give the place after it.
 rite short_jump(words: &mut Vec[int], code: int) -> int {
     words.push(code);
@@ -697,6 +745,10 @@ rite make(steps: &Vec[int], known: &Vec[int], places: &mut Vec[int], words: &mut
             leave(&mut *words, area, second);
         } else if what >= machine::FLOAT_ADD && what <= machine::FLOAT_GE {
             float(&mut *words, what, target, first, register_of(third));
+        } else if what == machine::TO_FLOAT {
+            to_float(&mut *words, target, first);
+        } else if what == machine::TO_INT {
+            to_int(&mut *words, target, first);
         } else if what == machine::LOAD_ITEM && machine::is_float_register(target) {
             words.push(ONE_FLOAT);
             item(&mut *words, LOAD_FLOAT, target - machine::FLOATS, first, register_of(third));

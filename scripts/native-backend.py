@@ -24,6 +24,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import decimal
 import heapq
+from itertools import zip_longest
+import math
 import os
 from pathlib import Path
 import platform
@@ -4200,6 +4202,70 @@ class Writer:
         lines.append("}")
         return "\n".join(lines)
 
+    def known(self, ty, names, depth):
+        """An expression with conversions, and its value. No whole number in it overflows."""
+        choose = self.random.choice
+        if depth == 0 or self.random.random() < 0.1:
+            return choose([(name, value) for name, kind, value in names if kind == ty])
+        if self.random.random() < 0.4:
+            other = "float" if ty == "int" else "int"
+            text, value = self.known(other, names, depth - 1)
+            return (f"{text}.to_int()", to_int(value)) if ty == "int" else (f"{text}.to_float()", float(value))
+        (left, a), (right, b) = self.known(ty, names, depth - 1), self.known(ty, names, depth - 1)
+        results = {"+": a + b, "-": a - b, "*": a * b}
+        if ty == "int":
+            results = {sign: value for sign, value in results.items() if -2**63 <= value < 2**63}
+            results |= {"&": a & b, "|": a | b, "^": a ^ b}
+        elif b:
+            results["/"] = a / b
+        operator = choose(list(results))
+        return f"({left} {operator} {right})", results[operator]
+
+    def conversions(self):
+        """A program that converts numbers, and what Python says that it prints."""
+        rites, calls, printed = [], [], []
+        for index in range(6):
+            names = []
+            for place in range(self.random.randrange(2, 12)):
+                kind = "int" if place == 0 else "float" if place == 1 else self.random.choice(["int", "float"])
+                names.append((f"a{place}", kind, self.number(kind)))
+            head = ", ".join(f"{name}: {kind}" for name, kind, _ in names)
+            calls.append(f"    r{index}({', '.join(spelled(value) for _, _, value in names)});")
+            rites.append(f"rite r{index}({head}) {{")
+            # All are printed at the end, so that they are in use at the same time.
+            for place in range(self.random.randrange(4, 24)):
+                kind = self.random.choice(["int", "float"])
+                text, value = self.known(kind, names, 3)
+                rites.append(f"    vessel v{place} = {text};")
+                names.append((f"v{place}", kind, value))
+            rites += [f"    io::println({name});" for name, _, _ in names]
+            rites.append("}")
+            printed += [f"{value:.17g}" if kind == "float" else str(value) for _, kind, value in names]
+        return "\n".join([*rites, "rite main() {", *calls, "}"]), "".join(f"{line}\n" for line in printed)
+
+    def number(self, kind):
+        """A number of any size, often one near the limits of what converts without a change."""
+        edge = self.random.choice([0, 2**31, 2**52, 2**53, 2**54, 2**62, 2**63, 2**self.random.randrange(64)])
+        whole = self.random.choice([1, -1]) * (edge + self.random.randrange(-3, 4))
+        if kind == "int":
+            return min(max(whole, -2**63), 2**63 - 1)
+        return self.random.choice([float(whole), whole / 2, math.nextafter(float(whole), 0), self.random.uniform(-9, 9), -0.0, 1e300])
+
+
+def to_int(value):
+    """What the method `to_int` gives: cut towards zero, and the nearest one if it does not fit."""
+    if math.isnan(value):
+        return 0
+    return 2**63 - 1 if value >= 2**63 else -2**63 if value < -2**63 else int(value)
+
+
+def spelled(value):
+    """A number as Necrosis writes it, which has no exponents."""
+    if isinstance(value, int):
+        return f"({value})"
+    text = format(decimal.Decimal(value), "f")
+    return f"({text if '.' in text else text + '.0'})"
+
 
 class Builds:
     def __init__(self, directory, rust, compiler, sanitize, target, linker):
@@ -4649,6 +4715,24 @@ class Builds:
                     )
         return None, differences
 
+    def prints(self, source, expected):
+        """The differences to a known output. Other backends refuse such a program."""
+        differences = []
+        for mode in MODES:
+            label = "release" if mode else "debug"
+            program = self.directory / f"{source.stem}-{label}"
+            refused = self.native([source], program, mode)
+            if refused is not None:
+                return [f"{source.stem} is refused: {refused.strip()}"]
+            ran = subprocess.run([program], capture_output=True, text=True, timeout=60)
+            lines = zip_longest(ran.stdout.splitlines(), expected.splitlines())
+            wrong = next(((at, *pair) for at, pair in enumerate(lines, 1) if pair[0] != pair[1]), None)
+            if wrong:
+                differences.append(f"{source.stem} ({label}): line {wrong[0]} is {wrong[1]!r}, not {wrong[2]!r}")
+            if ran.returncode or ran.stderr:
+                differences.append(f"{source.stem} ({label}): it ended with {ran.returncode} and {ran.stderr!r}")
+        return differences
+
 
 def modes_of(source):
     return [mode for mode in MODES if mode or source.stem not in ONLY_RELEASE]
@@ -4752,6 +4836,15 @@ def main():
                         matched = False
                         print(difference)
                 print(f"{group}: {compared} of {len(paths)} programs compared in debug and release mode, {builds.count_linked()}")
+            if arguments.part in (None, "random"):
+                programs = {f"converts-{seed}": Writer(seed).conversions() for seed in seeds}
+                paths = save(directory / "converts", {name: text for name, (text, _) in programs.items()})
+                expected = [output for _, output in programs.values()]
+                for differences in pool.map(builds.prints, paths, expected):
+                    for difference in differences:
+                        matched = False
+                        print(difference)
+                print(f"random: {len(paths)} programs with conversions, compared with Python")
         if target == MAC and arguments.part in (None, "written") and not builds.tests_turns():
             matched = False
             print("a loop that writes a few items ahead may take two at a time")

@@ -1934,6 +1934,16 @@ fn reject_malformed(reader: &Path, sample: &Path, original: &str) {
         ),
     ];
     rejects(reader, sample, malformed.into_iter().chain(typed));
+    // These are sound, but C code has no conversions.
+    for conversion in ["to_float 0 1", "to_int 0 f64:3ff0000000000000"] {
+        let result = read(reader, &template.replace("add 0 1 2", conversion));
+        assert!(!result.status.success(), "{conversion}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("C code cannot convert numbers; use `--backend own`"),
+            "{conversion}: {stderr}"
+        );
+    }
 }
 
 fn rejects<'a>(reader: &Path, sample: &Path, cases: impl IntoIterator<Item = (String, &'a str)>) {

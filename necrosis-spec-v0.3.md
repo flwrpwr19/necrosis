@@ -616,7 +616,19 @@ rite main() {
 }
 ```
 
-### 8.5 Formatting
+### 8.5 Numbers
+
+| Method | Result |
+|--------|--------|
+| `number.to_float()` | The `float` nearest to an `int`. Of two that are equally near, the one with an even last bit |
+| `number.to_int()` | The `int` that is left when the fraction of a `float` is cut off |
+
+`to_int` cuts towards zero, so `(-2.9).to_int()` is `-2`. It never ends the
+program: a number that is too large gives the largest `int`, one that is too
+small the smallest `int`, and NaN gives `0`. Only the backend `own` builds
+these two methods. The others refuse a program that uses them.
+
+### 8.6 Formatting
 
 `fmt::format` returns a `str`. Its first argument is a string literal.
 Each `{}` inserts the next argument, which can be an `int`, `bool`, or `str`.
@@ -635,7 +647,7 @@ rite main() {
 `panic` accepts the same template syntax when called with formatting
 arguments. With a single argument, it prints the message as supplied.
 
-### 8.6 Input, Output, and Arguments
+### 8.7 Input, Output, and Arguments
 
 | Rite | Result |
 |------|--------|
@@ -657,7 +669,7 @@ rite main() {
 }
 ```
 
-### 8.7 Iterators
+### 8.8 Iterators
 
 Import `std::iter::Iterator` to implement the graft on your own tissue.
 Define its associated `Item` tissue and implement `next(&mut self)`.

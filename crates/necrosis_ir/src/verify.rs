@@ -329,14 +329,18 @@ fn verify_instruction(
         } => verify_owned_vector(location, *out, *place, *op, args, available),
         InstructionKind::Unary { out, op, input } => {
             let ty = location.value(*input, available)?;
-            location.require(
-                matches!(
-                    (op, ty),
-                    (Unary::Neg, Scalar::Int | Scalar::Float) | (Unary::Not, Scalar::Bool)
-                ),
-                "unary operand has the wrong tissue",
-            )?;
-            location.output(*out, ty, "unary result has the wrong tissue")
+            let result = match (op, ty) {
+                (Unary::Neg, Scalar::Int | Scalar::Float) | (Unary::Not, Scalar::Bool) => Some(ty),
+                (Unary::ToFloat, Scalar::Int) => Some(Scalar::Float),
+                (Unary::ToInt, Scalar::Float) => Some(Scalar::Int),
+                _ => None,
+            };
+            location.require(result.is_some(), "unary operand has the wrong tissue")?;
+            location.output(
+                *out,
+                result.unwrap_or(ty),
+                "unary result has the wrong tissue",
+            )
         }
         InstructionKind::Binary {
             out,

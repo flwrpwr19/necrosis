@@ -26,7 +26,12 @@ const BINARY: &[(&str, Binary)] = &[
     ("shl", Binary::Shl),
     ("shr", Binary::Shr),
 ];
-const UNARY: &[(&str, Unary)] = &[("neg", Unary::Neg), ("not", Unary::Not)];
+const UNARY: &[(&str, Unary)] = &[
+    ("neg", Unary::Neg),
+    ("not", Unary::Not),
+    ("to_float", Unary::ToFloat),
+    ("to_int", Unary::ToInt),
+];
 const INTRINSICS: &[(&str, Intrinsic)] = &[
     ("println", Intrinsic::Println),
     ("eprintln", Intrinsic::Eprintln),

@@ -153,6 +153,24 @@ fn rejects_a_return_with_the_wrong_tissue() {
 }
 
 #[test]
+fn rejects_a_conversion_of_the_wrong_tissue() {
+    let program = mir("rite f(n: int, x: float) -> int { n.to_float(); return x.to_int(); }");
+    program.verify().unwrap();
+    let mut changed = 0;
+    for index in 0..program.functions[0].blocks[0].instructions.len() {
+        let mut program = program.clone();
+        let kind = &mut program.functions[0].blocks[0].instructions[index].kind;
+        if let InstructionKind::Unary { input, .. } = kind {
+            *input = Value::Bool(true);
+            changed += 1;
+            let message = program.verify().unwrap_err().message;
+            assert!(message.contains("unary operand"), "{message}");
+        }
+    }
+    assert_eq!(changed, 2);
+}
+
+#[test]
 fn a_rite_cannot_take_the_name_of_a_system_rite_that_the_runtime_calls() {
     for name in [
         "clearerr",
