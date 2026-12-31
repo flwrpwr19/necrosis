@@ -400,6 +400,85 @@ programs! {
 }
 
 programs! {
+    shared_borrow_of_an_owner_reads_each_primitive(r#"
+        rite whole(value: &~int) -> int { return **value; }
+        rite half(value: &~float) -> float { return **value / 2.0; }
+        rite pick(value: &~bool) -> int { if **value { return 1; } return 0; }
+        rite text(value: &~str) -> str { return **value; }
+        rite main() {
+            vessel count = ~7;
+            vessel ratio = ~3.0;
+            vessel ready = ~true;
+            vessel label = ~("cul" ++ "ture");
+            io::println(whole(&count));
+            io::println(half(&ratio));
+            io::println(pick(&ready));
+            io::println(text(&label));
+            vessel view = &count;
+            vessel first = **view;
+            io::println(first + **view);
+            io::println(*count);
+            io::println(*label);
+        }"#) => "7\n1.5\n1\nculture\n14\n7\nculture\n";
+    shared_borrow_of_an_owner_passes_on(r"
+        rite read(value: &int) -> int { return *value; }
+        rite whole(value: &~int) -> int { return **value; }
+        rite inner(value: &~int) -> int { return read(&**value); }
+        rite again(value: &~int) -> int { return whole(value) + whole(&*value); }
+        rite twice(value: & &~int) -> int { return ***value; }
+        rite main() {
+            vessel count = ~7;
+            vessel view = &count;
+            io::println(inner(&count));
+            io::println(again(&count));
+            io::println(twice(&view));
+        }") => "7\n14\n7\n";
+    shared_borrow_of_an_owner_reads_texts_options_and_records(r#"
+        tissue Cell { name: str, size: int, }
+        rite length(value: &~str) -> int { return (**value).len() + (*value).len(); }
+        rite louder(value: &~str) -> str { return **value ++ "!"; }
+        rite show(value: &~Option[str]) {
+            match **value {
+                Some(text) => io::println(text),
+                None => io::println("none"),
+            }
+        }
+        rite size(value: &~Cell) -> int { return (**value).size + (*value).size + value.size; }
+        rite name(value: &~Cell) -> str { return (**value).name; }
+        rite main() {
+            vessel label = ~("a" ++ "b");
+            io::println(length(&label));
+            io::println(louder(&label));
+            vessel found: Option[str] = Some("c" ++ "d");
+            vessel kept = ~found;
+            show(&kept);
+            show(&kept);
+            vessel cell = ~Cell { name: "e" ++ "f", size: 3 };
+            io::println(size(&cell));
+            io::println(name(&cell));
+            io::println((*cell).name);
+        }"#) => "4\nab!\ncd\ncd\n9\nef\nef\n";
+    shared_borrow_of_an_owner_reads_collections(r"
+        graft std::collections::Vec;
+        graft std::collections::Map;
+        rite total(values: &~Vec[int]) -> int {
+            vessel mut sum = (**values).len() * 100 + (**values)[1] * 10 + (*values)[1];
+            for value in &**values { sum = sum + *value; }
+            return sum;
+        }
+        rite count(values: &~Map[int, int]) -> int { return (**values).len(); }
+        rite main() {
+            vessel mut values = ~Vec::new();
+            values.push(4);
+            values.push(5);
+            io::println(total(&values));
+            vessel mut pairs = ~Map::new();
+            pairs.insert(1, 4);
+            io::println(count(&pairs));
+        }") => "264\n1\n";
+}
+
+programs! {
     set_keeps_distinct_integer_values(r"
         graft std::collections::Set;
         rite main() {

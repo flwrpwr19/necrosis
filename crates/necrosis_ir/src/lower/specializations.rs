@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use necrosis_diags::{FileId, Span};
 use necrosis_infer::Ty;
 use necrosis_resolve::{SymbolId, Target};
-use necrosis_syntax::Expr;
+use necrosis_syntax::{Expr, UnaryOp};
 
 use super::{site, unsupported, Builder, Context, LowerError};
 
@@ -289,7 +289,22 @@ impl Context<'_> {
 }
 
 impl Builder<'_> {
+    /// The type of an expression in this instance.
+    ///
+    /// A shared borrow of an owner is already the value that it owns, so `*` leads
+    /// from it to that value and not to an owner that could be read again.
     pub(super) fn native_ty(&self, expression: &Expr, span: Span) -> Result<Ty, LowerError> {
+        if let Expr::Unary(UnaryOp::Deref, inner) = expression {
+            if let Ty::Ref {
+                mutable: false,
+                inner: shared,
+            } = self.native_ty(inner, span)?
+            {
+                if let Ty::Owned(value) = *shared {
+                    return Ok(*value);
+                }
+            }
+        }
         self.ty(expression, span).map(|ty| {
             self.context
                 .apply_types(ty, &self.types, self.witness_file.unwrap_or(span.file))

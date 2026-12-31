@@ -47,8 +47,15 @@ rite type_of(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &m
     return Some(solver::normalize(&mut *rows, &mut *links, ty));
 }
 
-// The type of an expression in this instance.
+// The type of an expression in this instance. A shared borrow of an owner is already
+// the value that it owns, so `*` leads from it to that value and not to an owner.
 rite native(tokens: &Vec[int], nodes: &Vec[int], rows: &mut Vec[int], links: &mut Map[int, int], code: &mut Vec[int], node: int, span: int) -> Option[int] {
+    if is_unary(tokens, nodes, node, kind::STAR) {
+        vessel borrowed = native(tokens, nodes, &mut *rows, &mut *links, &mut *code, child(nodes, node, 0), span)?;
+        if shapes::is_shared(&*rows, borrowed) && rows[rows[borrowed + types::PARTS]] == types::OWNED {
+            return Some(rows[rows[borrowed + types::PARTS] + types::PARTS]);
+        }
+    }
     vessel ty = type_of(tokens, nodes, &mut *rows, &mut *links, &mut *code, node, span)?;
     return Some(concrete(&mut *rows, &mut *links, &*code, ty, span));
 }
